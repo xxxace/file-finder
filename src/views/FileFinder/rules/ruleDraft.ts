@@ -3,16 +3,85 @@
  * ---------------------------------------------------------------------------
  * 为什么单独成文件：草稿的克隆 / 提交整理 / 保存闸门都是**纯函数** ——
  * 混在 .vue 里既没法被探针直接 bundle 测，也把组件撑大。
+ *
+ * 2026-11-27 Stage 3：字段从 4 项扩到**锁定的 10 项**，并引入三项能力
+ * （`cover` / `metadata` / `actor-avatar`）与演员搜索列表规格。
+ * 旧规则（cover/title/actress/actressLink 四字段、没有 capabilities）**原样能进来**：
+ * `actress`+`actressLink` 会被合成一条成对 `actors` 候选，候选一个都不丢。
  */
 
 export type Transform = 'none' | 'strip-dash' | 'lower';
 export type ActKind = 'type' | 'click' | 'press' | 'goto' | 'wait';
 export type CandKind = 'css' | 'xpath' | 'meta' | 'regex' | 'script';
+/** 采集能力（与后端 `RuleCapability` 同名字面量） */
+export type RuleCapability = 'cover' | 'metadata' | 'actor-avatar';
 
-export interface FieldCandidate { kind: CandKind; selector: string; attr?: string; group?: number }
+export interface FieldCandidate {
+    kind: CandKind;
+    selector: string;
+    attr?: string;
+    /** actors：同一节点上取站内链接的属性（如 href） */
+    linkAttr?: string;
+    /** tags：收全部命中值（否则只取第一个，保持老语义） */
+    multi?: boolean;
+    group?: number;
+}
 
 /** 草稿态：`ms` 一律是字符串 —— 它直接绑在 `n-input` 上（`n-input` 只吃 string） */
 export interface ActionStep { act: ActKind; selector?: string; value?: string; key?: string; url?: string; ms?: string }
+
+export interface FieldGroup { candidates: FieldCandidate[] }
+
+/** 演员搜索列表规格（`actor-avatar` 能力用） */
+export interface ActorSearchDraft {
+    listSelector: string;
+    nameSelector: string;
+    nameAttr: string;
+    avatarSelector: string;
+    avatarAttr: string;
+    linkSelector: string;
+    linkAttr: string;
+    /** 已知 `/star/xxx` 时直接抓主页头像 */
+    profileAvatar: FieldGroup;
+}
+
+/** 10 项标准字段 + 提交时的形状 */
+export type FieldKey =
+    | 'cover' | 'title' | 'actors' | 'releaseDate' | 'duration'
+    | 'director' | 'studio' | 'series' | 'tags' | 'summary';
+
+/** 面板上按这个顺序摆（封面 → 标题 → 人 → 日期/时长 → 制作 → 集合 → 文本） */
+export const FIELD_ORDER: FieldKey[] = [
+    'cover', 'title', 'actors', 'releaseDate', 'duration',
+    'director', 'studio', 'series', 'tags', 'summary',
+];
+
+export const FIELD_LABELS: Record<FieldKey, string> = {
+    cover: '封面',
+    title: '标题',
+    actors: '演员',
+    releaseDate: '发行日期',
+    duration: '片长',
+    director: '导演',
+    studio: '片商',
+    series: '系列',
+    tags: '标签',
+    summary: '简介',
+};
+
+/** 每个字段的「点选」形态：决定默认属性与提示 */
+export const FIELD_MODES: Record<FieldKey, 'cover' | 'text' | 'link' | 'multi'> = {
+    cover: 'cover',
+    title: 'text',
+    actors: 'multi',
+    releaseDate: 'text',
+    duration: 'text',
+    director: 'text',
+    studio: 'text',
+    series: 'text',
+    tags: 'multi',
+    summary: 'text',
+};
 
 export interface SiteRuleDraft {
     id: string;
@@ -21,28 +90,36 @@ export interface SiteRuleDraft {
     detailUrl: string;
     transport: 'browser';
     queryTransform: Transform;
+    capabilities: RuleCapability[];
+    /** 只有勾了 `actor-avatar` 才会有意义（但草稿里一直存在，省掉到处判空） */
+    actorSearch: ActorSearchDraft;
     verified?: boolean;
     verifiedAt?: string;
     /** 草稿内**一律是数组**（`cloneRule()` 兜底），免得模板里到处判空 */
     steps: ActionStep[];
-    fields: {
-        cover: { candidates: FieldCandidate[] };
-        title: { candidates: FieldCandidate[] };
-        actress: { candidates: FieldCandidate[] };
-        actressLink: { candidates: FieldCandidate[] };
-    };
+    fields: Record<FieldKey, FieldGroup>;
 }
 
 /** 提交态：`ms` 是数字（后端 `buildStepScript` 读它） */
 export interface ActionStepWire { act: ActKind; selector?: string; value?: string; key?: string; url?: string; ms?: number }
-export interface SiteRuleWire extends Omit<SiteRuleDraft, 'steps' | 'fields'> {
+/** 演员搜索规格的提交态：空字符串一律不下发（省得后端拿到 `''` 选择器） */
+export interface ActorSearchWire {
+    listSelector: string;
+    nameSelector: string;
+    nameAttr?: string;
+    avatarSelector: string;
+    avatarAttr: string;
+    linkSelector?: string;
+    linkAttr: string;
+    profileAvatar?: FieldGroup;
+}
+
+export interface SiteRuleWire extends Omit<SiteRuleDraft, 'steps' | 'fields' | 'capabilities' | 'actorSearch'> {
     steps: ActionStepWire[];
-    fields: {
-        cover: { candidates: FieldCandidate[] };
-        title?: { candidates: FieldCandidate[] };
-        actress?: { candidates: FieldCandidate[] };
-        actressLink?: { candidates: FieldCandidate[] };
-    };
+    capabilities?: RuleCapability[];
+    /** 只有勾了 `actor-avatar` 才下发（没勾就整段不写，别给后端塞空壳） */
+    actorSearch?: ActorSearchWire;
+    fields: Partial<Record<FieldKey, FieldGroup>>;
 }
 
 export interface StepOutcome { index: number; act: string; ok: boolean; why?: string }
@@ -58,8 +135,15 @@ export interface TestRun {
     pageTitle: string;
     cover: string;
     title: string;
-    actress?: string;
-    actressLink?: string;
+    /** 10 字段全量回显（不在这里逐个列字段名，见 `fieldRows`） */
+    actors?: Array<{ name: string; link?: string }>;
+    releaseDate?: string;
+    duration?: string;
+    director?: string;
+    studio?: string;
+    series?: string;
+    tags?: string[];
+    summary?: string;
     steps: StepOutcome[];
     /** 页面上 <img> 的数量 —— 0 说明页面根本没到（被拦/走错页），不是选择器问题 */
     imgCount: number;
@@ -93,7 +177,34 @@ export const KIND_OPTIONS = [
     { label: '脚本', value: 'script' },
 ];
 
-const newCoverChain = (): FieldCandidate[] => [{ kind: 'css', selector: '', attr: 'src|data-src|data-original' }];
+/** 能力开关的说明文案（UI 直接用） */
+export const CAPABILITY_OPTIONS: Array<{ value: RuleCapability; label: string; hint: string }> = [
+    { value: 'cover', label: '抓封面', hint: '补封面 / 换封面只问这个能力' },
+    { value: 'metadata', label: '抓资料', hint: '补全影片资料只问这个能力（title + 至少一项详情）' },
+    { value: 'actor-avatar', label: '演员头像', hint: '「演员」页补头像时用来搜索列表或抓主页' },
+];
+
+const defaultAttrOf = (mode: 'cover' | 'text' | 'link' | 'multi'): string =>
+    mode === 'text' ? 'text' : mode === 'link' ? 'href' : 'src|data-src|data-original';
+
+const newChain = (mode: 'cover' | 'text' | 'link' | 'multi'): FieldCandidate[] => {
+    if (mode === 'multi') {
+        // 多值字段（演员 / 标签）默认按"同节点取文本 + 链接"配，正好覆盖两家常见写法
+        return [{ kind: 'css', selector: '', attr: 'text', linkAttr: 'href' }];
+    }
+    return [{ kind: 'css', selector: '', attr: defaultAttrOf(mode) }];
+};
+
+const emptyActorSearch = (): ActorSearchDraft => ({
+    listSelector: '',
+    nameSelector: '',
+    nameAttr: '',
+    avatarSelector: '',
+    avatarAttr: 'src|data-src',
+    linkSelector: '',
+    linkAttr: 'href',
+    profileAvatar: { candidates: [{ kind: 'css', selector: '', attr: 'src|data-src' }] },
+});
 
 export const blankRule = (): SiteRuleDraft => ({
     id: '',
@@ -102,23 +213,41 @@ export const blankRule = (): SiteRuleDraft => ({
     detailUrl: '',
     transport: 'browser',
     queryTransform: 'none',
+    capabilities: ['cover', 'metadata'],
+    actorSearch: emptyActorSearch(),
     verified: false,
     steps: [],
     fields: {
-        cover: { candidates: newCoverChain() },
+        cover: { candidates: newChain('cover') },
         title: { candidates: [] },
-        actress: { candidates: [] },
-        actressLink: { candidates: [] },
+        actors: { candidates: [] },
+        releaseDate: { candidates: [] },
+        duration: { candidates: [] },
+        director: { candidates: [] },
+        studio: { candidates: [] },
+        series: { candidates: [] },
+        tags: { candidates: [] },
+        summary: { candidates: [] },
     },
 });
 
+interface LegacyFields {
+    actress?: FieldGroup;
+    actressLink?: FieldGroup;
+}
+
 /**
- * 把**任何来源**的规则（后端 JSON / 编辑器草稿）变成完整可编辑的草稿。
+ * 把**任何来源**的规则（后端 JSON / 编辑器草稿 / 旧版 4 字段）变成完整可编辑的草稿。
+ *
+ * ⚠️ 旧规则兼容的判据：`actors` 为空且存在 `actress` / `actressLink` ⇒ 用演员名候选
+ * 合成一条成对候选（`attr: 'text'` + `linkAttr: 'href'`）。候选**一个都不丢**，
+ * 只是换了存放位置 —— 这样用户改都不用改就能继续用。
  */
 export function cloneRule(raw: unknown): SiteRuleDraft {
     const base = blankRule();
-    const r = (raw ?? {}) as Partial<SiteRuleDraft>;
-    const c = JSON.parse(JSON.stringify(r)) as Partial<SiteRuleDraft>;
+    const r = (raw ?? {}) as Partial<SiteRuleDraft> & { fields?: Partial<Record<FieldKey, FieldGroup>> & LegacyFields };
+    const c = JSON.parse(JSON.stringify(r)) as typeof r;
+
     const steps = Array.isArray(c.steps)
         ? (c.steps as Array<Partial<ActionStep> & { ms?: number | string }>).map((s) => ({
             ...s,
@@ -126,43 +255,82 @@ export function cloneRule(raw: unknown): SiteRuleDraft {
             ms: s.ms !== undefined && s.ms !== null ? String(s.ms) : undefined,
         }))
         : [];
+
+    const fields = {} as Record<FieldKey, FieldGroup>;
+    for (const key of FIELD_ORDER) {
+        fields[key] = { candidates: c.fields?.[key]?.candidates ?? [] };
+    }
+    if (!fields.cover.candidates.length) fields.cover.candidates = newChain('cover');
+
+    // 旧规则：actress / actressLink → 一条成对 actors 候选
+    if (!fields.actors.candidates.length) {
+        const legacyName = c.fields?.actress?.candidates ?? [];
+        const legacyLink = c.fields?.actressLink?.candidates ?? [];
+        if (legacyName.length) {
+            fields.actors.candidates = legacyName.map(cand => ({ ...cand, linkAttr: 'href' }));
+        } else if (legacyLink.length) {
+            fields.actors.candidates = legacyLink.map(cand => ({ ...cand, attr: 'text', linkAttr: cand.attr || 'href' }));
+        }
+    }
+
+    const caps = Array.isArray(c.capabilities) && c.capabilities.length
+        ? (c.capabilities as RuleCapability[])
+        : (['cover', 'metadata'] as RuleCapability[]);
+
     return {
         ...base,
         ...c,
+        capabilities: caps,
         transport: 'browser',
         queryTransform: (c.queryTransform ?? 'none') as Transform,
         steps,
-        fields: {
-            cover: {
-                candidates: c.fields?.cover?.candidates?.length
-                    ? c.fields.cover.candidates
-                    : newCoverChain(),
+        actorSearch: {
+            ...emptyActorSearch(),
+            ...(c.actorSearch ?? {}),
+            profileAvatar: {
+                candidates: c.actorSearch?.profileAvatar?.candidates?.length
+                    ? c.actorSearch.profileAvatar.candidates
+                    : emptyActorSearch().profileAvatar.candidates,
             },
-            title: { candidates: c.fields?.title?.candidates ?? [] },
-            actress: { candidates: c.fields?.actress?.candidates ?? [] },
-            actressLink: { candidates: c.fields?.actressLink?.candidates ?? [] },
         },
+        fields,
     };
 }
 
 /** 草稿 → 提交给后端的形状：丢掉空候选、`wait` 的空 `ms` 去掉、`ms` 转数字 */
 export function toPayload(d: SiteRuleDraft): SiteRuleWire {
-    const clean = (list: FieldCandidate[]) => list.filter((c) => !!c.selector.trim());
-    const title = clean(d.fields.title?.candidates ?? []);
-    const actress = clean(d.fields.actress?.candidates ?? []);
-    const actressLink = clean(d.fields.actressLink?.candidates ?? []);
-    const fields: SiteRuleWire['fields'] = {
-        cover: { candidates: clean(d.fields.cover.candidates) },
-    };
-    if (title.length) fields.title = { candidates: title };
-    if (actress.length) fields.actress = { candidates: actress };
-    if (actressLink.length) fields.actressLink = { candidates: actressLink };
+    const clean = (list: FieldCandidate[] = []) => list.filter((c) => !!c.selector.trim());
+
+    const fields: SiteRuleWire['fields'] = {};
+    for (const key of FIELD_ORDER) {
+        const list = clean(d.fields[key]?.candidates);
+        // 封面**永远下发**（哪怕是空候选）：它是主字段，后端/试跑都以它为锚；
+        // 其余 9 项为空就不写 —— 塞一堆 `{candidates: []}` 只会让规则文本读不出重点。
+        if (list.length || key === 'cover') fields[key] = { candidates: list };
+    }
+
+    const caps = d.capabilities.filter(Boolean);
+    const needsActorSearch = caps.includes('actor-avatar');
+    const profile = clean(d.actorSearch.profileAvatar.candidates);
 
     return {
         ...d,
         id: d.id.trim(),
         name: d.name.trim(),
         detailUrl: d.detailUrl.trim(),
+        capabilities: caps,
+        actorSearch: needsActorSearch
+            ? {
+                listSelector: d.actorSearch.listSelector.trim(),
+                nameSelector: d.actorSearch.nameSelector.trim(),
+                nameAttr: d.actorSearch.nameAttr.trim() || undefined,
+                avatarSelector: d.actorSearch.avatarSelector.trim(),
+                avatarAttr: d.actorSearch.avatarAttr.trim() || 'src|data-src',
+                linkSelector: d.actorSearch.linkSelector.trim() || undefined,
+                linkAttr: d.actorSearch.linkAttr.trim() || 'href',
+                ...(profile.length ? { profileAvatar: { candidates: profile } } : {}),
+            }
+            : undefined,
         steps: d.steps.map((s) => {
             const o: ActionStepWire = { act: s.act };
             if (s.selector) o.selector = s.selector;
@@ -181,6 +349,9 @@ export function toPayload(d: SiteRuleDraft): SiteRuleWire {
 
 /**
  * 随时保存草稿：只需填写合法的站点 ID 与 http(s) 入口地址。
+ *
+ * ⚠️ **不**因为"字段全空"或"能力换了"而挡保存：规则可以先存再慢慢校准
+ * （这正是 `verified` 只作展示、不作闸门的原因）。
  */
 export function canSave(_last: TestRun | null, d: SiteRuleDraft): boolean {
     return !!d.id.trim() && /^https?:\/\//i.test(d.detailUrl.trim());
@@ -231,4 +402,23 @@ export function hostOf(url: string): string {
     } catch {
         return url;
     }
+}
+
+/** 试跑结果 → 面板上逐行回显的字段（顺序与 FIELD_ORDER 一致，空值不列） */
+export function fieldRows(last: TestRun | null): Array<{ key: FieldKey; label: string; value: string }> {
+    if (!last || last.kind === 'error') return [];
+    const out: Array<{ key: FieldKey; label: string; value: string }> = [];
+    const push = (key: FieldKey, value: string) => {
+        if (value) out.push({ key, label: FIELD_LABELS[key], value });
+    };
+    push('title', last.title || '');
+    push('actors', (last.actors ?? []).map(a => (a.link ? `${a.name}（${a.link}）` : a.name)).join('、'));
+    push('releaseDate', last.releaseDate || '');
+    push('duration', last.duration || '');
+    push('director', last.director || '');
+    push('studio', last.studio || '');
+    push('series', last.series || '');
+    push('tags', (last.tags ?? []).join('、'));
+    push('summary', last.summary || '');
+    return out;
 }

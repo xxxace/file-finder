@@ -63,7 +63,8 @@
  * 数据只有两路（演员列表 / 待分配清单），都走 `/library/*`，**零读盘**：
  * 拔着盘也能把人物关系整理完。
  */
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onActivated, onMounted, ref, watch } from 'vue';
+import { useRoute } from 'vue-router';
 import { NButton, NInput, NTabPane, NTabs } from 'naive-ui';
 import useNotify from '@/hooks/useNotify';
 import { thumbUrl } from '@/utils/thumb';
@@ -76,6 +77,7 @@ import {
 } from './libraryApi';
 
 const notify = useNotify();
+const route = useRoute();
 const tab = ref<'actors' | 'missing'>('actors');
 const query = ref('');
 const actors = ref<ActorSummaryRow[]>([]);
@@ -153,7 +155,19 @@ async function fillAll() {
     }
 }
 
-onMounted(() => { void reloadAll(); });
+/**
+ * `?id=<actorId>` = 从预览层的演员 chip 跳过来：直接把那位演员的抽屉打开。
+ * ⚠️ 本页被 KeepAlive 缓存 ⇒ 第二次带 id 进来不会重新 mount，`onActivated` 必须也查一次。
+ */
+function openFromQuery() {
+    const id = String(route.query.id ?? '');
+    if (!id) return;
+    activeId.value = id;
+    drawerShow.value = true;
+}
+
+onMounted(() => { void reloadAll(); openFromQuery(); });
+onActivated(() => { void reloadAll(); openFromQuery(); });
 </script>
 
 <style lang="less" scoped>

@@ -71,27 +71,32 @@
                 <template v-if="last.snapUrl"><br>停在：{{ last.snapUrl }}</template>
             </span>
         </div>
-        <div class="seg">
-            <span class="seg-title">标题</span>
-            <span class="dim">{{ last.title || '（没抓到，不影响封面）' }}</span>
+        <!-- 10 字段逐行回显：**空值不列**（列一排"没抓到"只会把有值的那几行淹掉）。
+             顺序与规则面板一致，改字段只改 `FIELD_ORDER` 一处。 -->
+        <div v-if="!rows.length" class="seg">
+            <span class="seg-title">资料</span>
+            <span class="dim">（这一段没抓到任何字段，不影响封面）</span>
         </div>
-        <div v-if="last.actress" class="seg">
-            <span class="seg-title">演员</span>
-            <span class="dim">{{ last.actress }}<template v-if="last.actressLink">（{{ last.actressLink }}）</template></span>
+        <div v-for="row in rows" :key="row.key" class="seg">
+            <span class="seg-title">{{ row.label }}</span>
+            <span class="dim">{{ row.value }}</span>
         </div>
     </div>
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue';
 import { NButton, NIcon } from 'naive-ui';
 import { CloseOutline } from '@vicons/ionicons5';
+import { fieldRows } from './ruleDraft';
 import type { TestRun } from './ruleDraft';
 
 /**
  * 试跑三段式回显：**页面 → 每步动作 → 各字段命中值**。
  * 分段的唯一目的：让用户知道"卡在哪一段"，而不是只看到一句"失败了"。
  */
-defineProps<{ last: TestRun | null; challenging?: boolean }>();
+const props = defineProps<{ last: TestRun | null; challenging?: boolean }>();
+const rows = computed(() => fieldRows(props.last));
 const emit = defineEmits<{
     challenge: [];
     clearSession: [];

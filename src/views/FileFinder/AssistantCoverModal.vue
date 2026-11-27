@@ -49,6 +49,16 @@
                         <i />
                         分类目录跳过 {{ scan.skippedCategory }}
                     </template>
+                    <!-- 补全影片资料（2026-11-27 Stage 3）：**只写库、不动盘**。
+                         它是"补封面"的兄弟动作而不是其中一步 —— 所以放在元信息行里当入口，
+                         不混进"抓取 → 选图 → 写入"那条主流程。 -->
+                    <template v-if="!faceMode">
+                        <i />
+                        <button type="button" class="ffw-meta-link" :disabled="enrich.running"
+                            v-tip="enrichTip" @click="startEnrich">
+                            {{ enrich.running ? `补资料 ${enrich.text}` : '补全影片资料' }}
+                        </button>
+                    </template>
                     <!-- 系统盘上没人引用的抽帧帧：只给一条去设置清理的入口，不在工作流里插动作 -->
                     <template v-if="orphanCount">
                         <i />
@@ -449,6 +459,73 @@ const selectedSerial = ref<string | null>(null);
  * （`resolveDriveContext` 早就返回了 `relPath`），只是在打开面板时被丢掉了。
  */
 const scope = ref('');
+
+/**
+ * 「补全影片资料」的独立小状态机。
+ *
+ * ⚠️ 它**刻意不并入**封面卡片模型：那条模型的行必须带 `source`（封面字节来源），
+ * 而补资料的作品一行字节都没有 —— 混进去就会在界面上变成一堆"待写入但没有图"的卡。
+ * 所以只报一个进度数字，结果落在 `library.sqlite`，界面靠刷新/演员页去看。
+ */
+const enrich = ref({ running: false, text: '' });
+let enrichTimer = 0;
+const enrichTip = '扫描已识别番号但资料不全的作品，抓站写入资料库（不改动盘上任何文件）';
+
+function stopEnrichPoll() {
+    window.clearInterval(enrichTimer);
+    enrichTimer = 0;
+}
+
+async function startEnrich() {
+    if (enrich.value.running) return;
+    const serial = selectedSerial.value;
+    if (!serial) {
+        notify('info', '补全资料', '先选一块盘');
+        return;
+    }
+    enrich.value = { running: true, text: '准备中…' };
+    try {
+        const res = await postAction(`${API_BASE}/assistant/jobs`, {
+            kind: 'metadata', serial, relPath: scope.value || '',
+        });
+        if (!res?.jobId) {
+            enrich.value = { running: false, text: '' };
+            notify('info', '补全资料', res?.message || '没有需要补的作品');
+            return;
+        }
+        pollEnrich(String(res.jobId));
+    } catch (e) {
+        enrich.value = { running: false, text: '' };
+        notify('error', '补全资料', String(e));
+    }
+}
+
+function pollEnrich(jobId: string) {
+    stopEnrichPoll();
+    enrichTimer = window.setInterval(async () => {
+        try {
+            const res = await getAction(`${API_BASE}/assistant/jobs?id=${encodeURIComponent(jobId)}`);
+            const job = res?.job as JobSnapshot | undefined;
+            if (!job) {
+                stopEnrichPoll();
+                enrich.value = { running: false, text: '' };
+                return;
+            }
+            const p = job.progress;
+            enrich.value = { running: true, text: `${p.processed}/${p.total}` };
+            if (!isLiveJob(job)) {
+                stopEnrichPoll();
+                enrich.value = { running: false, text: '' };
+                notify('success', '补全资料', job.message || `完成：命中 ${p.hits} 部`);
+                emit('refresh');
+            }
+        } catch {
+            // 轮询失败不打断：下一次再来
+        }
+    }, 800);
+}
+
+onBeforeUnmount(stopEnrichPoll);
 /** 打开面板时站的那一层。范围 chip 靠它在「当前文件夹 ⇄ 整个盘」之间来回切 */
 const openScope = ref('');
 const scan = ref<ScanResult | null>(null);

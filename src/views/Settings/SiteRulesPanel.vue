@@ -130,37 +130,80 @@
                     <RuleCoverList :candidates="coverCandidates" mode="cover" />
                 </div>
 
+                <!-- 其余 9 个字段：**同一个循环**渲染，不再一个个手写。
+                     `actors` / `tags` 是多值字段（mode='multi'：名字 + 链接成对 / 收全部命中）。 -->
                 <details class="adv-fields">
-                    <summary>高级字段：标题 / 演员 / 演员链接（可选，不影响封面抓取）</summary>
+                    <summary>资料字段：标题 / 演员 / 日期 / 片长 / 导演 / 片商 / 系列 / 标签 / 简介</summary>
                     <div class="adv-block">
-                        <div class="row">
-                            <span class="lbl">标题</span>
-                            <n-button size="tiny" secondary :loading="picking === 'title'" :disabled="!draft.detailUrl"
-                                @click="pickField('title')">点选标题</n-button>
+                        <div v-for="key in extraFieldKeys" :key="key" class="adv-field">
+                            <div class="row">
+                                <span class="lbl">{{ FIELD_LABELS[key] }}</span>
+                                <n-button size="tiny" secondary :loading="picking === key" :disabled="!draft.detailUrl"
+                                    @click="pickField(key)">点选</n-button>
+                            </div>
+                            <div class="mt-sm">
+                                <RuleCoverList :candidates="draft.fields[key].candidates" :mode="FIELD_MODES[key]" />
+                            </div>
                         </div>
-                        <div class="mt-sm">
-                            <RuleCoverList :candidates="draft.fields.title.candidates" mode="text" />
-                        </div>
-
-                        <div class="row mt">
-                            <span class="lbl">演员名称</span>
-                            <n-button size="tiny" secondary :loading="picking === 'actress'" :disabled="!draft.detailUrl"
-                                @click="pickField('actress')">点选演员</n-button>
-                        </div>
-                        <div class="mt-sm">
-                            <RuleCoverList :candidates="draft.fields.actress.candidates" mode="text" />
-                        </div>
-
-                        <div class="row mt">
-                            <span class="lbl">演员链接</span>
-                            <n-button size="tiny" secondary :loading="picking === 'actressLink'"
-                                :disabled="!draft.detailUrl" @click="pickField('actressLink')">点选链接</n-button>
-                        </div>
-                        <div class="mt-sm">
-                            <RuleCoverList :candidates="draft.fields.actressLink.candidates" mode="link" />
+                        <div class="note">
+                            演员与标签是**多值**字段：一条候选会收下页面上所有命中的项；
+                            演员的「链接」取同一节点上的 <code>href</code>（名字与链接成对，永不错位）。
                         </div>
                     </div>
                 </details>
+
+                <!-- 能力开关：决定了这个站会被哪条任务用到 -->
+                <div class="cap-row">
+                    <span class="lbl">这个站能干什么</span>
+                    <n-checkbox v-for="cap in CAPABILITY_OPTIONS" :key="cap.value" class="no-wrap"
+                        :checked="draft.capabilities.includes(cap.value)" @update:checked="(v: boolean) => setCap(cap.value, v)">
+                        {{ cap.label }}
+                    </n-checkbox>
+                    <span class="note">{{ capHint }}</span>
+                </div>
+            </div>
+
+            <!-- 第 4 步：演员头像检索（只有勾了「演员头像」才出现） -->
+            <div v-if="draft.capabilities.includes('actor-avatar')" class="rule-card">
+                <div class="step-head">
+                    <span class="step-badge">4</span>
+                    <span class="step-title">演员头像检索</span>
+                    <span class="step-sub">搜索地址写在「入口地址」里（用 {q} 占位），这里配置结果列表怎么读</span>
+                </div>
+                <div class="field-grid">
+                    <div class="field-col">
+                        <label class="field-lbl">列表项容器</label>
+                        <n-input v-model:value="draft.actorSearch.listSelector" placeholder="如 .avatar-box" />
+                    </div>
+                    <div class="field-col">
+                        <label class="field-lbl">项内名字</label>
+                        <div class="row">
+                            <n-input v-model:value="draft.actorSearch.nameSelector" placeholder="如 span" />
+                            <n-input v-model:value="draft.actorSearch.nameAttr" placeholder="属性（空=文本）"
+                                style="width: 140px; flex: 0 0 140px" />
+                        </div>
+                    </div>
+                    <div class="field-col">
+                        <label class="field-lbl">项内头像</label>
+                        <div class="row">
+                            <n-input v-model:value="draft.actorSearch.avatarSelector" placeholder="如 img" />
+                            <n-input v-model:value="draft.actorSearch.avatarAttr" placeholder="src|data-src"
+                                style="width: 140px; flex: 0 0 140px" />
+                        </div>
+                    </div>
+                    <div class="field-col">
+                        <label class="field-lbl">项内链接（可空 = 容器自己）</label>
+                        <div class="row">
+                            <n-input v-model:value="draft.actorSearch.linkSelector" placeholder="留空则取容器节点" />
+                            <n-input v-model:value="draft.actorSearch.linkAttr" placeholder="href"
+                                style="width: 140px; flex: 0 0 140px" />
+                        </div>
+                    </div>
+                </div>
+                <div class="field-col mt">
+                    <label class="field-lbl">已知演员主页时的头像（可选；有站点锚点时直接抓，不再搜名）</label>
+                    <RuleCoverList :candidates="draft.actorSearch.profileAvatar.candidates" mode="cover" />
+                </div>
             </div>
         </section>
     </div>
@@ -181,7 +224,8 @@ import RuleCoverList from '@/views/FileFinder/rules/RuleCoverList.vue';
 import RuleTestResult from '@/views/FileFinder/rules/RuleTestResult.vue';
 import {
     blankRule, canSave, cloneRule, previewUrl, suggestRuleId, toPayload, TRANSFORM_OPTIONS,
-    type SiteRuleDraft, type TestRun,
+    CAPABILITY_OPTIONS, FIELD_LABELS, FIELD_MODES, FIELD_ORDER,
+    type FieldKey, type RuleCapability, type SiteRuleDraft, type TestRun,
 } from '@/views/FileFinder/rules/ruleDraft';
 
 const DEFAULT_PICK_HINT = '点选后自动识别 CSS / XPath 与图片属性（支持背景图与遮罩穿透）';
@@ -199,7 +243,7 @@ const last = ref<TestRun | null>(null);
 const showWindow = ref(false);
 const pageId = ref('');
 const inserting = ref<string | null>(null);
-const picking = ref<'cover' | 'title' | 'actress' | 'actressLink' | ''>('');
+const picking = ref<FieldKey | ''>('');
 const recording = ref(false);
 const pickHint = ref(DEFAULT_PICK_HINT);
 const queryInputRef = ref<{ focus: () => void } | null>(null);
@@ -216,6 +260,22 @@ const VAR_OPTIONS = [
 ];
 
 const coverCandidates = computed(() => draft.value.fields.cover.candidates);
+/** 除封面外的 9 个字段（封面有自己的点选按钮与候选区） */
+const extraFieldKeys = computed(() => FIELD_ORDER.filter(k => k !== 'cover'));
+
+/** 当前勾选能力的说明（一句话，不给一堆 tooltip） */
+const capHint = computed(() => {
+    const caps = draft.value.capabilities;
+    if (!caps.length) return '⚠️ 一个能力都没勾：这条规则不会被任何任务用到';
+    return CAPABILITY_OPTIONS.filter(c => caps.includes(c.value)).map(c => c.hint).join('；');
+});
+
+function setCap(cap: RuleCapability, on: boolean) {
+    const set = new Set(draft.value.capabilities);
+    if (on) set.add(cap); else set.delete(cap);
+    // 保持固定顺序（勾选顺序不该影响规则文本，否则"看着没改"也会显示未保存）
+    draft.value.capabilities = CAPABILITY_OPTIONS.map(c => c.value).filter(v => set.has(v));
+}
 const saveReady = computed(() => canSave(last.value, draft.value));
 const isDirty = computed(() => JSON.stringify(toPayload(draft.value)) !== savedSnap.value);
 const urlPreview = computed(() => {
@@ -351,10 +411,12 @@ function insertVar(v: string) {
     inserting.value = null;
 }
 
-async function pickField(field: 'cover' | 'title' | 'actress' | 'actressLink') {
+async function pickField(field: FieldKey) {
     if (!ensureQueryIfNeeded()) return;
     picking.value = field;
-    const kind = field === 'cover' ? 'cover' : field === 'actressLink' ? 'link' : 'text';
+    // 点选口径：封面用图，其余都是"点一段文字"（演员/标签的可点节点通常就是 <a>，
+    // 名字取文本、链接由 `linkAttr` 在同一节点上取 href）
+    const kind = field === 'cover' ? 'cover' : 'text';
     try {
         const res = await postAction(`${API_BASE}/assistant/pick`, {
             rule: toPayload(draft.value),
@@ -371,7 +433,8 @@ async function pickField(field: 'cover' | 'title' | 'actress' | 'actressLink') {
         const cand = {
             kind: useXpath ? ('xpath' as const) : ('css' as const),
             selector: String(useXpath ? res.xpath : res.selector),
-            attr: String(res.attr || (field === 'cover' ? 'src|data-src' : field === 'actressLink' ? 'href' : 'text')),
+            attr: String(res.attr || (field === 'cover' ? 'src|data-src' : 'text')),
+            ...(FIELD_MODES[field] === 'multi' ? { linkAttr: 'href' } : {}),
         };
         draft.value.fields[field].candidates.unshift(cand);
         if (field === 'cover') {
@@ -428,10 +491,19 @@ async function runTest() {
         }, { signal: ac.signal });
         if (res?.code && res.code !== 200) { fail(res.error || `试跑失败（${res.code}）`); return; }
         const f = (res?.fields ?? {}) as {
-            cover?: string; title?: string; actress?: string; actressLink?: string;
+            cover?: string; title?: string;
+            actors?: Array<{ name: string; link?: string }>;
+            releaseDate?: string; duration?: string; director?: string;
+            studio?: string; series?: string; tags?: string[]; summary?: string;
             imgCount?: number; sampleSrcs?: string[];
         };
-        const hitOk = !!res?.ok && !!f.cover;
+        // 命中判据与后端 `isExtractReady` 同一条：抓封面就问封面，只抓资料就问 title + 详情
+        const needCover = draft.value.capabilities.includes('cover');
+        const metaReady = !!f.title && !!(
+            (f.actors?.length ?? 0) || f.releaseDate || f.duration || f.director
+            || f.studio || f.series || (f.tags?.length ?? 0) || f.summary
+        );
+        const hitOk = !!res?.ok && (needCover ? !!f.cover : metaReady);
         if (hitOk) {
             draft.value.verified = true;
             draft.value.verifiedAt = new Date().toISOString();
@@ -444,8 +516,14 @@ async function runTest() {
             pageTitle: String(res?.pageTitle ?? ''),
             cover: String(f.cover ?? ''),
             title: String(f.title ?? ''),
-            actress: String(f.actress ?? ''),
-            actressLink: String(f.actressLink ?? ''),
+            actors: f.actors ?? [],
+            releaseDate: String(f.releaseDate ?? ''),
+            duration: String(f.duration ?? ''),
+            director: String(f.director ?? ''),
+            studio: String(f.studio ?? ''),
+            series: String(f.series ?? ''),
+            tags: f.tags ?? [],
+            summary: String(f.summary ?? ''),
             steps: res?.steps ?? [],
             imgCount: Number(f.imgCount ?? 0),
             sampleSrcs: (f.sampleSrcs ?? []) as string[],
@@ -743,5 +821,31 @@ onMounted(init);
 
 .adv-block {
     margin-top: 10px;
+}
+
+/* 9 个字段各占一段，段间用一条发丝线分开 —— 同一套候选编辑器重复 9 次，
+   不给分隔线就分不清"这条属于哪个字段" */
+.adv-field + .adv-field {
+    margin-top: 10px;
+    padding-top: 10px;
+    border-top: 1px solid var(--ff-line);
+}
+
+.adv-block .note code {
+    padding: 0 4px;
+    border-radius: 3px;
+    background: var(--ff-field);
+    font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+}
+
+/* 能力开关行：与「第 3 步」同一张卡里的最后一行 */
+.cap-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--ff-line);
 }
 </style>

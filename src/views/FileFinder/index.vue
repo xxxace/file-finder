@@ -501,13 +501,11 @@
             <PlaylistPicker v-if="plPicker.card" :card="plPicker.card" :item-key="plPicker.key" @added="onPickerAdded"
                 @failed="onPickerFailed" />
         </n-popover>
-        <!-- ⚠️ `src-list` 绑的是 `usePreview` 里的**快照 ref**（打开预览那一刻拍一张），
-             不是实时 computed —— 预览关着时不必扫整屏三遍（换屏 / 每次按键都省）。
-             ⚠️⚠️ 但**关的时候绝不能清空**：naive 在淡出那 0.2s 里还要按 `current` 算图，
-             空列表 ⇒ `src=undefined` ⇒ 原生裂图（2026-11-10 踩回来的坑，见 `previewSrcList` 的注释）。 -->
-        <n-image-group :src-list="previewSrcList" :current="previewIndex" :show="previewOpen"
-            :render-toolbar="previewToolbar" @update:show="onPreviewShowChange"
-            @update:current="onPreviewCurrentChange" />
+        <!-- 放大预览：自绘浮层（2026-11-27 Stage 4）。纯图片保持原样；已入库作品多一栏资料。 -->
+        <WorkPreviewOverlay :show="previewOpen" :src="previewSrc" :name="previewFile?.name ?? ''"
+            :index="previewIndex" :total="previewTotal" :zoom="zoomScale" :work="previewWork"
+            @close="closePreview" @prev="stepPreview(-1)" @next="stepPreview(1)" @locate-grid="locateInGrid"
+            @zoom="onPreviewZoom" @open-actor="jumpToActor" @refresh-work="loadPreviewWork" />
         <!-- 清单 / 缓存 / 站点规则 2026-10-21 起是**独立页**（左轨切换），不再挂在这里。
              ⚠️ 别再往这个文件里塞页级弹窗 —— 判据见 docs/DESIGN-BILIBILI-2026-10-21.md： -->
         <AssistantCoverModal ref="assistantModal" @refresh="refreshAfterApply" />
@@ -558,11 +556,15 @@ import useNotify from '@/hooks/useNotify';
 import useConfirm from '@/hooks/useConfirm';
 import Banner from '@/components/Overlay/Banner.vue';
 import { usePreview } from './usePreview';
+import WorkPreviewOverlay from './WorkPreviewOverlay.vue';
+import { fetchWorkDetail } from '@/views/Actors/libraryApi';
+import type { WorkDetailRow } from '@/views/Actors/libraryApi';
 import { useGridCursor } from './useGridCursor';
 import GridDensityMenu from './GridDensityMenu.vue';
 import GalaxyLoadingBar from '@/components/GalaxyLoadingBar/index.vue';
-// 预览层 / 右键菜单 / 面包屑过渡的全局样式（DOM 被 teleport 或由 naive 渲染，scoped 够不到）
-import './preview-bar.css';
+// 右键菜单 / 面包屑过渡的全局样式（DOM 被 teleport 或由 naive 渲染，scoped 够不到）。
+// ⚠️ 预览层的样式**不再**在这里：2026-11-27 起预览是自绘浮层（WorkPreviewOverlay.vue），
+//    它 teleport 出去但仍是本仓组件 ⇒ `<style scoped>` 直接生效，不需要全局 css。
 import './ctx-menu.css';
 import './crumb-motion.css';
 import { colsOf, loadDensity, saveDensity } from './density';
@@ -577,7 +579,7 @@ import { SearchOutline, RefreshOutline, SyncOutline, ArrowBackOutline, ArrowForw
 import { MoreVertical28Filled } from '@/components/icons/fluent';
 import { FlatCards24 } from '@/components/icons/grid';
 import { playSfx } from '@/utils/sfx';
-import { NButton, NCheckbox, NInput, NIcon, NImage, NImageGroup, NTag, NPopover, NSpin, NDropdown, NModal } from 'naive-ui';
+import { NButton, NCheckbox, NInput, NIcon, NImage, NTag, NPopover, NSpin, NDropdown, NModal } from 'naive-ui';
 import FolderSelector from '@/components/FolderSelector/index.vue';
 import ScanGlow from './ScanGlow.vue';
 import AssistantCoverModal from './AssistantCoverModal.vue';
@@ -588,18 +590,13 @@ import { useHomeDisks } from './useHomeDisks';
 import { consumeTarget } from './target';
 import { useRouter } from 'vue-router';
 import { ipcRenderer } from 'electron';
-import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, provide, ref, watch } from 'vue';
+import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { WiredFileInfo } from '../../../electron/server/index';
 import type { GlobalSearchSort, OpenMode, SortOrder } from 'electron/server/nedb';
 /**
- * ⚠️ naive-ui 内部路径（深导入）。为什么非要用它：预览层由 `n-image-group` 渲染，
- * 而 `previewedImgProps`（"铺满视口" + "双击穿透给下面那张卡片"）**只从 `imageContext` 取**，
- * 而 naive-ui **没有给 group 留这个 prop** ⇒ 在本组件 `provide` 一次就能喂到它
- * （父链 `ImagePreview ← ImageGroup ← 本组件`）。合法性：naive-ui `package.json`
- * **没有 `exports` 字段**（实测）⇒ 深路径可导入；风险：升版本可能改路径，当前 pin 2.45.3。
- * ⚠️ 路径**必须带 `.mjs`**：本项目 `resolve.extensions` 没有 `.mjs` ⇒ 不带连 dev 都解析不了。
+ * 预览层已改为**自绘浮层**（`WorkPreviewOverlay.vue`），不再需要 naive 的 `imageContext`
+ * 注入通道 —— 那条深导入（`naive-ui/es/image/src/interface.mjs`）随 2026-11-27 Stage 4 一起删掉。
  */
-import { imageContextKey } from 'naive-ui/es/image/src/interface.mjs';
 
 // 与 electron/server/videoExt.ts 的 VIDEO_EXT 保持一致（渲染层不能 import server，保留正则副本）。
 // 改了 videoExt.ts 这里要同步改。
@@ -611,12 +608,9 @@ const VIDEO_EXT_RE = /\.(mp4|mkv|avi|wmv|flv|mpeg|m4v|mov|mpg|ts|m2ts|mts|webm|o
  */
 const PL_PREFIX = '@pl:';
 
-// ── 预览层（上一条/下一条 + 定位 + 渐进清晰）────────────────────────────────
+// ── 预览层（上一条/下一条 + 定位 + 渐进清晰 + 资料栏）──────────────────────
 // ⚠️ 调用点必须在下面 `fileList` / `picking` / `imageBox` 三个声明之后 —— 依赖没准备好就
 //    传进去，composable 拿到的是空壳。真正的声明位置见文件下方「预览域接线」处。
-// ⚠️ `previewedImgProps` 必须由本组件 provide 进 `imageContextKey` —— 预览层由
-//    `n-image-group` 渲染，父链是 `ImagePreview ← ImageGroup ← 本组件`，
-//    而 naive-ui 没给 group 留 `previewed-img-props` 这个 prop。
 
 const dir = ref('');
 /** 本页是不是在前台（KeepAlive 缓存后仍挂着 window 监听，键盘必须靠它收口） */
@@ -2428,11 +2422,7 @@ const {
 //
 // ⚠️ `syncCursor` / `revealCursor` 指向上面那块：网格选择器归 `useGridCursor` 管，
 //    本模块只**单向**同步过去，不持有 `cursorKey`（理由见 usePreview 文件头）。
-// ⚠️ 渲染落点仍在组件里：模板里那个空的 `n-image-group`，以及末尾那个**非 scoped** 的
-//    style 块（工具条与图都被 naive-ui teleport 到 body，`<style scoped>` 够不到它们）。
-// ⚠️ `previewedImgProps` 必须由本组件 provide 进 `imageContextKey` —— 预览层由
-//    `n-image-group` 渲染，父链是 `ImagePreview ← ImageGroup ← 本组件`，
-//    而 naive-ui 没给 group 留 `previewed-img-props` 这个 prop。
+// ⚠️ 渲染落点是模板里的 `<WorkPreviewOverlay>`（2026-11-27 起是自绘浮层，样式在组件内）。
 /** 「定位压暗」的计时器：600ms 后自动撤销（见下面的 revealAndFlash） */
 let locateTimer = 0;
 
@@ -2462,20 +2452,84 @@ const onPreviewClick = (item: WiredFileInfo) => {
     openPreview(item);
 };
 
-const {
-    openPreview, locateInGrid,
-    previewSrcList, previewIndex, previewOpen,
-    onPreviewShowChange, onPreviewCurrentChange,
-    previewToolbar, previewedImgProps, dispose: disposePreview,
-} = usePreview({
+const previewApi = usePreview({
     fileList, keyOf, displaySrcOf, previewUrlOf, picking,
     syncCursor: setCursorKey,
-    // 关预览（Esc / ✕ / 点遮罩）：翻页只同步不滚动 ⇒ 高亮可能在视口外，
+    // 关预览（Esc / 点图外）：翻页只同步不滚动 ⇒ 高亮可能在视口外，
     // 所以既要滚回来，也要用同一份蒙层告诉用户"回到这里了"。
     revealCursor: () => { if (cursorKey.value) revealAndFlash(cursorKey.value); },
 });
+const {
+    openPreview, closePreview, locateInGrid, goStep: stepPreview,
+    previewKey, previewFile, previewIndex, previewOpen, total: previewTotalRef,
+    currentSrc, zoomScale, zoomIn, zoomOut, resetZoom, dispose: disposePreview,
+} = previewApi;
 
-provide(imageContextKey, { previewedImgPropsRef: previewedImgProps });
+/** 图上那张（模板要 src 字符串，不是 ref） */
+const previewSrc = computed(() => currentSrc.value);
+const previewTotal = computed(() => previewTotalRef.value);
+
+/** 工具栏缩放：-1 / 0 / 1 三档语义（0 = 复位到 100%） */
+const onPreviewZoom = (dir: number) => {
+    if (dir === 0) resetZoom();
+    else if (dir > 0) zoomIn();
+    else zoomOut();
+};
+
+/**
+ * 当前预览作品的**盘上位置** → `/library/work`。
+ *
+ * ⚠️ 为什么交给服务端按位置查（而不是前端自己解析番号）：`serial → 盘符` 的映射只有
+ *    服务端有，`parseTitle` 也只有一份（L2 识别器）。前端再写一遍正则 = 两套番号口径。
+ */
+const currentSerial = computed(() => {
+    const top = nav.current.value;
+    const rootPath = top?.path || '';
+    if (rootPath.startsWith(ANCHOR_PREFIX)) {
+        const rest = rootPath.slice(ANCHOR_PREFIX.length);
+        const cut = rest.indexOf('/');
+        return (cut === -1 ? rest : rest.slice(0, cut)).toUpperCase();
+    }
+    const m = /^([A-Za-z]):/.exec(rootPath);
+    if (!m) return '';
+    const letter = m[1].toUpperCase();
+    return homeDisks.value.find(d => d.online && (d.drive || '').toUpperCase().startsWith(letter))?.serial ?? '';
+});
+
+/** 作品在盘上的相对位置：作品卡 = 那个文件夹；裸视频 = 含文件名的完整路径 */
+const previewRelPath = computed(() => {
+    const f = previewFile.value;
+    if (!f) return '';
+    if (f.type === 'work' || f.type === 'folder') return f.dir || '';
+    return `${f.dir ? `${f.dir}/` : ''}${f.name}${f.ext ? `.${f.ext}` : ''}`;
+});
+
+const previewWork = ref<WorkDetailRow | null>(null);
+
+async function loadPreviewWork() {
+    const serial = currentSerial.value;
+    const relPath = previewRelPath.value;
+    previewWork.value = null;
+    if (!serial || !relPath) return;
+    try {
+        const res = await getAction(
+            `${API_BASE}/library/work?serial=${encodeURIComponent(serial)}&relPath=${encodeURIComponent(relPath)}`,
+        );
+        previewWork.value = (res?.work ?? null) as WorkDetailRow | null;
+    } catch {
+        // 查不到资料不是错误：预览照样看图，只是没有资料栏
+        previewWork.value = null;
+    }
+}
+
+// 换一条就换一份资料（打开、翻页、换屏都覆盖：previewKey 是唯一真相）
+watch(previewKey, () => { if (previewOpen.value) void loadPreviewWork(); });
+
+/** 演员 chip：先关预览（释放键盘守卫），再跳「演员」页并打开这位演员 */
+const jumpToActor = (actorId: string) => {
+    closePreview();
+    void router.push({ path: '/actors', query: { id: actorId } });
+};
 
 const {
     pickedCount, isPickable, isPicked, onItemClick,

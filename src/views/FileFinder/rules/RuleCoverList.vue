@@ -7,6 +7,11 @@
                 :placeholder="attrPh" style="width: 180px; flex: 0 0 180px">
                 <template #prefix><span class="in-lbl">属性</span></template>
             </n-input>
+            <!-- 成对字段（演员）：名字与链接取自**同一个节点**，所以链接也要在这里配 -->
+            <n-input v-if="props.mode === 'multi' && (c.kind === 'css' || c.kind === 'xpath')"
+                v-model:value="c.linkAttr" placeholder="默认 href" style="width: 130px; flex: 0 0 130px">
+                <template #prefix><span class="in-lbl">链接</span></template>
+            </n-input>
             <div class="row-btns">
                 <n-button size="small" quaternary :disabled="i === 0" title="上移（提高优先级）" @click="move(i, -1)">
                     <template #icon><n-icon><ArrowUpOutline /></n-icon></template>
@@ -35,13 +40,14 @@ import { AddOutline, ArrowDownOutline, ArrowUpOutline, TrashOutline } from '@vic
 import { KIND_OPTIONS, type CandKind, type FieldCandidate } from './ruleDraft';
 
 /** 契约同 `RuleStepList`：直接改父级草稿里的这个数组 */
-const props = defineProps<{ candidates: FieldCandidate[]; mode?: 'cover' | 'text' | 'link' }>();
+const props = defineProps<{ candidates: FieldCandidate[]; mode?: 'cover' | 'text' | 'link' | 'multi' }>();
 
 const defaultAttr = computed(() =>
-    props.mode === 'text' ? 'text' : props.mode === 'link' ? 'href' : 'src|data-src|data-original'
+    props.mode === 'text' || props.mode === 'multi' ? 'text'
+        : props.mode === 'link' ? 'href' : 'src|data-src|data-original'
 );
 const attrPh = computed(() =>
-    props.mode === 'text' ? '默认 text'
+    props.mode === 'text' || props.mode === 'multi' ? '默认 text'
         : props.mode === 'link' ? '默认 href'
         : 'src|data-src|bg'
 );
@@ -55,7 +61,10 @@ function placeholderOf(kind: CandKind, i: number): string {
 }
 
 function add() {
-    props.candidates.push({ kind: 'css', selector: '', attr: defaultAttr.value });
+    const cand: FieldCandidate = { kind: 'css', selector: '', attr: defaultAttr.value };
+    // 演员/标签：默认就是"这一条收全部命中"
+    if (props.mode === 'multi') cand.multi = true;
+    props.candidates.push(cand);
 }
 
 function move(i: number, d: number) {

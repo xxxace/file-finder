@@ -31,6 +31,14 @@ export default defineConfig({
             // 打包版（`npm run build`）不带 —— map 是注释之外唯一漏进 asar 的"注释类"负载。
             sourcemap: !!process.env.VSCODE_DEBUG,
             outDir: 'dist/electron/main',
+            /**
+             * 主进程跑在 Node 里 ⇒ **所有 `node:` 内置模块必须外置**。
+             * ⚠️ 不写这一行，`node:sqlite`（领域库与图片仓的驱动）会被 Vite 当成
+             * "浏览器不兼容"外部化成一个空壳 stub，构建直接报
+             * `"DatabaseSync" is not exported by "__vite-browser-external"`。
+             * 它只有 Node ≥ 22.5 才有，Vite 内置清单里未必认得，所以按前缀兜底。
+             */
+            rollupOptions: { external: [/^node:/] },
           },
           /**
            * vpe 0.x 默认把 package.json 的依赖外置；v1 改成「只外置 node 内置模块」，
@@ -54,6 +62,8 @@ export default defineConfig({
             // inline map 会把整个 map 塞进 JS 里，尤肥 —— 同样只在调试流开。
             sourcemap: process.env.VSCODE_DEBUG ? 'inline' : false,
             outDir: 'dist/electron/preload',
+            // 预加载脚本同样运行在 Node 环境（见上一条），`node:*` 一律外置
+            rollupOptions: { external: [/^node:/] },
           },
           // 与主进程同一条契约：预加载脚本也不许把运行期依赖内联进来。
           // （今天 preload 没 import 任何依赖，加它是为了让以后新增时不会踩同一个坑。）

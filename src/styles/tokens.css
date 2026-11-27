@@ -485,6 +485,10 @@
   --ff-overlay-outline: rgba(0, 0, 0, 0.10);
   --ff-overlay-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
   --ff-overlay-mask: rgba(24, 25, 28, 0.20);
+  /* 看图浮层的遮罩（`WorkPreviewOverlay`）。**单独一档**，不复用 `--ff-overlay-mask`：
+     那个 20% 是给"小浮层"垫底用的，压在满屏封面上等于没压，图会被底下的封面抢注意力。
+     看图要的是"只剩这张图"，所以浅色下也要沉。 */
+  --ff-lightbox-scrim: rgba(12, 13, 15, 0.86);
 
   /* 任务完成时的一次性光雾（管理助手底栏）。**只在深色成立** ——
      浅底上的白雾看不见，与其硬凑一层灰，不如不做。 */
@@ -730,6 +734,8 @@
   --ff-overlay-outline: transparent;
   --ff-overlay-shadow: var(--ff-shadow-lift);
   --ff-overlay-mask: var(--ff-mask);
+  /* 看图遮罩（深色）：再沉一点 —— 深底上 0.86 仍能看出底下的格子轮廓 */
+  --ff-lightbox-scrim: rgba(6, 7, 9, 0.92);
 
   /* galaxy（深色）：参考 palette 原样照抄。亮心偏白才不会变成一坨"死紫"。
      全程暗底 ⇒ 两色标够用，不需要浅色那套 OKLab 九段（暗部感知差看不出来）。 */
