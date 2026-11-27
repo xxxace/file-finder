@@ -60,7 +60,7 @@ const KANJI_MAP: Record<string, string> = {
 };
 
 /** 常见艺名别名表（当前名/常见搜索名 -> Gfriends 收录标准名） */
-const ALIAS_MAP: Record<string, string> = {
+export const ALIAS_MAP: Record<string, string> = {
     '河北彩花': '河北彩花',
     '河北彩伽': '河北彩花',
     '相泽南': '相沢みなみ',

@@ -37,6 +37,7 @@ import {
     type GlobalSearchSort, type SortOrder,
     closeCacheDb, initCacheDb,
 } from './nedb';
+import { closeLibraryDb, initLibraryDb } from './libraryDb';
 import type { CacheMeta, OpenMode, SearchCache } from './nedb';
 import { diskTops } from './diskTops';
 import { LOCAL_TOKEN } from './token';
@@ -2719,6 +2720,7 @@ async function migrateDataDirController(req: Req, res: http.ServerResponse) {
     }
 
     await closeCacheDb();
+    await closeLibraryDb();
     await closeBinStore();
 
     const skipName = (name: string) => {
@@ -2749,6 +2751,7 @@ async function migrateDataDirController(req: Req, res: http.ServerResponse) {
     } catch (e) {
         await initBinStore(src).catch(() => {});
         await initCacheDb(src).catch(() => {});
+        await initLibraryDb(src).catch(() => {});
         return sendJson(res, { code: 500, error: `迁移失败（原数据未丢失）：${e instanceof Error ? e.message : e}` }, 500);
     }
 

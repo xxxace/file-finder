@@ -1,0 +1,447 @@
+import { DatabaseSync, backup } from 'node:sqlite';
+import crypto from 'node:crypto';
+import * as fsasync from 'node:fs/promises';
+import path from 'node:path';
+import config from '../config';
+import { ALIAS_MAP } from './assistant/gfriends';
+import type { HitRecord } from './assistant/hits';
+import type { JavBusCacheRecord } from './assistant/javbus';
+import { normalizeActorName } from './assistant/textNormalize';
+
+let activeDataDir = config.userBasePath;
+
+export let LIBRARY_DB_PATH = path.join(activeDataDir, 'library.sqlite');
+export let BEFORE_RESTORE_LIBRARY_PATH = path.join(activeDataDir, 'library-before-restore.sqlite');
+
+let db: DatabaseSync | null = null;
+let loadError: Error | null = null;
+let initPromise: Promise<void> | null = null;
+let initQueue: Promise<unknown> = Promise.resolve();
+let writeQueue: Promise<unknown> = Promise.resolve();
+
+function applyPragmasAndSchema(conn: DatabaseSync): void {
+    conn.exec(`
+        PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = NORMAL;
+        PRAGMA busy_timeout = 5000;
+        PRAGMA foreign_keys = ON;
+
+        CREATE TABLE IF NOT EXISTS works (
+            work_key TEXT PRIMARY KEY,
+            title TEXT,
+            release_date TEXT,
+            duration TEXT,
+            director TEXT,
+            studio TEXT,
+            series TEXT,
+            tags_json TEXT,
+            summary TEXT,
+            meta_source TEXT,
+            meta_updated_at INTEGER,
+            created_at INTEGER
+        );
+
+        CREATE TABLE IF NOT EXISTS work_locations (
+            serial TEXT NOT NULL,
+            rel_path TEXT NOT NULL,
+            work_key TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            last_seen_at INTEGER,
+            PRIMARY KEY (serial, rel_path)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_work_locations_work_key
+            ON work_locations (work_key);
+
+        CREATE TABLE IF NOT EXISTS actors (
+            actor_id TEXT PRIMARY KEY,
+            canonical_name TEXT NOT NULL,
+            avatar_url TEXT,
+            avatar_sig TEXT,
+            avatar_source TEXT,
+            bio_json TEXT,
+            updated_at INTEGER
+        );
+
+        CREATE TABLE IF NOT EXISTS actor_aliases (
+            alias_norm TEXT PRIMARY KEY,
+            alias_raw TEXT NOT NULL,
+            actor_id TEXT NOT NULL,
+            source TEXT NOT NULL,
+            created_at INTEGER
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_actor_aliases_actor_id
+            ON actor_aliases (actor_id);
+
+        CREATE TABLE IF NOT EXISTS actor_site_refs (
+            site_id TEXT NOT NULL,
+            external_key TEXT NOT NULL,
+            actor_id TEXT NOT NULL,
+            PRIMARY KEY (site_id, external_key)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_actor_site_refs_actor_id
+            ON actor_site_refs (actor_id);
+
+        CREATE TABLE IF NOT EXISTS work_actors (
+            work_key TEXT NOT NULL,
+            actor_id TEXT NOT NULL,
+            role_order INTEGER NOT NULL DEFAULT 0,
+            source TEXT NOT NULL,
+            PRIMARY KEY (work_key, actor_id)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_work_actors_actor_id
+            ON work_actors (actor_id);
+
+        CREATE TABLE IF NOT EXISTS scrape_hits (
+            work_key TEXT NOT NULL,
+            field_kind TEXT NOT NULL DEFAULT 'cover',
+            hit_site TEXT NOT NULL,
+            cover_url TEXT,
+            payload_json TEXT,
+            tombstone INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER,
+            PRIMARY KEY (work_key, field_kind)
+        );
+    `);
+}
+
+function openSqliteConnection(filePath: string): DatabaseSync {
+    const conn = new DatabaseSync(filePath);
+    try {
+        applyPragmasAndSchema(conn);
+        return conn;
+    } catch (err) {
+        try {
+            conn.close();
+        } catch {
+            // ignore
+        }
+        throw err;
+    }
+}
+
+function closeDbHandle(): void {
+    if (db) {
+        try {
+            db.close();
+        } catch {
+            // ignore
+        }
+        db = null;
+    }
+}
+
+async function fileExists(p: string): Promise<boolean> {
+    try {
+        await fsasync.access(p);
+        return true;
+    } catch {
+        return false;
+    }
+}
+
+function runInTransaction(conn: DatabaseSync, fn: () => void): void {
+    conn.exec('BEGIN');
+    try {
+        fn();
+        conn.exec('COMMIT');
+    } catch (err) {
+        try {
+            conn.exec('ROLLBACK');
+        } catch {
+            // ignore
+        }
+        throw err;
+    }
+}
+
+/** 串行写队列，避免并发写触发 SQLITE_BUSY */
+export function enqueueLibraryWrite<T>(fn: () => T | Promise<T>): Promise<T> {
+    const next = writeQueue.then(fn, fn);
+    writeQueue = next.then(() => undefined, () => undefined);
+    return next;
+}
+
+/** 将 gfriends.ts 的 ALIAS_MAP 幂等写入 actors + actor_aliases (source = 'seed') */
+function seedAliasMap(conn: DatabaseSync): void {
+    const now = Date.now();
+    const findAliasStmt = conn.prepare('SELECT actor_id FROM actor_aliases WHERE alias_norm = ?');
+    const findActorByNameStmt = conn.prepare('SELECT actor_id FROM actors WHERE canonical_name = ?');
+    const insertActorStmt = conn.prepare(
+        'INSERT INTO actors (actor_id, canonical_name, updated_at) VALUES (?, ?, ?)'
+    );
+    const insertAliasStmt = conn.prepare(
+        "INSERT OR IGNORE INTO actor_aliases (alias_norm, alias_raw, actor_id, source, created_at) VALUES (?, ?, ?, 'seed', ?)"
+    );
+
+    runInTransaction(conn, () => {
+        for (const [aliasRaw, canonicalName] of Object.entries(ALIAS_MAP)) {
+            const canonTrimmed = canonicalName.trim();
+            const aliasTrimmed = aliasRaw.trim();
+            if (!canonTrimmed) continue;
+
+            const canonNorm = normalizeActorName(canonTrimmed);
+            const aliasNorm = normalizeActorName(aliasTrimmed);
+
+            let actorId: string | undefined;
+            if (canonNorm) {
+                const byAlias = findAliasStmt.get(canonNorm) as { actor_id: string } | undefined;
+                actorId = byAlias?.actor_id;
+            }
+            if (!actorId) {
+                const byName = findActorByNameStmt.get(canonTrimmed) as { actor_id: string } | undefined;
+                actorId = byName?.actor_id;
+            }
+            if (!actorId) {
+                actorId = crypto.randomUUID();
+                insertActorStmt.run(actorId, canonTrimmed, now);
+            }
+
+            if (canonNorm) {
+                insertAliasStmt.run(canonNorm, canonTrimmed, actorId, now);
+            }
+            if (aliasNorm) {
+                insertAliasStmt.run(aliasNorm, aliasTrimmed, actorId, now);
+            }
+        }
+    });
+}
+
+/**
+ * 一次性迁移 assistant-hits.jsonl -> scrape_hits (field_kind = 'cover')。
+ * 按最后出现状态保留活跃命中或墓碑（tombstone = 1），绝不写入 works.meta_updated_at。
+ */
+async function migrateLegacyAssistantHits(dataDir: string, conn: DatabaseSync): Promise<void> {
+    const legacyPath = path.join(dataDir, 'assistant-hits.jsonl');
+    if (!(await fileExists(legacyPath))) return;
+
+    const text = await fsasync.readFile(legacyPath, 'utf8');
+    const latestById = new Map<string, { rec: HitRecord; tombstone: number }>();
+
+    for (const rawLine of text.split('\n')) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        let rec: HitRecord;
+        try {
+            rec = JSON.parse(line) as HitRecord;
+        } catch {
+            continue;
+        }
+        if (!rec?.id) continue;
+        const tombstone = rec.coverUrl ? 0 : 1;
+        latestById.set(rec.id, { rec, tombstone });
+    }
+
+    const insertHitStmt = conn.prepare(`
+        INSERT OR IGNORE INTO scrape_hits (
+            work_key, field_kind, hit_site, cover_url, payload_json, tombstone, updated_at
+        ) VALUES (?, 'cover', ?, ?, ?, ?, ?)
+    `);
+
+    const now = Date.now();
+    runInTransaction(conn, () => {
+        for (const [workKey, { rec, tombstone }] of latestById.entries()) {
+            const parsedAt = rec.at ? Date.parse(rec.at) : NaN;
+            const updatedAt = Number.isNaN(parsedAt) ? now : parsedAt;
+            const payloadJson = JSON.stringify({
+                title: rec.title ?? null,
+                actresses: Array.isArray(rec.actresses) ? rec.actresses : [],
+                at: rec.at ?? null,
+            });
+            insertHitStmt.run(
+                workKey,
+                rec.hitSite || 'unknown',
+                rec.coverUrl || null,
+                payloadJson,
+                tombstone,
+                updatedAt,
+            );
+        }
+    });
+
+    await fsasync.rename(legacyPath, `${legacyPath}.migrated`);
+}
+
+/**
+ * 一次性迁移 javbus-actresses.json -> actors / actor_aliases / actor_site_refs。
+ */
+async function migrateLegacyJavbusActresses(dataDir: string, conn: DatabaseSync): Promise<void> {
+    const legacyPath = path.join(dataDir, 'javbus-actresses.json');
+    if (!(await fileExists(legacyPath))) return;
+
+    const text = await fsasync.readFile(legacyPath, 'utf8');
+    let parsed: Record<string, JavBusCacheRecord> = {};
+    try {
+        const obj = JSON.parse(text);
+        if (obj && typeof obj === 'object' && !Array.isArray(obj)) {
+            parsed = obj as Record<string, JavBusCacheRecord>;
+        }
+    } catch {
+        // 损坏的旧缓存直接改名归档
+        await fsasync.rename(legacyPath, `${legacyPath}.migrated`);
+        return;
+    }
+
+    const findSiteRefStmt = conn.prepare(
+        "SELECT actor_id FROM actor_site_refs WHERE site_id = 'javbus' AND external_key = ?"
+    );
+    const findAliasStmt = conn.prepare('SELECT actor_id FROM actor_aliases WHERE alias_norm = ?');
+    const findActorByNameStmt = conn.prepare('SELECT actor_id FROM actors WHERE canonical_name = ?');
+    const insertActorStmt = conn.prepare(`
+        INSERT INTO actors (actor_id, canonical_name, avatar_url, avatar_sig, avatar_source, bio_json, updated_at)
+        VALUES (?, ?, ?, NULL, 'javbus', NULL, ?)
+    `);
+    const updateActorAvatarStmt = conn.prepare(`
+        UPDATE actors
+        SET avatar_url = COALESCE(avatar_url, ?),
+            avatar_source = COALESCE(avatar_source, 'javbus'),
+            updated_at = COALESCE(updated_at, ?)
+        WHERE actor_id = ?
+    `);
+    const insertAliasStmt = conn.prepare(`
+        INSERT OR IGNORE INTO actor_aliases (alias_norm, alias_raw, actor_id, source, created_at)
+        VALUES (?, ?, ?, 'scraped', ?)
+    `);
+    const insertSiteRefStmt = conn.prepare(`
+        INSERT OR IGNORE INTO actor_site_refs (site_id, external_key, actor_id)
+        VALUES ('javbus', ?, ?)
+    `);
+
+    const now = Date.now();
+    runInTransaction(conn, () => {
+        for (const [key, rec] of Object.entries(parsed)) {
+            if (!rec || typeof rec !== 'object') continue;
+            const canonicalName = (rec.matchedName || key || '').trim();
+            if (!canonicalName) continue;
+
+            const starId = (rec.starId || '').trim();
+            const externalKey = starId ? (starId.startsWith('/star/') ? starId : `/star/${starId}`) : '';
+            const canonNorm = normalizeActorName(canonicalName);
+            const keyNorm = normalizeActorName(key);
+            const updatedAt = typeof rec.updatedAt === 'number' && rec.updatedAt > 0 ? rec.updatedAt : now;
+            const avatarUrl = rec.avatarUrl || null;
+
+            let actorId: string | undefined;
+            if (externalKey) {
+                const ref = findSiteRefStmt.get(externalKey) as { actor_id: string } | undefined;
+                actorId = ref?.actor_id;
+            }
+            if (!actorId && canonNorm) {
+                const al = findAliasStmt.get(canonNorm) as { actor_id: string } | undefined;
+                actorId = al?.actor_id;
+            }
+            if (!actorId && keyNorm) {
+                const al = findAliasStmt.get(keyNorm) as { actor_id: string } | undefined;
+                actorId = al?.actor_id;
+            }
+            if (!actorId) {
+                const byName = findActorByNameStmt.get(canonicalName) as { actor_id: string } | undefined;
+                actorId = byName?.actor_id;
+            }
+
+            if (!actorId) {
+                actorId = crypto.randomUUID();
+                insertActorStmt.run(actorId, canonicalName, avatarUrl, updatedAt);
+            } else if (avatarUrl) {
+                updateActorAvatarStmt.run(avatarUrl, updatedAt, actorId);
+            }
+
+            if (canonNorm) {
+                insertAliasStmt.run(canonNorm, canonicalName, actorId, now);
+            }
+            if (keyNorm) {
+                insertAliasStmt.run(keyNorm, key, actorId, now);
+            }
+            if (externalKey) {
+                insertSiteRefStmt.run(externalKey, actorId);
+            }
+        }
+    });
+
+    await fsasync.rename(legacyPath, `${legacyPath}.migrated`);
+}
+
+/**
+ * 初始化（或切换）领域数据库 `library.sqlite`。
+ * - 默认使用 `config.userBasePath`
+ * - 幂等：重复调用会安全关闭旧句柄并重新打开，已迁移的旧文件跳过
+ */
+export async function initLibraryDb(dataDir?: string): Promise<void> {
+    const targetDir = dataDir ?? config.userBasePath;
+
+    const p = initQueue.then(async () => {
+        await writeQueue.catch(() => {});
+        closeDbHandle();
+        loadError = null;
+
+        activeDataDir = targetDir;
+        LIBRARY_DB_PATH = path.join(targetDir, 'library.sqlite');
+        BEFORE_RESTORE_LIBRARY_PATH = path.join(targetDir, 'library-before-restore.sqlite');
+
+        await fsasync.mkdir(targetDir, { recursive: true });
+        const conn = openSqliteConnection(LIBRARY_DB_PATH);
+        db = conn;
+
+        seedAliasMap(conn);
+        await migrateLegacyAssistantHits(targetDir, conn);
+        await migrateLegacyJavbusActresses(targetDir, conn);
+    }).catch((err) => {
+        loadError = err instanceof Error ? err : new Error(String(err));
+        console.error('[libraryDb] 领域库载入失败:', loadError);
+        throw loadError;
+    }).finally(() => {
+        if (initPromise === p) {
+            initPromise = null;
+        }
+    });
+
+    initQueue = p.catch(() => undefined);
+    initPromise = p;
+    await p;
+}
+
+if (process.env.NODE_ENV !== 'test') {
+    void initLibraryDb().catch(() => {
+        // loadError 已记录，后续访问由 getLibraryDb() 抛出
+    });
+}
+
+/** 安全落盘并关闭领域数据库句柄 */
+export async function closeLibraryDb(): Promise<void> {
+    if (initPromise) {
+        await initPromise.catch(() => {});
+    }
+    await writeQueue.catch(() => {});
+    if (db) {
+        try {
+            db.exec('PRAGMA wal_checkpoint(TRUNCATE)');
+        } catch {
+            // ignore
+        }
+    }
+    closeDbHandle();
+}
+
+/** 获取已就绪的领域数据库同步句柄 */
+export function getLibraryDb(): DatabaseSync {
+    if (loadError) {
+        throw new Error(`领域库不可用：${loadError.message}`);
+    }
+    if (!db) {
+        throw new Error('领域库尚未初始化');
+    }
+    return db;
+}
+
+/** 使用 node:sqlite backup() 生成一致的快照文件 */
+export async function snapshotLibraryTo(targetPath: string): Promise<void> {
+    if (initPromise) {
+        await initPromise;
+    }
+    const conn = getLibraryDb();
+    await fsasync.rm(targetPath, { force: true }).catch(() => {});
+    await backup(conn, targetPath);
+}
