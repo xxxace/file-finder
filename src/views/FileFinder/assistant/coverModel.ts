@@ -29,10 +29,12 @@ export interface GrabRowLike {
     message?: string;
     /** 抽帧失败的机器可读原因（服务端 `FrameRow.why`：`no-video` / `no-frame`）。卡面只对 `no-video` 换个词 */
     why?: string;
-    /** `true` = 封面来自本地抽帧（服务端 `FrameRow`），此时 `coverUrl` 为 null */
-    frame?: boolean;
-    /** 帧缓存文件名。预览地址由父层用 `/assistant/frame` 拼 */
-    frameFile?: string;
+    /**
+     * 字节来源（服务端 `CoverSource` 联合类型）：
+     * `remote` = 站点封面 URL；`frame` = 本地抽帧缓存文件名（此时 `coverUrl` 为 null）。
+     * ⚠️ 只有这一个判据 —— 不再有 `frame` 布尔补丁。
+     */
+    source?: { kind: 'remote'; url: string } | { kind: 'frame'; frameFile: string };
     pct?: number;
     attempt?: number;
     skipped?: number;
@@ -135,9 +137,11 @@ export function buildCoverItems(
     const siteOf = new Map<string, GrabRowLike>();
     const frameOf = new Map<string, GrabRowLike>();
     for (const r of grabRows) {
-        if (r.frame) frameOf.set(r.writeRel, r);
+        if (r.source?.kind === 'frame') frameOf.set(r.writeRel, r);
         else siteOf.set(r.writeRel, r);
     }
+    /** 抽帧行的帧文件名（非抽帧行恒为 ''） */
+    const frameFileOf = (r?: GrabRowLike): string => (r?.source?.kind === 'frame' ? r.source.frameFile : '');
     const applyOf = new Map<string, ApplyRowLike>();
     for (const r of applyRows) {
         /**
@@ -196,7 +200,7 @@ export function buildCoverItems(
         const frameHits = rels.map(r => frameOf.get(r)).filter(Boolean) as GrabRowLike[];
 
         const bestSiteHit = siteHits.find(g => g.status === 'ok' && !!g.coverUrl);
-        const bestFrameHit = frameHits.find(g => g.status === 'ok' && g.frame === true && !!g.frameFile);
+        const bestFrameHit = frameHits.find(g => g.status === 'ok' && g.source?.kind === 'frame');
         const latestSiteRow = siteHits[siteHits.length - 1];
         const latestFrameRow = frameHits[frameHits.length - 1];
 
@@ -213,7 +217,7 @@ export function buildCoverItems(
         /** 把一张帧行挂到卡上（三处都用它，不三写） */
         const holdFrame = (row: GrabRowLike) => {
             card.frame = {
-                file: row.frameFile!,
+                file: frameFileOf(row),
                 pct: row.pct ?? 1,
                 attempt: row.attempt ?? 0,
                 skipped: row.skipped ?? 0,
@@ -226,7 +230,7 @@ export function buildCoverItems(
             if (!applied.ok) card.note = applied.message;
             if (bestSiteHit?.coverUrl) card.coverUrl = bestSiteHit.coverUrl;
             card.site = bestSiteHit?.hitSite ?? undefined;
-            if (bestFrameHit?.frameFile) holdFrame(bestFrameHit);
+            if (bestFrameHit && frameFileOf(bestFrameHit)) holdFrame(bestFrameHit);
         } else if (isInflight) {            /**
              * 正在请求 —— **优先于所有"已有结果"**。
              *
@@ -238,7 +242,7 @@ export function buildCoverItems(
             card.state = 'pending';
             card.badge = '';
             if (bestSiteHit?.coverUrl) card.coverUrl = bestSiteHit.coverUrl;
-            if (bestFrameHit?.frameFile) holdFrame(bestFrameHit);
+            if (bestFrameHit && frameFileOf(bestFrameHit)) holdFrame(bestFrameHit);
         } else if (bestSiteHit?.coverUrl) {
             // ① 站点封面命中（优先级最高）
             card.coverUrl = bestSiteHit.coverUrl;
@@ -250,7 +254,7 @@ export function buildCoverItems(
              */
             card.badge = '待写入';
             card.site = bestSiteHit.hitSite ?? undefined;
-        } else if (bestFrameHit && bestFrameHit.frameFile) {
+        } else if (bestFrameHit && frameFileOf(bestFrameHit)) {
             // ② 本地抽帧封面（即使后续抓取为 no-match/error，也安全保留抽帧成果）
             holdFrame(bestFrameHit);
             card.state = 'ok';

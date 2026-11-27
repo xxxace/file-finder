@@ -756,6 +756,26 @@ export function getActorDetail(actorId: string): ActorDetail | null {
     };
 }
 
+/**
+ * 一次取回全部作品的资料状态（`work_key → meta_updated_at`）。
+ *
+ * 给「补全影片资料」的扫描用：那条路要逐条问"这部片资料齐了吗"，
+ * 逐条 `getWorkDetail` 就是 N 次 SQL（几千条时肉眼可见地发僵）。
+ */
+export function listWorkMetaStates(): Map<string, number | null> {
+    const out = new Map<string, number | null>();
+    try {
+        const conn = getLibraryDb();
+        const rows = conn
+            .prepare('SELECT work_key, meta_updated_at FROM works')
+            .all() as Array<{ work_key: string; meta_updated_at: number | null }>;
+        for (const r of rows) out.set(r.work_key, r.meta_updated_at ?? null);
+    } catch {
+        // 领域库没就绪 ⇒ 全部当作"还没有资料"（宁可多抓一次，也不漏掉用户显式要求的那批）
+    }
+    return out;
+}
+
 export function listWorksMissingActors(): Array<{
     workKey: string;
     title: string | null;

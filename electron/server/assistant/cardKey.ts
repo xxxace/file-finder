@@ -13,7 +13,7 @@
  */
 import { createHash } from 'node:crypto';
 
-export type CardKind = 'file' | 'dir' | 'cover';
+export type CardKind = 'file' | 'dir' | 'cover' | 'person';
 
 export interface CardKeyInput {
     kind: CardKind;

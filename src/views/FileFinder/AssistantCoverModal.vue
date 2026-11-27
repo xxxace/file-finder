@@ -612,7 +612,9 @@ const frameIndex = ref<FrameEntry[]>([]);
 const frameRows = computed<GrabRowLike[]>(() => {
     const fromIndex: GrabRowLike[] = frameIndex.value.map(f => ({
         writeRel: f.writeRel, status: 'ok' as const, coverUrl: null,
-        frame: true, frameFile: f.frameFile, pct: f.pct, attempt: f.attempt, skipped: f.skipped,
+        // 字节来源与后端 `CoverSource` 同一形状（抽帧行没有 URL，只有一个本地帧文件名）
+        source: { kind: 'frame', frameFile: f.frameFile },
+        pct: f.pct, attempt: f.attempt, skipped: f.skipped,
     }));
     return fromIndex;
 });

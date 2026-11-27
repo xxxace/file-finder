@@ -14,26 +14,36 @@
  *     所以"重试"要看**返回值**（见 `enqueueWithRetry` 的 isRetryable）。
  *     唯一会抛的是取消（`CancelledError`）—— 那是控制流，不能被记成"这条抓失败了"。
  *
- *  3. **多站点顺序 fallback 到第一个命中为止**。规则里 `enabled:false` 的站直接跳过
- *     （Phase 1 的预置规则里只有 javbus 启用，其余等 Phase 3 校准后再开）。
+ *  3. **多站点顺序 fallback 到第一个命中为止**。规则里 `enabled:false` 的站直接跳过。
  *
  *  4. **⚠️「命中」= 拿到了一张能解码成 JPEG 的图，不是抽到一个字符串**（2026-11-10）。
  *     原来 `if (f && f.cover)` 就记 `status:'ok'`，空链接 / 404 / HTML 错误页 / 0 字节
  *     一路绿灯 ⇒ 界面碎图却报"已抓到"，点了写入还把视频搬进没封面的新文件夹。
  *     现在所有来源（真抓 + 落盘命中缓存）都过 `getVerifiedCover()` 这一个判据；
  *     验不过就继续走下一个站点，绝不记命中、也绝不写进命中缓存。
+ *
+ *  5. **⚠️「命中」按任务能力判，不再一刀切要封面**（2026-11-27 Stage 3）：
+ *     `mode: 'cover'` 要真封面；`mode: 'metadata'` 要 `title` + 至少一项详情字段，
+ *     这样素人片 / FC2 页面（天然没有演员或系列）不会把备用站点一轮轮耗尽。
+ *     判据本体在 `rules.ts` 的 `isExtractReady()`，这里只按模式选它。
+ *
+ *  6. **只有 `cover` / `metadata` 两种模式写 `library.sqlite`**，`face-replace`（换封面）
+ *     一个字都不碰资料 —— 用户换一张图不该顺手改掉他的演员表（设计 §5.2 L4）。
  */
 import { CancelledError, combineSignals, enqueueWithRetry, hostOf } from './queue';
 import { runExtract, SITE_BUDGET_MS, TARGET_BUDGET_MS } from './siteFetch';
 import type { FetchResult } from './siteFetch';
-import { getVerifiedCover } from './coverImage';
+import { getVerifiedCover, isUsableCoverUrl } from './coverImage';
 import { runSteps } from './siteActions';
 import type { StepsResult } from './siteActions';
-import { buildExtractScript, buildStepScript } from './rules';
+import {
+    buildExtractScript, buildStepScript, hasCapability, isExtractReady, metadataReady, normalizeReleaseDate,
+} from './rules';
+import type { ExtractedActor, ExtractedFields, ExtractMode, SiteRule } from './rules';
 import { expandUrl } from './urlTemplate';
-import type { ExtractedFields, SiteRule } from './rules';
 import { parseTitle } from './match';
-import { loadHits, appendHit, appendTombstone } from './hits';
+import { getScrapeHit, markScrapeTombstone, saveScrapeHit, upsertWorkAndActors } from '../libraryRepo';
+import type { ScrapeFieldKind } from '../libraryRepo';
 import type { ScanTarget, TargetKind } from './scan';
 import type { Job } from './jobs';
 import { bumpProgress, finishJob, pushRow } from './jobs';
@@ -41,6 +51,22 @@ import { bumpProgress, finishJob, pushRow } from './jobs';
 import { cardKeyOf } from './cardKey';
 
 export type GrabStatus = 'ok' | 'no-id' | 'no-match' | 'blocked' | 'bad-cover' | 'error';
+
+/**
+ * 封面的**字节来源**。封面与抽帧共用同一套写盘/备份/搬迁逻辑，
+ * 差别只在"字节从哪来" —— 所以把差别收成一个联合类型，而不是在行上挂布尔补丁。
+ */
+export type CoverSource =
+    | { kind: 'remote'; url: string }
+    | { kind: 'frame'; frameFile: string };
+
+/**
+ * 三种任务形态（**互不重叠**，各有各的完成判据与写库权限）：
+ *   - `cover`       补封面：要真封面；命中顺带把本次页内抓到的 10 字段与演员关系入库
+ *   - `metadata`    补全影片资料：不要求封面，要 `title` + 至少一项详情；只写库、不动盘
+ *   - `face-replace` 换封面：绕开命中缓存重抓，**绝不**写库（用户只是要换一张图）
+ */
+export type GrabMode = 'cover' | 'metadata' | 'face-replace';
 
 /**
  * 这张卡超出了 45 秒预算。**不是**用户取消 —— 它是"这一条判超时、继续下一条"的结果。
@@ -56,10 +82,8 @@ class BudgetExceeded extends Error {
     }
 }
 
-export interface GrabActor {
-    name: string;
-    link?: string;
-}
+/** 兼容旧导出名（`GrabActor` 在 avatar/apply 侧还引用着） */
+export type GrabActor = ExtractedActor;
 
 /** 一行结果 = 一个"将要写入的封面"。界面预览表直接渲染它 */
 export interface GrabRow {
@@ -68,9 +92,13 @@ export interface GrabRow {
     /** 实际发出去的查询词（番号） */
     query: string;
     hitSite: string | null;
+    /** 站点封面地址。抽帧行为 null ⇒ 取字节看 `source` */
     coverUrl: string | null;
     title: string | null;
-    actresses: GrabActor[];
+    /** 本次抓到的 10 字段快照（`face-replace` 也有，只是不写库） */
+    metadata?: ExtractedFields;
+    /** 这部片的规范标识（library.sqlite 的 works.work_key） */
+    workKey?: string;
     status: GrabStatus;
     /** 人类可读的原因（失败时必填） */
     message: string;
@@ -97,24 +125,17 @@ export interface GrabRow {
      */
     name?: string;
     /**
-     * `true` = 这一行的封面来自**本地抽帧**（`frame.ts` 的 `FrameRow`），不是站点链接。
-     * 写盘时据此把"取字节"从下载换成读帧缓存；抓取端从不设置它。
+     * 封面字节从哪来。`status:'ok'` 时必填（站点行 → remote，抽帧行 → frame）。
+     * ⚠️ 取字节只有这一处判据（`apply.ts` 的 `coverBytesOf`），不再看 `coverUrl` 是否为空。
      */
-    frame?: boolean;
-    /**
-     * 帧缓存文件名（只有抽帧行有）。写盘取字节时按它读本地文件，**不下载**。
-     * 放在 `GrabRow` 上而不是只放 `FrameRow`：写盘分组吃的是同一个行类型，
-     * 两套形状会让 `buildGroups` 到处 `as`。
-     */
-    frameFile?: string;
+    source?: CoverSource;
 }
 
 /** 命中结果（与具体写入位置无关，因此可以在同名影片间复用） */
 interface GrabMatch {
     hitSite: string;
-    coverUrl: string;
-    title: string | null;
-    actresses: GrabActor[];
+    coverUrl: string | null;
+    metadata: ExtractedFields;
 }
 
 /**
@@ -133,8 +154,6 @@ interface GrabMatch {
  *     稳态吞吐 = min(N / T单条, 1 / HOST_GAP_MS)
  *   N=5、间隔 1.2s ⇒ 上限 0.83 条/秒。也就是说 **单条耗时 T > 6 秒** 时，加这个数才看得见；
  *   T ≤ 6 秒时早就被间隔封顶了，再往上加就是空转（只多占内存和渲染进程）。
- *   要真提速，先看底栏 `抓取中 x/y` 的推进节奏：每 1.2 秒跳一格 = 已在封顶，别加；
- *   每 3～4 秒才跳一格 = T 太大，加这个数有用。
  *
  * ⚠️ 改这个数**必须**同步 `queue.ts` 的 `MAX_ACTIVE_PER_HOST`（它必须 ≥ 这里）。
  */
@@ -151,21 +170,72 @@ interface MatchOutcome {
     badCover?: boolean;
 }
 
+/**
+ * 测试注入点（**生产路径永远不传**）。
+ *
+ * 只替换两条边：站内抽取 与 封面字节判据 —— 模式分流、写库、命中缓存、
+ * 取消/预算控制全部跑真实实现，测试才测得到真东西（不是把被测逻辑也换成假的）。
+ */
+export interface GrabDeps {
+    extract?: (
+        rule: SiteRule,
+        url: string,
+        id: string,
+        signal: AbortSignal,
+        isReady: (f: unknown) => boolean,
+        deadline: number,
+    ) => Promise<FetchResult<ExtractedFields>>;
+    verify?: (url: string, signal: AbortSignal) => Promise<{ ok: boolean; urlBad: boolean; why: string }>;
+}
+
+export interface GrabOptions {
+    mode: GrabMode;
+    /**
+     * `true` = **绕开落盘命中缓存，真打站点**。
+     * 「换封面」恒为 true（用户已经表示"这张不好"），补封面/补资料默认 false。
+     */
+    force?: boolean;
+    /** `true` = 追加一批目标到**已有的** job（重抓失败项 / 过验证后重抓）。 */
+    append?: boolean;
+    /**
+     * 盘序列号。只有它能让 `library.sqlite` 记下 `work_locations` ——
+     * 而 `ScanTarget` 里全是盘内相对路径，反推不出是哪块盘。
+     */
+    serial?: string;
+    /** 见 `GrabDeps`：只有单测会传 */
+    deps?: GrabDeps;
+}
+
+/** 老数据里 target 没带 workRel 时，按形态反推"作品在盘上的位置" */
+function workRelOf(t: ScanTarget): string {
+    if (t.workRel) return t.workRel;
+    if (t.kind === 'dir') {
+        const i = t.writeRel.lastIndexOf('/');
+        return i === -1 ? t.writeRel : t.writeRel.slice(0, i);
+    }
+    const q = t.query || t.name;
+    return t.dir ? `${t.dir}/${q}` : q;
+}
+
+/** 抓取模式 → 抽取完成判据（换封面只要真封面，与补封面同判） */
+function readyModeOf(mode: GrabMode): ExtractMode {
+    return mode === 'metadata' ? 'metadata' : 'cover';
+}
+
 export async function runGrab(
     targets: ScanTarget[],
     rules: SiteRule[],
     job: Job<GrabRow>,
     dataDir: string,
-    /**
-     * `force: true` = **绕开落盘命中缓存，真打站点**。
-     */
-    force = false,
-    /**
-     * `true` = 追加一批目标到**已有的** job（重抓失败项 / 过验证后重抓）。
-     */
-    append = false,
+    opts: GrabOptions,
 ): Promise<void> {
-    const active = rules.filter(r => r.enabled);
+    const { mode } = opts;
+    const force = opts.force === true;
+    const append = opts.append === true;
+    const needed = mode === 'metadata' ? 'metadata' : 'cover';
+    const active = rules.filter(r => r.enabled && hasCapability(r, needed));
+    const deps = opts.deps;
+    const verifyCover = deps?.verify ?? ((url: string, signal: AbortSignal) => getVerifiedCover(url, signal));
 
     // 按卡键收拢：多卷（8 个分卷）同一部片只作为 1 个抓取任务，彻底杜绝重复抓取
     const cardGroups = new Map<string, ScanTarget[]>();
@@ -211,12 +281,57 @@ export async function runGrab(
     }
 
     if (!active.length) {
-        finishJob(job, 'error', '没有启用任何站点规则：先去「站点规则」里启用一个');
+        finishJob(job, 'error', mode === 'metadata'
+            ? '没有启用任何「资料」站点：去「站点规则」里给某个站勾上 metadata 能力并启用'
+            : '没有启用任何站点规则：先去「站点规则」里启用一个');
         return;
     }
 
-    // 跨任务/跨重启的命中缓存：以前抓到过的番号直接复用 URL，不再开窗打站点
-    const hits = await loadHits(dataDir);
+    /**
+     * 跨任务/跨重启的命中缓存（`library.sqlite` 的 `scrape_hits`）。
+     * `cover` 与 `metadata` 是**两种资源**，各存一行（设计 §5.3），所以补封面不会
+     * 把补资料的缓存顶掉，反之亦然。
+     */
+    const hitKind: ScrapeFieldKind = mode === 'metadata' ? 'metadata' : 'cover';
+
+    const readHit = (id: string) => {
+        try {
+            return getScrapeHit(id, hitKind);
+        } catch {
+            // 领域库没就绪（首次启动 / 迁移中）⇒ 当作没有缓存，照样真抓
+            return null;
+        }
+    };
+
+    /**
+     * 把这次命中的 10 字段与演员关系写进领域库。
+     * `markMetaComplete` 只认"title + 至少一项详情" —— 只抓到封面的老片仍然留空，
+     * 后续「补全影片资料」按 `meta_updated_at IS NULL` 把它们捞回来（设计 §5.2 L4）。
+     */
+    async function persistMetadata(
+        workKey: string,
+        siteId: string,
+        meta: ExtractedFields,
+        workRel?: string,
+    ): Promise<void> {
+        await upsertWorkAndActors(
+            {
+                workKey,
+                title: meta.title ?? null,
+                releaseDate: normalizeReleaseDate(meta.releaseDate) ?? null,
+                duration: meta.duration ?? null,
+                director: meta.director ?? null,
+                studio: meta.studio ?? null,
+                series: meta.series ?? null,
+                tags: meta.tags?.length ? meta.tags : null,
+                summary: meta.summary ?? null,
+                actors: meta.actors ?? [],
+                metaSource: siteId,
+                markMetaComplete: metadataReady(meta),
+            },
+            workRel && opts.serial ? { serial: opts.serial, relPath: workRel, kind: 'work' } : undefined,
+        );
+    }
 
     /**
      * 番号 → 尝试结果（Promise 形态）。
@@ -267,25 +382,27 @@ export async function runGrab(
                 script: buildStepScript(s, id, rule.queryTransform),
                 waitSelector: (s.act === 'type' || s.act === 'click' || s.act === 'press') ? s.selector : undefined,
             }));
+            const readyMode = readyModeOf(mode);
+            const isReady = (f: unknown) => isExtractReady(f as ExtractedFields | undefined, readyMode);
 
             let res: FetchResult<ExtractedFields> | StepsResult;
             try {
-                res = await enqueueWithRetry<FetchResult<ExtractedFields> | StepsResult>(
-                    hostOf(url),
-                    () => (steps.length
-                        ? runSteps(url, planned, extract, {
-                            signal, deadline: siteDeadline, captureSnapshot: false,
-                            isReady: (f) => !!(f && (f as ExtractedFields).cover),
-                        })
-                        : runExtract<ExtractedFields>(url, extract, {
-                            signal, deadline: siteDeadline, captureSnapshot: false,
-                            isReady: (f) => !!(f && f.cover),
-                        })),
-                    // 仅在剩余预算充足时对纯粹超时做一次快速重试；404/网络错/被拦绝不重试
-                    r => !steps.length && !r.ok && r.err === 'timeout' && siteDeadline - Date.now() > 3_500,
-                    signal,
-                    siteDeadline,
-                );
+                res = deps?.extract
+                    ? await deps.extract(rule, url, id, signal, isReady, siteDeadline)
+                    : await enqueueWithRetry<FetchResult<ExtractedFields> | StepsResult>(
+                        hostOf(url),
+                        () => (steps.length
+                            ? runSteps(url, planned, extract, {
+                                signal, deadline: siteDeadline, captureSnapshot: false, isReady,
+                            })
+                            : runExtract<ExtractedFields>(url, extract, {
+                                signal, deadline: siteDeadline, captureSnapshot: false, isReady,
+                            })),
+                        // 仅在剩余预算充足时对纯粹超时做一次快速重试；404/网络错/被拦绝不重试
+                        r => !steps.length && !r.ok && r.err === 'timeout' && siteDeadline - Date.now() > 3_500,
+                        signal,
+                        siteDeadline,
+                    );
             } catch (e) {
                 if (e instanceof CancelledError || signal.aborted) throw new CancelledError();
                 siteLogs.push(`${siteName}: ${e instanceof Error ? e.message : String(e)}`);
@@ -312,31 +429,41 @@ export async function runGrab(
             }
 
             const f = res.data as ExtractedFields | undefined;
-            if (f && f.cover) {
-                const check = await getVerifiedCover(f.cover, signal, undefined, res.finalUrl || url);
-                if (signal.aborted) throw new CancelledError();
-                if (check.ok) {
-                    match = {
-                        hitSite: rule.id,
-                        coverUrl: f.cover,
-                        title: f.title || null,
-                        actresses: f.actress ? [{ name: f.actress, link: f.actressLink || undefined }] : [],
-                    };
-                    appendHit(dataDir, { id, at: new Date().toISOString(), ...match });
-                    break;
+            if (!f) {
+                siteLogs.push(`${siteName}: 没抽到任何字段（规则可能过期）`);
+                continue;
+            }
+
+            // ── 判据分两种：要封面就得验字节；补资料只要字段齐 ────────────────
+            if (mode === 'metadata') {
+                if (!isExtractReady(f, 'metadata')) {
+                    siteLogs.push(`${siteName}: 资料不完整（只有标题或连标题都没有）`);
+                    continue;
                 }
+                match = { hitSite: rule.id, coverUrl: f.cover ?? null, metadata: f };
+                break;
+            }
+
+            if (!f.cover) {
+                siteLogs.push(`${siteName}: 未抽到封面（规则可能过期）`);
+                continue;
+            }
+            const check = await verifyCover(f.cover, signal);
+            if (signal.aborted) throw new CancelledError();
+            if (!check.ok) {
                 siteLogs.push(`${siteName}: 封面不可用（${check.why}）`);
                 badCover = true;
                 continue;
             }
-            siteLogs.push(`${siteName}: 未抽到封面（规则可能过期）`);
+            match = { hitSite: rule.id, coverUrl: f.cover, metadata: f };
+            break;
         }
         return {
             match,
             blocked,
             blockedSite,
             blockedUrl,
-            why: siteLogs.join('；') || '所有站点都没抽到封面',
+            why: siteLogs.join('；') || (mode === 'metadata' ? '所有站点都没抽到完整资料' : '所有站点都没抽到封面'),
             badCover,
         };
     }
@@ -348,32 +475,39 @@ export async function runGrab(
      * `deadline` / `signal` 都是**第一次**领取这张卡时的那一份（同一次领取内跨站点、
      * 跨重试共享）。暂停归还后重领会重算 —— 刻意的：用户手动暂停十分钟再继续，
      * 不该一放行就判超时。
-     *
-     * ⚠️ memo 的 key 只有番号 ⇒ 同番号的两张卡（不同层）会共用**第一张卡的**预算。
-     * 这是可接受的取舍：多卷同卡已在 `cardGroups` 收拢，跨层同番号极少，
-     * 而给 memo 加 signal 维度等于让"同一番号抓两次"，代价更大。
      */
     function outcomeOf(id: string, deadline: number, signal: AbortSignal): Promise<MatchOutcome> {
         let p = outcomeMemo.get(id);
         if (!p) {
             p = (async () => {
-                const hit = force ? undefined : hits.get(id);
-                if (hit) {
-                    const check = await getVerifiedCover(hit.coverUrl, signal);
-                    if (check.ok) {
-                        return {
-                            match: {
-                                hitSite: hit.hitSite,
-                                coverUrl: hit.coverUrl,
-                                title: hit.title,
-                                actresses: hit.actresses,
-                            },
-                            blocked: false,
-                            why: '',
-                        };
+                const hit = force ? null : readHit(id);
+                if (hit && !hit.tombstone) {
+                    if (mode === 'metadata') {
+                        // 补资料缓存不需要出网校验：字段都在 payload 里
+                        const meta = hit.payload as ExtractedFields | null;
+                        if (meta && metadataReady(meta)) {
+                            return {
+                                match: { hitSite: hit.hitSite, coverUrl: hit.coverUrl, metadata: meta },
+                                blocked: false,
+                                why: '',
+                            };
+                        }
+                    } else if (isUsableCoverUrl(hit.coverUrl)) {
+                        const check = await verifyCover(hit.coverUrl, signal);
+                        if (check.ok) {
+                            const meta = (hit.payload as ExtractedFields | null) ?? {
+                                cover: hit.coverUrl, imgCount: 0, sampleSrcs: [],
+                            };
+                            return {
+                                match: { hitSite: hit.hitSite, coverUrl: hit.coverUrl, metadata: meta },
+                                blocked: false,
+                                why: '',
+                            };
+                        }
+                        if (check.urlBad) {
+                            try { await markScrapeTombstone(id, hitKind); } catch { /* 库没就绪就算了 */ }
+                        }
                     }
-                    if (check.urlBad) appendTombstone(dataDir, id);
-                    hits.delete(id);
                 }
                 return fetchOnce(id, deadline, signal);
             })();
@@ -402,7 +536,6 @@ export async function runGrab(
                 hitSite: null,
                 coverUrl: null,
                 title: null,
-                actresses: [],
                 status,
                 message,
                 srcRel: t.srcRel,
@@ -442,7 +575,7 @@ export async function runGrab(
                 e instanceof BudgetExceeded ||
                 (e instanceof CancelledError && !job.cancelled && budget.signal.aborted);
             if (overBudget) {
-                recordFail(list, id, 'no-match', `超时：${Math.round(cardBudgetMs / 1000)} 秒内没拿到封面`);
+                recordFail(list, id, 'no-match', `超时：${Math.round(cardBudgetMs / 1000)} 秒内没拿到${mode === 'metadata' ? '资料' : '封面'}`);
                 return;
             }
             if (e instanceof CancelledError) throw e;
@@ -456,19 +589,54 @@ export async function runGrab(
         if (job.cancelled && !outcome.match) return;
 
         if (outcome.match) {
+            const meta = outcome.match.metadata;
+
+            /**
+             * 落库 + 落命中缓存。**换封面不写库**（设计 §5.2 L4）。
+             * ⚠️ 这两个动作失败不能连累"这一张抓到了"这个事实 —— 它们只是缓存/索引。
+             */
+            if (mode !== 'face-replace') {
+                const workRel = mode === 'metadata' ? workRelOf(t0) : undefined;
+                try {
+                    await persistMetadata(id, outcome.match.hitSite, meta, workRel);
+                } catch (e) {
+                    console.error('[grab] 写领域库失败:', id, e);
+                }
+            }
+            try {
+                await saveScrapeHit({
+                    workKey: id,
+                    fieldKind: hitKind,
+                    hitSite: outcome.match.hitSite,
+                    coverUrl: outcome.match.coverUrl,
+                    payload: {
+                        ...meta,
+                        cover: outcome.match.coverUrl ?? meta.cover ?? null,
+                    },
+                });
+            } catch (e) {
+                console.error('[grab] 写命中缓存失败:', id, e);
+            }
+
+            const source: CoverSource | undefined = outcome.match.coverUrl
+                ? { kind: 'remote', url: outcome.match.coverUrl }
+                : undefined;
+
             for (const t of list) {
                 pushRow(job, {
                     writeRel: t.writeRel,
                     query: id,
                     hitSite: outcome.match.hitSite,
                     coverUrl: outcome.match.coverUrl,
-                    title: outcome.match.title,
-                    actresses: outcome.match.actresses,
+                    title: meta.title ?? null,
+                    metadata: meta,
+                    workKey: id,
                     status: 'ok',
                     message: '',
                     srcRel: t.srcRel,
                     kind: t.kind,
                     name: t.name,
+                    source,
                 });
             }
             step(job, 'hit');

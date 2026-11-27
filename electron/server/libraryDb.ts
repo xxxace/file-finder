@@ -5,8 +5,19 @@ import path from 'node:path';
 import config from '../config';
 import { ALIAS_MAP } from './assistant/gfriends';
 import type { HitRecord } from './assistant/hits';
-import type { JavBusCacheRecord } from './assistant/javbus';
 import { normalizeActorName } from './assistant/textNormalize';
+
+/**
+ * 旧 `javbus-actresses.json` 的一条记录（**只用于一次性迁移**）。
+ * 原定义住在已废弃的 `assistant/javbus.ts`，随那个私有爬虫一起搬到这里 ——
+ * 迁移是"读历史文件"，类型也该跟着历史数据走，而不是跟着实现走。
+ */
+interface JavBusCacheRecord {
+    matchedName: string;
+    avatarUrl: string;
+    starId: string;
+    updatedAt: number;
+}
 
 let activeDataDir = config.userBasePath;
 

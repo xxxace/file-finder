@@ -83,7 +83,11 @@ try {
     const res = spawnSync(process.execPath, ['--test', ...outFiles], {
         stdio: 'inherit',
         cwd: ROOT,
-        env: { ...process.env, FF_NO_AUTO_LISTEN: '1' },
+        // `NODE_ENV=test`：nedb / binStore / libraryDb / server 的"模块加载即自动初始化"
+        // 全部由这个环境变量挡着（各处 `if (process.env.NODE_ENV !== 'test')`）。
+        // 不设它 ⇒ 每次跑测试都会在**真实数据目录** `~/.file-finder` 建库并写盘，
+        // 而测试自己会 `initXxx(tmpDir)` ⇒ 那一步纯属污染主人机器。
+        env: { ...process.env, FF_NO_AUTO_LISTEN: '1', NODE_ENV: 'test' },
     });
 
     process.exitCode = res.status ?? 1;

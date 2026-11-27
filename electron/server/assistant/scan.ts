@@ -13,6 +13,7 @@ import { evaluateWorkDir } from '../folderClassify';
 import { getDrives } from '../../utils/driveIdentity';
 import { parseTitle } from './match';
 import { relOfPath } from './textNormalize';
+import { listWorkMetaStates } from '../libraryRepo';
 
 /** 一次扫描最多看多少条缓存文档 —— 防止在盘根触发时把主进程按住 */
 const MAX_DOCS = 3_000;
@@ -29,8 +30,11 @@ const MAX_DOCS = 3_000;
  * `dir` 写的是**新文件**（`<目录名>.jpg`，`handleCover` 会把旧的 `avatar.jpg`/`cover.jpg`
  * 摘掉，所以旧文件根本不用动 —— 零破坏）；而 `cover` 写的是**用户已有的那个文件**，
  * 是破坏性覆盖，因此必须备份。
+ *
+ * `person` 是 2026-11-27 Stage 3 新增的：写 `<演员目录>/avatar.jpg`（同样是覆盖既有脸，
+ * 必须备份），并把该目录标定为 `folderRole: 'person'`。它走**同一条** L4 写盘管道。
  */
-export type TargetKind = 'file' | 'dir' | 'cover';
+export type TargetKind = 'file' | 'dir' | 'cover' | 'person';
 
 export interface ScanTarget {
     kind: TargetKind;
@@ -40,6 +44,14 @@ export interface ScanTarget {
     name: string;
     /** 将要写入的文件（盘内相对路径） */
     writeRel: string;
+    /**
+     * 这部片在盘上的**位置**（作品目录，或未建夹裸文件的完整相对路径）。
+     *
+     * 只有「补全影片资料」会用到：那条路**不写盘**，所以 `work_locations` 只能在这里给。
+     * 补封面/换封面不设它（位置由 `apply.ts` 在**写成功后**记 —— 写失败时盘上什么都没变，
+     * 提前记一条位置就是谎报）。
+     */
+    workRel?: string;
     /**
      * 只对 `kind:'file'` 有意义：**源视频自己的完整相对路径**（含扩展名）。
      * apply 的「文件夹化搬迁」要靠它把视频 rename 进番号文件夹 —— 只知道 writeRel
@@ -577,4 +589,70 @@ export async function collectFaces(serial: string, picks: FacePick[]): Promise<S
     }
 
     return out;
+}
+
+// ---------------------------------------------------------------------------
+// 「补全影片资料」：找**已识别出番号、但库里还没有完整资料**的作品（零读盘）
+// ---------------------------------------------------------------------------
+
+/**
+ * 与 `collectFaces` 同一姿态：只读缓存、只认 `type: 'work' | 'image'` 的**有脸卡片**。
+ *
+ * 判据（设计 §5.2 L4「主动补录影片资料」）：
+ *   · `work_key` 能认出来（认不出的**不报** —— 那是「补封面」的 unmatched 清单管的事，
+ *     两处重复报只会让用户看到两份自相矛盾的待办）；
+ *   · `library.sqlite` 里没有这条作品，或 `meta_updated_at IS NULL`（只抓过封面 / 老数据迁移）。
+ *
+ * ⚠️ 这条路的产出**只用来抓站落库**，永远不进 `/assistant/apply`：
+ * 补资料的语义是"盘上已有封面与文件名一个字都不动"。
+ */
+export async function scanMissingMetadata(
+    serial: string,
+    scope: string,
+    opts?: { maxDocs?: number },
+): Promise<ScanResult> {
+    const docs = await gatherCacheDocs(serial, scope, opts?.maxDocs ?? MAX_DOCS);
+    // 一次取回全量状态：逐条 `getWorkDetail` 是 N 次 SQL，几千条会明显发僵
+    const known = listWorkMetaStates();
+    const targets = evaluateMetadataDocs(docs, known);
+    return { serial, scope, targets, unmatched: [], skippedCategory: 0, scannedDocs: docs.size };
+}
+
+/**
+ * 纯函数（缓存文档 + 已有资料状态 → 待补目标）。**规则只有这一份**，
+ * 与 `evaluateDocs` 同一个理由：缓存扫描与将来的实时清单不能再长出第二套判据。
+ */
+export function evaluateMetadataDocs(
+    docs: Map<string, FileInfo[]>,
+    known: Map<string, number | null>,
+): ScanTarget[] {
+    const targets: ScanTarget[] = [];
+    const seen = new Set<string>();
+
+    for (const [docDir, entries] of docs) {
+        for (const e of entries) {
+            if (e.type !== 'work' && e.type !== 'image') continue;
+            // 收敛卡片的 `dir` 就是它代表的作品目录（`handleCover` 的 storeDir），不是文档 key
+            const atDir = e.dir || docDir;
+            const workKey = queryOf(e.name, atDir);
+            // 认不出番号的**不报**：那是「补封面」的 unmatched 清单管的事，
+            // 两处重复报只会让用户看到两份自相矛盾的待办。
+            if (!workKey) continue;
+            // 已经有完整资料（meta_updated_at 非空）⇒ 不必再抓
+            if (known.get(workKey)) continue;
+
+            const writeRel = joinRel(atDir, `${e.name}.jpg`);
+            if (seen.has(writeRel)) continue;
+            seen.add(writeRel);
+            targets.push({
+                kind: 'dir',
+                dir: parentOf(atDir),
+                name: baseName(atDir) || e.name,
+                writeRel,
+                query: workKey,
+                workRel: atDir,
+            });
+        }
+    }
+    return targets;
 }

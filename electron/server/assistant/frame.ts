@@ -31,7 +31,6 @@ import { bumpProgress, finishJob, pushRow } from './jobs';
 export type FrameWhy = 'no-video' | 'probe-failed' | 'no-frame' | 'offline';
 
 export interface FrameRow extends GrabRow {
-    frame: true;
     /** 帧缓存文件名（不含目录）。同一张卡的所有 writeRel 共用一个 */
     frameFile: string;
     /** 实际用的档位（百分比） */
@@ -233,6 +232,8 @@ export async function runFrameJob(
                 name: t.name,
                 query: t.query ?? t.name,
                 srcRel: t.srcRel,
+                // 字节来源与站点行同形（apply 只认这一个字段，不再看"封面 URL 空不空"）
+                source: row.frameFile ? { kind: 'frame', frameFile: row.frameFile } : undefined,
             } as FrameRow);
         }
     };
@@ -269,9 +270,9 @@ export async function runFrameJob(
             if (!video) {
                 misses += 1;
                 pushFor(list, {
-                    frame: true, frameFile: '', pct: 0, attempt: 0, skipped: 0,
+                    frameFile: '', pct: 0, attempt: 0, skipped: 0,
                     status: 'error', why: 'no-video', coverUrl: null, hitSite: null,
-                    title: null, actresses: [], message: '这个目录里没有能抽帧的视频',
+                    title: null, message: '这个目录里没有能抽帧的视频',
                 });
             } else {
                 // 上一次抽到第几档，由**已存在的帧文件名**告知（无需前端传状态）：
@@ -295,17 +296,17 @@ export async function runFrameJob(
                 if (!got && prevHit) {
                     misses += 1;
                     pushFor(list, {
-                        frame: true, frameFile: prevHit.file, pct: prevHit.pct,
+                        frameFile: prevHit.file, pct: prevHit.pct,
                         attempt: prevHit.attempt, skipped: prevHit.skipped,
-                        status: 'ok', coverUrl: null, hitSite: null, title: null, actresses: [],
+                        status: 'ok', coverUrl: null, hitSite: null, title: null,
                         message: '重抽失败，仍用上一帧',
                     });
                 } else if (!got) {
                     misses += 1;
                     pushFor(list, {
-                        frame: true, frameFile: '', pct: 0, attempt: 0, skipped: 0,
+                        frameFile: '', pct: 0, attempt: 0, skipped: 0,
                         status: 'error', why: 'no-frame', coverUrl: null, hitSite: null,
-                        title: null, actresses: [], message: '抽帧失败（视频读不出时长或取不到画面）',
+                        title: null, message: '抽帧失败（视频读不出时长或取不到画面）',
                     });
                 } else {
                     const nonce = Date.now().toString(36);
@@ -320,8 +321,8 @@ export async function runFrameJob(
                     existing.set(k16, { file, attempt: got.attempt, pct: got.pct, skipped: got.skipped });
                     hits += 1;
                     pushFor(list, {
-                        frame: true, frameFile: file, pct: got.pct, attempt: got.attempt, skipped: got.skipped,
-                        status: 'ok', coverUrl: null, hitSite: null, title: null, actresses: [], message: '',
+                        frameFile: file, pct: got.pct, attempt: got.attempt, skipped: got.skipped,
+                        status: 'ok', coverUrl: null, hitSite: null, title: null, message: '',
                     });
                 }
             }
@@ -352,7 +353,6 @@ export async function runFrameJob(
  * （关面板重开后 job 已经回收），`/assistant/apply` 要能把它们补成完整的行喂给 `buildGroups`。
  */
 export interface FrameIndexEntry extends GrabRow {
-    frame: true;
     frameFile: string;
     pct: number;
     attempt: number;
@@ -386,9 +386,10 @@ export async function readFrameIndex(
         for (const t of list) {
             out.push({
                 writeRel: t.writeRel, query: t.query ?? t.name, hitSite: null, coverUrl: null,
-                title: null, actresses: [], status: 'ok', message: '',
+                title: null, status: 'ok', message: '',
                 kind: t.kind, name: t.name, srcRel: t.srcRel,
-                frame: true, frameFile: hit.file, pct: hit.pct, attempt: hit.attempt, skipped: hit.skipped,
+                source: { kind: 'frame', frameFile: hit.file },
+                frameFile: hit.file, pct: hit.pct, attempt: hit.attempt, skipped: hit.skipped,
             });
         }
     }

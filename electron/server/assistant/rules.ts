@@ -29,6 +29,16 @@ export interface FieldCandidate {
     selector: string;
     /** css/xpath: 取哪个属性（默认 src；'text' 取文本；'bg' 取背景图 url） */
     attr?: string;
+    /**
+     * `actors` 用：在**同一个节点**上取站内链接的属性（`href`）。
+     * 节点自己是 `<a>` 就直接取；否则往下一层找第一个 `<a>` —— 站点两种写法都常见。
+     */
+    linkAttr?: string;
+    /**
+     * `true` = 这个候选**收集全部命中值**（`tags` 用）。
+     * 缺省保持老行为（只取第一个命中），所以旧规则里的字段语义一个字没变。
+     */
+    multi?: boolean;
     /** regex: 取第几个捕获组（默认 1） */
     group?: number;
 }
@@ -37,11 +47,53 @@ export interface FieldRule {
     candidates: FieldCandidate[];
 }
 
+/**
+ * 采集能力 —— **完成/停止判据按它能干什么来定**，不是一刀切「必须有封面」。
+ * 缺省（老规则没写这个字段）= `['cover', 'metadata']`，与改造前行为一致。
+ */
+export type RuleCapability = 'cover' | 'metadata' | 'actor-avatar';
+
+/**
+ * 锁定的 10 项影片字段契约（`work_key` 由 L2 识别器生成，不在这里）。
+ * 规则编辑器、抽取脚本、`library.sqlite`、预览详情卡共用这一份定义。
+ */
 export interface SiteFields {
     cover?: FieldRule;
     title?: FieldRule;
+    /** 成对抓取名字与站内链接（`attr: 'text'` + `linkAttr: 'href'`） */
+    actors?: FieldRule;
+    releaseDate?: FieldRule;
+    duration?: FieldRule;
+    director?: FieldRule;
+    studio?: FieldRule;
+    series?: FieldRule;
+    /** 类别 / 标签列表（候选带 `multi: true` 才收全部） */
+    tags?: FieldRule;
+    summary?: FieldRule;
+    /** 旧规则兼容：只有单演员字段时合成出一条 `actors` */
     actress?: FieldRule;
     actressLink?: FieldRule;
+}
+
+/**
+ * 演员头像检索（`actor-avatar` 能力）。
+ * 两种模式：① 演员已有 `actor_site_refs` ⇒ 直接抓主页（`profileAvatar`）；
+ * ② 否则走搜索列表（`listSelector` 容器 + 项内 name/avatar/link 子选择器）。
+ */
+export interface ActorSearchSpec {
+    listSelector: string;
+    nameSelector: string;
+    /** 项内名字取哪个属性；缺省 = 文本 */
+    nameAttr?: string;
+    avatarSelector: string;
+    /** 头像取哪个属性；缺省 = `src|data-src` */
+    avatarAttr?: string;
+    /** 链接在项内哪个子节点上；缺省 = 列表项节点自己 */
+    linkSelector?: string;
+    /** 链接属性；缺省 `href` */
+    linkAttr?: string;
+    /** 主页模式：已知 `/star/xxx` 时直接抽这一张 */
+    profileAvatar?: FieldRule;
 }
 
 /**
@@ -66,6 +118,13 @@ export interface SiteRule {
     transport: 'browser';
     needsCookie?: boolean;
     queryTransform?: QueryTransform;
+    /**
+     * 这个站能干什么（缺省 = `['cover','metadata']`，向后兼容）。
+     * 抓取端按任务能力筛站：补封面只问 cover、补资料只问 metadata。
+     */
+    capabilities?: RuleCapability[];
+    /** `actor-avatar` 能力的检索规格 */
+    actorSearch?: ActorSearchSpec;
     /** 最近一次试跑是否已通过（仅作 UI 状态展示，不阻塞草稿保存） */
     verified?: boolean;
     verifiedAt?: string;
@@ -74,15 +133,93 @@ export interface SiteRule {
     fields: SiteFields;
 }
 
-/** 从页面抽出的原始字段值（试跑面板要显示这些） */
+/** 这条规则能不能干这件事（缺省能力 = cover + metadata） */
+export function hasCapability(rule: SiteRule, cap: RuleCapability): boolean {
+    const caps = rule.capabilities?.length ? rule.capabilities : (['cover', 'metadata'] as RuleCapability[]);
+    return caps.includes(cap);
+}
+
+export interface ExtractedActor {
+    name: string;
+    link?: string;
+}
+
+/**
+ * 从页面抽出的原始字段值（试跑面板要显示这些）。
+ * 与 `SiteFields` 一一对应；`imgCount` / `sampleSrcs` 只用于排查"页面取到没"。
+ */
 export interface ExtractedFields {
     cover?: string;
     title?: string;
-    actress?: string;
-    actressLink?: string;
+    actors?: ExtractedActor[];
+    releaseDate?: string;
+    duration?: string;
+    director?: string;
+    studio?: string;
+    series?: string;
+    tags?: string[];
+    summary?: string;
     /** 页面 <img> 数量与样例（排查"页面取到没 / 选择器对不对"用） */
     imgCount: number;
     sampleSrcs: string[];
+}
+
+/** 抽取模式（由 `capabilities` 推出的**任务**视角，不是规则视角） */
+export type ExtractMode = 'cover' | 'metadata' | 'cover+metadata';
+
+/**
+ * 这批字段算不算「抓够了」—— 决定轮询在什么时候停。
+ *
+ * ⚠️ 这是**解除单柱死锁**的那一处：原先所有站点一律 `!!f.cover` 才算命中，
+ * 素人片 / FC2 页面天然没有演员或系列，补资料的站点永远等不到"命中"，
+ * 把备用站点一轮一轮耗尽。现在按任务能力判：
+ *   - `cover`           → 抓到封面即满足；
+ *   - `metadata`        → `title` + 至少 1 项有效详情（演员/日期/片长/导演/片商/系列/标签/简介）；
+ *   - `cover+metadata`  → 有封面就算主目标达成（顺带落本次已抽到的全部字段）。
+ */
+export function isExtractReady(fields: ExtractedFields | null | undefined, mode: ExtractMode): boolean {
+    if (!fields) return false;
+    const hasCover = !!fields.cover;
+    if (mode === 'cover') return hasCover;
+    const metaReady = metadataReady(fields);
+    if (mode === 'metadata') return metaReady;
+    return hasCover || metaReady;
+}
+
+function nonEmptyList(v: unknown): string[] {
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && !!x.trim()) : [];
+}
+
+/** `title` + 至少一项详情字段 = 结构化资料可用（素人物允许 `actors` 为空） */
+export function metadataReady(fields: ExtractedFields): boolean {
+    if (!fields.title) return false;
+    return Boolean(
+        (fields.actors?.length ?? 0) > 0
+        || fields.releaseDate
+        || fields.duration
+        || fields.director
+        || fields.studio
+        || fields.series
+        || nonEmptyList(fields.tags).length > 0
+        || fields.summary,
+    );
+}
+
+/** 把 `YYYY/MM/DD`、`2020年1月1日`、`2020.01.01` 统一成 `YYYY-MM-DD`；认不出就原样返回 */
+export function normalizeReleaseDate(raw?: string): string | undefined {
+    if (!raw) return undefined;
+    const m = /(\d{4})\s*[-/.年]\s*(\d{1,2})\s*[-/.月]?\s*(\d{1,2})?/.exec(raw);
+    if (!m) return raw.trim() || undefined;
+    const y = m[1];
+    const mo = m[2].padStart(2, '0');
+    const d = (m[3] ?? '1').padStart(2, '0');
+    return `${y}-${mo}-${d}`;
+}
+
+/** 老规则只有 `actress` / `actressLink` 时，合成一条 `actors`（单人或空） */
+export function actorsOf(fields: ExtractedFields): ExtractedActor[] {
+    if (fields.actors?.length) return fields.actors;
+    return [];
 }
 
 /** 封面黑名单：抽到这些路径的图不算封面（否则会把站点 logo 当命中——S1 的假阳性教训） */
@@ -227,11 +364,96 @@ export function buildExtractScript(fields: SiteFields): string {
         }
         return '';
       }
+      /** 取一个节点的全部命中（css / xpath），最多 40 个 */
+      function nodesOf(c){
+        var out = [];
+        try {
+          if(c.kind==='css'){
+            var q = document.querySelectorAll(c.selector);
+            for(var i=0;i<q.length && i<40;i++) out.push(q[i]);
+          } else if(c.kind==='xpath'){
+            var snap = document.evaluate(c.selector, document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE, null);
+            for(var j=0;j<snap.snapshotLength && j<40;j++){
+              var n = snap.snapshotItem(j);
+              if(n && n.nodeType===1) out.push(n);
+              else if(n && n.textContent) out.push(n);
+            }
+          }
+        } catch(e){}
+        return out;
+      }
+      /** 多值字段（tags）：候选带 multi 才收全部，否则保持"只取第一个"的老语义 */
+      function runMulti(fr, opts){
+        if(!fr || !fr.candidates) return [];
+        for(var i=0;i<fr.candidates.length;i++){
+          var c = fr.candidates[i], vals = [];
+          if(c.multi){
+            var nodes = nodesOf(c);
+            for(var k=0;k<nodes.length;k++){
+              var v = nodes[k].nodeType===1 ? readElAttr(nodes[k], c.attr || 'text', opts) : validVal((nodes[k].textContent||'').trim(), opts);
+              if(v) vals.push(v);
+            }
+          } else {
+            var one = runField({candidates:[c]}, opts);
+            if(one) vals.push(one);
+          }
+          if(vals.length){
+            var seen = {}, uniq = [];
+            for(var m=0;m<vals.length;m++){ if(!seen[vals[m]]){ seen[vals[m]]=1; uniq.push(vals[m]); } }
+            return uniq;
+          }
+        }
+        return [];
+      }
+      /** 同一节点上的链接：自己带就取自己，否则往下找第一个 <a>（站点两种写法都常见） */
+      function readLink(el, spec){
+        if(!el || !spec) return '';
+        var v = el.getAttribute(spec) || '';
+        if(v) return abs(v);
+        var a = null;
+        try { a = el.querySelector && el.querySelector('a'); } catch(e){}
+        if(a){ v = a.getAttribute(spec) || ''; if(v) return abs(v); }
+        return '';
+      }
+      /**
+       * 成对抽演员：名字与链接**取自同一个节点**，所以永远不会错位。
+       * 某一项没有链接也照样收（素人站常见），只是 link 为空。
+       */
+      function runActors(fr){
+        if(!fr || !fr.candidates) return [];
+        for(var i=0;i<fr.candidates.length;i++){
+          var c = fr.candidates[i], list = [];
+          var nodes = nodesOf(c);
+          for(var k=0;k<nodes.length;k++){
+            var el = nodes[k];
+            if(el.nodeType!==1) continue;
+            var name = readElAttr(el, c.attr || 'text', null);
+            var link = c.linkAttr ? readLink(el, c.linkAttr) : '';
+            if(!name && !link) continue;
+            if(name) list.push(link ? { name: name, link: link } : { name: name });
+          }
+          if(list.length) return list;
+        }
+        return [];
+      }
+      var actors = runActors(FIELDS.actors);
+      if(!actors.length){
+        var aName = runField(FIELDS.actress, null);
+        var aLink = runField(FIELDS.actressLink, {url:true});
+        if(aName) actors = [aLink ? { name: aName, link: aLink } : { name: aName }];
+        else if(aLink) actors = [{ name: '', link: aLink }];
+      }
       var out = {
         cover: runField(FIELDS.cover, {cover:true, url:true}),
         title: runField(FIELDS.title, null),
-        actress: runField(FIELDS.actress, null),
-        actressLink: runField(FIELDS.actressLink, {url:true}),
+        actors: actors,
+        releaseDate: runField(FIELDS.releaseDate, null),
+        duration: runField(FIELDS.duration, null),
+        director: runField(FIELDS.director, null),
+        studio: runField(FIELDS.studio, null),
+        series: runField(FIELDS.series, null),
+        tags: runMulti(FIELDS.tags, null),
+        summary: runField(FIELDS.summary, null),
         imgCount: document.images.length,
         sampleSrcs: []
       };
@@ -241,6 +463,75 @@ export function buildExtractScript(fields: SiteFields): string {
       }
       return out;
     })()`;
+}
+
+/**
+ * 演员搜索列表的抽取脚本（`actor-avatar` 能力的记忆模式）。
+ *
+ * 与 `buildExtractScript` 分开的原因：它是**列表**语义 —— 要一次拿到整页候选
+ * （名字 / 头像 / 站内链接），匹配交给 L2 的 `textNormalize` 做简繁日汉字对齐，
+ * 而不是在页面里判"哪个是目标"。判据留在 Node 侧才可测、可复算。
+ */
+export function buildActorListExtractScript(spec: ActorSearchSpec): string {
+    return `(function(){
+      var SPEC = ${JSON.stringify(spec)};
+      function abs(v){
+        if(!v) return '';
+        if(/^(https?:|data:|blob:)/i.test(v)) return v;
+        if(v.indexOf('//')===0) return 'https:' + v;
+        try { return new URL(v, document.baseURI).href; } catch(e) { return v; }
+      }
+      function read(node, sel, attr){
+        if(!node) return '';
+        var el = sel ? node.querySelector(sel) : node;
+        if(!el) return '';
+        var a = attr || 'text';
+        if(a === 'text') return (el.textContent || '').trim();
+        var v = '';
+        var keys = a.split('|');
+        for(var i=0;i<keys.length;i++){
+          var k = keys[i].replace(/^\\s+|\\s+$/g,'');
+          v = el.getAttribute(k) || '';
+          if(k === 'srcset' && v) v = v.split(',')[0].replace(/\\s+/g,' ').trim().split(' ')[0];
+          if(v) break;
+        }
+        if(!v){
+          var s = el.getAttribute('srcset');
+          if(s) v = s.split(',')[0].replace(/\\s+/g,' ').trim().split(' ')[0];
+        }
+        return abs(v.replace(/^\\s+|\\s+$/g,''));
+      }
+      var out = { items: [], imgCount: document.images.length, sampleSrcs: [] };
+      try {
+        var list = document.querySelectorAll(SPEC.listSelector);
+        for(var i=0;i<list.length && i<40;i++){
+          var node = list[i];
+          var name = read(node, SPEC.nameSelector, SPEC.nameAttr);
+          var avatar = read(node, SPEC.avatarSelector, SPEC.avatarAttr || 'src|data-src');
+          var link = read(node, SPEC.linkSelector || '', SPEC.linkAttr || 'href');
+          if(!link){
+            // 列表项是容器（div 里包一个 a）时也认：往下找第一个链接
+            var aEl = null;
+            try { aEl = node.querySelector && node.querySelector('a'); } catch(e){}
+            if(aEl) link = read(aEl, '', SPEC.linkAttr || 'href');
+          }
+          if(!name || !avatar) continue;
+          out.items.push({ name: name, avatarUrl: avatar, link: link });
+        }
+      } catch(e){}
+      for(var k=0;k<document.images.length && out.sampleSrcs.length<8;k++){
+        var src = document.images[k].getAttribute('src') || '';
+        if(src) out.sampleSrcs.push(src.slice(0,200));
+      }
+      return out;
+    })()`;
+}
+
+/** 演员列表抽取结果（页面 → Node 的中转形状） */
+export interface ActorListFields {
+    items: { name: string; avatarUrl: string; link: string }[];
+    imgCount: number;
+    sampleSrcs: string[];
 }
 
 export function buildStepScript(step: ActionStep, query = '', transform?: QueryTransform): string {
@@ -321,6 +612,7 @@ export const PRESET_RULES: SiteRule[] = [
     {
         id: 'javbus', name: 'javbus', enabled: true, transport: 'browser',
         detailUrl: 'https://www.javbus.com/{q}',
+        capabilities: ['cover', 'metadata'],
         fields: {
             cover: { candidates: [
                 { kind: 'css', selector: '.movie .photo-frame img', attr: 'src' },
@@ -330,19 +622,73 @@ export const PRESET_RULES: SiteRule[] = [
             ] },
             title: { candidates: [
                 { kind: 'css', selector: '.movie .photo-info h3', attr: 'text' },
+                { kind: 'meta', selector: 'og:title' },
                 { kind: 'css', selector: 'h3', attr: 'text' },
             ] },
-            actress: { candidates: [
-                { kind: 'css', selector: '.star-name a', attr: 'text' },
+            // 成对：名字与链接来自同一个 `<a>` ⇒ 多演员时也不会错位。
+            // 优先只认 `/star/` 链接（演员列在那半栏里），避免把"導演/片商"当演员。
+            actors: { candidates: [
+                { kind: 'css', selector: '.movie-information .col-md-9 a[href*="/star/"]', attr: 'text', linkAttr: 'href' },
+                { kind: 'css', selector: '.star-name a', attr: 'text', linkAttr: 'href' },
+                { kind: 'css', selector: '.movie-information a[href*="/star/"]', attr: 'text', linkAttr: 'href' },
             ] },
-            actressLink: { candidates: [
-                { kind: 'css', selector: '.star-name a', attr: 'href' },
+            // 「标题: 值」型字段用 XPath 认标签（站点会给简繁两套写法，两条都留）
+            releaseDate: { candidates: [
+                { kind: 'xpath', selector: '//span[contains(.,"發行日期")]/following-sibling::text()[1]', attr: 'text' },
+                { kind: 'xpath', selector: '//span[contains(.,"发行日期")]/following-sibling::text()[1]', attr: 'text' },
+            ] },
+            duration: { candidates: [
+                { kind: 'xpath', selector: '//span[contains(.,"長度")]/following-sibling::text()[1]', attr: 'text' },
+                { kind: 'xpath', selector: '//span[contains(.,"长度")]/following-sibling::text()[1]', attr: 'text' },
+            ] },
+            director: { candidates: [
+                { kind: 'xpath', selector: '//span[contains(.,"導演")]/following::a[1]', attr: 'text' },
+                { kind: 'xpath', selector: '//span[contains(.,"导演")]/following::a[1]', attr: 'text' },
+            ] },
+            studio: { candidates: [
+                { kind: 'xpath', selector: '//span[contains(.,"製作商")]/following::a[1]', attr: 'text' },
+                { kind: 'xpath', selector: '//span[contains(.,"制作商")]/following::a[1]', attr: 'text' },
+            ] },
+            series: { candidates: [
+                { kind: 'xpath', selector: '//span[contains(.,"系列")]/following::a[1]', attr: 'text' },
+            ] },
+            tags: { candidates: [
+                { kind: 'css', selector: '.movie-information .col-md-3 a.genre', attr: 'text', multi: true },
+                { kind: 'xpath', selector: '//span[contains(.,"類別")]/following-sibling::a', attr: 'text', multi: true },
+            ] },
+            summary: { candidates: [
+                { kind: 'meta', selector: 'description' },
+                { kind: 'meta', selector: 'og:description' },
+            ] },
+        },
+    },
+    {
+        /**
+         * 演员头像检索（原来 `javbus.ts` 私有爬虫负责的那件事）。
+         * 单独一条规则：URL 语义与"作品详情页"完全不同（`searchstar/{q}`），
+         * 混在 javbus 主规则里只能靠 if 分支区分 —— 那就又回到第二套链路。
+         */
+        id: 'javbus-star', name: 'javbus 演员头像', enabled: true, transport: 'browser',
+        detailUrl: 'https://www.javbus.com/searchstar/{q}',
+        capabilities: ['actor-avatar'],
+        fields: {},
+        actorSearch: {
+            listSelector: '.avatar-box',
+            nameSelector: 'span',
+            avatarSelector: 'img',
+            avatarAttr: 'src|data-src',
+            linkAttr: 'href',
+            profileAvatar: { candidates: [
+                { kind: 'css', selector: '.avatar-box img', attr: 'src|data-src' },
+                { kind: 'css', selector: '.container .avatar img', attr: 'src|data-src' },
+                { kind: 'meta', selector: 'og:image' },
             ] },
         },
     },
     {
         id: 'freejavbt', name: 'freejavbt', enabled: false, transport: 'browser',
         detailUrl: 'https://freejavbt.com/{q}',
+        capabilities: ['cover'],
         fields: { cover: { candidates: [
             { kind: 'css', selector: '.video-cover', attr: 'data-src' },
             { kind: 'css', selector: '#player0', attr: 'data-poster' },
@@ -352,6 +698,7 @@ export const PRESET_RULES: SiteRule[] = [
     {
         id: 'javwine', name: 'javwine', enabled: false, transport: 'browser',
         detailUrl: 'https://jav.wine/{q}',
+        capabilities: ['cover'],
         fields: { cover: { candidates: [
             { kind: 'regex', selector: 'url\\(\\s*["\']?([^"\')]+)["\']?\\s*\\)', group: 1 },
             { kind: 'meta', selector: 'og:image' },
@@ -360,6 +707,7 @@ export const PRESET_RULES: SiteRule[] = [
     {
         id: 'javdock', name: 'javdock', enabled: false, transport: 'browser',
         detailUrl: 'https://www3.javdock.com/zh/video/{q}',
+        capabilities: ['cover'],
         fields: { cover: { candidates: [
             { kind: 'css', selector: '.data-no-lazy.lazyloaded', attr: 'data-404-fallback' },
             { kind: 'meta', selector: 'og:image' },
@@ -369,6 +717,7 @@ export const PRESET_RULES: SiteRule[] = [
         id: 'onejav', name: 'onejav', enabled: false, transport: 'browser',
         detailUrl: 'https://onejav.com/torrent/{q}',
         queryTransform: 'strip-dash',
+        capabilities: ['cover'],
         fields: { cover: { candidates: [
             { kind: 'css', selector: '.column .image', attr: 'src' },
             { kind: 'meta', selector: 'og:image' },

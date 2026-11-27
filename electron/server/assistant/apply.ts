@@ -1,50 +1,41 @@
 /**
  * 管理助手 · 写盘（apply，原 Phase 2B）
  * ===========================================================================
- * 抓取（grab）只拿 URL 不落盘；这里把「命中的封面」真正写进移动硬盘。
- * 输入是一个已完成的 grab job 的结果行（可选 picks 白名单），输出是**按"一部片"分组**的
+ * 抓取（grab）只拿地址不落盘；这里把「命中的封面 / 演员头像」真正写进移动硬盘。
+ * 输入是一个已完成 job 的结果行（可选 picks 白名单），输出是**按"一份资产"分组**的
  * 写盘结果（同样活在 job 里）。
  *
  * 行为定义（2026-09-25 用户明确，**取代**早期"只写封面、不搬动"的决策）：
  *
  *   - **文件形态**（裸视频散在某一层）：以番号建一个**同名文件夹**，把这一部的**全部分卷**
  *     rename 进去，封面写成 `<番号>/<番号>.jpg`（与文件夹同名 —— 用户 2026-09-25 拍板）。
- *     上一层从此看到的是一张带脸的文件夹卡。
- *   - **目录形态**（一部片已经在一个文件夹里，如 `TST-088/`）：什么都不搬，
- *     只补 `<目录名>.jpg` 给这个目录长脸。
- *   - **换封面形态**（`kind:'cover'`，2026-10-02 新增）：目标是**用户已有的那个封面文件**，
- *     直接**覆盖**它（文件名不变）—— 破坏性，所以**写入前必须先备份**（见 `backupCover`）。
+ *   - **目录形态**（一部片已经在一个文件夹里）：什么都不搬，只补 `<目录名>.jpg`。
+ *   - **换封面形态**（`kind:'cover'`）：目标是**用户已有的那个封面文件**，直接**覆盖**它
+ *     —— 破坏性，所以**写入前必须先备份**。
+ *   - **人物形态**（`kind:'person'`，2026-11-27 Stage 3 新增）：目标是 `<演员目录>/avatar.jpg`，
+ *     同样是覆盖既有脸 ⇒ 必须先备份；写完把该目录的 `folderRole` 自然变成 `person`
+ *     （`classifyDirCoverName('avatar.jpg')` 就是 person），并在 `library.sqlite` 里绑定演员。
  *
- * ⚠️ `cover.jpg` / `avatar.jpg` 是"目录头像"保留名，助手在**新建**时永不写这两个名字
- *（它们由 `makeDirCover` 探、由 `handleCover` 摘）。`cover` 形态例外：它写的是
- * 用户**已经在用的**那个文件 —— 那不是"抢名字"，是"替换既有数据"，且必须留备份。
+ * ⚠️ 四条形态走的是**同一条**写盘管道：同一个原子写、同一个备份目录
+ * （`assistant/cover-backup/<serial>/`）、同一份日志、同一套缓存失效与收藏夹同步。
+ * 原来 `avatarApply.ts` 自己维护 `backups/<serial>/` + 自己的 8 并发下载循环，
+ * 那就是"第二条链路"，它和主链路的口径迟早会漂。
  *
  * 硬约束：
  *
  *  1. **搬迁只用 rename**。源和目标都在同一块盘上，同卷 rename 是瞬时的、不复制数据 ——
- *     遵守"少碰移动硬盘"第一原则。目标文件已存在、源文件不在了（缓存过期）等冲突
- *     一律**跳过并记录**，不覆盖、不删除、不中断整批，不做回滚。
+ *     遵守"少碰移动硬盘"第一原则。冲突一律**跳过并记录**，不覆盖、不删除、不中断整批。
  *
- *  2. **下载走 Chromium 网络栈**。cf_clearance 与 IP+UA+TLS 三绑定，不能拿 URL 出去给
- *     Node fetch。用 Electron 的 `net.request` + `persist:assistant` session ——
- *     和抓取页面同一个 session（CF cookie 自动带上）。
+ *  2. **下载走 Chromium 网络栈**（`coverImage.getVerifiedCover`）：cf_clearance 与
+ *     IP+UA+TLS 三绑定，不能拿 URL 出去给 Node fetch。
  *
- *  3. **转真 JPEG**。站点给的"jpg"实际常是 WebP/PNG 改后缀（thumbnail.ts 里有实测记录）。
- *     直接落盘，缩略图链路（nativeImage）解不开 → 空白卡片。所以写之前一律转成真 JPEG。
- *     ⚠️ 判据本体在 `coverImage.ts`：抓取 / 预览 / 写盘共用一份 `getVerifiedCover()`。
+ *  3. **转真 JPEG**。站点给的"jpg"实际常是 WebP/PNG 改后缀；直接落盘会让缩略图链路
+ *     解不开 ⇒ 空白卡片。
  *
- *  5. **⚠️ 先拿到封面，再动盘**（2026-11-10 主人报「点了写入多了一堆没封面的
- *     `A/A.mp4`」）：原顺序是「建文件夹 + rename 搬视频 → 再下载封面」，下载或解码
- *     一失败，视频已经进了新建的文件夹、封面却没有 ⇒ 盘上多出一批永远没脸的作品，
- *     而且 rename 不可逆。现在下载 + 解码 + 封面落盘全部成功之后才搬视频；
- *     任何一步失败 ⇒ **盘上一个字节都不动**（本次新建的空文件夹也会收掉）。
+ *  4. **⚠️ 先拿到封面，再动盘**（2026-11-10）：任何一步失败 ⇒ **盘上一个字节都不动**
+ *     （本次新建的空文件夹也会收掉）。
  *
- *  4. **写完必须失效目录缓存**。写完不失效，UI 命中缓存直接下发旧脸 —— "界面没变"
- *     会被当成"没写成功"。文件形态失效所在层（视频搬走了 + 新文件夹长脸，都在这一层
- *     的缓存文档里）；目录形态失效影片目录自己 + 它的父目录（目录的脸长在父目录缓存里）。
- *
- * 原子写：临时文件写在**目标目录内**（同一卷上 rename 才是原子的），写完改名成最终名。
- * 临时名用 `.cover-*.tmp` —— 中途断电/拔盘最多留一个隐藏的半截文件，不会顶掉旧封面。
+ *  5. **写完必须失效目录缓存**（否则 UI 永远是旧脸）。
  */
 import * as fsasync from 'node:fs/promises';
 import path from 'node:path';
@@ -54,49 +45,81 @@ import { findCache, removeCache } from '../nedb';
 import type { OpenMode } from '../nedb';
 import { patchItemByLocation } from '../playlistStore';
 import { enqueue, CancelledError } from './queue';
-import { appendTombstone } from './hits';
 import { cardKeyOf } from './cardKey';
-import { getVerifiedCover, isUsableCoverUrl, toJpeg } from './coverImage';
+import { getVerifiedCover, toJpeg } from './coverImage';
 import type { CoverCheck } from './coverImage';
 import { framePath } from './frame';
-import type { GrabRow } from './grab';
+import { bindActorAvatar } from './actorMatch';
+import { syncWorkLocationPath, upsertWorkAndActors, markScrapeTombstone } from '../libraryRepo';
+import type { CoverSource, GrabRow } from './grab';
 import type { Job } from './jobs';
 import { bumpProgress, finishJob, pushRow } from './jobs';
 
-/** 一行写盘结果（= 一部片 / 一个分组）。ok = 封面真的写进盘了（rename 完成才算） */
+/** 一行写盘结果（= 一份资产 / 一个分组）。ok = 真的写进盘了（rename 完成才算） */
 export interface ApplyRow {
-    /** 封面最终位置（盘内相对路径） */
+    /** 写入位置（盘内相对路径） */
     writeRel: string;
     ok: boolean;
     message: string;
 }
 
-/** 一部片的写盘动作。文件形态带 srcRels（要搬的分卷），目录形态为空 */
+/**
+ * 整理策略（设计 §5.2 L4：把落盘动作显式收口成配置）。
+ *
+ * 当前阶段全按主人的个人整理规则开启；未来若要切到"通用影视"口径，
+ * 只改这份配置的来源，不动主流程。
+ */
+export interface OrganizePolicy {
+    /** 裸视频是否建 `<番号>/` 文件夹并搬进去 */
+    wrapFolder: boolean;
+    /** 搬迁时把视频主名的英文转大写（`a1b1.mp4 → A1B1.mp4`，扩展名不动） */
+    uppercaseBasename: boolean;
+    /** 封面命名：与文件夹同名（`<番号>/<番号>.jpg`） */
+    coverNaming: 'match-folder';
+}
+
+export const DEFAULT_ORGANIZE_POLICY: OrganizePolicy = {
+    wrapFolder: true,
+    uppercaseBasename: true,
+    coverNaming: 'match-folder',
+};
+
+/** 头像批量写入的一项（原 `avatarApply.ts` 的 `AvatarApplyItem`） */
+export interface AvatarWriteItem {
+    relDir: string;
+    avatarUrl: string;
+    /** 演员名（写库绑定用；缺省取目录末段） */
+    name?: string;
+}
+
+/** 一部片 / 一个目录 / 一位演员的写盘动作 */
 interface ApplyGroup {
-    /** 分组键：`file|层目录|番号` / `dir|写入路径` / `cover|写入路径` */
+    /** 分组键：`file|层目录|番号` / `dir|写入路径` / `person|写入路径` */
     key: string;
-    kind: 'file' | 'dir';
-    /** 番号（墓碑缓存要用） */
+    kind: 'file' | 'dir' | 'person';
+    /** 番号（墓碑缓存要用）；person 组为空串 */
     query: string;
     /** 封面最终位置（盘内相对路径） */
     coverWriteRel: string;
-    /** 文件形态 = 分卷所在的层；目录形态 = 影片目录自己 */
+    /** 文件形态 = 分卷所在的层；目录/人物形态 = 目标目录自己 */
     layerDir: string;
-    /** 文件形态 = 番号文件夹（盘内相对路径）；目录形态 = '' */
+    /** 文件形态 = 番号文件夹（盘内相对路径）；其它形态 = '' */
     folderRel: string;
     /** 要搬进番号文件夹的源视频（盘内相对路径，含扩展名） */
     srcRels: string[];
-    coverUrl: string;
+    /** 字节来源（站点 URL 或本地抽帧缓存文件） */
+    source: CoverSource;
     /**
-     * 帧缓存文件名（`frame.ts` 的 `FrameRow.frameFile`）。非空 ⇒ 这一组的封面字节来自
-     * **本地抽帧**，不下载。两者互斥：帧行没有 coverUrl，抓取行没有 frameFile。
-     */
-    frameFile: string | null;
-    /**
-     * `true` = 目标是**用户已有的那个封面文件**（`kind:'cover'`）⇒ 写入前必须先备份。
-     * `false` = 写的是**新文件** `<目录名>.jpg`（`kind:'dir'`）⇒ 无破坏、不备份。
+     * `true` = 覆盖**用户已有的那个文件**（换封面 / 演员头像）⇒ 写入前必须先备份。
+     * `false` = 写的是**新文件** `<目录名>.jpg` ⇒ 无破坏、不备份。
      */
     overwrite: boolean;
+    /** 作品标识（有它才写 `work_locations`；换封面/抽帧行没有） */
+    workKey?: string;
+    /** 资料最后来自哪个站（`works.meta_source`） */
+    metaSource?: string;
+    /** 演员名（person 组） */
+    personName?: string;
 }
 
 /** 盘内相对路径拼接 */
@@ -121,40 +144,41 @@ async function exists(abs: string): Promise<boolean> {
 }
 
 /**
- * 把命中行折成"一部片"分组。分卷（`AAA-123-A`/`TST-014-01…08`）在 scan/parse 阶段
+ * 把命中行折成"一份资产"分组。分卷（`AAA-123-A`/`TST-014-01…08`）在 scan/parse 阶段
  * 就归一到同一番号了，这里按 `(所在层, 番号)` 再收拢一次：同一部的所有分卷
  * 进同一个文件夹、共用一张封面 —— 用户 2026-09-25 的要求。
  *
- * 封面命名（用户拍板）：与文件夹**同名**（`AAA-123/AAA-123.jpg`）。
- * `cover.jpg`/`avatar.jpg` 是"目录头像"保留名，助手**新建时**永不写。
- * 形态判定用 GrabRow.kind（scan 透传），**不靠 writeRel 的文件名猜**。
- *
- * `export` 仅为探针可测（`docs/probes/faces/verify.mjs`）—— 纯函数、只依赖入参，
- * 测试它不需要碰盘也不需要 electron。
+ * 形态判定用 `GrabRow.kind`（scan 透传），**不靠 writeRel 的文件名猜**。
+ * `export` 仅为探针可测（`docs/probes/faces/verify.mjs`）—— 纯函数、只依赖入参。
  */
-export function buildGroups(rows: GrabRow[]): ApplyGroup[] {
+export function buildGroups(
+    rows: GrabRow[],
+    policy: OrganizePolicy = DEFAULT_ORGANIZE_POLICY,
+): ApplyGroup[] {
     const groups = new Map<string, ApplyGroup>();
     for (const r of rows) {
-        // 门槛两条腿：站点行要有能下载的 URL，帧行要有本地字节来源（`frame === true`）。
-        // 帧行的 coverUrl 恒为 null —— 只判 URL 会把抽帧结果整批挡在写盘之外。
-        if (r.status !== 'ok' || (!isUsableCoverUrl(r.coverUrl) && !r.frame)) continue;
+        // 门槛只有一条：这一行真的抓到了东西，且字节来源明确
+        if (r.status !== 'ok' || !r.source) continue;
 
-        if (r.kind === 'dir' || r.kind === 'cover') {
-            // 两者都是「**只写封面、不搬任何东西**」，区别只在写哪、有没有破坏：
-            //   · dir   → 写**新文件** `<目录名>.jpg`；`handleCover` 会摘掉旧的
-            //             `avatar.jpg`/`cover.jpg`，新图自动成为脸 —— **旧文件一个不动**。
-            //   · cover → **覆盖**用户已有的那个封面文件（换封面）⇒ 破坏性，写入前必须先备份。
+        if (r.kind === 'dir' || r.kind === 'cover' || r.kind === 'person') {
+            // 三者都是「**只写一个文件、不搬任何东西**」，区别只在写哪、有没有破坏：
+            //   · dir    → 写**新文件** `<目录名>.jpg`（旧文件一个不动）
+            //   · cover  → **覆盖**用户已有的那个封面文件 ⇒ 必须先备份
+            //   · person → **覆盖** `<演员目录>/avatar.jpg` ⇒ 必须先备份
             //
             // ⚠️ 分组键必须带 `writeRel`，**不能只用 layerDir**：同一层可能有多个待写目标
             //（`演员A/` 下同时有 `TST-001/`、`TST-002/`…）。原版用 `dir|layerDir` 作键，
             // 后面同层的会被 `groups.has()` 吞掉、**静默丢失**。这里一并修掉。
-            const overwrite = r.kind === 'cover';
-            const key = cardKeyOf({ kind: overwrite ? 'cover' : 'dir', writeRel: r.writeRel });
+            const overwrite = r.kind !== 'dir';
+            const kind: ApplyGroup['kind'] = r.kind === 'person' ? 'person' : 'dir';
+            const key = cardKeyOf({ kind: r.kind, writeRel: r.writeRel });
             if (!groups.has(key)) {
                 groups.set(key, {
-                    key, kind: 'dir', query: r.query, coverWriteRel: r.writeRel,
+                    key, kind, query: r.query, coverWriteRel: r.writeRel,
                     layerDir: dirOf(r.writeRel), folderRel: '', srcRels: [],
-                    coverUrl: r.coverUrl ?? '', frameFile: r.frameFile ?? null, overwrite,
+                    source: r.source, overwrite,
+                    workKey: r.workKey, metaSource: r.hitSite ?? undefined,
+                    personName: kind === 'person' ? (r.name || baseOf(dirOf(r.writeRel))) : undefined,
                 });
             }
             continue;
@@ -163,19 +187,21 @@ export function buildGroups(rows: GrabRow[]): ApplyGroup[] {
         // 文件形态：同层同番号的所有分卷 → 一个番号文件夹，封面与文件夹同名
         const layerDir = dirOf(r.writeRel);
         const key = cardKeyOf({ kind: 'file', writeRel: r.writeRel, query: r.query });
+        const folderRel = joinRel(layerDir, r.query);
         let g = groups.get(key);
         if (!g) {
             g = {
                 key, kind: 'file', query: r.query,
-                coverWriteRel: joinRel(joinRel(layerDir, r.query), `${r.query}.jpg`),
+                coverWriteRel: policy.wrapFolder
+                    ? joinRel(folderRel, `${r.query}.jpg`)
+                    : r.writeRel,
                 layerDir,
-                folderRel: joinRel(layerDir, r.query),
+                folderRel: policy.wrapFolder ? folderRel : layerDir,
                 srcRels: [],
-                coverUrl: r.coverUrl ?? '',
-                // 文件形态取**该组第一条带帧的行**：同一张卡的分卷行共用一张脸，
-                // 只要有一行带 frameFile，整组（连同全部 srcRels）就走本地字节。
-                frameFile: r.frameFile ?? null,
+                source: r.source,
                 overwrite: false,
+                workKey: r.workKey,
+                metaSource: r.hitSite ?? undefined,
             };
             groups.set(key, g);
         }
@@ -185,10 +211,23 @@ export function buildGroups(rows: GrabRow[]): ApplyGroup[] {
 }
 
 /**
- * 帧行的字节来源：读系统盘缓存文件，**不出网**。
+ * 组的字节来源：站点行读网络（走统一判据），抽帧行读系统盘缓存文件（**不出网**）。
  *
  * 形状与 `getVerifiedCover` 的返回值一致（`CoverCheck`），让 `runApply` 只保留一个分支点：
  * 走到这里之后，站点封面与抽帧封面完全同路（备份 / 原子写 / 搬迁 / 日志都不分叉）。
+ */
+async function coverBytesOf(
+    g: ApplyGroup,
+    dataDir: string,
+    serial: string,
+    signal: AbortSignal,
+): Promise<CoverCheck> {
+    if (g.source.kind === 'frame') return localCover(dataDir, serial, g.source.frameFile);
+    return getVerifiedCover(g.source.url, signal, enqueue);
+}
+
+/**
+ * 帧行的字节来源：读系统盘缓存文件，**不出网**。
  * `urlBad` 恒 false：没有 URL 可怪，缓存没了就让用户重抽一次。
  */
 async function localCover(dataDir: string, serial: string, file: string): Promise<CoverCheck> {
@@ -205,9 +244,8 @@ async function localCover(dataDir: string, serial: string, file: string): Promis
 }
 
 /**
- * 跑写盘任务。`rows` 必须来自 grab 结果里 status==='ok' 且带 coverUrl 的行
- * （调用方过滤，见 index.ts）；`picks` 是前端确认弹窗勾选的 writeRel 白名单
- * （不传 = 全写）。
+ * 跑写盘任务。`rows` 必须来自 grab / frame 结果里 `status==='ok'` 且带 `source` 的行
+ * （调用方过滤，见 index.ts）；`picks` 是前端确认弹窗勾选的 writeRel 白名单（不传 = 全写）。
  */
 export async function runApply(
     serial: string,
@@ -216,6 +254,7 @@ export async function runApply(
     dataDir: string,
     picks?: string[],
     scanAndCache?: (serial: string, drive: string, relPath: string, mode: OpenMode) => Promise<unknown>,
+    policy: OrganizePolicy = DEFAULT_ORGANIZE_POLICY,
 ): Promise<void> {
     // 盘必须在线：写盘的路径从「卷序列号 → 当前盘符」现场反查。
     // 盘符不是身份、序列号才是 —— 拿缓存里冻过的盘符写盘等于往别的盘上写。
@@ -227,7 +266,7 @@ export async function runApply(
     const root = drive.root.endsWith('/') || drive.root.endsWith('\\') ? drive.root : `${drive.root}/`;
 
     const picked = picks?.length ? rows.filter(r => picks.includes(r.writeRel)) : rows;
-    const groups = buildGroups(picked);
+    const groups = buildGroups(picked, policy);
     bumpProgress(job, { total: groups.length });
     if (!groups.length) {
         finishJob(job, 'done', '没有可写入的项');
@@ -243,10 +282,12 @@ export async function runApply(
     const fail = (g: ApplyGroup, why: string, notes: string[], urlBad: boolean) => {
         appendLog(dataDir, `${new Date().toISOString()}\t${serial}\t${g.coverWriteRel}\tfail\t${why}\t${notes.join('；')}`);
         // URL 永久坏 → 命中缓存立墓碑，下次抓取重新真抓
-        if (urlBad && g.query) appendTombstone(dataDir, g.query);
+        if (urlBad && g.query) {
+            markScrapeTombstone(g.query, 'cover').catch(() => { /* 库没就绪就算了 */ });
+        }
         pushRow(job, {
             writeRel: g.coverWriteRel, ok: false,
-            message: `${notes.join('；')}；封面没写成：${why}`,
+            message: `${notes.join('；')}；没写成：${why}`,
         });
         bumpProgress(job, { processed: job.progress.processed + 1, current: '' });
     };
@@ -256,7 +297,7 @@ export async function runApply(
      * （2026-11-23 暂停语义反转，见 `jobs.pauseJob`）。
      *
      * 为什么放回是安全的：中断只可能发生在**取字节**那一步（`getVerifiedCover` 的下载/等槽），
-     * 而这一步之前盘上一个字节都没动（顶部 §5）。写到一半的 fs 调用**不接 signal**，
+     * 而这一步之前盘上一个字节都没动（顶部 §4）。写到一半的 fs 调用**不接 signal**，
      * 所以不可能停在"封面写了、视频没搬"的中间态 —— 那正是不能被打断的那一段。
      */
     const queued = [...groups];
@@ -271,13 +312,9 @@ export async function runApply(
             const notes: string[] = [];
 
             // ── ① 判据先行：拿到能解码成 JPEG 的字节，**此刻盘上一个字节都没动** ──
-            // 与 grab / preview 共用 `getVerifiedCover`（形态 → 下载 → 非空 → 解码）。
-            // 抓取时验过的字节大多已在 `verifiedBytes` 里 ⇒ 这里连网络都不出。
             let cover: CoverCheck;
             try {
-                cover = g.frameFile
-                    ? await localCover(dataDir, serial, g.frameFile)
-                    : await getVerifiedCover(g.coverUrl, job.controller.signal, enqueue);
+                cover = await coverBytesOf(g, dataDir, serial, job.controller.signal);
             } catch (e) {
                 // 取消是控制流，不是"这一部写失败"
                 if (e instanceof CancelledError) {
@@ -295,7 +332,7 @@ export async function runApply(
             }
             const jpg = cover.jpg!;
 
-            // ── ② 覆盖前备份（只 `cover` 形态 = 换封面）────────────────────────
+            // ── ② 覆盖前备份（换封面 / 演员头像）──────────────────────────────
             // PRD D7 明文「覆盖前先备份」。备份落**系统盘**的数据目录 ——
             // 刻意**不在移动硬盘上留 `.bak`**（多一个文件、脏，而写盘本身就在碰盘）。
             // ⚠️ 备份失败 ⇒ 放弃覆盖：宁可记失败，也不在"没有退路"时覆盖用户的文件。
@@ -305,14 +342,13 @@ export async function runApply(
                     fail(g, '原图备份失败，这条没写（你的文件没被动过）', notes, false);
                     continue;
                 }
-                // D7 的"可还原"靠这条兑现：日志里留下备份在数据目录内的相对路径
                 if (b.file) notes.push(`原图已备份：${b.file}`);
-                notes.push('覆盖原封面（已备份到数据目录）');
+                notes.push(g.kind === 'person' ? '覆盖演员头像（已备份到数据目录）' : '覆盖原封面（已备份到数据目录）');
             } else {
                 notes.push(g.kind === 'dir' ? '已有文件夹，只补封面' : '新建番号文件夹');
             }
 
-            // ── ③ 封面落盘：目标目录内 tmp → rename 原子写 ──────────────────────
+            // ── ③ 落盘：目标目录内 tmp → rename 原子写 ──────────────────────────
             // ⚠️ 只在这里建文件夹，且只在「本次新建」时记下来 —— 万一封面写失败，
             //    要能把这空文件夹收掉（非递归 rmdir，非空就失败，不会碰用户文件）。
             const abs = `${root}${g.coverWriteRel}`;
@@ -342,7 +378,8 @@ export async function runApply(
             // ── ④ 搬分卷（只文件形态；同卷 rename，瞬时、不复制数据）────────────
             // 封面已经躺在文件夹里了 —— 从这里开始，就算某一卷 rename 失败，
             // 也只会是"少搬了一卷"，绝不会是"多了一部没脸的作品"。
-            if (g.kind === 'file') {
+            const movedTo: { from: string; to: string }[] = [];
+            if (g.kind === 'file' && policy.wrapFolder) {
                 let moved = 0;
                 for (const src of g.srcRels) {
                     if (job.cancelled) break;
@@ -350,12 +387,13 @@ export async function runApply(
                     // 只转主名，扩展名不动；仅此一处转，不做别的改名）
                     const base = baseOf(src);
                     const dot = base.lastIndexOf('.');
-                    const newName =
-                        (dot === -1 ? base : base.slice(0, dot)).replace(/[a-z]/g, c => c.toUpperCase()) +
-                        (dot === -1 ? '' : base.slice(dot));
+                    const stem = dot === -1 ? base : base.slice(0, dot);
+                    const extPart = dot === -1 ? '' : base.slice(dot);
+                    const newName = `${policy.uppercaseBasename ? stem.replace(/[a-z]/g, c => c.toUpperCase()) : stem}${extPart}`;
                     try {
                         await fsasync.rename(`${root}${src}`, `${root}${g.folderRel}/${newName}`);
                         moved += 1;
+                        movedTo.push({ from: src, to: joinRel(g.folderRel, newName) });
                     } catch (e) {
                         // 目标同名文件已存在 / 源已不在（缓存过期）—— 跳过这卷，不覆盖不删除
                         notes.push(`${base} 没搬（${e instanceof Error ? e.message : e}）`);
@@ -364,22 +402,47 @@ export async function runApply(
                 notes.unshift(`搬入 ${moved}/${g.srcRels.length} 个分卷`);
             }
 
-            // ── ⑤ 失效目录缓存（写完不失效，UI 永远是旧脸） ──
+            // ── ⑤ 领域库同步（位置 / 演员绑定）─────────────────────────────────
+            // 只有**盘上真的写成了**才记：失败时盘上什么都没变，提前记就是谎报。
+            if (g.kind === 'person') {
+                notes.push(...await bindPerson(g, jpg));
+            } else if (g.workKey) {
+                try {
+                    // 文件形态：裸视频那一行如果已被追踪，先把位置改成新文件夹
+                    for (const mv of movedTo) {
+                        await syncWorkLocationPath(serial, mv.from, mv.to, 'bare-file').catch(() => false);
+                    }
+                    const relPath = g.kind === 'file' ? g.folderRel : g.layerDir;
+                    if (relPath) {
+                        await upsertWorkAndActors(
+                            { workKey: g.workKey, metaSource: g.metaSource ?? '', markMetaComplete: false },
+                            { serial, relPath, kind: 'work' },
+                        );
+                    }
+                } catch (e) {
+                    // 库写失败不能连累"封面已经写进盘了"这个事实
+                    notes.push(`库里记位置失败：${e instanceof Error ? e.message : e}`);
+                }
+            }
+
+            // ── ⑥ 失效目录缓存（写完不失效，UI 永远是旧脸） ──
             // 帧缓存到此已落盘到移动硬盘，系统盘那一份没人再引用 ⇒ 立刻回收。
             // 放这里而不是更早：写失败时要留着它给用户重试。
-            if (g.frameFile) fsasync.unlink(framePath(dataDir, serial, g.frameFile)).catch(() => {});
+            if (g.source.kind === 'frame') {
+                fsasync.unlink(framePath(dataDir, serial, g.source.frameFile)).catch(() => {});
+            }
             written += 1;
             okGroups.push(g);
             // 文件形态：视频搬走 + 新文件夹长脸，都发生在**层目录**的缓存文档里；
-            // 目录形态：影片目录自己多了 cover.jpg，父目录的缓存里它长了脸 —— 两边都要失效。
-            const targetDir = g.kind === 'dir' ? dirOf(g.layerDir) : g.layerDir;
+            // 目录/人物形态：目标目录自己多了脸，父目录的缓存里它长了脸 —— 两边都要失效。
+            const targetDir = g.kind === 'file' ? g.layerDir : dirOf(g.layerDir);
             if (scanAndCache) {
                 affectedDirs.add(targetDir);
                 if (g.layerDir) removeCache(serial, g.layerDir, 'cover').catch(() => {});
             } else {
                 removeCache(serial, g.layerDir, 'cover').catch(() => {});
             }
-            if (!scanAndCache && g.kind === 'dir') removeCache(serial, dirOf(g.layerDir), 'cover').catch(() => {});
+            if (!scanAndCache && g.kind !== 'file') removeCache(serial, dirOf(g.layerDir), 'cover').catch(() => {});
             appendLog(dataDir, `${new Date().toISOString()}\t${serial}\t${g.coverWriteRel}\tok\t${notes.join('；')}`);
 
             pushRow(job, {
@@ -400,9 +463,13 @@ export async function runApply(
             }
         }
 
-        // ── ⑥ 主动同步收藏夹（只把**真写成了**的组交过去） ──
+        // ── ⑦ 主动同步收藏夹（只把**真写成了**的片交过去；头像与人无关，跳过） ──
         try {
-            await syncPlaylistsAfterApply(dataDir, serial, okGroups, (s, r, m) => findCache(s, r, m));
+            await syncPlaylistsAfterApply(
+                dataDir, serial,
+                okGroups.filter(g => g.kind !== 'person'),
+                (s, r, m) => findCache(s, r, m),
+            );
         } catch (e) {
             console.error('[apply] 同步收藏夹失败:', e);
         }
@@ -420,15 +487,36 @@ export async function runApply(
 }
 
 /**
+ * 人物形态写成功后：头像落 `bin.sqlite` + 在 `library.sqlite` 创建/绑定演员。
+ *
+ * 为什么两处都要：`avatar.jpg` 让**盘上**这个目录有脸（拔了库也认得出是演员目录）；
+ * `avatar_sig` 让「演员」页在**离线**时也有图（以片推人的演员在盘上根本没有目录）。
+ */
+async function bindPerson(g: ApplyGroup, jpg: Buffer): Promise<string[]> {
+    const notes: string[] = [];
+    try {
+        const { sig, actorId } = await bindActorAvatar(g.personName || '', jpg, {
+            avatarUrl: g.source.kind === 'remote' ? g.source.url : undefined,
+            source: 'disk',
+        });
+        if (sig) notes.push('头像已缓存（离线可见）');
+        if (actorId) notes.push(`已绑定演员「${g.personName}」`);
+    } catch (e) {
+        notes.push(`绑定演员失败：${e instanceof Error ? e.message : e}`);
+    }
+    return notes;
+}
+
+/**
  * 助手写盘完成后，主动同步收藏夹（playlists.json）：
  * 1. 单视频被整理进同名文件夹（kind === 'file'）：将旧路径 (serial, layerDir, query)
- *    更新为新文件夹代言卡路径 (serial, folderRel, query)，type 升级为 'image'，并同步新 sig 与 files
- * 2. 换封面/补封面（kind === 'dir' 或 overwrite）：同步最新封面 sig
+ *    更新为新文件夹代言卡路径 (serial, folderRel, query)，type 升级为 'work'，并同步新 sig 与 files
+ * 2. 换封面/补封面（kind === 'dir'）：同步最新封面 sig
  */
 export async function syncPlaylistsAfterApply(
     dataDir: string,
     serial: string,
-    groups: Array<{ kind: 'file' | 'dir'; query: string; layerDir: string; folderRel: string }>,
+    groups: Array<{ kind: 'file' | 'dir' | 'person'; query: string; layerDir: string; folderRel: string }>,
     findCacheFn: (serial: string, relPath: string, mode: OpenMode) => Promise<any>,
 ): Promise<void> {
     for (const g of groups) {
@@ -465,13 +553,11 @@ export async function syncPlaylistsAfterApply(
  *
  * 返回（调用方据此决定要不要继续）：
  *   - `{ ok: true }`  —— 已备份好；**或**源文件本来就不存在（没有可毁的东西）⇒ 可以继续写
- *   - `{ ok: true, file }` —— 已备份，`file` 是**数据目录内的相对路径**（写进 `apply.log`，
- *                             这样"备份在哪"是可追溯的 —— D7 的"可还原"义务靠这一条兑现）
+ *   - `{ ok: true, file }` —— 已备份，`file` 是**数据目录内的相对路径**（写进 `apply.log`）
  *   - `{ ok: false }` —— 读取/写备份失败 ⇒ 调用方**必须放弃覆盖**
  *
  * 文件名 = `<时间戳>__<路径哈希>__<原文件名尾巴>`，**一层平铺**、不重建目录树：
- * 盘内相对路径可能很长（`演员名/番号/子目录/…`），Windows 有 260 字符的路径上限，
- * 直接照搬会写失败。哈希保唯一，尾巴保人还能看出是哪张。
+ * 盘内相对路径可能很长，Windows 有 260 字符的路径上限。
  */
 async function backupCover(
     root: string, rel: string, dataDir: string, serial: string,
@@ -510,11 +596,6 @@ function appendLog(dataDir: string, line: string): void {
 
 /**
  * 从 apply.log 收集这块盘上**写过的目录**（「深度重扫」用）。
- *
- * 背景：扫描是零读盘、只认缓存的。用户在盘上手动删过图之后，缓存还停在旧样子
- * —— 尤其 apply 写完会失效那几层缓存（防旧脸），失效后没人浏览过的目录对扫描
- * **完全不可见**。深度重扫要把这些目录真读一遍重建缓存，目录清单就来自这份日志
- * （它精确记录了助手碰过哪些层，不用全盘走一遍）。
  *
  * 新格式里封面一律是 `.../cover.jpg`，所以对每行取两级父目录：
  *   dir-form：dirOf = 影片目录自己；file-form：dirOf = 番号文件夹、dirOf² = 分卷原在的层。

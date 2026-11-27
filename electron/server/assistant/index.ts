@@ -48,18 +48,17 @@ import { CappedPreviewCache } from './previewCache';
 import { loadMeta } from '../nedb';
 import type { OpenMode } from '../nedb';
 import { runApply, readWrittenDirs } from './apply';
-import type { ApplyRow } from './apply';
+import type { ApplyRow, AvatarWriteItem } from './apply';
 import { getVerifiedCover, isUsableCoverUrl } from './coverImage';
-import { scanMissingCovers, deepScanMissingCovers, collectFaces } from './scan';
+import { scanMissingCovers, scanMissingMetadata, deepScanMissingCovers, collectFaces } from './scan';
 import type { ScanTarget, FacePick } from './scan';
 import { runFrameJob, readFrameIndex, framePath, inventoryFrames, purgeFrames } from './frame';
 import type { FrameRow } from './frame';
 import { getDrives } from '../../utils/driveIdentity';
-import { ensureGfriendsIndex, matchGfriends, getAvatarUrl } from './gfriends';
+import { ensureGfriendsIndex } from './gfriends';
 import { scanActorFolders } from './avatarScan';
-import { searchJavBusActress } from './javbus';
-import { runAvatarApplyJob } from './avatarApply';
-import type { AvatarApplyItem, AvatarApplyRow } from './avatarApply';
+import { matchActorAvatar, runAvatarFillJob } from './actorMatch';
+import type { AvatarFillRow } from './actorMatch';
 
 type ReqLike = http.IncomingMessage & { params?: URLSearchParams; body?: any };
 type SendJson = (res: http.ServerResponse, body: unknown, status?: number) => void;
@@ -441,13 +440,17 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             /** 只对 `kind:'frame'` 有意义：单卡「换一帧」把新行并进同一个 job */
             appendTo?: string;
             /** 只对 `kind:'avatar'` 有意义：要写入头像的目录与图片地址 */
-            items?: AvatarApplyItem[];
+            items?: AvatarWriteItem[];
+            /** 只对 `kind:'avatar-fill'` 有意义：要给哪些演员补头像 */
+            actorIds?: string[];
         };
 
         if (body.kind === 'challenge') return startChallenge(body, res);
         if (body.kind === 'apply') return startApply(body, res);
         if (body.kind === 'avatar') return startAvatarApply(body, res);
+        if (body.kind === 'avatar-fill') return startAvatarFill(body, res);
         if (body.kind === 'frame') return startFrame(body, res);
+        if (body.kind === 'metadata') return startMetadata(body, res);
         if (body.kind !== 'grab') {
             sendJson(res, { code: 400, error: `未知任务类型：${body.kind ?? '(空)'}` });
             return;
@@ -522,7 +525,14 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
                 return;
             }
             reopenJob(job);
-            void runGrab(targets, picked, job, dataDir, body.force === true, true);
+            void runGrab(targets, picked, job, dataDir, {
+                // `force` = 「换封面」：用户已经表示"这张不好、换一张"，再去复用命中缓存
+                // 等于把同一张图拿回来；同时它**不允许**写库（换图不该顺手改演员表）。
+                mode: body.force === true ? 'face-replace' : 'cover',
+                force: body.force === true,
+                append: true,
+                serial: body.serial,
+            });
             sendJson(res, { code: 200, jobId: job.id, total: targets.length, appended: true });
             return;
         }
@@ -545,9 +555,11 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         }
 
         const job = createJob<GrabRow>('grab', targets.length);
-        // `force` 只在「换封面」时为 true：用户已经表示"这张不好、换一张"，
-        // 再去复用命中缓存就等于把同一张图拿回来（见 grab.ts 的形参注释）。
-        void runGrab(targets, picked, job, dataDir, body.force === true);
+        void runGrab(targets, picked, job, dataDir, {
+            mode: body.force === true ? 'face-replace' : 'cover',
+            force: body.force === true,
+            serial: body.serial,
+        });
         sendJson(res, { code: 200, jobId: job.id, total: targets.length });
     }
 
@@ -715,7 +727,8 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         for (const j of jobs) {
             for (const r of j.rows as GrabRow[]) {
                 if (r.status !== 'ok') continue;
-                if (!isUsableCoverUrl(r.coverUrl) && !r.frame) continue;
+                // 判据只有一条：这一行有明确的字节来源（站点 URL 或抽帧缓存文件）
+                if (!r.source) continue;
                 byRel.set(r.writeRel, r);
             }
         }
@@ -752,8 +765,16 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
      * 已有同类任务在跑/暂停 ⇒ 直接把那个还给前端（它自己会挂上去），
      * 因为界面上写入按钮在任务活着时本来就是禁用的，走到这里说明是重开面板那条路。
      */
+    /**
+     * 头像批量写盘。
+     *
+     * ⚠️ 2026-11-27 Stage 3：不再有独立的下载/写盘链路（`avatarApply.ts` 已删）——
+     * 这里把"目录 + 头像 URL"翻译成 `kind:'person'` 的写盘行，交给**同一个** `runApply`：
+     * 同一个原子写、同一个备份目录、同一份日志、同一套缓存失效。
+     * 代价是并发从 8 降到串行；头像批次是"几十张"量级，换来的是唯一口径，划算。
+     */
     async function startAvatarApply(
-        body: { serial?: string; items?: AvatarApplyItem[] },
+        body: { serial?: string; items?: AvatarWriteItem[] },
         res: http.ServerResponse,
     ) {
         if (!body.serial) {
@@ -776,11 +797,88 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             return;
         }
 
-        const job = createJob<AvatarApplyRow>('avatar', items.length);
-        void runAvatarApplyJob(body.serial, items, job, {
-            dataDir, previewCache, scanAndCache: deps.scanAndCache,
-        });
-        sendJson(res, { code: 200, jobId: job.id, total: items.length });
+        const rows: GrabRow[] = items.map(i => ({
+            kind: 'person',
+            writeRel: `${i.relDir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')}/avatar.jpg`,
+            query: i.name || i.relDir.split(/[\\/]/).filter(Boolean).pop() || '',
+            name: i.name,
+            coverUrl: i.avatarUrl,
+            title: null,
+            hitSite: null,
+            status: 'ok',
+            message: '',
+            source: { kind: 'remote', url: i.avatarUrl },
+        }));
+
+        const job = createJob<ApplyRow>('avatar', rows.length);
+        void runApply(body.serial, rows, job, dataDir, undefined, deps.scanAndCache);
+        sendJson(res, { code: 200, jobId: job.id, total: rows.length });
+    }
+
+    /**
+     * 「补全影片资料」：扫已识别番号、但库里资料不全的作品，抓站落库。
+     *
+     * ⚠️ 这条任务**不写盘**（`/assistant/apply` 也不收 metadata job）——
+     * 用户要的是"把资料补上"，不是"把我的封面和文件名改一遍"。
+     */
+    async function startMetadata(
+        body: { serial?: string; relPath?: string; targets?: ScanTarget[]; siteIds?: string[] },
+        res: http.ServerResponse,
+    ) {
+        if (!body.serial) {
+            sendJson(res, { code: 400, error: '缺少 serial' });
+            return;
+        }
+        const targets = body.targets?.length
+            ? body.targets
+            : (await scanMissingMetadata(body.serial, body.relPath || '')).targets;
+        if (!targets.length) {
+            sendJson(res, { code: 200, jobId: null, total: 0, message: '没有需要补资料的作品（都已齐或认不出番号）' });
+            return;
+        }
+        const rules = await loadRules(dataDir);
+        const picked = body.siteIds?.length
+            ? rules.filter(r => body.siteIds!.includes(r.id)).map(r => ({ ...r, enabled: true }))
+            : rules;
+
+        const running = listJobs().find(j =>
+            j.kind === 'metadata' && (j.status === 'running' || j.status === 'paused'));
+        if (running) {
+            sendJson(res, {
+                code: 200, jobId: running.id, total: running.progress.total, reused: true,
+                message: running.status === 'paused' ? '这个任务正暂停着，先继续或终止它' : '已接上正在跑的那个补资料任务',
+            });
+            return;
+        }
+
+        const job = createJob<GrabRow>('metadata', targets.length);
+        void runGrab(targets, picked, job, dataDir, { mode: 'metadata', serial: body.serial });
+        sendJson(res, { code: 200, jobId: job.id, total: targets.length });
+    }
+
+    /** 批量补演员头像（「演员」页的显式动作）。结果只写 `library.sqlite` + `bin.sqlite`，不碰移动硬盘。 */
+    async function startAvatarFill(
+        body: { actorIds?: string[] },
+        res: http.ServerResponse,
+    ) {
+        const ids = (body.actorIds ?? []).filter(Boolean);
+        if (!ids.length) {
+            sendJson(res, { code: 400, error: '缺少 actorIds' });
+            return;
+        }
+        const running = listJobs().find(j =>
+            j.kind === 'avatar-fill' && (j.status === 'running' || j.status === 'paused'));
+        if (running) {
+            sendJson(res, {
+                code: 200, jobId: running.id, total: running.progress.total, reused: true,
+                message: '上一次补头像还没结束，先继续或终止它',
+            });
+            return;
+        }
+        const rules = await loadRules(dataDir);
+        const job = createJob<AvatarFillRow>('avatar-fill', ids.length);
+        void runAvatarFillJob(ids, job, { dataDir, rules });
+        sendJson(res, { code: 200, jobId: job.id, total: ids.length });
     }
 
     async function startChallenge(body: { url?: string; siteId?: string }, res: http.ServerResponse) {
@@ -903,9 +1001,9 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
      *    的字节，取不到就明确报错（前端 `<img @error>` 把卡标成"封面取不到"）。
      *    验证过的字节按 URL 缓存在 coverImage 里 ⇒ 抓取验过一次，这里 0 网络开销。
      *
-     * `previewCache` 仍留着给「批量换头像」用（`fetchAndTranscode` 会读它）：
-     * 这里顺手回填，**省掉一次重复下载**。它与 coverImage 的缓存刻意分开 ——
-     * 那边只放已验证的 JPEG，这边混放头像原图，语义不同不能共用一个 Map。
+     * `previewCache` = 这个出口自己的短命缓存：同一张卡反复重渲染（换屏 / 逐字过滤）
+     * 时不重复走一遍下载+解码。它与 `coverImage` 里那份已验字节缓存刻意分开 ——
+     * 那边是"抓取验过的、要给写盘复用"的语义，这边只是"刚给浏览器发过"。
      */
     const previewCache = new CappedPreviewCache(64 * 1024 * 1024, 500);
 
@@ -984,43 +1082,54 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         }
     }
 
+    /**
+     * 演员头像检索。
+     *
+     * ⚠️ 2026-11-27 Stage 3：原来这里是「先硬编码 JavBus 爬虫、再 Gfriends」两段 if，
+     * 现在是 `actorMatch.ts` 的一个入口 —— 来源顺序（已知主页 → 站点搜索 → Gfriends）
+     * 收在那边一处，这里只管协议与错误兜底。
+     */
     async function avatarMatch(req: ReqLike, res: http.ServerResponse) {
-        const { name, source } = req.body || {};
+        const { name, source, actorId } = (req.body || {}) as { name?: string; source?: string; actorId?: string };
         if (!name) {
             sendJson(res, { code: 400, error: '缺少 name' });
             return;
         }
         try {
-            if (source !== 'gfriends') {
-                const jbMatch = await searchJavBusActress(name, dataDir);
-                if (jbMatch) {
-                    sendJson(res, {
-                        code: 200,
-                        matched: true,
-                        matchedName: jbMatch.matchedName,
-                        avatarUrl: jbMatch.avatarUrl,
-                        source: 'javbus',
-                    });
-                    return;
-                }
-            }
-
-            const index = await ensureGfriendsIndex(dataDir, false);
-            const match = matchGfriends(name, index);
-            if (match) {
-                sendJson(res, {
-                    code: 200,
-                    matched: true,
-                    matchedName: match.matchedName,
-                    avatarUrl: getAvatarUrl(match.avatarPath),
-                    source: 'gfriends',
-                });
-            } else {
+            const rules = await loadRules(dataDir);
+            const hit = await matchActorAvatar({
+                name,
+                actorId: actorId || null,
+                dataDir,
+                rules,
+                // `source === 'gfriends'` = 用户点名只查本地索引（UI 上那两档来源开关）
+                onlySource: source === 'gfriends' ? 'gfriends' : null,
+            });
+            if (!hit) {
                 sendJson(res, { code: 200, matched: false });
+                return;
             }
+            sendJson(res, {
+                code: 200,
+                matched: true,
+                matchedName: hit.matchedName,
+                avatarUrl: hit.avatarUrl,
+                source: hit.source,
+            });
         } catch (e) {
             sendJson(res, { code: 500, error: String(e) });
         }
+    }
+
+    /** 补全资料的目标清单（零读盘：只读缓存 + 领域库） */
+    async function metadataScan(req: ReqLike, res: http.ServerResponse) {
+        const body = (req.body || {}) as { serial?: string; relPath?: string };
+        if (!body.serial) {
+            sendJson(res, { code: 400, error: '缺少 serial（盘序列号，见 /getDisks）' });
+            return;
+        }
+        const result = await scanMissingMetadata(body.serial, body.relPath || '');
+        sendJson(res, { code: 200, ...result });
     }
 
     return [
@@ -1132,6 +1241,10 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         }],
         ['/assistant/avatar/match', (req, res) => {
             if (req.method?.toUpperCase() === 'POST') return avatarMatch(req, res);
+            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
+        }],
+        ['/assistant/metadata/scan', (req, res) => {
+            if (req.method?.toUpperCase() === 'POST') return metadataScan(req, res);
             return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
         }],
         ['/assistant/jobs', (req, res) => {
