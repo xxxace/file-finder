@@ -8,6 +8,7 @@
   "private": true,
   "scripts": {
     "dev": "chcp 65001 && vite",
+    "test": "node scripts/run-tests.mjs",
     "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.electron.json",
     "build": "npm run typecheck && vite build && electron-builder",
     "build:fast": "vite build && electron-builder"

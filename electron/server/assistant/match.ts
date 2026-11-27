@@ -76,10 +76,37 @@ export function parseTitle(fileBase: string): ParsedName {
     return { id, base, part };
 }
 
-/** 演员名归一化：去空白/间隔号/标点并小写，用于"同名聚合" */
-export function normalizeActorName(name: string): string {
-    return name
-        .replace(/[\s\u3000]+/g, '')
-        .replace(/[·・.,，。!！?？~～\-—–_/\\()（）]/g, '')
-        .toLowerCase();
+export interface WorkIdentity {
+    workKey: string;
+    displayQuery: string;
+    part?: number;
+    confident: boolean;
 }
+
+export interface WorkIdentityResolver {
+    resolve(fileBase: string): WorkIdentity;
+}
+
+export const defaultWorkIdentityResolver: WorkIdentityResolver = {
+    resolve(fileBase: string): WorkIdentity {
+        const parsed = parseTitle(fileBase);
+        const confident = Boolean(parsed.id);
+        const key = parsed.id || parsed.base;
+        const identity: WorkIdentity = {
+            workKey: key,
+            displayQuery: key,
+            confident,
+        };
+        if (parsed.part !== undefined) {
+            identity.part = parsed.part;
+        }
+        return identity;
+    },
+};
+
+/** 从文件基础名解析统一作品标识 */
+export function resolveWorkIdentity(fileBase: string): WorkIdentity {
+    return defaultWorkIdentityResolver.resolve(fileBase);
+}
+
+export { normalizeActorName } from './textNormalize';
