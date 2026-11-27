@@ -60,13 +60,13 @@ async function withTempStore(fn: (dataDir: string) => Promise<void>): Promise<vo
 test('来源顺序：已知站点主页优先，其次搜索列表，最后本地字典', async () => {
     await withTempStore(async (dataDir) => {
         const actorId = resolveOrCreateActor('javbus-star', {
-            name: '三上悠亚', link: 'https://www.javbus.com/star/ok8',
+            name: '爱花', link: 'https://www.javbus.com/star/aa1',
         });
         const urls: string[] = [];
         const deps: ActorMatchDeps = {
             extract: async (url) => {
                 urls.push(url);
-                if (url.includes('/star/ok8')) return { ok: true, data: { cover: 'https://ex.test/profile.jpg' } };
+                if (url.includes('/star/aa1')) return { ok: true, data: { cover: 'https://ex.test/profile.jpg' } };
                 return { ok: true, data: { items: [] } };
             },
             verify: async () => ({ ok: true, urlBad: false, why: '' }),
@@ -74,12 +74,12 @@ test('来源顺序：已知站点主页优先，其次搜索列表，最后本�
         };
 
         const hit = await matchActorAvatar({
-            name: '三上悠亚', actorId, dataDir, rules: [STAR_RULE], deps,
+            name: '爱花', actorId, dataDir, rules: [STAR_RULE], deps,
         });
         assert.ok(hit);
         assert.equal(hit.avatarUrl, 'https://ex.test/profile.jpg');
         assert.equal(hit.siteId, 'javbus-star');
-        assert.ok(urls[0].endsWith('/star/ok8'), `应直接打主页，实际：${urls[0]}`);
+        assert.ok(urls[0].endsWith('/star/aa1'), `应直接打主页，实际：${urls[0]}`);
         assert.equal(urls.length, 1, '主页命中后不该再去搜索');
     });
 });
@@ -90,17 +90,17 @@ test('来源顺序：没有主页锚点时走搜索列表，且按日文汉字�
         const deps: ActorMatchDeps = {
             extract: async (url) => {
                 queries.push(decodeURIComponent(url));
-                // 站点上写的是「三上悠亜」，用户库里写的是「三上悠亚」
-                return { ok: true, data: { items: [{ name: '三上悠亜', avatarUrl: 'https://ex.test/ok8.jpg', link: '' }] } };
+                // 站点上写的是「愛花」，用户库里写的是「爱花」
+                return { ok: true, data: { items: [{ name: '愛花', avatarUrl: 'https://ex.test/ok8.jpg', link: '' }] } };
             },
             gfriends: { find: () => null },
         };
         const hit = await matchActorAvatar({
-            name: '三上悠亚', dataDir, rules: [STAR_RULE], deps,
+            name: '爱花', dataDir, rules: [STAR_RULE], deps,
         });
         assert.ok(hit, '汉字变体应能匹配上');
-        assert.equal(hit.matchedName, '三上悠亜');
-        assert.equal(queries[0].includes('三上悠亜'), true, `第一次就该用汉字变体搜，实际：${queries[0]}`);
+        assert.equal(hit.matchedName, '愛花');
+        assert.equal(queries[0].includes('愛花'), true, `第一次就该用汉字变体搜，实际：${queries[0]}`);
     });
 });
 
@@ -120,7 +120,7 @@ test('来源顺序：站点全不命中时回落本地字典（gfriends）', asy
 test('bindActorAvatar：头像进 bin.sqlite 并写回 avatar_sig（离线也能看见）', async () => {
     await withTempStore(async () => {
         const jpg = fakeJpeg('avatar-bytes');
-        const { sig, actorId } = await bindActorAvatar('河北彩花', jpg, { avatarUrl: 'https://ex.test/a.jpg' });
+        const { sig, actorId } = await bindActorAvatar('演员乙', jpg, { avatarUrl: 'https://ex.test/a.jpg' });
         assert.ok(sig);
         assert.match(sig!, /^[0-9a-f]{40}$/);
         assert.equal(hasBin(thumbNameOf(sig)!), true, 'bin 里必须有这张缩略图');
@@ -147,23 +147,23 @@ function row(patch: Partial<GrabRow>): GrabRow {
 
 test('buildGroups：文件形态按 (层, 番号) 收拢，封面与文件夹同名', () => {
     const groups = buildGroups([
-        row({ kind: 'file', writeRel: 'videos/SSIS-001.jpg', srcRel: 'videos/SSIS-001-cd1.mp4', query: 'SSIS-001' }),
-        row({ kind: 'file', writeRel: 'videos/SSIS-001.jpg', srcRel: 'videos/SSIS-001-cd2.mp4', query: 'SSIS-001' }),
+        row({ kind: 'file', writeRel: 'videos/TST-901.jpg', srcRel: 'videos/TST-901-cd1.mp4', query: 'TST-901' }),
+        row({ kind: 'file', writeRel: 'videos/TST-901.jpg', srcRel: 'videos/TST-901-cd2.mp4', query: 'TST-901' }),
     ]);
     assert.equal(groups.length, 1);
     assert.equal(groups[0].kind, 'file');
-    assert.equal(groups[0].coverWriteRel, 'videos/SSIS-001/SSIS-001.jpg');
-    assert.equal(groups[0].folderRel, 'videos/SSIS-001');
-    assert.deepEqual(groups[0].srcRels, ['videos/SSIS-001-cd1.mp4', 'videos/SSIS-001-cd2.mp4']);
+    assert.equal(groups[0].coverWriteRel, 'videos/TST-901/TST-901.jpg');
+    assert.equal(groups[0].folderRel, 'videos/TST-901');
+    assert.deepEqual(groups[0].srcRels, ['videos/TST-901-cd1.mp4', 'videos/TST-901-cd2.mp4']);
 });
 
 test('OrganizePolicy：关掉 wrapFolder 就不建夹、封面写在同一层', () => {
     const groups = buildGroups(
-        [row({ kind: 'file', writeRel: 'videos/SSIS-002.jpg', srcRel: 'videos/SSIS-002.mp4', query: 'SSIS-002' })],
+        [row({ kind: 'file', writeRel: 'videos/TST-902.jpg', srcRel: 'videos/TST-902.mp4', query: 'TST-902' })],
         { ...DEFAULT_ORGANIZE_POLICY, wrapFolder: false },
     );
     assert.equal(groups.length, 1);
-    assert.equal(groups[0].coverWriteRel, 'videos/SSIS-002.jpg');
+    assert.equal(groups[0].coverWriteRel, 'videos/TST-902.jpg');
     assert.equal(groups[0].folderRel, 'videos');
 });
 

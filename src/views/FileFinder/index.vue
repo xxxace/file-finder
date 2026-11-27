@@ -2496,11 +2496,17 @@ const currentSerial = computed(() => {
     return homeDisks.value.find(d => d.online && (d.drive || '').toUpperCase().startsWith(letter))?.serial ?? '';
 });
 
-/** 作品在盘上的相对位置：作品卡 = 那个文件夹；裸视频 = 含文件名的完整路径 */
+/**
+ * 作品在盘上的相对位置。
+ *   · `work`（折叠卡）⇒ `dir` **就是**作品文件夹（`handleCover` 的 storeDir）
+ *   · `folder` ⇒ `dir` 是**父目录**，真身要拼上自己的名字
+ *   · 裸视频 / 图片 ⇒ 含文件名的完整路径
+ */
 const previewRelPath = computed(() => {
     const f = previewFile.value;
     if (!f) return '';
-    if (f.type === 'work' || f.type === 'folder') return f.dir || '';
+    if (f.type === 'work') return f.dir || '';
+    if (f.type === 'folder') return f.dir ? `${f.dir}/${f.name}` : f.name;
     return `${f.dir ? `${f.dir}/` : ''}${f.name}${f.ext ? `.${f.ext}` : ''}`;
 });
 

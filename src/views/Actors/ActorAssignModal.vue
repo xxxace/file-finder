@@ -11,7 +11,7 @@
             </div>
             <div class="field">
                 <label class="lbl">或者新建演员（逗号分隔）</label>
-                <n-input v-model:value="newNames" placeholder="如：河北彩花, 三上悠亚" />
+                <n-input v-model:value="newNames" placeholder="多个用逗号分隔" />
             </div>
             <div v-if="currentNames.length" class="hint">
                 当前已绑定：{{ currentNames.join('、') }}

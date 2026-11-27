@@ -208,12 +208,12 @@ const javbusPage = el('html', {}, [
         el('div', { class: 'col-md-9 info' }, [
             el('p', {}, [
                 el('span', { class: 'header' }, ['演員:']),
-                el('span', { class: 'genre' }, [el('a', { href: '/star/ok8' }, ['三上悠亜'])]),
-                el('span', { class: 'genre' }, [el('a', { href: '/star/ab1' }, ['河北彩花'])]),
+                el('span', { class: 'genre' }, [el('a', { href: '/star/aa1' }, ['愛花'])]),
+                el('span', { class: 'genre' }, [el('a', { href: '/star/ab1' }, ['演员乙'])]),
             ]),
         ]),
     ]),
-    el('h3', {}, ['SSIS-001 完整标题']),
+    el('h3', {}, ['TST-901 完整标题']),
     el('meta', { name: 'description', content: '这里是简介' }),
 ]);
 
@@ -223,7 +223,7 @@ test('javbus 预置规则：10 字段一次抽出，演员成对且不错位', (
     const out = runScript(buildExtractScript(JAVBUS_FIELDS), javbusPage) as ExtractedFields;
 
     assert.equal(out.cover, 'https://ex.test/pics/cover/abc_b.jpg');
-    assert.equal(out.title, 'SSIS-001 完整标题');
+    assert.equal(out.title, 'TST-901 完整标题');
     assert.equal(out.releaseDate, '2020-05-01');
     assert.equal(out.duration, '120分鐘');
     assert.equal(out.director, '監督太郎');
@@ -232,8 +232,8 @@ test('javbus 预置规则：10 字段一次抽出，演员成对且不错位', (
     assert.deepEqual(out.tags, ['巨乳', '單體']);
     assert.equal(out.summary, '这里是简介');
     assert.deepEqual(out.actors, [
-        { name: '三上悠亜', link: 'https://ex.test/star/ok8' },
-        { name: '河北彩花', link: 'https://ex.test/star/ab1' },
+        { name: '愛花', link: 'https://ex.test/star/aa1' },
+        { name: '演员乙', link: 'https://ex.test/star/ab1' },
     ]);
     assert.ok(metadataReady(out));
     assert.equal(isExtractReady(out, 'cover'), true);
@@ -246,7 +246,7 @@ test('成对抽取：某项缺 <a> 链接时名字仍落在原位，不会与下
             el('div', { class: 'col-md-9 info' }, [
                 // 第一项是裸文本（没有 a），第二项才带链接
                 el('span', { class: 'star-name' }, ['无链接演员']),
-                el('span', { class: 'star-name' }, [el('a', { href: '/star/ok9' }, ['有链接演员'])]),
+                el('span', { class: 'star-name' }, [el('a', { href: '/star/aa2' }, ['有链接演员'])]),
             ]),
         ]),
     ]);
@@ -260,7 +260,7 @@ test('成对抽取：某项缺 <a> 链接时名字仍落在原位，不会与下
     assert.equal(out.actors![0].name, '无链接演员');
     assert.equal(out.actors![0].link, undefined);
     assert.equal(out.actors![1].name, '有链接演员');
-    assert.equal(out.actors![1].link, 'https://ex.test/star/ok9');
+    assert.equal(out.actors![1].link, 'https://ex.test/star/aa2');
 });
 
 test('旧 4 字段规则（actress / actressLink）照样合成一条 actors', () => {
@@ -331,10 +331,10 @@ test('hasCapability：老规则缺省按 cover + metadata 看待', () => {
 test('演员搜索列表脚本：一次抽回 名字 / 头像 / 站内链接', () => {
     const page = el('html', {}, [
         el('div', { class: 'avatar-box' }, [
-            el('a', { href: '/star/ok8' }, [el('img', { src: '/pics/actress/ok8_a.jpg' }), el('span', {}, ['三上悠亜'])]),
+            el('a', { href: '/star/aa1' }, [el('img', { src: '/pics/actress/ok8_a.jpg' }), el('span', {}, ['愛花'])]),
         ]),
         el('div', { class: 'avatar-box' }, [
-            el('a', { href: '/star/zz1' }, [el('img', { src: '//cdn.example/x.jpg' }), el('span', {}, ['别的演员'])]),
+            el('a', { href: '/star/aa3' }, [el('img', { src: '//cdn.example/x.jpg' }), el('span', {}, ['别的演员'])]),
         ]),
     ]);
     const spec = PRESET_RULES.find(r => r.id === 'javbus-star')!.actorSearch!;
@@ -343,9 +343,9 @@ test('演员搜索列表脚本：一次抽回 名字 / 头像 / 站内链接', (
     };
     assert.equal(out.items.length, 2);
     assert.deepEqual(out.items[0], {
-        name: '三上悠亜',
+        name: '愛花',
         avatarUrl: 'https://ex.test/pics/actress/ok8_a.jpg',
-        link: 'https://ex.test/star/ok8',
+        link: 'https://ex.test/star/aa1',
     });
     assert.equal(out.items[1].avatarUrl, 'https://cdn.example/x.jpg');
 });

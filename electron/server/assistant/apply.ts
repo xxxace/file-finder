@@ -61,6 +61,12 @@ export interface ApplyRow {
     writeRel: string;
     ok: boolean;
     message: string;
+    /**
+     * 只对 `kind:'person'` 有值：被写入的那个**演员目录**（盘内相对路径）。
+     * 「批量换头像」面板是按 `relDir` 把结果贴回界面行的（它发出去的也是 relDir），
+     * 少了这一项，那一批行会全部匹配不上 ⇒ 界面一个都不变绿（静默无反馈）。
+     */
+    relDir?: string;
 }
 
 /**
@@ -288,6 +294,7 @@ export async function runApply(
         pushRow(job, {
             writeRel: g.coverWriteRel, ok: false,
             message: `${notes.join('；')}；没写成：${why}`,
+            relDir: g.kind === 'person' ? g.layerDir : undefined,
         });
         bumpProgress(job, { processed: job.progress.processed + 1, current: '' });
     };
@@ -449,6 +456,7 @@ export async function runApply(
                 writeRel: g.coverWriteRel,
                 ok,
                 message: notes.join('；'),
+                relDir: g.kind === 'person' ? g.layerDir : undefined,
             });
             bumpProgress(job, { processed: job.progress.processed + 1, hits: written, current: '' });
         }

@@ -11,7 +11,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { initLibraryDb, closeLibraryDb } from '../electron/server/libraryDb';
 import {
-    assignManualActors, getActorDetail, getWorkDetail, resolveOrCreateActor, upsertWorkAndActors,
+    assignManualActors, getActorDetail, getWorkDetail, importActorAliases,
+    resolveOrCreateActor, upsertWorkAndActors,
 } from '../electron/server/libraryRepo';
 import { createLibraryRoutes, locationPath } from '../electron/server/libraryRoutes';
 import type { WorkLocationRecord } from '../electron/server/libraryRepo';
@@ -54,35 +55,36 @@ async function withTempDb(fn: () => Promise<void>): Promise<void> {
     }
 }
 
-const LOC: WorkLocationRecord = { serial: 'AAA11111', relPath: '影片/SSIS-001', kind: 'work', lastSeenAt: 1 };
+const LOC: WorkLocationRecord = { serial: 'AAA11111', relPath: '影片/TST-901', kind: 'work', lastSeenAt: 1 };
 
 test('locationPath：在线盘给真实路径，离线盘给只读锚点', () => {
     const online = locationPath(LOC, new Map([['AAA11111', 'H:/']]));
-    assert.deepEqual(online, { path: 'H:/影片/SSIS-001', online: true });
+    assert.deepEqual(online, { path: 'H:/影片/TST-901', online: true });
 
     const offline = locationPath(LOC, new Map());
-    assert.deepEqual(offline, { path: '#AAA11111/影片/SSIS-001', online: false });
+    assert.deepEqual(offline, { path: '#AAA11111/影片/TST-901', online: false });
 
     // 盘符不带斜杠也要拼对
     const noSlash = locationPath(LOC, new Map([['AAA11111', 'H:']]));
-    assert.equal(noSlash.path, 'H:/影片/SSIS-001');
+    assert.equal(noSlash.path, 'H:/影片/TST-901');
 });
 
 test('/library/actors 支持按名字/别名搜索，并下发头像缩略图键', async () => {
     await withTempDb(async () => {
         const call = makeRoutes([]);
         await upsertWorkAndActors({
-            workKey: 'SSIS-001', title: 't', actors: [{ name: '河北彩花' }],
+            workKey: 'TST-901', title: 't', actors: [{ name: '演员乙' }],
             metaSource: 'javbus', markMetaComplete: true,
         });
         const all = await call('GET', '/library/actors');
         assert.equal(all.body.code, 200);
         assert.equal(all.body.actors.length >= 1, true);
 
-        // 别名（seed 表里的「河北彩伽」）也要能搜到同一位
-        const byAlias = await call('GET', '/library/actors', { q: '河北彩伽' });
+        // 显式导入的别名也要能搜到同一位（不依赖内置种子表里恰好有哪几组）
+        await importActorAliases([{ canonical: '演员乙', alias: '乙乙别名' }]);
+        const byAlias = await call('GET', '/library/actors', { q: '乙乙别名' });
         assert.equal(byAlias.body.actors.length, 1);
-        assert.equal(byAlias.body.actors[0].canonicalName, '河北彩花');
+        assert.equal(byAlias.body.actors[0].canonicalName, '演员乙');
         assert.equal(byAlias.body.actors[0].avatarThumb, null, '还没头像 ⇒ null，前端回落占位');
     });
 });
@@ -91,31 +93,31 @@ test('/library/actor 返回离线锚点路径与跨盘作品', async () => {
     await withTempDb(async () => {
         const call = makeRoutes([{ serial: 'AAA11111', root: 'H:/' }, { serial: 'BBB22222', root: 'G:/' }]);
         await upsertWorkAndActors({
-            workKey: 'SSIS-010', title: '作品十', actors: [{ name: '演员丙' }],
+            workKey: 'TST-910', title: '作品十', actors: [{ name: '演员丙' }],
             metaSource: 'javbus', markMetaComplete: true,
-        }, { serial: 'AAA11111', relPath: '影片/SSIS-010', kind: 'work' });
+        }, { serial: 'AAA11111', relPath: '影片/TST-910', kind: 'work' });
         await upsertWorkAndActors({
-            workKey: 'SSIS-011', title: '作品十一', actors: [{ name: '演员丙' }],
+            workKey: 'TST-911', title: '作品十一', actors: [{ name: '演员丙' }],
             metaSource: 'javbus', markMetaComplete: true,
-        }, { serial: 'BBB22222', relPath: 'other/SSIS-011', kind: 'work' });
+        }, { serial: 'BBB22222', relPath: 'other/TST-911', kind: 'work' });
         // 再加一部盘不在线的
         await upsertWorkAndActors({
-            workKey: 'SSIS-012', title: '离线作品', actors: [{ name: '演员丙' }],
+            workKey: 'TST-912', title: '离线作品', actors: [{ name: '演员丙' }],
             metaSource: 'javbus', markMetaComplete: true,
-        }, { serial: 'CCC33333', relPath: 'x/SSIS-012', kind: 'work' });
+        }, { serial: 'CCC33333', relPath: 'x/TST-912', kind: 'work' });
 
-        const actorId = getWorkDetail('SSIS-010')!.actors[0].actorId;
+        const actorId = getWorkDetail('TST-910')!.actors[0].actorId;
         const res = await call('GET', '/library/actor', { id: actorId });
         assert.equal(res.body.code, 200);
         const works = res.body.actor.works as Array<{ workKey: string; locations: Array<{ path: string; online: boolean }> }>;
         assert.equal(works.length, 3);
 
         const byKey = new Map(works.map(w => [w.workKey, w.locations[0]]));
-        assert.equal(byKey.get('SSIS-010')?.path, 'H:/影片/SSIS-010');
-        assert.equal(byKey.get('SSIS-010')?.online, true);
-        assert.equal(byKey.get('SSIS-011')?.path, 'G:/other/SSIS-011');
-        const offline = byKey.get('SSIS-012');
-        assert.equal(offline?.path, '#CCC33333/x/SSIS-012');
+        assert.equal(byKey.get('TST-910')?.path, 'H:/影片/TST-910');
+        assert.equal(byKey.get('TST-910')?.online, true);
+        assert.equal(byKey.get('TST-911')?.path, 'G:/other/TST-911');
+        const offline = byKey.get('TST-912');
+        assert.equal(offline?.path, '#CCC33333/x/TST-912');
         assert.equal(offline?.online, false);
     });
 });
@@ -126,16 +128,16 @@ test('/library/actors/merge 把两个演员收成一个，作品与别名一起�
         const from = resolveOrCreateActor(null, { name: '旧艺名' });
         const to = resolveOrCreateActor(null, { name: '新艺名' });
         await upsertWorkAndActors({
-            workKey: 'MRG-100', title: 'merge', metaSource: 'manual', markMetaComplete: true,
+            workKey: 'TST-600', title: 'merge', metaSource: 'manual', markMetaComplete: true,
         });
-        await assignManualActors('MRG-100', [from]);
+        await assignManualActors('TST-600', [from]);
 
         const res = await call('POST', '/library/actors/merge', {}, { fromActorId: from, toActorId: to });
         assert.equal(res.body.code, 200);
         assert.equal(res.body.movedWorks, 1);
         assert.ok(res.body.addedAliases >= 1);
         assert.equal(getActorDetail(from), null);
-        assert.equal(getWorkDetail('MRG-100')!.actors[0].actorId, to);
+        assert.equal(getWorkDetail('TST-600')!.actors[0].actorId, to);
         assert.ok(res.body.actor.aliases.some((a: any) => a.aliasRaw === '旧艺名'));
     });
 });
@@ -144,13 +146,13 @@ test('/library/work/actors 绑定手动演员后，该片从「待分配」里�
     await withTempDb(async () => {
         const call = makeRoutes([]);
         await upsertWorkAndActors({
-            workKey: 'MISS-100', title: '没演员', actors: [], metaSource: 'javbus', markMetaComplete: true,
+            workKey: 'TST-500', title: '没演员', actors: [], metaSource: 'javbus', markMetaComplete: true,
         });
         const before = await call('GET', '/library/works/missing-actors');
-        assert.deepEqual(before.body.works.map((w: any) => w.workKey), ['MISS-100']);
+        assert.deepEqual(before.body.works.map((w: any) => w.workKey), ['TST-500']);
 
         const res = await call('POST', '/library/work/actors', {}, {
-            workKey: 'MISS-100', newActorNames: ['临时演员'],
+            workKey: 'TST-500', newActorNames: ['临时演员'],
         });
         assert.equal(res.body.code, 200);
         assert.equal(res.body.actorIds.length, 1);

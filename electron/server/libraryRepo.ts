@@ -298,7 +298,9 @@ export function upsertWorkAndActors(
                 series = COALESCE(excluded.series, works.series),
                 tags_json = COALESCE(excluded.tags_json, works.tags_json),
                 summary = COALESCE(excluded.summary, works.summary),
-                meta_source = excluded.meta_source,
+                -- ⚠️ 空串**不能**盖掉已有的来源：写盘侧记位置时只关心 location，
+                --    传进来的 metaSource 可能是空（那条路不掌握"资料来自哪个站"）
+                meta_source = COALESCE(NULLIF(excluded.meta_source, ''), works.meta_source),
                 meta_updated_at = CASE
                     WHEN excluded.meta_updated_at IS NOT NULL THEN excluded.meta_updated_at
                     ELSE works.meta_updated_at

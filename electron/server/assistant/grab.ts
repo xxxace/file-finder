@@ -630,7 +630,9 @@ export async function runGrab(
                     coverUrl: outcome.match.coverUrl,
                     title: meta.title ?? null,
                     metadata: meta,
-                    workKey: id,
+                    // ⚠️ 换封面**不带 workKey**：`apply` 只有看到它才会写 `work_locations`，
+                    //    而"换一张图"不该让一部没入库的片悄悄进库（设计 §5.2 L4）
+                    workKey: mode === 'face-replace' ? undefined : id,
                     status: 'ok',
                     message: '',
                     srcRel: t.srcRel,
