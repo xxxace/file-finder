@@ -15,6 +15,7 @@
  */
 import { prepareRun, buildScanScript, buildGateScript, type PlannedGate } from '../../../electron/server/assistant/gateScan';
 import { buildStepScript, type SiteRule } from '../../../electron/server/assistant/rules';
+import { blankRule, toPayload } from '../../../src/views/FileFinder/rules/ruleDraft';
 
 let pass = 0;
 let fail = 0;
@@ -78,6 +79,24 @@ ok('目标在容器内找', gateScript.includes('root.querySelector(".btn-ok")')
 const stepScript = buildStepScript({ act: 'click', selector: '.cover' }, 'ABC-001');
 ok('普通步骤仍是 document 作用域', stepScript.includes('var root = document;'));
 ok('普通步骤仍查原选择器', stepScript.includes('root.querySelector(".cover")'));
+
+// ---------------------------------------------------------------- ⑥ 提交时过滤（前端口径）
+// 空特征 = 永远不会命中；auto 没有 do = 点了没反应。这两类必须在保存前丢掉，
+// 否则库里会堆一批"看着有、其实没用"的卡口。
+const d = blankRule();
+d.id = 'x'; d.detailUrl = 'https://x.test/{q}';
+d.gates = [
+    { id: 'a', name: '正常', when: [{ css: '#age' }], on: 'auto', act: 'click', do: '.ok' },
+    { id: 'b', name: '自动但没目标', when: [{ css: '#x' }], on: 'auto', act: 'click' },
+    { id: 'c', name: '人工只认不做', when: [{ css: '#login' }], on: 'human' },
+    { id: 'e', name: '空特征', when: [{ css: '  ' }], on: 'human' },
+];
+const wire = toPayload(d);
+const ids = (wire.gates ?? []).map((g) => g.id);
+ok('auto 且有目标 ⇒ 保留', ids.includes('a'));
+ok('auto 没目标 ⇒ 丢掉', !ids.includes('b'));
+ok('human 没目标 ⇒ 保留（只认不做是有意义的）', ids.includes('c'));
+ok('空特征 ⇒ 丢掉', !ids.includes('e'));
 
 // ---------------------------------------------------------------- 汇总
 console.log('');

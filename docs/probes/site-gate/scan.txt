@@ -10,5 +10,9 @@
   PASS  目标在容器内找
   PASS  普通步骤仍是 document 作用域
   PASS  普通步骤仍查原选择器
+  PASS  auto 且有目标 ⇒ 保留
+  PASS  auto 没目标 ⇒ 丢掉
+  PASS  human 没目标 ⇒ 保留（只认不做是有意义的）
+  PASS  空特征 ⇒ 丢掉
 
-结果：12 通过 / 0 失败
+结果：16 通过 / 0 失败

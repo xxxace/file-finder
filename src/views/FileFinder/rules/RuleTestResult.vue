@@ -37,6 +37,22 @@
             <span v-else class="good">取到了{{ last.pageTitle ? '：' + last.pageTitle : '' }}</span>
         </div>
 
+        <!-- 撞上门槛：不是"抓不到"，是被墙挡住。给一个立刻能出手的按钮，别让人再去找入口 -->
+        <div v-if="last.gate" class="seg">
+            <span class="seg-title">门槛</span>
+            <span class="bad">
+                停在「{{ last.gate.name || last.gate.id }}」
+                <template v-if="last.gate.reason === 'human'">—— 这条特征标了交给人</template>
+                <template v-else>—— 点了没用，多半是按钮选错了</template>
+                <n-button size="tiny" type="primary" style="margin-left: 8px"
+                    @click="emit('takeover')">我来点一下</n-button>
+            </span>
+        </div>
+        <div v-for="(line, i) in last.gateLog" :key="'gl' + i" class="seg">
+            <span class="seg-title">已过</span>
+            <span class="good">{{ line }}</span>
+        </div>
+
         <div v-for="s in last.steps" :key="s.index" class="seg">
             <span class="seg-title">第 {{ s.index + 1 }} 步</span>
             <span :class="s.ok ? 'good' : 'bad'">
@@ -95,6 +111,7 @@ defineProps<{ last: TestRun | null; challenging?: boolean }>();
 const emit = defineEmits<{
     challenge: [];
     clearSession: [];
+    takeover: [];
     close: [];
 }>();
 </script>

@@ -37,6 +37,7 @@ import { clearSiteSession, passChallenge, runExtract } from './siteFetch';
 import type { PageSnapshot } from './siteFetch';
 import { openVisiblePage, runFlows, visiblePageUrl } from './siteActions';
 import { prepareRun } from './gateScan';
+import { runTakeover } from './takeover';
 import { pickImageOnPage, recordOnPage } from './siteRecord';
 import { deriveTemplate, expandUrl } from './urlTemplate';
 import type { StepOutcome } from './siteActions';
@@ -96,6 +97,18 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         for (const s of rule.steps ?? []) {
             if ((s.act === 'type' || s.act === 'click') && !s.selector) {
                 sendJson(res, { code: 400, error: '动作步骤缺少 selector' });
+                return;
+            }
+        }
+        // 卡口的软校验同口径：没有特征就永远命不中；`auto` 没有目标就是"点了没反应"。
+        // 两种都会在库里堆成"看着有、其实没用"的假规则，所以在唯一写入点挡掉。
+        for (const g of rule.gates ?? []) {
+            if (!Array.isArray(g.when) || !g.when.some(w => !!(w && (w.css || w.url || w.text)))) {
+                sendJson(res, { code: 400, error: `卡口「${g.name || g.id}」没有特征（when）` });
+                return;
+            }
+            if (g.on !== 'human' && !g.do) {
+                sendJson(res, { code: 400, error: `自动卡口「${g.name || g.id}」缺少目标（do）` });
                 return;
             }
         }
@@ -328,6 +341,22 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             return;
         }
         const r = await recordOnPage(target, body.query || '', abortOnClose(res));
+        if (!res.writableEnded) sendJson(res, { code: 200, ...r });
+    }
+
+    /**
+     * 接管：撞上过不去的墙（年龄验证 / 登录 / 验证码）时，开一个可见窗交给主人。
+     * 他点一下那个按钮 ⇒ 回传一条卡口候选（容器 + 目标），前端塞进规则的 `gates` 等他保存。
+     * ⚠️ 长请求，不要加超时；取消靠 `abortOnClose`（前端 abort / 关窗都会断连接）。
+     */
+    async function takeoverRule(req: ReqLike, res: http.ServerResponse) {
+        const body = (req.body || {}) as { url?: string; rule?: SiteRule; query?: string };
+        const target = targetOf(body);
+        if (!target) {
+            sendJson(res, { code: 400, error: '缺少 url 或 rule' });
+            return;
+        }
+        const r = await runTakeover(target, abortOnClose(res));
         if (!res.writableEnded) sendJson(res, { code: 200, ...r });
     }
 
@@ -1071,6 +1100,11 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         ['/assistant/record', (req, res) => {
             const method = req.method?.toUpperCase();
             if (method === 'POST') return recordActions(req, res);
+            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
+        }],
+        ['/assistant/takeover', (req, res) => {
+            const method = req.method?.toUpperCase();
+            if (method === 'POST') return takeoverRule(req, res);
             return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
         }],
         ['/assistant/faces', (req, res) => {
