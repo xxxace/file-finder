@@ -349,3 +349,22 @@ test('演员搜索列表脚本：一次抽回 名字 / 头像 / 站内链接', (
     });
     assert.equal(out.items[1].avatarUrl, 'https://cdn.example/x.jpg');
 });
+
+test('runActors：去重同名演员且保留顺序与带 link 项', () => {
+    const page = el('html', {}, [
+        el('div', { class: 'stars' }, [
+            el('a', {}, ['愛花']),
+            el('a', { href: '/star/aa2' }, ['B子']),
+            el('a', { href: '/star/aa1' }, ['愛花']),
+            el('a', { href: '/star/aa2-dup' }, ['B子']),
+        ]),
+    ]);
+    const fields: SiteFields = {
+        actors: { candidates: [{ kind: 'css', selector: '.stars a', attr: 'text', linkAttr: 'href', multi: true }] },
+    };
+    const out = runScript(buildExtractScript(fields), page) as ExtractedFields;
+    assert.deepEqual(out.actors, [
+        { name: '愛花', link: 'https://ex.test/star/aa1' },
+        { name: 'B子', link: 'https://ex.test/star/aa2' },
+    ]);
+});

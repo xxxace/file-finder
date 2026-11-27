@@ -398,7 +398,7 @@ export function buildExtractScript(fields: SiteFields): string {
             if(one) vals.push(one);
           }
           if(vals.length){
-            var seen = {}, uniq = [];
+            var seen = Object.create(null), uniq = [];
             for(var m=0;m<vals.length;m++){ if(!seen[vals[m]]){ seen[vals[m]]=1; uniq.push(vals[m]); } }
             return uniq;
           }
@@ -422,15 +422,21 @@ export function buildExtractScript(fields: SiteFields): string {
       function runActors(fr){
         if(!fr || !fr.candidates) return [];
         for(var i=0;i<fr.candidates.length;i++){
-          var c = fr.candidates[i], list = [];
+          var c = fr.candidates[i], list = [], seenIdx = Object.create(null);
           var nodes = nodesOf(c);
           for(var k=0;k<nodes.length;k++){
             var el = nodes[k];
             if(el.nodeType!==1) continue;
             var name = readElAttr(el, c.attr || 'text', null);
+            if(!name) continue;
             var link = c.linkAttr ? readLink(el, c.linkAttr) : '';
-            if(!name && !link) continue;
-            if(name) list.push(link ? { name: name, link: link } : { name: name });
+            var existing = seenIdx[name];
+            if(existing !== undefined){
+              if(link && !list[existing].link) list[existing].link = link;
+              continue;
+            }
+            seenIdx[name] = list.length;
+            list.push(link ? { name: name, link: link } : { name: name });
           }
           if(list.length) return list;
         }
@@ -495,7 +501,7 @@ export function buildActorListExtractScript(spec: ActorSearchSpec): string {
           if(k === 'srcset' && v) v = v.split(',')[0].replace(/\\s+/g,' ').trim().split(' ')[0];
           if(v) break;
         }
-        if(!v){
+        if(!v && a.indexOf('src') >= 0){
           var s = el.getAttribute('srcset');
           if(s) v = s.split(',')[0].replace(/\\s+/g,' ').trim().split(' ')[0];
         }
