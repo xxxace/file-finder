@@ -18,6 +18,8 @@ import { BrowserWindow } from 'electron';
 import { sleep, trackWindow, untrackWindow } from './queue';
 import { adoptSameOriginPopups, attachStealth, NAV_TIMEOUT, PARTITION } from './siteFetch';
 import { buildClearScript, buildReadScript, buildTakeoverScript, TAKE_KEY } from './pageScripts';
+import { travelTo } from './siteActions';
+import type { PreparedRun } from './gateScan';
 
 const POLL_MS = 400;
 /** 人在操作，给足 10 分钟（同点选/录制的尺度） */
@@ -43,8 +45,16 @@ export interface TakeoverResult {
 
 interface RawPick { a: 'pick' | 'cancel'; when?: string; do?: string; text?: string; pw?: boolean }
 
-export async function runTakeover(url: string, signal?: AbortSignal): Promise<TakeoverResult> {
+export async function runTakeover(url: string, signal?: AbortSignal, plan?: PreparedRun): Promise<TakeoverResult> {
     if (!/^https?:/i.test(url)) return { ok: false, err: 'bad-url' };
+
+    // 先把已录的动作走一遍：撞墙的位置通常在流程走到一半，不是入口
+    let landed = url;
+    if (plan && (plan.gates.length > 0 || plan.flows.some(f => f.steps.length > 0))) {
+        const t = await travelTo(plan, { signal });
+        if (signal?.aborted) return { ok: false, cancelled: true };
+        landed = t.url;
+    }
 
     const win = new BrowserWindow({
         width: 1_100,
@@ -77,7 +87,7 @@ export async function runTakeover(url: string, signal?: AbortSignal): Promise<Ta
         attachStealth(win);
         adoptSameOriginPopups(win);
         await Promise.race([
-            win.loadURL(url).catch(() => undefined),
+            win.loadURL(landed).catch(() => undefined),
             sleep(NAV_TIMEOUT, signal).catch(() => undefined),
         ]);
         try {

@@ -301,12 +301,14 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
      */
     async function pickImage(req: ReqLike, res: http.ServerResponse) {
         const body = (req.body || {}) as { url?: string; rule?: SiteRule; query?: string; kind?: 'cover' | 'text' | 'link' };
-        const target = targetOf(body);
+        // 有规则就先按规则算计划：点选窗要**先走一遍站内动作**，否则人一开窗站在首页
+        const plan = body.rule ? prepareRun(body.rule, body.query || '') : undefined;
+        const target = plan?.url || targetOf(body);
         if (!target) {
             sendJson(res, { code: 400, error: '缺少 url 或 rule' });
             return;
         }
-        const r = await pickImageOnPage(target, abortOnClose(res), body.kind || 'cover');
+        const r = await pickImageOnPage(target, abortOnClose(res), body.kind || 'cover', plan);
         if (!res.writableEnded) sendJson(res, { code: 200, ...r });
     }
 
@@ -335,6 +337,8 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
     /** 录制动作：用户在可见窗里自己搜一次，我们把他做的「输入 / 点击」记成动作序列 */
     async function recordActions(req: ReqLike, res: http.ServerResponse) {
         const body = (req.body || {}) as { url?: string; rule?: SiteRule; query?: string };
+        // ⚠️ 录制**故意不预走流程**：录制的目的就是"从入口开始重新走一遍"，
+        // 先跳到详情页反而没东西可录。要重录就先把旧步骤删掉。
         const target = targetOf(body);
         if (!target) {
             sendJson(res, { code: 400, error: '缺少 url 或 rule' });
@@ -351,12 +355,13 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
      */
     async function takeoverRule(req: ReqLike, res: http.ServerResponse) {
         const body = (req.body || {}) as { url?: string; rule?: SiteRule; query?: string };
-        const target = targetOf(body);
+        const plan = body.rule ? prepareRun(body.rule, body.query || '') : undefined;
+        const target = plan?.url || targetOf(body);
         if (!target) {
             sendJson(res, { code: 400, error: '缺少 url 或 rule' });
             return;
         }
-        const r = await runTakeover(target, abortOnClose(res));
+        const r = await runTakeover(target, abortOnClose(res), plan);
         if (!res.writableEnded) sendJson(res, { code: 200, ...r });
     }
 

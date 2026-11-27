@@ -13,6 +13,8 @@ import {
     buildClearScript, buildPickerScript, buildReadScript, buildRecorderScript, PICK_KEY, REC_KEY,
 } from './pageScripts';
 import { replaceQueryInValue } from './urlTemplate';
+import { travelTo } from './siteActions';
+import type { PreparedRun } from './gateScan';
 
 const POLL_MS = 400;
 /** 用户自己操作的窗口，给足 10 分钟 */
@@ -29,7 +31,17 @@ async function runInteractive(
     mode: 'pick' | 'record',
     signal?: AbortSignal,
     pickKind: 'cover' | 'text' | 'link' = 'cover',
+    plan?: PreparedRun,
 ): Promise<{ ok: boolean; value: unknown; err?: string; cancelled?: boolean }> {
+    // 先把「站内动作」走一遍，再开窗交给人点。
+    // 不走这一步，录过动作的站在点选时人还站在首页，明明录了也一步都不会点（主人 2026-11-27 当场发现）。
+    let landed = url;
+    if (plan && (plan.gates.length > 0 || plan.flows.some(f => f.steps.length > 0))) {
+        const t = await travelTo(plan, { signal });
+        if (signal?.aborted) return { ok: false, value: null, cancelled: true };
+        landed = t.url;
+    }
+
     const win = new BrowserWindow({
         width: 1_100,
         height: 800,
@@ -67,7 +79,7 @@ async function runInteractive(
         attachStealth(win);
         adoptSameOriginPopups(win);
         await Promise.race([
-            win.loadURL(url).catch(() => undefined),
+            win.loadURL(landed).catch(() => undefined),
             sleep(NAV_TIMEOUT, signal).catch(() => undefined),
         ]);
 
@@ -125,8 +137,9 @@ export async function pickImageOnPage(
     url: string,
     signal?: AbortSignal,
     kind: 'cover' | 'text' | 'link' = 'cover',
+    plan?: PreparedRun,
 ): Promise<PickResult> {
-    const r = await runInteractive(url, 'pick', signal, kind);
+    const r = await runInteractive(url, 'pick', signal, kind, plan);
     if (!r.ok) return { ok: false, err: r.err, cancelled: r.cancelled };
     const v = (r.value || {}) as {
         selector?: string; xpath?: string; attr?: string; src?: string; weak?: boolean; cancel?: boolean;
@@ -140,8 +153,9 @@ export async function recordOnPage(
     url: string,
     query: string,
     signal?: AbortSignal,
+    plan?: PreparedRun,
 ): Promise<RecordResult> {
-    const r = await runInteractive(url, 'record', signal);
+    const r = await runInteractive(url, 'record', signal, 'cover', plan);
     if (!r.ok) return { ok: false, steps: [], err: r.err, cancelled: r.cancelled };
     const raw = Array.isArray(r.value) ? (r.value as RecStep[]) : [];
     const steps = raw

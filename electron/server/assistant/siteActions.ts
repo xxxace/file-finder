@@ -55,6 +55,11 @@ const STEP_SETTLE_MS = 600;
 /** 同一 (步骤, 卡口) 最多自动过几次。循环没有界，就等于回到"空转到超时"那个坑 */
 const GATE_MAX_ROUNDS = 3;
 
+/** `stopAfterSteps`：只走动作、不抽字段 —— 点选/录制/接管靠它「先走到目标页」 */
+export interface RunFlowOptions<T> extends RunExtractOptions<T> {
+    stopAfterSteps?: boolean;
+}
+
 /**
  * 执行「动作序列 → 抽取」。
  *
@@ -71,7 +76,7 @@ export async function runSteps<T = unknown>(
     url: string,
     planned: PlannedStep[],
     extractScript: string,
-    opts: RunExtractOptions<T> = {},
+    opts: RunFlowOptions<T> = {},
     gates: PlannedGate[] = [],
 ): Promise<StepsResult> {
     const { timeoutMs = POLL_TIMEOUT, signal, captureSnapshot = true } = opts;
@@ -132,6 +137,14 @@ export async function runSteps<T = unknown>(
     const scanScript = gates.length ? buildScanScript(gates) : '';
     const gateLog: string[] = [];
     const gateSeen = new Map<string, string>();
+    /** 停手时也要知道"停在哪一页"——点选/接管的窗口就从这儿打开 */
+    const urlNow = (): string => {
+        try {
+            return win.webContents.getURL() || url;
+        } catch {
+            return url;
+        }
+    };
     const gatePass = async (label: string): Promise<StepsResult | null> => {
         if (!gates.length) return null;
         for (let round = 0; round < GATE_MAX_ROUNDS; round++) {
@@ -156,7 +169,7 @@ export async function runSteps<T = unknown>(
             if (!g) return null;
             if (g.on === 'human') {
                 return {
-                    ok: false, cf: false, err: 'gate', steps, httpStatus, gateLog,
+                    ok: false, cf: false, err: 'gate', steps, httpStatus, gateLog, finalUrl: urlNow(),
                     gate: { id: g.id, name: g.name, hint: g.hint, reason: 'human' },
                 };
             }
@@ -164,7 +177,7 @@ export async function runSteps<T = unknown>(
             if (gateSeen.get(`${label}:${g.id}`) === fp) {
                 // 同一个按钮、同一个页面 ⇒ 点了没用，点第三次也一样
                 return {
-                    ok: false, cf: false, err: 'gate', steps, httpStatus, gateLog,
+                    ok: false, cf: false, err: 'gate', steps, httpStatus, gateLog, finalUrl: urlNow(),
                     gate: { id: g.id, name: g.name, reason: 'stuck' },
                 };
             }
@@ -289,6 +302,14 @@ export async function runSteps<T = unknown>(
             }
         }
 
+        // 只走动作、不抽字段：点选 / 录制 / 接管靠这条路「先站到该站的那一页」。
+        // 抽字段那一步会白等一个轮询周期，对这三种入口毫无意义。
+        if (opts.stopAfterSteps) {
+            let title = '';
+            try { title = win.webContents.getTitle(); } catch { /* ignore */ }
+            return { ok: true, cf: false, steps, httpStatus, finalUrl: urlNow(), pageTitle: title, gateLog };
+        }
+
         // ③ 抽取（幂等 ⇒ 允许重试 + 懒加载补滚 + isReady 判据）
         // 抽之前再过一遍闸：卡口可能在最后一步的导航里才弹出来
         const gExtract = await gatePass('extract');
@@ -359,7 +380,7 @@ export async function runSteps<T = unknown>(
  * ⚠️ 卡口命中（要人 / 点了没用）**直接收工**，不换下一条流程 ——
  * 换一条也会撞同一堵墙，白白多等一个导航周期。
  */
-export async function runFlows<T = unknown>(plan: PreparedRun, opts: RunExtractOptions<T> = {}): Promise<StepsResult> {
+export async function runFlows<T = unknown>(plan: PreparedRun, opts: RunFlowOptions<T> = {}): Promise<StepsResult> {
     let last: StepsResult | null = null;
     for (const flow of plan.flows) {
         if (opts.signal?.aborted) {
@@ -373,6 +394,28 @@ export async function runFlows<T = unknown>(plan: PreparedRun, opts: RunExtractO
         if (opts.deadline && Date.now() >= opts.deadline) return r;
     }
     return last ?? { ok: false, cf: false, err: 'timeout', steps: [] };
+}
+
+/**
+ * 按流程走到「该停下的那一页」，只为拿到地址。
+ *
+ * 存在的理由：点选 / 录制 / 接管原本只打开 `detailUrl` —— 对「必须先站内搜索」的站，
+ * 人一开窗就站在首页，明明录过动作也一步都不会点（主人 2026-11-27 当场发现）。
+ * 这里复用同一条流程（含卡口），走完把落点交回去。
+ *
+ * 没有动作也没有卡口 ⇒ 原样返回 detailUrl：不多开一次窗、不多等一次导航。
+ */
+export async function travelTo(
+    plan: PreparedRun,
+    opts: RunFlowOptions<unknown> = {},
+): Promise<{ url: string; stoppedBy?: string }> {
+    const hasSteps = plan.flows.some(f => f.steps.length > 0);
+    if (!hasSteps && !plan.gates.length) return { url: plan.url };
+    const r = await runFlows(plan, { ...opts, stopAfterSteps: true, captureSnapshot: false });
+    return {
+        url: r.finalUrl || plan.url,
+        stoppedBy: r.err === 'gate' ? (r.gate?.name || r.gate?.id) : undefined,
+    };
 }
 
 /**
