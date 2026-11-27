@@ -21,7 +21,14 @@ import {
     readRegistry, serialOfDrive, setDiskLabel, splitPath, syncRegistry, toFullPath, writeRegistry,
 } from '../utils/driveIdentity';
 import type { DiskRegistry } from '../utils/driveIdentity';
-import { DIR_COVER_FILES, isDirCover } from './dirCover';
+import {
+    DIR_COVER_FILES,
+    GENERIC_COVER_NAMES,
+    classifyDirCoverName,
+    isDirCover,
+} from './dirCover';
+import { evaluateWorkDir } from './folderClassify';
+export { evaluateWorkDir };
 import {
     BEFORE_RESTORE_PATH, CACHE_DB_PATH, CACHE_VERSION, beginRestore, cacheBackup, endRestore,
     collectReferencedSigsFromCache, exportAllCacheDocs, exportCompactSnapshot, findAllCachedCovers, findCache,
@@ -74,7 +81,8 @@ export type FileInfoFiles = {
     size: number;
 };
 
-export type FileKind = 'folder' | 'image' | 'video' | 'file';
+export type FileKind = 'folder' | 'work' | 'image' | 'video' | 'file';
+export type FolderRole = 'person' | 'category';
 
 /**
  * 一个条目。
@@ -104,6 +112,7 @@ export interface FileInfo {
     /** 封面文件夹里的其它文件（含视频）。只有 cover 收敛出来的条目才有 */
     files?: FileInfoFiles[];
     type: FileKind;
+    folderRole?: FolderRole;
     /** 字节数。封面条目是目录内所有文件之和 */
     size: number;
     /**
@@ -265,7 +274,7 @@ async function makeDirCover(
     prev: Map<string, FileInfo> | undefined,
     /** 见 makeRenditions 的 @param pending：只登记不等待，由调用方在扫描结束后统一 await */
     pending: Promise<unknown>[],
-): Promise<{ sig: string; mtime: number; bytes: number } | null> {
+): Promise<{ sig: string; mtime: number; bytes: number; role: FolderRole } | null> {
     for (const name of DIR_COVER_FILES) {
         const filepath = `${dirPath}/${name}`;
         let stat: fs.Stats;
@@ -276,19 +285,20 @@ async function makeDirCover(
         } catch {
             continue;
         }
+        const role: FolderRole = classifyDirCoverName(name) ?? 'category';
         // ★ 复用闸门：上次这张脸**取自同一个源、且那个源此后没被改过** ⇒ 不重抽。
         //   ⚠️ 判据里必须有 mtime **和** 字节数：只比 mtime 会漏掉"等长替换 + mtime 被保留"
         //   （同步工具会干这事）。命中就沿用旧指纹 —— 图没重出，指纹当然也不该变。
         const hit = prev?.get(dirRel);
         if (hit?.sig && hit.srcMtime === stat.mtimeMs && hit.srcBytes === stat.size
             && hasBin(previewNameOf(hit.sig))) {
-            return { sig: hit.sig, mtime: stat.mtimeMs, bytes: stat.size };
+            return { sig: hit.sig, mtime: stat.mtimeMs, bytes: stat.size, role };
         }
         // ext 用**文件名自己的**（可能是 webp）：`makeRenditions` 靠它选走图片还是视频链路，
         // 写死 'jpg' 会让"这张其实是 webp"这件事在参数上撒谎（webp 的解码兜底不在这条判断里，
         // 在 `imageRenditions` 内部，所以写死也不报错 —— 正因如此更容易被误读）
         const sig = await makeRenditions(filepath, getExt(name), pending);
-        if (sig) return { sig, mtime: stat.mtimeMs, bytes: stat.size };
+        if (sig) return { sig, mtime: stat.mtimeMs, bytes: stat.size, role };
     }
     return null;
 }
@@ -301,7 +311,7 @@ async function makeDirCover(
  * 不缓存的降级路径给完整路径。原来是在函数内部拿 `relOf()` 从 diskDir 反推 ——
  * 那等于让一个字符串操作隐式决定数据的存储形态，调用方想说什么都插不上手。
  */
-async function readFolder(
+export async function readFolder(
     diskDir: string,
     mode: string,
     serial: string,
@@ -403,6 +413,7 @@ async function readFolder(
                     info.sig = avatar.sig;
                     info.srcMtime = avatar.mtime;
                     info.srcBytes = avatar.bytes;
+                    info.folderRole = avatar.role;
                 }
             } else if (info.type === 'image' || info.type === 'video') {
                 // ★ 复用闸门（第 2 条抽帧路径）：同名**且同大小**才算"这个文件没变"
@@ -468,8 +479,6 @@ async function handleCover(
     serial: string,
     storeDir: string,
     prev: Map<string, FileInfo> | undefined,
-    /** 与调用方（readFolder）**共用同一个**收集袋：收敛封面也是这一屏的一个条目，
-     *  用同一个袋才能让它的写盘跟别的条目的解码重叠（见 makeRenditions 的 @param pending） */
     pending: Promise<unknown>[],
 ): Promise<FileInfo[] | null> {
     let filenames: string[];
@@ -477,80 +486,43 @@ async function handleCover(
         filenames = await fsasync.readdir(diskDir);
     } catch (e) {
         console.error('[handleCover] 读取目录失败:', diskDir, e);
-        // ⚠️ 返回 `null`（="我没法收敛它，按普通目录列出"），**不要返回 `[]`**。
-        // 调用方写的是 `if (converged) { ...; continue; }` —— **空数组是 truthy**，
-        // 于是这个子目录会被 `continue` 静默跳过：既没收敛、也没当成目录，
-        // **连名字都不出现在列表里**。用户会以为那个文件夹不存在。
-        // 返回 null 才会落到下面按普通目录列出 —— 降级成"没有封面"，而不是"不存在"。
         return null;
     }
 
-    // 第一关：里面还有子目录吗？
-    // readdir 只给名字，是不是目录必须逐个 stat 确认；顺便把"确定是文件"的那些挑出来。
     const fileNames: string[] = [];
+    const statMap = new Map<string, fs.Stats>();
     for (const name of filenames) {
-        // 目录封面图（avatar.jpg / cover.jpg）是"这个目录的脸"，不是这个目录里某部片子的封面。
-        // 必须在选封面之前就摘掉，否则它会被当成封面候选去收敛 —— 那会把目录里
-        // 所有片子都塞进 files 清单，第一层只剩一张脸，片子全消失。
-        if (name.startsWith('.') || excludedFiles.includes(name) || isDirCover(name)) continue;
-
+        if (name.startsWith('.') || excludedFiles.includes(name)) continue;
         try {
-            if ((await fsasync.stat(`${diskDir}/${name}`)).isDirectory()) {
-                return null;      // 分类目录 → 保持目录形态
+            const st = await fsasync.stat(`${diskDir}/${name}`);
+            if (st.isDirectory()) {
+                return null;
             }
+            fileNames.push(name);
+            statMap.set(name, st);
         } catch {
-            continue;             // 连 stat 都失败的项直接忽略
-        }
-
-        fileNames.push(name);
-    }
-
-    // 第二关：纯文件目录里有封面图吗？
-    let coverIndex = -1;
-    let size = 0;
-    const files: FileInfoFiles[] = [];
-
-    for (let i = 0; i < fileNames.length; i++) {
-        const file = fileNames[i];
-
-        if (coverIndex === -1 && /\.(jpe?g|png|bmp|gif|svg|psd|webp)$/i.test(file)) {
-            coverIndex = i;
             continue;
         }
-
-        try {
-            const stat = await fsasync.stat(`${diskDir}/${file}`);
-            size += stat.size;
-            files.push({ name: file, size: stat.size });
-        } catch {
-            // 单个文件读不到不影响整个封面
-        }
     }
 
-    if (coverIndex === -1) {
-        // 没有封面图 → 保持目录形态。
-        //
-        // 这里原来会「摊开」（里面有视频就把视频直接列到父层），但那会把**多部片子**的目录
-        // 打平到上一层：`示例演员A/` 里直接放着 TST-205、TST-206 两部片子，摊开后第一层就
-        // 冒出两个裸视频，和「番号目录收敛成封面」混在一起，粒度完全乱了。
-        // 而它和 `示例演员E/`（11 个视频 + 2 个子目录）本来就是同一类东西 —— 演员目录，只是
-        // 里面装的片子数不同。真正的分界线是「里面是一部片子还是多部片子」，不是有没有子目录。
-        //
-        // 所以：第一层只出现「目录」和「封面条目」两种格子，不再出现裸视频。
-        return null;
+    const dirName = path.basename(diskDir);
+    const evaluated = evaluateWorkDir(dirName, fileNames, false);
+    if (!evaluated) return null;
+
+    const file = evaluated.coverFile;
+    const stat = statMap.get(file);
+    if (!stat) return [];
+
+    let size = 0;
+    const files: FileInfoFiles[] = [];
+    for (const other of evaluated.otherFiles) {
+        const st = statMap.get(other);
+        if (!st) continue;
+        size += st.size;
+        files.push({ name: other, size: st.size });
     }
 
-    const file = fileNames[coverIndex];
     const filepath = `${diskDir}/${file}`;
-
-    let stat: fs.Stats;
-    try {
-        stat = await fsasync.stat(filepath);
-    } catch {
-        // 列目录之后封面图被删/改名了，这个条目直接消失
-        return [];
-    }
-
     const ext = getExt(file);
     const info: FileInfo = {
         dir: storeDir,
@@ -559,7 +531,7 @@ async function handleCover(
         ext,
         files,
         size: size + stat.size,
-        type: getFileType(ext),
+        type: 'work',
     };
 
     // 原代码这里还有一层 if (!isVideo(ext))，但 coverIndex 只会落在上面那条图片正则上，
@@ -647,8 +619,8 @@ async function getFileTree(req: Req, res: http.ServerResponse) {
 export type WiredFileInfo = WiredBase & {
     /** 网格图片名（`t-<sig>.enc`）。为空 = 这一条没有图，界面画空白卡片 */
     thumb?: string;
-    /** 目录的脸：与 thumb 同一个文件，只是渲染层用不同尺寸显示（70%） */
-    avatar?: string;
+    /** 目录角色（person / category） */
+    folderRole?: FolderRole;
     /** 预览大图名（`p-<sig>.enc`）。**可能还没有** —— 老条目会在第一次看时才补 */
     preview?: string;
     /** 预览大图**此刻**是否已存在于本地（缺了就得靠 `p` 参数现场生成，见 /preview） */
@@ -661,7 +633,7 @@ export type WiredFileInfo = WiredBase & {
     cacheRelPath?: string;
 };
 
-type WiredBase = Omit<FileInfo, 'sig' | 'srcMtime' | 'srcBytes' | 'thumb' | 'avatar' | 'preview' | 'previewReady'>;
+type WiredBase = Omit<FileInfo, 'sig' | 'srcMtime' | 'srcBytes' | 'thumb' | 'preview' | 'previewReady'>;
 
 /**
  * 存储态 → 下发态：**只保留渲染层真正用得到的字段**（白名单）。
@@ -673,7 +645,7 @@ type WiredBase = Omit<FileInfo, 'sig' | 'srcMtime' | 'srcBytes' | 'thumb' | 'ava
  * 前端一个都不需要（多给一个字段 = 多一处会被误用的状态）。
  */
 export function pickFileInfo(raw: FileInfo): WiredBase {
-    return {
+    const out: WiredBase = {
         dir: raw.dir,
         name: raw.name,
         isDirectory: raw.isDirectory,
@@ -682,6 +654,8 @@ export function pickFileInfo(raw: FileInfo): WiredBase {
         type: raw.type,
         size: raw.size,
     };
+    if (raw.folderRole) out.folderRole = raw.folderRole;
+    return out;
 }
 
 /**
@@ -766,25 +740,13 @@ async function wire(items: FileInfo[], serial = '', relPath = '', live = true): 
 
     return sized.map(item => {
         const base = pickFileInfo(item);
-        // 图片名在这里**现拼**（唯一出口）。两种角色共用同一个文件：
-        // 图片/视频条目 → thumb；目录条目 → avatar（渲染层按 item.avatar 决定画多大）。
         const name = thumbNameOf(item.sig);
-        // 「在不在」只看内存集合。不在就不下发 —— 免得网格里一排 404 白框
-        // （bin 仓整个没就绪时 `hasBin` 恒假，正好等于"这一版没有图"，界面不会炸）。
         const exists = hasBin(name);
-        const isFolder = item.type === 'folder';
         const previewName = previewNameOf(item.sig);
         return {
             ...base,
-            thumb: exists && !isFolder ? name : undefined,
-            avatar: exists && isFolder ? name : undefined,
-            // 预览名**只在这两种情况下发**：
-            //   ① 本地已经有这张大图；
-            //   ② 这一屏是真盘、而且这一条是**图片** —— 那才可能现场生成（读一次源、存下来）。
-            // 离线层、或视频条目，都**不发**：那种请求注定 404（离线没有源可读；视频的图
-            // 在扫描抽帧那一刻就有了，缺了就是抽帧失败，再问一次也不会有）。
-            // ⇒ 界面上不会再出现"一个必然失败的请求"，缩略图就是当前的最终答案。
-            preview: (hasBin(previewName) || (live && item.type === 'image')) ? previewName : undefined,
+            thumb: exists ? name : undefined,
+            preview: (hasBin(previewName) || (live && (item.type === 'image' || item.type === 'work'))) ? previewName : undefined,
             previewReady: hasBin(previewName),
         };
     });
@@ -2162,7 +2124,6 @@ async function searchAllController(req: Req, res: http.ServerResponse) {
         const base = pickFileInfo(item);
         const thumbName = thumbNameOf(item.sig);
         const exists = hasBin(thumbName);
-        const isFolder = item.type === 'folder';
         const previewName = previewNameOf(item.sig);
         const dir = live ? toFullPath(drive, item.dir) : toAnchorPath(serial, item.dir);
         const diskLabel = live
@@ -2171,9 +2132,8 @@ async function searchAllController(req: Req, res: http.ServerResponse) {
         return {
             ...base,
             dir,
-            thumb: exists && !isFolder ? thumbName : undefined,
-            avatar: exists && isFolder ? thumbName : undefined,
-            preview: (hasBin(previewName) || (live && item.type === 'image')) ? previewName : undefined,
+            thumb: exists ? thumbName : undefined,
+            preview: (hasBin(previewName) || (live && (item.type === 'image' || item.type === 'work'))) ? previewName : undefined,
             previewReady: hasBin(previewName),
             diskLabel,
             cacheRelPath: docRelPath,
@@ -2195,10 +2155,7 @@ async function setDiskLabelController(req: Req, res: http.ServerResponse) {
 }
 
 const ILLEGAL_FILENAME_RE = /[<>:"/\\|?*\x00-\x1f]/;
-const GENERIC_COVER_STEMS = new Set([
-    'cover', 'folder', 'front', 'avatar', 'thumb', 'thumbnail',
-    'poster', 'default', 'preview', 'fanart', 'back', 'cd', 'disc',
-]);
+const GENERIC_COVER_STEMS = new Set(GENERIC_COVER_NAMES);
 const BUNDLE_SEP_RE = /^[-_. \[(]/;
 
 function replaceStemWithFolder(stem: string, oldFolderName: string, newFolderName: string): string | null {
@@ -2251,11 +2208,12 @@ async function planBundleInnerRenames(
         }
     }
 
+    const videoFiles = nonCoverFiles.filter(f => isVideo(getExt(f)));
     for (const file of nonCoverFiles) {
         const fStem = getFilename(file);
         const fExt = getExt(file);
         let nextStem = replaceStemWithFolder(fStem, oldFolderName, newFolderName);
-        if (!nextStem && nonCoverFiles.length === 1) {
+        if (!nextStem && isVideo(fExt) && videoFiles.length === 1) {
             nextStem = newFolderName;
         }
         if (nextStem) {

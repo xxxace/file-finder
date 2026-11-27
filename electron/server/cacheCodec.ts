@@ -17,6 +17,7 @@ interface SlimFileInfo {
     g?: string;
     sb?: number;
     sm?: number;
+    r?: 'p' | 'c';
 }
 
 const ZSTD_OPTIONS = {
@@ -53,6 +54,8 @@ export function encodeCacheData(relPath: string, items: FileInfo[]): Buffer {
         if (it.sig !== undefined) entry.g = it.sig;
         if (it.srcBytes !== undefined) entry.sb = it.srcBytes;
         if (it.srcMtime !== undefined) entry.sm = it.srcMtime;
+        if (it.folderRole === 'person') entry.r = 'p';
+        else if (it.folderRole === 'category') entry.r = 'c';
         slim[idx] = entry;
     }
     const jsonBuf = Buffer.from(JSON.stringify(slim), 'utf8');
@@ -84,6 +87,8 @@ export function decodeCacheData(relPath: string, blob: Buffer | Uint8Array): Fil
         if (raw.g !== undefined) item.sig = raw.g;
         if (raw.sb !== undefined) item.srcBytes = raw.sb;
         if (raw.sm !== undefined) item.srcMtime = raw.sm;
+        if (raw.r === 'p') item.folderRole = 'person';
+        else if (raw.r === 'c') item.folderRole = 'category';
         out[idx] = item;
     }
     return out;

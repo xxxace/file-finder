@@ -21,7 +21,22 @@
  * （找缺封面的深度重扫）。各留副本时，加格式漏改一边的后果不是"少认一张图"，
  * 而是助手认为"这个目录没脸" → 把已有的 webp 封面**再覆盖一遍**。
  */
+export const PERSON_COVER_FILES = ['avatar.jpg', 'avatar.webp'] as const;
+export const CATEGORY_COVER_FILES = ['cover.jpg', 'cover.webp'] as const;
 export const DIR_COVER_FILES = ['avatar.jpg', 'cover.jpg', 'avatar.webp', 'cover.webp'];
+
+export const GENERIC_COVER_NAMES: readonly string[] = [
+    'cover', 'folder', 'front', 'avatar', 'thumb', 'thumbnail',
+    'poster', 'default', 'preview', 'fanart', 'back', 'cd', 'disc',
+];
+
+/** 分类目录封面文件名对应的目录角色 */
+export function classifyDirCoverName(filename: string): 'person' | 'category' | null {
+    const lower = filename.toLowerCase();
+    if ((PERSON_COVER_FILES as readonly string[]).includes(lower)) return 'person';
+    if ((CATEGORY_COVER_FILES as readonly string[]).includes(lower)) return 'category';
+    return null;
+}
 
 /** 这个文件名是不是"目录封面"。大小写不敏感 —— NTFS 本来就不区分大小写 */
 export function isDirCover(name: string): boolean {

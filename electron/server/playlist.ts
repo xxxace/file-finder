@@ -219,9 +219,8 @@ export function wireItem(item: PlaylistItem, drive: string, missing = false): Wi
         files: item.files,
         type: item.type,
         size: item.size,
-        thumb: hasT && !isFolder ? tName : undefined,
-        avatar: hasT && isFolder ? tName : undefined,
-        preview: (hasP || (!!drive && item.type === 'image')) ? pName : undefined,
+        thumb: hasT ? tName : undefined,
+        preview: (hasP || (!!drive && (item.type === 'image' || item.type === 'work'))) ? pName : undefined,
         previewReady: hasP,
         missing: missing || undefined,
     };

@@ -26,7 +26,7 @@ export interface PlaylistItem {
     relPath: string;
     name: string;
     ext?: string;
-    type: 'folder' | 'image' | 'video' | 'file';
+    type: 'folder' | 'work' | 'image' | 'video' | 'file';
     size: number;
     /** 缩略图指纹 ⇒ 货架/详情网格直接取 bin 仓的图，零读盘 */
     sig?: string;
