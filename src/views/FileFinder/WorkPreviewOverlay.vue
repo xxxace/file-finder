@@ -156,13 +156,30 @@ function openActor(actorId: string) {
     emit('open-actor', actorId);
 }
 
+/**
+ * 方向键连发的节流（**只锁键盘，不锁按钮**）。
+ *
+ * naive 原装是 key repeat 直通（约 30Hz），而清晰大图是"停住 0.3s 才升级" ⇒ 掠过时
+ * 根本不发大图请求，观感会从"前几张在等图"断层到"全命中瞬移"。锁 100ms 把断层抹平。
+ * 工具条点按是人的手速，一次都不该丢 —— 所以节流留在这里（键盘侧），不进 usePreview。
+ */
+const KEY_MIN_MS = 100;
+let lastKeyNav = 0;
+const navByKey = (delta: -1 | 1) => {
+    const now = performance.now();
+    if (now - lastKeyNav < KEY_MIN_MS) return;
+    lastKeyNav = now;
+    if (delta < 0) emit('prev');
+    else emit('next');
+};
+
 const onKeydown = (e: KeyboardEvent) => {
     if (!props.show) return;
     const stop = () => { e.preventDefault(); e.stopPropagation(); };
     if (e.key === 'Escape') { stop(); close(); return; }
     if (e.key === 'Enter') { stop(); emit('locate-grid'); return; }
-    if (e.key === 'ArrowLeft') { stop(); emit('prev'); return; }
-    if (e.key === 'ArrowRight') { stop(); emit('next'); return; }
+    if (e.key === 'ArrowLeft') { stop(); navByKey(-1); return; }
+    if (e.key === 'ArrowRight') { stop(); navByKey(1); return; }
     if (e.key === 'ArrowUp') { stop(); emit('zoom', 1); return; }
     if (e.key === 'ArrowDown') { stop(); emit('zoom', -1); }
 };

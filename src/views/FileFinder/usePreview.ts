@@ -140,18 +140,15 @@ export function usePreview(deps: {
 
     /**
      * 翻页（`delta = ±1`）。首尾**环绕**（与改造前一致）。
-     * 100ms 节流：按住方向键时 OS key repeat 约 30Hz，不锁上限只在"停住升级"那里吃亏 ——
-     * 掠过时根本不发大图请求，观感会从"前几张在等图"断层到"全命中瞬移"。
+     *
+     * ⚠️ 节流**不在这里**：按键连发（OS key repeat 约 30Hz）由浮层在 keydown 里锁 100ms，
+     * 工具条点按是人的手速、一次都不该丢 —— 两件事放在同一处必然有一头吃亏
+     * （放在这里时，快速连点两下"下一条"会静默丢掉第二下）。
      */
-    const STEP_MIN_MS = 100;
-    let lastStepAt = 0;
     const goStep = (delta: number) => {
         if (!previewOpen.value) return;
         const n = total.value;
         if (n <= 1) return;
-        const now = performance.now();
-        if (now - lastStepAt < STEP_MIN_MS) return;
-        lastStepAt = now;
         const i = previewIndex.value;
         const next = ((i + delta) % n + n) % n;
         const e = previewEntries.value[next];
