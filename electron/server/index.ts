@@ -56,6 +56,7 @@ import type { HitRecord } from './assistant/hits';
 import { loadRules, mergeRules } from './assistant/rules';
 import type { SiteRule } from './assistant/rules';
 import { createPlaylistRoutes } from './playlist';
+import { createLibraryRoutes } from './libraryRoutes';
 import { loadPlaylists, mergePlaylists, reconcileItemSnapshots } from './playlistStore';
 import type { Playlist } from './playlistStore';
 import { inventoryRedundantStorage, purgeRedundantStorage, readCleanupAsset } from './storageCleanup';
@@ -2568,6 +2569,15 @@ for (const [assistantPath, assistantHandler] of createAssistantRoutes({ sendJson
 // sendJson/dataDir 依赖注入（不 import 本文件，避免循环引用）。所有路由零读盘。
 for (const [playlistPath, playlistHandler] of createPlaylistRoutes({ sendJson, dataDir: config.userBasePath })) {
     route(playlistPath, playlistHandler);
+}
+
+// 领域库（演员 / 作品资料 / 手动分配）。同一模式：依赖注入 + 经 route() 咽喉点。
+// ⚠️ 这里只读 `library.sqlite` 与内存盘表，**零读盘**（跨盘作品列表拔盘也能列）。
+for (const [libraryPath, libraryHandler] of createLibraryRoutes({
+    sendJson, dataDir: config.userBasePath,
+    drives: async () => (await getDrives()).filter(d => d.root).map(d => ({ serial: d.serial, root: d.root })),
+})) {
+    route(libraryPath, libraryHandler);
 }
 
 route('/', function (_req, res) {

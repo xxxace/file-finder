@@ -14,6 +14,7 @@ import { createRouter, createWebHashHistory } from 'vue-router';
 import FilePage from '@/views/FileFinder/index.vue';
 // 非首屏页懒加载：首屏不必解析 Cache(1460) / Settings(405) / Playlists(336) 三页。
 // 首屏页保持静态导入 —— 它是进入应用就要用的那一个。
+const ActorsPage = () => import('@/views/Actors/index.vue');
 const PlaylistsPage = () => import('@/views/Playlists/index.vue');
 const CachePage = () => import('@/views/Cache/index.vue');
 const SettingsPage = () => import('@/views/Settings/index.vue');
@@ -24,6 +25,7 @@ export const router = createRouter({
     history: createWebHashHistory(),
     routes: [
         { path: '/', name: 'files', component: FilePage },
+        { path: '/actors', name: 'actors', component: ActorsPage },
         { path: '/playlists', name: 'playlists', component: PlaylistsPage },
         { path: '/cache', name: 'cache', component: CachePage },
         { path: '/tunnel', name: 'tunnel', component: TunnelPage },

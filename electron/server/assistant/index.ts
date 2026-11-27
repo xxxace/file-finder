@@ -57,7 +57,7 @@ import type { FrameRow } from './frame';
 import { getDrives } from '../../utils/driveIdentity';
 import { ensureGfriendsIndex } from './gfriends';
 import { scanActorFolders } from './avatarScan';
-import { matchActorAvatar, runAvatarFillJob } from './actorMatch';
+import { matchActorAvatar, startAvatarFillJob } from './actorMatch';
 import type { AvatarFillRow } from './actorMatch';
 
 type ReqLike = http.IncomingMessage & { params?: URLSearchParams; body?: any };
@@ -856,29 +856,13 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         sendJson(res, { code: 200, jobId: job.id, total: targets.length });
     }
 
-    /** 批量补演员头像（「演员」页的显式动作）。结果只写 `library.sqlite` + `bin.sqlite`，不碰移动硬盘。 */
-    async function startAvatarFill(
-        body: { actorIds?: string[] },
-        res: http.ServerResponse,
-    ) {
-        const ids = (body.actorIds ?? []).filter(Boolean);
-        if (!ids.length) {
-            sendJson(res, { code: 400, error: '缺少 actorIds' });
-            return;
-        }
-        const running = listJobs().find(j =>
-            j.kind === 'avatar-fill' && (j.status === 'running' || j.status === 'paused'));
-        if (running) {
-            sendJson(res, {
-                code: 200, jobId: running.id, total: running.progress.total, reused: true,
-                message: '上一次补头像还没结束，先继续或终止它',
-            });
-            return;
-        }
-        const rules = await loadRules(dataDir);
-        const job = createJob<AvatarFillRow>('avatar-fill', ids.length);
-        void runAvatarFillJob(ids, job, { dataDir, rules });
-        sendJson(res, { code: 200, jobId: job.id, total: ids.length });
+    /**
+     * 批量补演员头像（「演员」页的显式动作）。
+     * 结果只写 `library.sqlite` + `bin.sqlite`，**不碰移动硬盘**；创建逻辑在
+     * `actorMatch.startAvatarFillJob`（与 `/library/actors/avatars/fill` 共用一份）。
+     */
+    async function startAvatarFill(body: { actorIds?: string[] }, res: http.ServerResponse) {
+        sendJson(res, { code: 200, ...(await startAvatarFillJob(body.actorIds ?? [], dataDir)) });
     }
 
     async function startChallenge(body: { url?: string; siteId?: string }, res: http.ServerResponse) {

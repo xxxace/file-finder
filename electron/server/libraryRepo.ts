@@ -618,6 +618,38 @@ export function getWorkDetail(workKey: string): WorkDetail | null {
     };
 }
 
+/**
+ * 一次取回多部作品的盘上位置（跨盘聚合要按作品列出所有位置）。
+ *
+ * 逐条 `getWorkDetail` 是 N 次查询 + N 次演员/位置查询；「演员」页一次要列上百部，
+ * 所以这里按 `IN (...)` 分批查，只取位置表。
+ */
+export function listLocationsFor(workKeys: string[]): Map<string, WorkLocationRecord[]> {
+    const out = new Map<string, WorkLocationRecord[]>();
+    if (!workKeys.length) return out;
+    const conn = getLibraryDb();
+    const CHUNK = 400;
+    for (let i = 0; i < workKeys.length; i += CHUNK) {
+        const chunk = workKeys.slice(i, i + CHUNK);
+        const marks = chunk.map(() => '?').join(',');
+        const rows = conn
+            .prepare(`SELECT work_key, serial, rel_path, kind, last_seen_at FROM work_locations WHERE work_key IN (${marks})`)
+            .all(...chunk) as Array<{
+                work_key: string;
+                serial: string;
+                rel_path: string;
+                kind: WorkLocationKind;
+                last_seen_at: number | null;
+            }>;
+        for (const r of rows) {
+            const list = out.get(r.work_key) ?? [];
+            list.push({ serial: r.serial, relPath: r.rel_path, kind: r.kind, lastSeenAt: r.last_seen_at });
+            out.set(r.work_key, list);
+        }
+    }
+    return out;
+}
+
 export function listActors(opts?: { q?: string }): ActorSummary[] {
     const conn = getLibraryDb();
     const q = opts?.q?.trim() ?? '';

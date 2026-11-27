@@ -4,9 +4,9 @@
  *
  * 上面三个是"内容目的地"；设置放底部（B 站也是把设置压在最下面）。
  */
-import { BookmarkOutline, HomeOutline, TimeOutline, CubeOutline, SparklesOutline } from '@vicons/ionicons5';
+import { BookmarkOutline, HomeOutline, PeopleOutline, TimeOutline, CubeOutline, SparklesOutline } from '@vicons/ionicons5';
 
-export type RailKey = 'files' | 'playlists' | 'cache' | 'tunnel' | 'lucky' | 'settings';
+export type RailKey = 'files' | 'actors' | 'playlists' | 'cache' | 'tunnel' | 'lucky' | 'settings';
 
 export const RAIL_ITEMS = [
     { key: 'files' as const, label: '文件', icon: HomeOutline },
@@ -22,6 +22,12 @@ export const RAIL_ITEMS = [
      * 书签是一个**纵向长条**（288×464），填满画布高度、轮廓独一无二，
      * 小尺寸下不会糊成一团；而且它与 Playlists 页空态用的是同一个符号。
      */
+    /**
+     * 「演员」2026-11-27 新增（Stage 4）：以片推人之后的人物聚合与别名治理。
+     * 用 `PeopleOutline`（两个人形，填得满、轮廓独特）—— 与 Home / Time / Bookmark
+     * 在 20px 下不会糊成一团。
+     */
+    { key: 'actors' as const, label: '演员', icon: PeopleOutline },
     { key: 'playlists' as const, label: '收藏', icon: BookmarkOutline },
     { key: 'tunnel' as const, label: '3D 漫游', icon: CubeOutline },
     // 「手气不错」= 随机抽一包。用 SparklesOutline（星芒）：避免 Shuffle 线条过细，
@@ -31,6 +37,7 @@ export const RAIL_ITEMS = [
 
 export const RAIL_PATHS: Record<RailKey, string> = {
     files: '/',
+    actors: '/actors',
     playlists: '/playlists',
     cache: '/cache',
     tunnel: '/tunnel',

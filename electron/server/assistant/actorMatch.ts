@@ -21,13 +21,13 @@ import { runExtract } from './siteFetch';
 import { getVerifiedCover, toJpeg } from './coverImage';
 import { ensureGfriendsIndex, getAvatarUrl, matchGfriends } from './gfriends';
 import type { GfriendsIndex } from './gfriends';
-import { buildActorListExtractScript, buildExtractScript, hasCapability } from './rules';
+import { buildActorListExtractScript, buildExtractScript, hasCapability, loadRules } from './rules';
 import { normalizeActorName, toKanjiVariant } from './textNormalize';
 import type { ActorListFields, ActorSearchSpec, SiteRule } from './rules';
 import { getActorDetail, resolveOrCreateActor, updateActorAvatar } from '../libraryRepo';
 import type { ActorDetail } from '../libraryRepo';
 import type { Job } from './jobs';
-import { bumpProgress, finishJob, pushRow } from './jobs';
+import { bumpProgress, createJob, finishJob, listJobs, pushRow } from './jobs';
 
 export interface ActorAvatarHit {
     matchedName: string;
@@ -369,4 +369,34 @@ export async function runAvatarFillJob(
     } catch (e) {
         finishJob(job, 'error', e instanceof Error ? e.message : String(e));
     }
+}
+
+/**
+ * 起一个"批量补头像"任务（**唯一创建入口**）。
+ *
+ * 「演员」页的按钮与 `/assistant/jobs?kind=avatar-fill` 走的是同一条：
+ * 同一时刻只允许一个补头像任务，重复点就把正在跑的那个还回去。
+ */
+export async function startAvatarFillJob(
+    actorIds: string[],
+    dataDir: string,
+): Promise<{ jobId: string | null; total: number; message?: string; reused?: boolean }> {
+    const ids = actorIds.filter(Boolean);
+    if (!ids.length) return { jobId: null, total: 0, message: '没有需要补头像的演员' };
+
+    const running = listJobs().find(j =>
+        j.kind === 'avatar-fill' && (j.status === 'running' || j.status === 'paused'));
+    if (running) {
+        return {
+            jobId: running.id,
+            total: running.progress.total,
+            reused: true,
+            message: '上一次补头像还没结束，先继续或终止它',
+        };
+    }
+
+    const rules = await loadRules(dataDir);
+    const job = createJob<AvatarFillRow>('avatar-fill', ids.length);
+    void runAvatarFillJob(ids, job, { dataDir, rules });
+    return { jobId: job.id, total: ids.length };
 }
