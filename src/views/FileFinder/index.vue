@@ -267,14 +267,14 @@
                              ⚠️ 不挂 `.stop`：点封面要继续冒泡给卡片（换封面模式靠它选中/取消并关掉刚弹的预览）。
                              ⚠️ 目录的脸仍是 `n-image`（那套 transform 语义不值得重写，平铺结果里也没有目录条目）。
                              ⚠️ 必须判 `item.thumb`：`src=""` 会被当成当前页面地址去加载 HTML ⇒ 裂图。 -->
-                        <img v-if="(item.type === 'image' || item.type === 'video') && !!item.thumb"
+                        <img v-if="(item.type === 'work' || item.type === 'image' || item.type === 'video') && !!item.thumb"
                             class="card-img can-preview" :src="thumbUrl(item.thumb)" :alt="item.dir"
                             loading="lazy" decoding="async" @load="onCoverLoad" @click="onPreviewClick(item)" />
                         <!-- 目录的脸：不挑封面时缩到 70%（密网格里 100% 太抢眼），
                              「换封面」模式下放到 100% 才看得清。缩放走 `.card-avatar` 的
                              `transform`（不是内联宽高）—— 理由见样式里那段注释：
                              这是**布局动画 vs 合成动画**的区别，一屏几百个目录时差一整条街。 -->
-                        <n-image v-else-if="!!item.avatar" class="card-avatar" :src="thumbUrl(item.avatar)"
+                        <n-image v-else-if="item.type === 'folder' && !!item.thumb" class="card-avatar" :src="thumbUrl(item.thumb)"
                             :alt="item.dir || ''" :lazy="true" objectFit="contain" preview-disabled
                             :img-props="{ onLoad: onCoverLoad }" />
                         <img v-else-if="item.type === 'folder'" :src="folderIcon" :alt="item.dir || ''" class="folder-face">
@@ -292,8 +292,8 @@
                              （undefined），拿 `!len` 判会让它们全冒出一个「0 个文件」。
                              ⚠️ 大小那颗必须带 `.badge-size`：容器是 `space-between`，只剩一颗时
                              孤子会被推到**左**端 —— 那就不是"大小"的位置了（code review 抓到）。 -->
-                        <div v-if="(Array.isArray(item.files) && item.files.length !== 1) || (item.size || 0) > 0" class="card-badges">
-                            <span v-if="Array.isArray(item.files) && item.files.length !== 1" class="badge">{{ item.files.length }} 个文件</span>
+                        <div v-if="(isDirCard(item) && playableVideosOf(item.files).length !== 1) || (item.size || 0) > 0" class="card-badges">
+                            <span v-if="isDirCard(item) && playableVideosOf(item.files).length !== 1" class="badge">{{ playableVideosOf(item.files).length }} 个文件</span>
                             <span v-if="(item.size || 0) > 0" class="badge badge-size">{{ getSize(item.size) }}</span>
                         </div>
                     </div>
@@ -572,7 +572,7 @@ import { useNavStack } from './useNavStack';
 import type { NavEntry } from './useNavStack';
 import { HOME_PATH, homeEntry } from './useNavStack';
 import { dissolveGrid, fadeOutGrid } from './gridDissolve';
-import { decideOpen, isDirCard, isMultiFileCard } from './openDecision';
+import { decideOpen, isDirCard, isMultiFileCard, playableVideosOf } from './openDecision';
 import { SearchOutline, RefreshOutline, SyncOutline, ArrowBackOutline, ArrowForwardOutline, CloseOutline, CopyOutline, StarOutline, ChevronForwardOutline, LinkOutline, FolderOpenOutline, LocateOutline, CloudDownloadOutline, ImageOutline, PersonOutline, SettingsOutline, ImagesOutline, VideocamOutline, MusicalNotesOutline, DocumentOutline, HomeOutline, CreateOutline } from '@vicons/ionicons5';
 import { MoreVertical28Filled } from '@/components/icons/fluent';
 import { FlatCards24 } from '@/components/icons/grid';
@@ -1215,7 +1215,7 @@ const snapshotOf = (item: WiredFileInfo): CardSnapshot => ({
     ext: item.ext,
     type: item.type,
     size: item.size,
-    thumb: item.thumb || item.avatar,
+    thumb: item.thumb,
     files: item.files,
 });
 
@@ -1883,7 +1883,7 @@ const openFile = async (item: WiredFileInfo | string) => {
         if (item.type === 'folder') return;
 
         let filename: string;
-        if (item.type === 'image') {
+        if (item.type === 'work' || item.type === 'image') {
             // 双击封面 = 打开里面的视频（保持原有行为）。
             // 但原来取 files[0] 依赖"第一个文件恰好是视频"这个巧合：
             // 目录里若有多余图片（files 按 readdir 顺序，未排序），files[0] 会是图片，打开就错了。

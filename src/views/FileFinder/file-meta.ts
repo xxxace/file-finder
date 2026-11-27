@@ -46,7 +46,7 @@ export const previewUrlOf = (item: WiredFileInfo) => {
     // ⚠️ 2026-10-21 从屏幕级 `readOnlyLevel` 改成**条目级**：清单详情屏是在线/离线**混合屏**
     //（每条目的盘在不在各自独立），屏幕级判据会把在线条目的图也当成"生成不了"。
     // 在原有两类屏幕上两者等价 ⇒ 行为不变。
-    const canBuild = !item.previewReady && item.type === 'image' && !isReadOnlyPath(item.dir);
+    const canBuild = !item.previewReady && (item.type === 'image' || item.type === 'work') && !isReadOnlyPath(item.dir);
     return apiUrl(`${API_BASE}/preview?${q}${canBuild ? `&p=${encodeURIComponent(fullPathOf(item))}` : ''}`);
 };
 
@@ -64,6 +64,6 @@ export const keyOf = (item: WiredFileInfo) => `${item.dir}/${item.name}`;
  * 这些都是**本地已有**的图 ⇒ 打开是瞬时的、零读盘。
  */
 export const displaySrcOf = (item: WiredFileInfo) => {
-    if (item.type === 'folder') return item.avatar ? thumbUrl(item.avatar) : folderIcon;
+    if (item.type === 'folder') return item.thumb ? thumbUrl(item.thumb) : folderIcon;
     return thumbUrl(item.thumb);
 };

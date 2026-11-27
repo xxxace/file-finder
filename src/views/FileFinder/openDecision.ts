@@ -28,10 +28,17 @@
  * 用 `> 1` 会把最常见的那种漏判成图片。
  */
 
+import { RENDER_VIDEO_EXT_RE } from '../../utils/videoExt';
+
 /** `files` 那一项的形状（与服务端 `FileInfoFiles` 一致；只用到这两个字段）。 */
 export interface FileEntry {
     name: string;
     size: number;
+}
+
+/** 筛选可播放的视频文件（排除同目录字幕、nfo 等附属文件）。 */
+export function playableVideosOf<T extends FileEntry>(files?: T[]): T[] {
+    return (files ?? []).filter((f) => RENDER_VIDEO_EXT_RE.test(f.name));
 }
 
 /** 判据只需要这几个字段 ⇒ 用窄接口而不是 `WiredFileInfo`，探针才好造夹具。 */
@@ -50,11 +57,11 @@ export type DirCard = CardLike & { files: FileEntry[] };
  * 长度是几都算 —— 见文件头那两条⚠️。
  */
 export function isDirCard(item: CardLike): item is DirCard {
-    return !!item.files && item.files.length > 0;
+    return item.type === 'work' || (item.type === 'image' && !!item.files && item.files.length > 0);
 }
 
 /**
- * 这一格背后有**不止一个**文件可选（双击要不要弹层）。
+ * 这一格背后有**不止一个**可播放视频可选（双击要不要弹层）。
  *
  * ## 为什么它与 `isDirCard` 是两件事，不能合并成一个
  *
@@ -68,7 +75,7 @@ export function isDirCard(item: CardLike): item is DirCard {
  * 单文件目录上多弹一层只有一项的弹层，属于擅改既有行为。
  */
 export function isMultiFileCard(item: CardLike): item is DirCard {
-    return !!item.files && item.files.length > 1;
+    return isDirCard(item) && playableVideosOf(item.files).length > 1;
 }
 
 /** `Enter` / 双击要做的动作。**纯描述、无副作用** —— 界面层照它派发就行。 */
@@ -113,9 +120,9 @@ export function decideOpen(item: OpenTarget, picking: boolean): OpenAction | nul
         // 而"在 files 里找视频"那条逻辑（连同"找不到就退回第一个"的兜底）
         // 已经在 `openFile` 的 item 分支里写好了（它的注释就叫"双击封面 = 打开里面的视频"）。
         // 重复实现一遍只会两处走偏。`name: ''` = 由调用方交给 `openFile(item)` 决定。
-        return item.files.length === 1
-            ? { kind: 'open-item' }
-            : { kind: 'pick-from-list' };
+        return playableVideosOf(item.files).length > 1
+            ? { kind: 'pick-from-list' }
+            : { kind: 'open-item' };
     }
     // 到这里 `files` 为空 ⇒ 这一格就是它自己
     if (item.type === 'image') return { kind: 'preview' };

@@ -348,7 +348,7 @@ export function usePreview(deps: {
     /** 图标条目**不铺满视口** —— 放大一个文件夹图标没有任何信息增益，只会糊成一片色块 */
     const isIconEntry = computed(() => {
         const f = previewFile.value;
-        return !!f && f.type === 'folder' && !f.avatar;
+        return !!f && f.type === 'folder' && !f.thumb;
     });
 
     /**

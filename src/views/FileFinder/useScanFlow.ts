@@ -354,7 +354,7 @@ export function useScanFlow(deps: ScanFlowDeps) {
                     // ⚠️ 每层只补一次：否则"就是生成不出大图"的那些条目会让它被反复重扫。
                     if (needPreviewFix) retouched = true;
                     if (mode === 'fill' && !retried.has(dir.toLowerCase())
-                        && items.some(it => (it.thumb || it.avatar) && !it.previewReady)) {
+                        && items.some(it => it.thumb && !it.previewReady)) {
                         retried.add(dir.toLowerCase());
                         items = await requestFolder(dir, true);
                         retouched = true;

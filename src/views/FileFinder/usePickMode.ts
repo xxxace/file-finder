@@ -32,7 +32,7 @@ export function usePickMode(deps: PickModeDeps) {
      * 裸视频、没脸的目录归「补封面」管 —— 两边互补、不重叠，所以这里不让它们被误选。
      */
     const isPickable = (item: WiredFileInfo) =>
-        item.type === 'image' || (item.type === 'folder' && !!item.avatar);
+        item.type === 'work' || item.type === 'image' || (item.type === 'folder' && !!item.thumb);
 
     const isPicked = (item: WiredFileInfo) => picked.value.has(deps.keyOf(item));
 

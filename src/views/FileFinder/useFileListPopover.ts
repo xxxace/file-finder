@@ -14,7 +14,7 @@
  */
 import { computed, nextTick, ref } from 'vue';
 import type { FileInfoFiles, WiredFileInfo } from '../../../electron/server/index';
-import type { CardLike, DirCard } from './openDecision';
+import { playableVideosOf, type CardLike, type DirCard } from './openDecision';
 import { splitFileName } from './fileNameSplit';
 import { compareFileName } from './fileNameSort';
 import { playSfx } from '@/utils/sfx';
@@ -65,11 +65,13 @@ export function useFileListPopover(deps: FileListPopoverDeps) {
      *
      * ⚠️ `[...]` 浅拷贝再排：`popover.value.files` 是响应式数组，原地 sort 会改动它。
      */
-    const rows = computed<FileRow[]>(() =>
-        [...popover.value.files]
+    const rows = computed<FileRow[]>(() => {
+        const videos = playableVideosOf(popover.value.files);
+        const source = videos.length > 1 ? videos : popover.value.files;
+        return [...source]
             .sort((a, b) => compareFileName(a.name, b.name))
-            .map((f) => ({ ...f, ...splitFileName(f.name) })),
-    );
+            .map((f) => ({ ...f, ...splitFileName(f.name) }));
+    });
 
     /** 高亮的那一项（键盘与鼠标共用）。-1 = 没高亮 */
     const fileCursor = ref(-1);
