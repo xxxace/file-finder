@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import type { FolderRole } from './index';
 
 /** 清单里的一个条目 = 一份快照 + 身份。快照字段与网格卡片一一对应（加入时从卡片原样带来） */
 export interface PlaylistItem {
@@ -27,6 +28,7 @@ export interface PlaylistItem {
     name: string;
     ext?: string;
     type: 'folder' | 'work' | 'image' | 'video' | 'file';
+    folderRole?: FolderRole;
     size: number;
     /** 缩略图指纹 ⇒ 货架/详情网格直接取 bin 仓的图，零读盘 */
     sig?: string;

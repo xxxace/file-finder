@@ -4,12 +4,15 @@
  * ⚠️ 深度重扫零抽帧、不写缓存；有脸的子目录不探自己清单（否则有封面的全被误报），「有脸」= 收敛出任意一张图片而非只认两个固定名。
  */
 import * as fsasync from 'node:fs/promises';
+import path from 'node:path';
 import type { FileInfo } from '../index';
 import { findCache, loadMeta } from '../nedb';
 import { VIDEO_EXT } from '../videoExt';
-import { DIR_COVER_FILES, isDirCover } from '../dirCover';
+import { DIR_COVER_FILES, classifyDirCoverName, isDirCover } from '../dirCover';
+import { evaluateWorkDir } from '../folderClassify';
 import { getDrives } from '../../utils/driveIdentity';
 import { parseTitle } from './match';
+import { relOfPath } from './textNormalize';
 
 /** 一次扫描最多看多少条缓存文档 —— 防止在盘根触发时把主进程按住 */
 const MAX_DOCS = 3_000;
@@ -135,7 +138,7 @@ function getBasename(filename: string): string {
  * 把文档集（缓存或实时清单）评估成目标/未识别/跳过分类。
  * **规则只有这一份** —— 缓存扫描和深度重扫共用，两边永不出现两套判据。
  */
-function evaluateDocs(
+export function evaluateDocs(
     scope: string,
     docs: Map<string, FileInfo[]>,
 ): { targets: ScanTarget[]; unmatched: ScanUnmatched[]; skippedCategory: number; scannedDocs: number } {
@@ -156,7 +159,7 @@ function evaluateDocs(
 
     for (const [dir, entries] of docs) {
         // 同层已经"有脸"的名字集合（收敛出来的封面卡）—— 用来判断裸视频是不是真的没脸
-        const faced = new Set(entries.filter(e => e.type === 'image').map(e => e.name));
+        const faced = new Set(entries.filter(e => e.type === 'work' || e.type === 'image').map(e => e.name));
         // 这一层自己是不是"影片目录"（目录名里带番号）。是的话它里面的裸视频要汇成它的 cover.jpg。
         const selfName = baseName(dir);
         const selfIsMovieDir = !!parseTitle(selfName).id;
@@ -165,7 +168,7 @@ function evaluateDocs(
         // （apply.log），里面躺着刚写的同名封面图 —— 没有这道闸，分卷名和封面名
         // 对不上（大小写/尾缀），刚写过的会被原样再报一遍（真机 2026-09-25）。
         // 缓存世界这道闸天然成立（有脸目录没有自己的文档），这里把它显式写进规则。
-        const hasImage = entries.some(e => e.type === 'image');
+        const hasImage = entries.some(e => e.type === 'work' || e.type === 'image');
 
         for (const e of entries) {
             // ① 裸视频：同层没有同名封面卡
@@ -282,21 +285,18 @@ export async function scanMissingCovers(
  * （真机实测 2026-09-25：误报翻倍）。所以这里复刻 handleCover 的**形态判断**
  * （`liveHandleCover`），只把缩略图生成摘掉 —— 规则消费的 type/name/ext/files 全保留。
  */
-const IMAGE_RE = /\.(jpe?g|png|bmp|gif|svg|psd|webp)$/i;
-
 /**
- * `handleCover` 的零缩略图复刻。返回：
- *   - `FileInfo[]`（单个 image 条目）= 该目录被收敛成封面卡（**有脸**）
- *   - `null` = 保持目录形态（里面有子目录 / 没有任何图片）
- * 判断顺序与 handleCover 逐字一致：先摘掉固定名封面 → 有子目录即 null →
- * 第一个图片当封面、其余挂 files。
+ * `handleCover` 的零缩略图复刻，复用 `evaluateWorkDir` 单一真相源。返回：
+ *   - `FileInfo[]`（单个 `work` 条目）= 该目录被收敛成作品卡（**有脸**）
+ *   - `null` = 保持目录形态（有子目录 / 无视频 / 无封面 / 多视频异构）
  */
-async function liveHandleCover(absDir: string): Promise<FileInfo[] | null> {
+export async function liveHandleCover(absDir: string, dirName = path.basename(absDir)): Promise<FileInfo[] | null> {
     const names = await fsasync.readdir(absDir);
 
     const fileNames: string[] = [];
+    const fileSizes = new Map<string, number>();
     for (const name of names) {
-        if (name.startsWith('.') || EXCLUDED.includes(name) || isDirCover(name)) continue;
+        if (name.startsWith('.') || EXCLUDED.includes(name)) continue;
         let stat: Awaited<ReturnType<typeof fsasync.stat>>;
         try {
             stat = await fsasync.stat(`${absDir}/${name}`);
@@ -305,35 +305,28 @@ async function liveHandleCover(absDir: string): Promise<FileInfo[] | null> {
         }
         if (stat.isDirectory()) return null; // 分类目录 → 保持目录形态
         fileNames.push(name);
+        fileSizes.set(name, stat.size);
     }
 
-    let coverIndex = -1;
-    let size = 0;
+    const work = evaluateWorkDir(dirName, fileNames, false);
+    if (!work) return null;
+
+    let size = fileSizes.get(work.coverFile) ?? 0;
     const files: NonNullable<FileInfo['files']> = [];
-    for (let i = 0; i < fileNames.length; i++) {
-        const file = fileNames[i];
-        if (coverIndex === -1 && IMAGE_RE.test(file)) {
-            coverIndex = i;
-            continue;
-        }
-        try {
-            const stat = await fsasync.stat(`${absDir}/${file}`);
-            size += stat.size;
-            files.push({ name: file, size: stat.size });
-        } catch { /* 单个文件读不到不影响整个封面 */ }
+    for (const f of work.otherFiles) {
+        const fSize = fileSizes.get(f) ?? 0;
+        size += fSize;
+        files.push({ name: f, size: fSize });
     }
-    if (coverIndex === -1) return null; // 没有图片 → 保持目录形态（没脸）
 
-    const file = fileNames[coverIndex];
-    const ext = getExt(file);
     return [{
         dir: '',
-        name: getBasename(file),
+        name: getBasename(work.coverFile),
         isDirectory: false,
-        ext,
+        ext: getExt(work.coverFile),
         files,
-        size: size + (await fsasync.stat(`${absDir}/${file}`).then(s => s.size).catch(() => 0)),
-        type: 'image',
+        size,
+        type: 'work',
     }];
 }
 
@@ -371,11 +364,11 @@ async function liveList(drive: string, rel: string): Promise<FileInfo[]> {
             continue;
         }
 
-        // 子目录：走 handleCover 同款收敛判断（收敛成功 = 有脸 = image 条目；
+        // 子目录：走 handleCover 同款收敛判断（收敛成功 = 有脸 = work 条目；
         // 保持目录形态 = 没脸或分类，avatar 按 makeDirCover 判据补）
         const coverDir = `${absDir}/${name}`;
         const childRel = joinRel(rel, name);
-        const converged = await liveHandleCover(coverDir).catch(() => null);
+        const converged = await liveHandleCover(coverDir, name).catch(() => null);
         if (converged) {
             out.push(...converged.map(i => ({ ...i, dir: rel })));
             continue;
@@ -398,6 +391,8 @@ async function liveList(drive: string, rel: string): Promise<FileInfo[]> {
                 //    `thumbNameOf` 拼出来的名字永远不在 bin 里 ⇒ 绝不会被下发）——
                 //    这份实时清单只参与判断，不落库、不给前端。
                 info.sig = 'live';
+                const role = classifyDirCoverName(cover);
+                if (role) info.folderRole = role;
                 break;
             } catch { /* 下一个名字 */ }
         }
@@ -502,33 +497,6 @@ function queryOf(name: string, dir: string): string | undefined {
 }
 
 /**
- * 把主界面发来的 `dir` 归一成缓存里的**盘内相对路径**。
- *
- * ⚠️ **必须有这一步**：主界面下发的 `item.dir` 是**完整路径** ——
- * `server/index.ts` 的 `toWire()` 最后一句就是 `dir: toFullPath(drive, item.dir)`
- * （存储态才是相对路径）。直接拿它去和缓存里的 `relPath` 比，一条都匹配不上。
- *
- * 三种形态都要认：
- *   · 在线：`H:/影片/演员A`            → `影片/演员A`
- *   · 离线（只读锚点）：`#<serial>/影片/演员A` → `影片/演员A`
- *   · **已经是相对路径**（探针 / 内部调用）→ 原样返回（这个函数是幂等的）
- *
- * 分隔符统一成 `/` —— 存储态的 `relPath` 实测就是 `/`（见 `ANALYSIS-folder-size` §九）。
- */
-function relOfPath(dir: string): string {
-    let s = dir;
-    if (s.startsWith('#')) {
-        // 只读锚点 `#<serial>/<relPath>`：`#` 在 Windows 路径里永远不合法，撞不上真路径
-        const rest = s.slice(1);
-        const cut = rest.indexOf('/');
-        s = cut === -1 ? '' : rest.slice(cut + 1);
-    } else {
-        s = s.replace(/^[A-Za-z]:[\\/]?/, '');   // 盘符（`H:` / `H:\` / `H:/`）
-    }
-    return s.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
-}
-
-/**
  * 从缓存收集"换封面"的目标（**零读盘**，与找缺封面同一姿态）。
  *
  * 只收两类**已经有脸**的条目：
@@ -571,7 +539,7 @@ export async function collectFaces(serial: string, picks: FacePick[]): Promise<S
                 || scopes.some(s => docDir === s || docDir.startsWith(`${s}/`) || selfRel === s || atDir === s);
             if (!hit) continue;
 
-            if (e.type === 'image') {
+            if (e.type === 'work' || e.type === 'image') {
                 // 封面卡：脸 = 它自己那个图片文件 → 覆盖它（apply 会先备份）
                 if (seen.has(selfRel)) continue;
                 seen.add(selfRel);

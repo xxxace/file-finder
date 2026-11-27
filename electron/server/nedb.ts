@@ -10,6 +10,7 @@ import config from '../config';
 import { initBinStore, putBin, hasBin, thumbNameOf } from '../utils/binStore';
 import { decryptLine } from '../utils/cacheCrypto';
 import { encodeCacheData, decodeCacheData } from './cacheCodec';
+import { GENERIC_COVER_NAMES } from './dirCover';
 import type { FileInfo } from './index';
 
 export type OpenMode = 'cover' | 'folder';
@@ -905,15 +906,12 @@ export interface TunnelCoverItem {
     files?: FileInfo['files'];
 }
 
-const GENERIC_COVER_NAMES = new Set([
-    'cover', 'folder', 'front', 'avatar', 'thumb', 'thumbnail',
-    'poster', 'default', 'preview', 'fanart', 'back', 'cd', 'disc',
-]);
+const GENERIC_COVER_NAME_SET = new Set(GENERIC_COVER_NAMES);
 
 export function workKeyOf(it: { name?: string; dir?: string }): string {
     const raw = (it.name || '').trim();
     const base = raw.replace(/\.[^./\\]+$/, '').trim().toLowerCase();
-    if (base && !GENERIC_COVER_NAMES.has(base)) {
+    if (base && !GENERIC_COVER_NAME_SET.has(base)) {
         return base;
     }
     const dir = (it.dir || '').replace(/\\/g, '/').replace(/\/+$/, '');
@@ -937,7 +935,7 @@ export function collectTunnelCovers(
         if (!Array.isArray(doc.data)) continue;
 
         for (const it of doc.data) {
-            if (!it.sig || it.isDirectory || it.type === 'folder') continue;
+            if (!it.sig || it.isDirectory || (it.type !== 'work' && it.type !== 'image')) continue;
             const thumbName = thumbNameOf(it.sig);
             if (!thumbName || !hasBinFn(thumbName)) continue;
 

@@ -55,7 +55,28 @@ try {
         format: 'esm',
         target: 'node22',
         sourcemap: 'inline',
-        external: ['electron', 'node:*', ...builtinModules],
+        external: ['node:*', ...builtinModules],
+        plugins: [{
+            name: 'resolve-from-repo',
+            setup(build) {
+                build.onResolve({ filter: /^electron$/ }, () => ({ path: 'electron', namespace: 'stub-electron' }));
+                build.onLoad({ filter: /.*/, namespace: 'stub-electron' }, () => ({
+                    contents: 'export const app = {}; export const net = {}; export const nativeImage = {}; export const session = {}; export const BrowserWindow = function() {}; export default {};',
+                    loader: 'js',
+                }));
+                build.onResolve({ filter: /^[^./]/ }, (args) => {
+                    if (args.kind === 'entry-point') return;
+                    if (args.path.startsWith('node:') || builtinModules.includes(args.path)) {
+                        return { external: true };
+                    }
+                    try {
+                        return { path: import.meta.resolve(args.path), external: true };
+                    } catch {
+                        return { external: true };
+                    }
+                });
+            },
+        }],
     });
 
     const outFiles = testFiles.map((_, idx) => path.join(tmpDir, `test-${idx}.mjs`));

@@ -77,3 +77,11 @@ export function evaluateWorkDir(
     );
     return { coverFile: chosenCover, otherFiles };
 }
+
+/**
+ * 判断条目是否为作品（新模型 `type === 'work'`，或旧缓存遗留 `type === 'image'` 且带非空 `files`）。
+ */
+export function isWorkEntry(item: { type: string; files?: unknown[] }): boolean {
+    if (item.type === 'work') return true;
+    return item.type === 'image' && Array.isArray(item.files) && item.files.length > 0;
+}

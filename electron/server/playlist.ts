@@ -28,7 +28,8 @@ import type { Playlist, PlaylistItem } from './playlistStore';
 import { findCache } from './nedb';
 import { hasBin, previewNameOf, sigOfThumbName, thumbNameOf } from '../utils/binStore';
 import { getDrives, serialOfDrive, splitPath, toFullPath } from '../utils/driveIdentity';
-import type { WiredFileInfo } from './index';
+import { isWorkEntry } from './folderClassify';
+import type { FolderRole, WiredFileInfo } from './index';
 
 /**
  * 只读锚点前缀。与 `server/index.ts` 的 ANCHOR_PREFIX、`src/utils` 的那一份
@@ -54,6 +55,7 @@ export interface CardSnapshot {
     name: string;
     ext?: string;
     type: PlaylistItem['type'];
+    folderRole?: FolderRole;
     size: number;
     /**
      * 卡片的图片名（`t-<sig>.enc`，条目的 thumb 或 avatar）。**不是 sig** ——
@@ -95,7 +97,7 @@ export function keyOfItem(item: PlaylistItem, drive: string): string {
  * - 普通文件、普通单图、视频、普通文件夹，其条目本身就存在于 item.relPath 层
  */
 export function cacheRelOfItem(item: PlaylistItem): string {
-    if (item.type === 'image' && Array.isArray(item.files)) {
+    if (isWorkEntry(item)) {
         const cut = item.relPath.lastIndexOf('/');
         return cut === -1 ? '' : item.relPath.slice(0, cut);
     }
@@ -105,7 +107,7 @@ export function cacheRelOfItem(item: PlaylistItem): string {
 /**
  * 将条目与 NeDB 内存缓存进行对齐（纯函数，零 I/O）：
  * 1. 同步最新封面指纹 sig、分卷列表 files、大小 size
- * 2. 单视频若被整理收敛为同名文件夹封面代言卡，自动升级为 'image' 代言卡并调整路径
+ * 2. 单视频若被整理收敛为同名文件夹封面代言卡，自动升级为 'work'（或遗留 'image'）代言卡并调整路径
  * 3. 盘在线（drive !== ''）且父目录已被缓存、但条目未找到时，标记 missing: true
  */
 export function reconcileItemWithCache(
@@ -121,12 +123,12 @@ export function reconcileItemWithCache(
     let updated: PlaylistItem | null = null;
     let matched = false;
 
-    if (item.type === 'image') {
-        const isCoverCard = Array.isArray(item.files);
+    if (isWorkEntry(item) || item.type === 'image') {
+        const isCoverCard = isWorkEntry(item);
         const hit = entries.find(e => {
             if (isCoverCard) {
                 return (item.relPath !== '' && e.dir === item.relPath) ||
-                    (e.name === item.name && e.type === 'image' && Array.isArray(e.files));
+                    (e.name === item.name && isWorkEntry(e));
             }
             return e.name === item.name && (e.ext || '') === (item.ext || '');
         });
@@ -136,10 +138,13 @@ export function reconcileItemWithCache(
             const sizeChanged = typeof hit.size === 'number' && hit.size !== item.size;
             const filesChanged = Array.isArray(hit.files) && JSON.stringify(hit.files) !== JSON.stringify(item.files);
             const nameChanged = hit.name && hit.name !== item.name;
+            const nextType = isCoverCard && hit.type === 'work' ? 'work' : item.type;
+            const typeChanged = nextType !== item.type;
 
-            if (sigChanged || sizeChanged || filesChanged || nameChanged) {
+            if (sigChanged || sizeChanged || filesChanged || nameChanged || typeChanged) {
                 updated = {
                     ...item,
+                    type: nextType,
                     sig: hit.sig || item.sig,
                     size: typeof hit.size === 'number' ? hit.size : item.size,
                     files: Array.isArray(hit.files) ? hit.files : item.files,
@@ -161,15 +166,15 @@ export function reconcileItemWithCache(
                 };
             }
         } else {
-            // 检查是否被打包收敛为同名文件夹代言卡 (name 匹配且 type === 'image')
-            const hitFolderCover = entries.find(e => e.name === item.name && e.type === 'image' && Array.isArray(e.files));
+            // 检查是否被打包收敛为同名文件夹代言卡 (name 匹配且 isWorkEntry)
+            const hitFolderCover = entries.find(e => e.name === item.name && isWorkEntry(e));
             if (hitFolderCover) {
                 matched = true;
                 const newRel = item.relPath ? `${item.relPath}/${item.name}` : item.name;
                 updated = {
                     ...item,
                     relPath: newRel,
-                    type: 'image',
+                    type: hitFolderCover.type === 'work' ? 'work' : 'image',
                     sig: hitFolderCover.sig || item.sig,
                     size: typeof hitFolderCover.size === 'number' ? hitFolderCover.size : item.size,
                     files: hitFolderCover.files,
@@ -182,11 +187,13 @@ export function reconcileItemWithCache(
             matched = true;
             const sigChanged = (hitFolder.sig || undefined) !== item.sig;
             const sizeChanged = typeof hitFolder.size === 'number' && hitFolder.size !== item.size;
-            if (sigChanged || sizeChanged) {
+            const roleChanged = hitFolder.folderRole !== item.folderRole;
+            if (sigChanged || sizeChanged || roleChanged) {
                 updated = {
                     ...item,
                     sig: hitFolder.sig || item.sig,
                     size: typeof hitFolder.size === 'number' ? hitFolder.size : item.size,
+                    folderRole: hitFolder.folderRole,
                 };
             }
         }
@@ -202,8 +209,8 @@ export function reconcileItemWithCache(
 
 /**
  * 条目 → 下发态（WiredFileInfo 形状）。规则与 `wire()` 逐字同构：
- * thumb/avatar 共用 `t-<sig>`（在线才发），preview 只在"本地已有"或
- * "盘在线且是图片"时发。bin 仓里没有的名字一律不下发（免得网格里一排 404）。
+ * thumb 共用 `t-<sig>`（在线才发），preview 只在"本地已有"或
+ * "盘在线且是图片/作品"时发。bin 仓里没有的名字一律不下发（免得网格里一排 404）。
  */
 export function wireItem(item: PlaylistItem, drive: string, missing = false): WiredFileInfo {
     const tName = thumbNameOf(item.sig);
@@ -218,6 +225,7 @@ export function wireItem(item: PlaylistItem, drive: string, missing = false): Wi
         ext: item.ext,
         files: item.files,
         type: item.type,
+        ...(item.folderRole ? { folderRole: item.folderRole } : {}),
         size: item.size,
         thumb: hasT ? tName : undefined,
         preview: (hasP || (!!drive && (item.type === 'image' || item.type === 'work'))) ? pName : undefined,
@@ -424,6 +432,7 @@ export function createPlaylistRoutes(deps: PlaylistDeps): PlaylistRoute[] {
                 name: e.name,
                 ext: e.ext,
                 type: e.type,
+                ...(e.folderRole ? { folderRole: e.folderRole } : {}),
                 size: e.size ?? 0,
                 sig: sigOfThumbName(e.thumb),
                 files: e.files,
