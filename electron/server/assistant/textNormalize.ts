@@ -107,3 +107,20 @@ export function relOfPath(dir: string): string {
     }
     return s.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
 }
+
+/**
+ * 番号归一化 —— 判断"这两个写法是不是同一部片"的唯一口径。
+ *
+ * 三个来源的写法不一样：文件名里常是 `ABC123`、站点上是 `ABC-123`、大小写也各异。
+ * 去分隔符 + 转大写后比较，才能避免"同一部片被当成两部"。
+ *
+ * ⚠️ **只用于比较，不用于存储**。写进 `works.work_key` 的必须是当时给出的原样写法，
+ * 否则同一部片换一个来源再抓时主键对不上，库会分裂成两条。
+ * ⚠️ 不认识的输入返回空串，调用方据此"退出、不猜"，不要拿空串去匹配。
+ */
+export function normalizeCode(code: string): string {
+    return (code || '')
+        .toUpperCase()
+        .replace(/[\s_.]+/g, '')
+        .replace(/[-–—_]+/g, '');
+}

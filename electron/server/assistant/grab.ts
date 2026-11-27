@@ -37,10 +37,11 @@ import { getVerifiedCover, isUsableCoverUrl } from './coverImage';
 import { runSteps } from './siteActions';
 import type { StepsResult } from './siteActions';
 import {
-    buildExtractScript, buildStepScript, hasCapability, isExtractReady, metadataReady, normalizeReleaseDate,
+    buildRuleScript, buildStepScript, hasCapability, isExtractReady, metadataReady, normalizeReleaseDate,
 } from './rules';
 import type { ExtractedActor, ExtractedFields, ExtractMode, SiteRule } from './rules';
 import { expandUrl } from './urlTemplate';
+import { JAVDB_SITE_ID, javdbRule, resolveJavdbDetailUrl } from './sources/javdb';
 import { parseTitle } from './match';
 import { getScrapeHit, markScrapeTombstone, saveScrapeHit, upsertWorkAndActors } from '../libraryRepo';
 import type { ScrapeFieldKind } from '../libraryRepo';
@@ -234,6 +235,8 @@ export async function runGrab(
     const append = opts.append === true;
     const needed = mode === 'metadata' ? 'metadata' : 'cover';
     const active = rules.filter(r => r.enabled && hasCapability(r, needed));
+    /** 预解析结果（番号 → 详情页地址）。一次任务一份，同一部片只搜一次。 */
+    const resolved = new Map<string, string>();
     const deps = opts.deps;
     const verifyCover = deps?.verify ?? ((url: string, signal: AbortSignal) => getVerifiedCover(url, signal));
 
@@ -374,8 +377,30 @@ export async function runGrab(
             const siteName = rule.name || rule.id;
 
             bumpProgress(job, { current: `${id} → ${rule.id}` });
-            const url = expandUrl(rule.detailUrl, id, rule.queryTransform);
-            const extract = buildExtractScript(rule.fields);
+            let url = expandUrl(rule.detailUrl, id, rule.queryTransform);
+            if (rule.id === JAVDB_SITE_ID) {
+                // 两步里的第一步：先搜到站内 id。同一部片只搜一次（`resolved` 缓存）
+                const cached = resolved.get(id);
+                if (cached) {
+                    url = cached;
+                } else {
+                    const r = await resolveJavdbDetailUrl(id, (u, s) =>
+                        runExtract<{ items?: unknown }>(u, s, {
+                            signal,
+                            deadline: siteDeadline,
+                            captureSnapshot: false,
+                        }),
+                    );
+                    if (!r.url) {
+                        // 查无/歧义/网络错都记进站点日志，交给上层决定"下一个站"
+                        siteLogs.push(`javdb:${r.reason} ${r.detail}`);
+                        continue;
+                    }
+                    resolved.set(id, r.url);
+                    url = r.url;
+                }
+            }
+            const extract = buildRuleScript(rule);
             const steps = rule.steps ?? [];
             const planned = steps.map((s) => ({
                 act: s.act,

@@ -31,7 +31,7 @@
 import type http from 'node:http';
 import * as fsp from 'node:fs/promises';
 import path from 'node:path';
-import { applyQueryTransform, buildExtractScript, buildStepScript, deleteRule, loadRules, reorderRules, saveRule } from './rules';
+import { applyQueryTransform, buildRuleScript, buildStepScript, deleteRule, loadRules, reorderRules, saveRule } from './rules';
 import type { ExtractedFields, SiteRule } from './rules';
 import { clearSiteSession, passChallenge, runExtract } from './siteFetch';
 import type { PageSnapshot } from './siteFetch';
@@ -41,6 +41,19 @@ import { deriveTemplate, expandUrl } from './urlTemplate';
 import type { StepOutcome } from './siteActions';
 import { combineSignals } from './queue';
 import { runGrab } from './grab';
+import { JAVDB_SITE_ID, javdbRule } from './sources/javdb';
+
+/**
+ * 内置源补进规则列表。
+ *
+ * 为什么不放进 `runGrab`：`runGrab` 单测靠注入假规则跑，内部偷偷加一个真站点会让
+ * 每个 metadata 用例都去打真网络（2026-11-28 已踩：3 个用例直接变 error）。
+ * 内置源属于"这个入口要带哪些站"，是调用方的事。
+ */
+function withBuiltinSources(rules: SiteRule[], mode: 'metadata' | 'cover'): SiteRule[] {
+    if (mode !== 'metadata') return rules;
+    return rules.some((r) => r.id === JAVDB_SITE_ID) ? rules : [javdbRule(), ...rules];
+}
 import type { GrabRow } from './grab';
 import { bumpProgress, cancelJob, createJob, finishJob, getJob, listJobs, pauseJob, reopenJob, resumeJob, snapshotJob } from './jobs';
 import type { Job } from './jobs';
@@ -168,7 +181,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         }
         const q = applyQueryTransform(query, rule.queryTransform);
         const url = expandUrl(rule.detailUrl, query, rule.queryTransform);
-        const extract = buildExtractScript(rule.fields);
+        const extract = buildRuleScript(rule);
         // 试跑也必须是**可中断**的：前端点「取消」⇒ 连接断开 ⇒ 立刻销毁抓取窗。
         // 原来没接这根信号，一次试跑最长会白等到超时（用户 2026-10-22 反馈）。
         const signal = abortOnClose(res);
@@ -852,7 +865,10 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         }
 
         const job = createJob<GrabRow>('metadata', targets.length);
-        void runGrab(targets, picked, job, dataDir, { mode: 'metadata', serial: body.serial });
+        void runGrab(targets, withBuiltinSources(picked, 'metadata'), job, dataDir, {
+            mode: 'metadata',
+            serial: body.serial,
+        });
         sendJson(res, { code: 200, jobId: job.id, total: targets.length });
     }
 

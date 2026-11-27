@@ -130,6 +130,15 @@ export interface SiteRule {
     verifiedAt?: string;
     /** 动作序列（可空）。缺省 = 行为与现在完全一致（纯 URL 型的站零改动） */
     steps?: ActionStep[];
+    /**
+     * 自定义抽取脚本（页面内 IIFE 源码，返回 `ExtractedFields`）。
+     * 给了它就**完全替代** `fields` 里的选择器 —— 键值对结构的站点（javdb 那种
+     * `<strong>键:</strong>` + 值）用函数表达比配 N 条选择器稳，改版只改一处。
+     *
+     * ⚠️ 返回值必须自带 `imgCount` / `sampleSrcs`（给 0 / [] 即可）：
+     *    `isExtractReady` 与试跑面板直接读这两个键，缺了会被当成"没抽到"。
+     */
+    script?: string;
     fields: SiteFields;
 }
 
@@ -229,6 +238,16 @@ const COVER_BLACKLIST = 'logo|theme|banner|spinner|placeholder|icon|1px|pixel|lo
  * 生成一段**在页面内执行**的抽取脚本，返回 ExtractedFields。
  * 候选链按 kind 分派：css / meta / regex；封面额外过黑名单。
  */
+/**
+ * 一条规则该用哪段抽取脚本 —— **试跑与实际抓取共用这一个出口**。
+ *
+ * 不共用的话会出现最难受的一类 bug：试跑面板一切正常，真跑却全是空，
+ * 因为两条路各拿了一份脚本（2026-11-27 的教训）。
+ */
+export function buildRuleScript(rule: SiteRule): string {
+    return rule.script && rule.script.trim() ? rule.script : buildExtractScript(rule.fields);
+}
+
 export function buildExtractScript(fields: SiteFields): string {
     return `(function(){
       var FIELDS = ${JSON.stringify(fields)};
