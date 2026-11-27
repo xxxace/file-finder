@@ -31,11 +31,12 @@
 import type http from 'node:http';
 import * as fsp from 'node:fs/promises';
 import path from 'node:path';
-import { applyQueryTransform, buildExtractScript, buildStepScript, deleteRule, loadRules, reorderRules, saveRule } from './rules';
+import { deleteRule, loadRules, reorderRules, saveRule } from './rules';
 import type { ExtractedFields, SiteRule } from './rules';
 import { clearSiteSession, passChallenge, runExtract } from './siteFetch';
 import type { PageSnapshot } from './siteFetch';
-import { openVisiblePage, runSteps, visiblePageUrl } from './siteActions';
+import { openVisiblePage, runFlows, visiblePageUrl } from './siteActions';
+import { prepareRun } from './gateScan';
 import { pickImageOnPage, recordOnPage } from './siteRecord';
 import { deriveTemplate, expandUrl } from './urlTemplate';
 import type { StepOutcome } from './siteActions';
@@ -167,23 +168,19 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             sendJson(res, { code: 404, error: `未知站点：${body.siteId}` });
             return;
         }
-        const q = applyQueryTransform(query, rule.queryTransform);
-        const url = expandUrl(rule.detailUrl, query, rule.queryTransform);
-        const extract = buildExtractScript(rule.fields);
+        /** 规则 → 执行计划（拼法在 gateScan 里，试跑与批量补封面共用同一份） */
+        const plan = prepareRun(rule, query);
+        const url = plan.url;
         // 试跑也必须是**可中断**的：前端点「取消」⇒ 连接断开 ⇒ 立刻销毁抓取窗。
         // 原来没接这根信号，一次试跑最长会白等到超时（用户 2026-10-22 反馈）。
         const signal = abortOnClose(res);
 
         // ⚠️ 有动作就必须走**动作通道**（每步只执行一次）；没有动作才走原来的幂等抽取通道。
         // 两条通道不能混：把 click 塞进 runExtract 的轮询循环会反复点击。
-        const steps = rule.steps ?? [];
-        if (steps.length) {
-            const planned = steps.map(s => ({
-                act: s.act,
-                script: buildStepScript(s, q, rule.queryTransform),
-                waitSelector: (s.act === 'type' || s.act === 'click' || s.act === 'press') ? s.selector : undefined,
-            }));
-            const r = await runSteps<ExtractedFields>(url, planned, extract, {
+        // 有卡口也必须走动作通道 —— 一步到位（零 step）的站照样要过闸。
+        const noSteps = plan.flows.every(f => !f.steps.length);
+        if (!noSteps || plan.gates.length) {
+            const r = await runFlows<ExtractedFields>(plan, {
                 show,
                 signal,
                 isReady: (f) => !!(f && f.cover),
@@ -197,6 +194,9 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
                 err: r.err ?? null,
                 fields: r.data ?? null,
                 steps: r.steps,
+                gate: r.gate ?? null,
+                gateLog: r.gateLog ?? [],
+                flow: r.flow ?? null,
                 httpStatus: r.httpStatus ?? 0,
                 pageTitle: r.pageTitle || snap?.title || '',
                 snapshot: snap,
@@ -204,7 +204,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             return;
         }
 
-        const result = await runExtract<ExtractedFields>(url, extract, {
+        const result = await runExtract<ExtractedFields>(url, plan.extractScript, {
             show,
             signal,
             isReady: (f) => !!(f && f.cover),

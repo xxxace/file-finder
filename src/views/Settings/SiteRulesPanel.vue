@@ -104,6 +104,7 @@
                         <template #icon><n-icon class="rec-dot"><RadioButtonOnOutline /></n-icon></template>
                         {{ recording ? '正在录制…' : '录一遍操作' }}
                     </n-button>
+                    <n-button v-if="recording" size="small" type="warning" @click="cancelRecord">取消录制</n-button>
                     <span class="note">打开网页后像平时那样搜索一次（支持输入、点击、按 Enter），点「结束录制」即可生成步骤</span>
                 </div>
                 <div class="mt">
@@ -124,6 +125,7 @@
                         <template #icon><n-icon><ColorWandOutline /></n-icon></template>
                         点选页面图片
                     </n-button>
+                    <n-button v-if="picking" size="small" type="warning" @click="cancelPick">取消点选</n-button>
                     <span class="note">{{ pickHint }}</span>
                 </div>
                 <div class="mt">
@@ -133,6 +135,9 @@
                 <details class="adv-fields">
                     <summary>高级字段：标题 / 演员 / 演员链接（可选，不影响封面抓取）</summary>
                     <div class="adv-block">
+                        <div v-if="picking && picking !== 'cover'" class="row">
+                            <n-button size="tiny" type="warning" @click="cancelPick">取消点选</n-button>
+                        </div>
                         <div class="row">
                             <span class="lbl">标题</span>
                             <n-button size="tiny" secondary :loading="picking === 'title'" :disabled="!draft.detailUrl"
@@ -167,7 +172,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { NButton, NCheckbox, NIcon, NInput, NSelect } from 'naive-ui';
 import {
     ColorWandOutline, LinkOutline, OpenOutline, PlayOutline,
@@ -184,7 +189,7 @@ import {
     type SiteRuleDraft, type TestRun,
 } from '@/views/FileFinder/rules/ruleDraft';
 
-const DEFAULT_PICK_HINT = '点选后自动识别 CSS / XPath 与图片属性（支持背景图与遮罩穿透）';
+const DEFAULT_PICK_HINT = '点在当前页就能选；若目标在下一页，先点窗口底部的「先浏览」走过去，再「开始拾取」';
 
 const notify = useNotify();
 const rules = ref<SiteRuleDraft[]>([]);
@@ -203,6 +208,9 @@ const picking = ref<'cover' | 'title' | 'actress' | 'actressLink' | ''>('');
 const recording = ref(false);
 const pickHint = ref(DEFAULT_PICK_HINT);
 const queryInputRef = ref<{ focus: () => void } | null>(null);
+/** 点选 / 录制都是长请求（最长 10 分钟）—— 必须有明确的取消出口，不能只靠"关掉窗口" */
+let pickAbort: AbortController | null = null;
+let recAbort: AbortController | null = null;
 
 const VAR_OPTIONS = [
     { label: '{q} 番号原样', value: '{q}' },
@@ -353,6 +361,8 @@ function insertVar(v: string) {
 
 async function pickField(field: 'cover' | 'title' | 'actress' | 'actressLink') {
     if (!ensureQueryIfNeeded()) return;
+    const ac = new AbortController();
+    pickAbort = ac;
     picking.value = field;
     const kind = field === 'cover' ? 'cover' : field === 'actressLink' ? 'link' : 'text';
     try {
@@ -360,7 +370,7 @@ async function pickField(field: 'cover' | 'title' | 'actress' | 'actressLink') {
             rule: toPayload(draft.value),
             query: testQuery.value,
             kind,
-        });
+        }, { signal: ac.signal });
         if (res?.code !== 200) { notify('error', '站点规则', res?.error || '打不开这个地址'); return; }
         if (res.cancelled) { notify('warning', '站点规则', '已取消点选'); return; }
         if (!res.ok || (!res.selector && !res.xpath)) {
@@ -380,7 +390,12 @@ async function pickField(field: 'cover' | 'title' | 'actress' | 'actressLink') {
                 : `已添加到第 1 条：${cand.selector}（属性 ${cand.attr}）`;
         }
         notify('success', '站点规则', '已将点选结果加入第 1 条候选');
+    } catch (e) {
+        // abort 会让 fetch 抛 AbortError —— 这不是失败，是本该有的"取消"
+        if (ac.signal.aborted) notify('info', '站点规则', '已取消点选');
+        else notify('error', '站点规则', String(e));
     } finally {
+        if (pickAbort === ac) pickAbort = null;
         picking.value = '';
     }
 }
@@ -390,14 +405,16 @@ async function recordSteps() {
     if (!testQuery.value.trim()) {
         notify('info', '站点规则', '提示：未填调试番号时，输入的搜索词不会自动替换为 {q}');
     }
+    const ac = new AbortController();
+    recAbort = ac;
     recording.value = true;
     try {
         const res = await postAction(`${API_BASE}/assistant/record`, {
             rule: toPayload(draft.value),
             query: testQuery.value,
-        });
+        }, { signal: ac.signal });
         if (res?.code !== 200) { notify('error', '站点规则', res?.error || '打不开这个地址'); return; }
-        if (res.cancelled) { notify('warning', '站点规则', '已取消录制'); return; }
+        if (res.cancelled) { notify('info', '站点规则', '已取消录制'); return; }
         if (!res.ok) {
             notify('warning', '站点规则', '没录到动作 —— 操作完后记得点击底部红色的「结束录制」按钮');
             return;
@@ -406,7 +423,11 @@ async function recordSteps() {
         const mapped = list.map((s) => ({ act: s.act, selector: s.selector, value: s.value, key: s.key }));
         draft.value.steps = draft.value.steps.length ? [...draft.value.steps, ...mapped] : mapped;
         notify('success', '站点规则', `已录到 ${list.length} 步操作`);
+    } catch (e) {
+        if (ac.signal.aborted) notify('info', '站点规则', '已取消录制');
+        else notify('error', '站点规则', String(e));
     } finally {
+        if (recAbort === ac) recAbort = null;
         recording.value = false;
     }
 }
@@ -491,6 +512,12 @@ async function clearSiteCookies() {
 const cancelTest = () => {
     testAbort?.abort();
 };
+const cancelPick = () => {
+    pickAbort?.abort();
+};
+const cancelRecord = () => {
+    recAbort?.abort();
+};
 
 async function save() {
     saving.value = true;
@@ -519,6 +546,17 @@ async function init() {
 }
 
 onMounted(init);
+
+/**
+ * 组件卸载（关掉设置面板 / 切走页面）时把在飞的请求掐掉。
+ * 不掐 ⇒ 连接不断 ⇒ 服务端 `abortOnClose` 收不到信号 ⇒ 那个可见窗继续活到 10 分钟上限。
+ * 「关掉弹窗还一直转圈」的根因就在这里：只有按钮上的取消，没有"关窗即取消"。
+ */
+onBeforeUnmount(() => {
+    testAbort?.abort();
+    pickAbort?.abort();
+    recAbort?.abort();
+});
 </script>
 
 <style lang="less" scoped>

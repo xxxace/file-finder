@@ -27,10 +27,9 @@ import { CancelledError, combineSignals, enqueueWithRetry, hostOf } from './queu
 import { runExtract, SITE_BUDGET_MS, TARGET_BUDGET_MS } from './siteFetch';
 import type { FetchResult } from './siteFetch';
 import { getVerifiedCover } from './coverImage';
-import { runSteps } from './siteActions';
+import { runFlows } from './siteActions';
+import { prepareRun } from './gateScan';
 import type { StepsResult } from './siteActions';
-import { buildExtractScript, buildStepScript } from './rules';
-import { expandUrl } from './urlTemplate';
 import type { ExtractedFields, SiteRule } from './rules';
 import { parseTitle } from './match';
 import { loadHits, appendHit, appendTombstone } from './hits';
@@ -259,30 +258,26 @@ export async function runGrab(
             const siteName = rule.name || rule.id;
 
             bumpProgress(job, { current: `${id} → ${rule.id}` });
-            const url = expandUrl(rule.detailUrl, id, rule.queryTransform);
-            const extract = buildExtractScript(rule.fields);
-            const steps = rule.steps ?? [];
-            const planned = steps.map((s) => ({
-                act: s.act,
-                script: buildStepScript(s, id, rule.queryTransform),
-                waitSelector: (s.act === 'type' || s.act === 'click' || s.act === 'press') ? s.selector : undefined,
-            }));
+            const plan = prepareRun(rule, id);
+            const url = plan.url;
+            // 没有动作、也没有卡口 ⇒ 还是原来那条幂等抽取快路径（行为与 v1 完全一致）
+            const useFlows = plan.gates.length > 0 || plan.flows.some(f => f.steps.length > 0);
 
             let res: FetchResult<ExtractedFields> | StepsResult;
             try {
                 res = await enqueueWithRetry<FetchResult<ExtractedFields> | StepsResult>(
                     hostOf(url),
-                    () => (steps.length
-                        ? runSteps(url, planned, extract, {
+                    () => (useFlows
+                        ? runFlows<ExtractedFields>(plan, {
                             signal, deadline: siteDeadline, captureSnapshot: false,
                             isReady: (f) => !!(f && (f as ExtractedFields).cover),
                         })
-                        : runExtract<ExtractedFields>(url, extract, {
+                        : runExtract<ExtractedFields>(url, plan.extractScript, {
                             signal, deadline: siteDeadline, captureSnapshot: false,
                             isReady: (f) => !!(f && f.cover),
                         })),
                     // 仅在剩余预算充足时对纯粹超时做一次快速重试；404/网络错/被拦绝不重试
-                    r => !steps.length && !r.ok && r.err === 'timeout' && siteDeadline - Date.now() > 3_500,
+                    r => !useFlows && !r.ok && r.err === 'timeout' && siteDeadline - Date.now() > 3_500,
                     signal,
                     siteDeadline,
                 );
@@ -296,7 +291,14 @@ export async function runGrab(
             if (signal.aborted || res.err === 'aborted') throw new CancelledError();
 
             if (!res.ok) {
-                if (res.err === 'cloudflare') {
+                const errKind = String(res.err || 'timeout');
+                // ⚠️ 批量里遇到「人工」卡口**不弹窗等人**（无人值守，一个登录墙会拖死整批）：
+                //    按条跳过、记一行，人下次在试跑面板处理一次，cookie 留在分区里就自动了。
+                if (errKind === 'gate') {
+                    const g = (res as StepsResult).gate;
+                    const why = g?.reason === 'human' ? '需人工' : '卡口过不去';
+                    siteLogs.push(`${siteName}: ${why}（${g?.name || g?.id || '特征'}）`);
+                } else if (errKind === 'cloudflare') {
                     blocked = true;
                     blockedSite = blockedSite || rule.id;
                     blockedUrl = blockedUrl || res.finalUrl || url;

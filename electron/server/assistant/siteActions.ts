@@ -14,6 +14,10 @@ import {
     POLL_TIMEOUT, snapshotOf, WAF_GIVE_UP_MS, WAF_INTERACTIVE_GIVE_UP_MS, WAF_STATUS, watchNavFailure,
     type PageSnapshot, type RunExtractOptions,
 } from './siteFetch';
+import { buildScanScript, type PlannedGate, type PlannedStep, type PreparedRun } from './gateScan';
+
+/** 计划里的「一步」—— 定义搬到 gateScan（纯逻辑层），这里只转出去 */
+export type { PlannedStep };
 
 export interface StepOutcome {
     index: number;
@@ -26,7 +30,7 @@ export interface StepOutcome {
 export interface StepsResult {
     ok: boolean;
     cf: boolean;
-    err?: 'cloudflare' | 'http' | 'timeout' | 'net' | 'aborted';
+    err?: 'cloudflare' | 'http' | 'timeout' | 'net' | 'aborted' | 'gate';
     steps: StepOutcome[];
     data?: unknown;
     /** `err:'net'` 时的底层原因（Chromium 描述） */
@@ -37,10 +41,19 @@ export interface StepsResult {
     pageTitle?: string;
     /** 失败时的现场快照（挑战页 / 正常页一眼可分） */
     snapshot?: PageSnapshot;
+    /** 卡口拦下时带上它：`human` = 特征标了人工；`stuck` = 点了没用/反复命中 */
+    gate?: { id: string; name?: string; hint?: string; reason?: 'human' | 'stuck' };
+    /** 自动过掉的卡口（按顺序），给试跑面板显示"它替你点了什么" */
+    gateLog?: string[];
+    /** 命中/停在的流程 id（候选流程按顺序试，这里是那一条） */
+    flow?: string;
 }
 
 /** 每步之间给导航留的稳定时间（点击常触发整页跳转） */
 const STEP_SETTLE_MS = 600;
+
+/** 同一 (步骤, 卡口) 最多自动过几次。循环没有界，就等于回到"空转到超时"那个坑 */
+const GATE_MAX_ROUNDS = 3;
 
 /**
  * 执行「动作序列 → 抽取」。
@@ -54,18 +67,12 @@ const STEP_SETTLE_MS = 600;
  *   ① 开出一个**未登记**的窗口（`window-all-closed` 永不触发、应用关不掉）；
  *   ② 当前窗停在列表页 ⇒ 抽到的是列表页而不是详情页。
  */
-export interface PlannedStep {
-    act: string;
-    script: string;
-    /** 若有，执行前自动等待该选择器出现（Auto-Wait），避免异步渲染直接报 not-found */
-    waitSelector?: string;
-}
-
 export async function runSteps<T = unknown>(
     url: string,
     planned: PlannedStep[],
     extractScript: string,
     opts: RunExtractOptions<T> = {},
+    gates: PlannedGate[] = [],
 ): Promise<StepsResult> {
     const { timeoutMs = POLL_TIMEOUT, signal, captureSnapshot = true } = opts;
     /**
@@ -117,6 +124,67 @@ export async function runSteps<T = unknown>(
         return { ok: false, cf: false, err: 'net', steps, httpStatus, netErr: `${f.desc}（${f.code}）` };
     };
 
+    /**
+     * 卡口闸：**每一步执行前**都过一遍（2026-11-27 判据 2）。
+     * 返回 StepsResult ⇒ 本次到此为止（要人 / 点了没用 / 循环超限）；返回 null ⇒ 通过，继续。
+     * `gates` 为空时一次都不扫 —— 一步到位的站零开销。
+     */
+    const scanScript = gates.length ? buildScanScript(gates) : '';
+    const gateLog: string[] = [];
+    const gateSeen = new Map<string, string>();
+    const gatePass = async (label: string): Promise<StepsResult | null> => {
+        if (!gates.length) return null;
+        for (let round = 0; round < GATE_MAX_ROUNDS; round++) {
+            if (signal?.aborted || win.isDestroyed()) return aborted;
+            // 只在页面稳定后扫：半渲染时的骨架元素会把流程带偏
+            const settleEnd = Math.min(deadline, Date.now() + 10_000);
+            while (win.webContents.isLoading() && Date.now() < settleEnd) {
+                if (signal?.aborted || win.isDestroyed()) return aborted;
+                await sleep(200, signal);
+            }
+            let snap: { hit?: string[]; url?: string } | null = null;
+            try {
+                snap = (await win.webContents.executeJavaScript(scanScript)) as { hit?: string[]; url?: string };
+            } catch {
+                return null; // 正在导航 ⇒ 下一步再判
+            }
+            const ids = snap?.hit ?? [];
+            if (!ids.length) return null;
+            // 同时命中时 auto 先于 human：先把不改变身份的障碍清掉，再叫人
+            const g = gates.find(p => ids.indexOf(p.id) >= 0 && p.on === 'auto')
+                ?? gates.find(p => ids.indexOf(p.id) >= 0);
+            if (!g) return null;
+            if (g.on === 'human') {
+                return {
+                    ok: false, cf: false, err: 'gate', steps, httpStatus, gateLog,
+                    gate: { id: g.id, name: g.name, hint: g.hint, reason: 'human' },
+                };
+            }
+            const fp = `${snap?.url || ''}|${ids.slice().sort().join(',')}`;
+            if (gateSeen.get(`${label}:${g.id}`) === fp) {
+                // 同一个按钮、同一个页面 ⇒ 点了没用，点第三次也一样
+                return {
+                    ok: false, cf: false, err: 'gate', steps, httpStatus, gateLog,
+                    gate: { id: g.id, name: g.name, reason: 'stuck' },
+                };
+            }
+            gateSeen.set(`${label}:${g.id}`, fp);
+            if (g.script) {
+                try {
+                    await win.webContents.executeJavaScript(g.script);
+                } catch {
+                    /* 触发了导航 ⇒ 算成功 */
+                }
+            }
+            gateLog.push(`${g.name} → 已自动过`);
+            await sleep(STEP_SETTLE_MS, signal);
+        }
+        return {
+            ok: false, cf: false, err: 'gate', steps, httpStatus, gateLog,
+            gate: { id: 'loop', name: '卡口反复命中', reason: 'stuck' },
+        };
+    };
+
     try {
         if (signal?.aborted) return aborted;
         attachStealth(win);
@@ -150,6 +218,10 @@ export async function runSteps<T = unknown>(
         }
 
         // ② 逐步执行（支持 Auto-Wait、goto、press、导航稳定等待）
+        // 进页面先过一遍闸：一步到位（没有任何 step）的站也必须过
+        const gOpen = await gatePass('open');
+        if (gOpen) return gOpen;
+
         for (let i = 0; i < planned.length; i++) {
             if (signal?.aborted || win.isDestroyed()) return aborted;
             const dead = deadOnNav();
@@ -167,6 +239,10 @@ export async function runSteps<T = unknown>(
                 await sleep(STEP_SETTLE_MS, signal);
                 continue;
             }
+
+            // 闸：本步执行前再过一遍（弹窗常常在点进下一页之后才出现）
+            const gStep = await gatePass(`s${i}`);
+            if (gStep) return gStep;
 
             // Auto-Wait：执行前等待目标元素出现（最多等 8s 或剩余预算）
             if (step.waitSelector) {
@@ -214,6 +290,10 @@ export async function runSteps<T = unknown>(
         }
 
         // ③ 抽取（幂等 ⇒ 允许重试 + 懒加载补滚 + isReady 判据）
+        // 抽之前再过一遍闸：卡口可能在最后一步的导航里才弹出来
+        const gExtract = await gatePass('extract');
+        if (gExtract) return gExtract;
+
         let data: unknown;
         let lastData: unknown;
         let ok = false;
@@ -255,6 +335,7 @@ export async function runSteps<T = unknown>(
             err: ok ? undefined : (blockedNow ? 'cloudflare' : isHttpErr ? 'http' : 'timeout'),
             steps, data: ok ? data : lastData, httpStatus, finalUrl, pageTitle: title,
             snapshot: ok || !captureSnapshot ? undefined : ((await snapshotOf(win)) ?? undefined),
+            gateLog,
         };
     } catch {
         return signal?.aborted ? aborted : { ok: false, cf: false, err: 'timeout', steps };
@@ -267,6 +348,31 @@ export async function runSteps<T = unknown>(
         }
         untrackWindow(win);
     }
+}
+
+/**
+ * 候选流程逐个试：**第一条抽出有效数据即胜**。
+ *
+ * 为什么要多流程：哈希 URL 的站直连不了，只能「首页 → 搜索 → 点第一条」；
+ * 而能一步到位的站不该陪着多跳两次。两种形态并存，谁先成谁赢。
+ *
+ * ⚠️ 卡口命中（要人 / 点了没用）**直接收工**，不换下一条流程 ——
+ * 换一条也会撞同一堵墙，白白多等一个导航周期。
+ */
+export async function runFlows<T = unknown>(plan: PreparedRun, opts: RunExtractOptions<T> = {}): Promise<StepsResult> {
+    let last: StepsResult | null = null;
+    for (const flow of plan.flows) {
+        if (opts.signal?.aborted) {
+            return { ok: false, cf: false, err: 'aborted', steps: last?.steps ?? [] };
+        }
+        const r = await runSteps<T>(plan.url, flow.steps, plan.extractScript, opts, plan.gates);
+        r.flow = flow.id;
+        if (r.ok) return r;
+        if (r.err === 'aborted' || r.err === 'gate') return r;
+        last = r;
+        if (opts.deadline && Date.now() >= opts.deadline) return r;
+    }
+    return last ?? { ok: false, cf: false, err: 'timeout', steps: [] };
 }
 
 /**
