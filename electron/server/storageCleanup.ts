@@ -1,6 +1,7 @@
 import * as fsasync from 'node:fs/promises';
 import path from 'node:path';
 import { collectReferencedSigsFromCache } from './nedb';
+import { collectActorAvatarSigs } from './libraryRepo';
 import { binStats, deleteBinsBatch, getBin, listBinStatsRows } from '../utils/binStore';
 import type { BinKey } from '../utils/binStore';
 
@@ -95,6 +96,7 @@ async function scanLeftoverFiles(dataDir: string): Promise<LeftoverFileItem[]> {
                 entry.name === 'searchCache.db.migrated.bak' ||
                 entry.name === 'searchCache-before-restore.db' ||
                 entry.name === 'cache-before-restore.sqlite' ||
+                entry.name === 'library-before-restore.sqlite' ||
                 /^searchCache-\d{8}\.db$/.test(entry.name);
             if (!isLeftover) continue;
             const st = await fsasync.stat(path.join(dataDir, entry.name)).catch(() => null);
@@ -172,6 +174,7 @@ export async function inventoryRedundantStorage(
         const plSigs = await readPlaylistSigs(dataDir);
         const referenced = new Set<string>(cacheRefs.sigs);
         for (const s of plSigs) referenced.add(s);
+        for (const s of collectActorAvatarSigs()) referenced.add(s);
 
         for (const row of listBinStatsRows()) {
             if (referenced.has(row.sig.toLowerCase())) continue;

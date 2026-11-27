@@ -25,6 +25,8 @@ export interface FfbakManifest {
     playlists: number;
     hits: number;
     siteRules?: number;
+    libraryWorks?: number;
+    libraryActors?: number;
 }
 
 export interface FfbakMetaBundle {
@@ -34,6 +36,7 @@ export interface FfbakMetaBundle {
     playlists: unknown[];
     hits: unknown[];
     siteRules?: unknown[];
+    library?: unknown;
 }
 
 export interface FfbakImageInput {

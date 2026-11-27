@@ -912,3 +912,433 @@ export function markScrapeTombstone(
         `).run(workKey, fieldKind, now);
     });
 }
+
+export interface LibraryWorkRow {
+    work_key: string;
+    title: string | null;
+    release_date: string | null;
+    duration: string | null;
+    director: string | null;
+    studio: string | null;
+    series: string | null;
+    tags_json: string | null;
+    summary: string | null;
+    meta_source: string | null;
+    meta_updated_at: number | null;
+    created_at: number | null;
+}
+
+export interface LibraryWorkLocationRow {
+    serial: string;
+    rel_path: string;
+    work_key: string;
+    kind: string;
+    last_seen_at: number | null;
+}
+
+export interface LibraryActorRow {
+    actor_id: string;
+    canonical_name: string;
+    avatar_url: string | null;
+    avatar_sig: string | null;
+    avatar_source: string | null;
+    bio_json: string | null;
+    updated_at: number | null;
+}
+
+export interface LibraryActorAliasRow {
+    alias_norm: string;
+    alias_raw: string;
+    actor_id: string;
+    source: string;
+    created_at: number | null;
+}
+
+export interface LibraryActorSiteRefRow {
+    site_id: string;
+    external_key: string;
+    actor_id: string;
+}
+
+export interface LibraryWorkActorRow {
+    work_key: string;
+    actor_id: string;
+    role_order: number;
+    source: string;
+}
+
+export interface LibraryScrapeHitRow {
+    work_key: string;
+    field_kind: string;
+    hit_site: string;
+    cover_url: string | null;
+    payload_json: string | null;
+    tombstone: number;
+    updated_at: number | null;
+}
+
+export interface LibraryBackupSnapshot {
+    works: LibraryWorkRow[];
+    workLocations: LibraryWorkLocationRow[];
+    actors: LibraryActorRow[];
+    actorAliases: LibraryActorAliasRow[];
+    actorSiteRefs: LibraryActorSiteRefRow[];
+    workActors: LibraryWorkActorRow[];
+    scrapeHits: LibraryScrapeHitRow[];
+}
+
+const SIG_HEX_RE = /^[0-9a-f]{40}$/i;
+
+/** 收集 actors.avatar_sig 中所有有效的 40 位小写 hex 签名，供备份与孤儿清理保护使用 */
+export function collectActorAvatarSigs(): Set<string> {
+    const sigs = new Set<string>();
+    try {
+        const conn = getLibraryDb();
+        const rows = conn
+            .prepare("SELECT avatar_sig FROM actors WHERE avatar_sig IS NOT NULL AND avatar_sig != ''")
+            .all() as Array<{ avatar_sig: string }>;
+        for (const r of rows) {
+            const norm = r.avatar_sig.trim().toLowerCase();
+            if (SIG_HEX_RE.test(norm)) {
+                sigs.add(norm);
+            }
+        }
+    } catch {
+        // 领域库尚未初始化或不可用时返回空集
+    }
+    return sigs;
+}
+
+/** 导出领域库全量逻辑快照（用于 .ffbak 备份） */
+export function exportLibrarySnapshot(): LibraryBackupSnapshot {
+    const conn = getLibraryDb();
+    return {
+        works: conn.prepare('SELECT * FROM works').all() as unknown as LibraryWorkRow[],
+        workLocations: conn.prepare('SELECT * FROM work_locations').all() as unknown as LibraryWorkLocationRow[],
+        actors: conn.prepare('SELECT * FROM actors').all() as unknown as LibraryActorRow[],
+        actorAliases: conn.prepare('SELECT * FROM actor_aliases').all() as unknown as LibraryActorAliasRow[],
+        actorSiteRefs: conn.prepare('SELECT * FROM actor_site_refs').all() as unknown as LibraryActorSiteRefRow[],
+        workActors: conn.prepare('SELECT * FROM work_actors').all() as unknown as LibraryWorkActorRow[],
+        scrapeHits: conn.prepare('SELECT * FROM scrape_hits').all() as unknown as LibraryScrapeHitRow[],
+    };
+}
+
+/**
+ * 增量合并领域库快照（不删除本地数据，保留 manual 来源与较新时间戳，跨机器对齐 actor_id）。
+ */
+export function mergeLibrarySnapshot(
+    incoming: LibraryBackupSnapshot,
+): Promise<{ works: number; actors: number; aliases: number; workActors: number; hits: number }> {
+    if (!incoming || typeof incoming !== 'object') {
+        return Promise.resolve({ works: 0, actors: 0, aliases: 0, workActors: 0, hits: 0 });
+    }
+
+    return withWriteTx((conn) => {
+        let worksCount = 0;
+        let actorsCount = 0;
+        let aliasesCount = 0;
+        let workActorsCount = 0;
+        let hitsCount = 0;
+
+        // 1. 合并 works
+        const findWorkStmt = conn.prepare('SELECT * FROM works WHERE work_key = ?');
+        const insertWorkStmt = conn.prepare(`
+            INSERT INTO works (
+                work_key, title, release_date, duration, director, studio, series,
+                tags_json, summary, meta_source, meta_updated_at, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `);
+        const updateWorkStmt = conn.prepare(`
+            UPDATE works SET
+                title = ?, release_date = ?, duration = ?, director = ?, studio = ?,
+                series = ?, tags_json = ?, summary = ?, meta_source = ?, meta_updated_at = ?, created_at = ?
+            WHERE work_key = ?
+        `);
+
+        for (const w of Array.isArray(incoming.works) ? incoming.works : []) {
+            if (!w?.work_key) continue;
+            const existing = findWorkStmt.get(w.work_key) as LibraryWorkRow | undefined;
+            if (!existing) {
+                insertWorkStmt.run(
+                    w.work_key,
+                    w.title ?? null,
+                    w.release_date ?? null,
+                    w.duration ?? null,
+                    w.director ?? null,
+                    w.studio ?? null,
+                    w.series ?? null,
+                    w.tags_json ?? null,
+                    w.summary ?? null,
+                    w.meta_source ?? null,
+                    w.meta_updated_at ?? null,
+                    w.created_at ?? null,
+                );
+                worksCount += 1;
+            } else {
+                const incomingNewer = (w.meta_updated_at ?? 0) > (existing.meta_updated_at ?? 0);
+                const pick = <T>(cur: T | null, inc: T | null): T | null =>
+                    incomingNewer ? (inc ?? cur) : (cur ?? inc);
+                const minCreated =
+                    existing.created_at != null && w.created_at != null
+                        ? Math.min(existing.created_at, w.created_at)
+                        : (existing.created_at ?? w.created_at ?? null);
+                updateWorkStmt.run(
+                    pick(existing.title, w.title ?? null),
+                    pick(existing.release_date, w.release_date ?? null),
+                    pick(existing.duration, w.duration ?? null),
+                    pick(existing.director, w.director ?? null),
+                    pick(existing.studio, w.studio ?? null),
+                    pick(existing.series, w.series ?? null),
+                    pick(existing.tags_json, w.tags_json ?? null),
+                    pick(existing.summary, w.summary ?? null),
+                    incomingNewer ? (w.meta_source ?? existing.meta_source) : (existing.meta_source ?? w.meta_source ?? null),
+                    incomingNewer ? (w.meta_updated_at ?? existing.meta_updated_at) : (existing.meta_updated_at ?? w.meta_updated_at ?? null),
+                    minCreated,
+                    w.work_key,
+                );
+                worksCount += 1;
+            }
+        }
+
+        // 2. 合并 work_locations
+        const upsertLocStmt = conn.prepare(`
+            INSERT INTO work_locations (serial, rel_path, work_key, kind, last_seen_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(serial, rel_path) DO UPDATE SET
+                last_seen_at = MAX(COALESCE(work_locations.last_seen_at, 0), COALESCE(excluded.last_seen_at, 0))
+        `);
+        for (const loc of Array.isArray(incoming.workLocations) ? incoming.workLocations : []) {
+            if (!loc?.serial || !loc?.rel_path || !loc?.work_key) continue;
+            upsertLocStmt.run(loc.serial, loc.rel_path, loc.work_key, loc.kind || 'work', loc.last_seen_at ?? null);
+        }
+
+        // 3. 合并 actors 并对齐 actor_id
+        const incomingRefsByActor = new Map<string, LibraryActorSiteRefRow[]>();
+        for (const ref of Array.isArray(incoming.actorSiteRefs) ? incoming.actorSiteRefs : []) {
+            if (!ref?.actor_id || !ref?.site_id || !ref?.external_key) continue;
+            const list = incomingRefsByActor.get(ref.actor_id) ?? [];
+            list.push(ref);
+            incomingRefsByActor.set(ref.actor_id, list);
+        }
+
+        const incomingAliasesByActor = new Map<string, LibraryActorAliasRow[]>();
+        for (const al of Array.isArray(incoming.actorAliases) ? incoming.actorAliases : []) {
+            if (!al?.actor_id || !al?.alias_norm) continue;
+            const list = incomingAliasesByActor.get(al.actor_id) ?? [];
+            list.push(al);
+            incomingAliasesByActor.set(al.actor_id, list);
+        }
+
+        const findBySiteRefStmt = conn.prepare(
+            'SELECT actor_id FROM actor_site_refs WHERE site_id = ? AND external_key = ?',
+        );
+        const findByAliasStmt = conn.prepare('SELECT actor_id FROM actor_aliases WHERE alias_norm = ?');
+        const findActorByIdStmt = conn.prepare('SELECT * FROM actors WHERE actor_id = ?');
+        const findActorByNameStmt = conn.prepare('SELECT actor_id FROM actors WHERE canonical_name = ?');
+        const insertActorStmt = conn.prepare(`
+            INSERT INTO actors (actor_id, canonical_name, avatar_url, avatar_sig, avatar_source, bio_json, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        `);
+        const updateActorStmt = conn.prepare(`
+            UPDATE actors SET
+                canonical_name = ?, avatar_url = ?, avatar_sig = ?, avatar_source = ?, bio_json = ?, updated_at = ?
+            WHERE actor_id = ?
+        `);
+
+        const actorIdMap = new Map<string, string>();
+
+        for (const a of Array.isArray(incoming.actors) ? incoming.actors : []) {
+            if (!a?.actor_id) continue;
+
+            let localId: string | undefined;
+
+            // (a) 优先按 (site_id, external_key) 匹配
+            for (const ref of incomingRefsByActor.get(a.actor_id) ?? []) {
+                const hit = findBySiteRefStmt.get(ref.site_id, ref.external_key) as { actor_id: string } | undefined;
+                if (hit?.actor_id) {
+                    localId = hit.actor_id;
+                    break;
+                }
+            }
+
+            // (b) 其次按 alias_norm 匹配
+            if (!localId) {
+                for (const al of incomingAliasesByActor.get(a.actor_id) ?? []) {
+                    const hit = findByAliasStmt.get(al.alias_norm) as { actor_id: string } | undefined;
+                    if (hit?.actor_id) {
+                        localId = hit.actor_id;
+                        break;
+                    }
+                }
+            }
+
+            // (c) 其次按 actor_id 匹配
+            if (!localId) {
+                const hit = findActorByIdStmt.get(a.actor_id) as LibraryActorRow | undefined;
+                if (hit?.actor_id) {
+                    localId = hit.actor_id;
+                }
+            }
+
+            // (d) 兜底按规范名/别名匹配
+            if (!localId && a.canonical_name) {
+                const norm = normalizeActorName(a.canonical_name);
+                if (norm) {
+                    const hit = findByAliasStmt.get(norm) as { actor_id: string } | undefined;
+                    localId = hit?.actor_id;
+                }
+                if (!localId) {
+                    const hit = findActorByNameStmt.get(a.canonical_name) as { actor_id: string } | undefined;
+                    localId = hit?.actor_id;
+                }
+            }
+
+            if (localId) {
+                actorIdMap.set(a.actor_id, localId);
+                const existing = findActorByIdStmt.get(localId) as LibraryActorRow | undefined;
+                if (existing) {
+                    const incomingNewer = (a.updated_at ?? 0) > (existing.updated_at ?? 0);
+                    const pick = <T>(cur: T | null, inc: T | null): T | null =>
+                        incomingNewer ? (inc ?? cur) : (cur ?? inc);
+                    updateActorStmt.run(
+                        incomingNewer && a.canonical_name ? a.canonical_name : existing.canonical_name,
+                        pick(existing.avatar_url, a.avatar_url ?? null),
+                        pick(existing.avatar_sig, a.avatar_sig ?? null),
+                        pick(existing.avatar_source, a.avatar_source ?? null),
+                        pick(existing.bio_json, a.bio_json ?? null),
+                        incomingNewer ? (a.updated_at ?? existing.updated_at) : (existing.updated_at ?? a.updated_at ?? null),
+                        localId,
+                    );
+                }
+            } else {
+                insertActorStmt.run(
+                    a.actor_id,
+                    a.canonical_name || 'Unknown',
+                    a.avatar_url ?? null,
+                    a.avatar_sig ?? null,
+                    a.avatar_source ?? null,
+                    a.bio_json ?? null,
+                    a.updated_at ?? null,
+                );
+                actorIdMap.set(a.actor_id, a.actor_id);
+                actorsCount += 1;
+            }
+        }
+
+        // 4. 合并 actor_aliases
+        const findAliasRowStmt = conn.prepare('SELECT actor_id, source FROM actor_aliases WHERE alias_norm = ?');
+        const insertAliasRowStmt = conn.prepare(
+            'INSERT INTO actor_aliases (alias_norm, alias_raw, actor_id, source, created_at) VALUES (?, ?, ?, ?, ?)',
+        );
+        const upgradeAliasSourceStmt = conn.prepare(
+            'UPDATE actor_aliases SET source = ? WHERE alias_norm = ?',
+        );
+
+        for (const al of Array.isArray(incoming.actorAliases) ? incoming.actorAliases : []) {
+            if (!al?.alias_norm || !al?.actor_id) continue;
+            const targetActorId = actorIdMap.get(al.actor_id) ?? al.actor_id;
+            if (!findActorByIdStmt.get(targetActorId)) continue;
+
+            const existing = findAliasRowStmt.get(al.alias_norm) as { actor_id: string; source: string } | undefined;
+            if (!existing) {
+                insertAliasRowStmt.run(
+                    al.alias_norm,
+                    al.alias_raw || al.alias_norm,
+                    targetActorId,
+                    al.source || 'scraped',
+                    al.created_at ?? null,
+                );
+                aliasesCount += 1;
+            } else if (provenanceRank(al.source) > provenanceRank(existing.source)) {
+                upgradeAliasSourceStmt.run(al.source, al.alias_norm);
+            }
+        }
+
+        // 5. 合并 actor_site_refs
+        const insertSiteRefRowStmt = conn.prepare(
+            'INSERT OR IGNORE INTO actor_site_refs (site_id, external_key, actor_id) VALUES (?, ?, ?)',
+        );
+        for (const ref of Array.isArray(incoming.actorSiteRefs) ? incoming.actorSiteRefs : []) {
+            if (!ref?.site_id || !ref?.external_key || !ref?.actor_id) continue;
+            const targetActorId = actorIdMap.get(ref.actor_id) ?? ref.actor_id;
+            if (!findActorByIdStmt.get(targetActorId)) continue;
+            insertSiteRefRowStmt.run(ref.site_id, ref.external_key, targetActorId);
+        }
+
+        // 6. 合并 work_actors（保留更高 provenance，例如 manual > folder > scraped）
+        const findWorkActorStmt = conn.prepare(
+            'SELECT role_order, source FROM work_actors WHERE work_key = ? AND actor_id = ?',
+        );
+        const insertWorkActorStmt = conn.prepare(
+            'INSERT INTO work_actors (work_key, actor_id, role_order, source) VALUES (?, ?, ?, ?)',
+        );
+        const updateWorkActorStmt = conn.prepare(
+            'UPDATE work_actors SET role_order = ?, source = ? WHERE work_key = ? AND actor_id = ?',
+        );
+
+        for (const wa of Array.isArray(incoming.workActors) ? incoming.workActors : []) {
+            if (!wa?.work_key || !wa?.actor_id) continue;
+            const targetActorId = actorIdMap.get(wa.actor_id) ?? wa.actor_id;
+            if (!findActorByIdStmt.get(targetActorId)) continue;
+
+            const existing = findWorkActorStmt.get(wa.work_key, targetActorId) as
+                | { role_order: number; source: string }
+                | undefined;
+            if (!existing) {
+                insertWorkActorStmt.run(wa.work_key, targetActorId, wa.role_order ?? 0, wa.source || 'scraped');
+                workActorsCount += 1;
+            } else if (provenanceRank(wa.source) > provenanceRank(existing.source)) {
+                updateWorkActorStmt.run(wa.role_order ?? existing.role_order, wa.source, wa.work_key, targetActorId);
+                workActorsCount += 1;
+            }
+        }
+
+        // 7. 合并 scrape_hits（按 updated_at 取较新）
+        const findHitStmt = conn.prepare('SELECT updated_at FROM scrape_hits WHERE work_key = ? AND field_kind = ?');
+        const insertHitStmt = conn.prepare(`
+            INSERT INTO scrape_hits (work_key, field_kind, hit_site, cover_url, payload_json, tombstone, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        `);
+        const updateHitStmt = conn.prepare(`
+            UPDATE scrape_hits
+            SET hit_site = ?, cover_url = ?, payload_json = ?, tombstone = ?, updated_at = ?
+            WHERE work_key = ? AND field_kind = ?
+        `);
+
+        for (const h of Array.isArray(incoming.scrapeHits) ? incoming.scrapeHits : []) {
+            if (!h?.work_key || !h?.field_kind) continue;
+            const existing = findHitStmt.get(h.work_key, h.field_kind) as { updated_at: number | null } | undefined;
+            if (!existing) {
+                insertHitStmt.run(
+                    h.work_key,
+                    h.field_kind,
+                    h.hit_site || 'unknown',
+                    h.cover_url ?? null,
+                    h.payload_json ?? null,
+                    h.tombstone ? 1 : 0,
+                    h.updated_at ?? null,
+                );
+                hitsCount += 1;
+            } else if ((h.updated_at ?? 0) > (existing.updated_at ?? 0)) {
+                updateHitStmt.run(
+                    h.hit_site || 'unknown',
+                    h.cover_url ?? null,
+                    h.payload_json ?? null,
+                    h.tombstone ? 1 : 0,
+                    h.updated_at ?? null,
+                    h.work_key,
+                    h.field_kind,
+                );
+                hitsCount += 1;
+            }
+        }
+
+        return {
+            works: worksCount,
+            actors: actorsCount,
+            aliases: aliasesCount,
+            workActors: workActorsCount,
+            hits: hitsCount,
+        };
+    });
+}

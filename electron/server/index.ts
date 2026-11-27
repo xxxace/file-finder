@@ -37,7 +37,14 @@ import {
     type GlobalSearchSort, type SortOrder,
     closeCacheDb, initCacheDb,
 } from './nedb';
-import { closeLibraryDb, initLibraryDb } from './libraryDb';
+import { BEFORE_RESTORE_LIBRARY_PATH, closeLibraryDb, initLibraryDb, snapshotLibraryTo } from './libraryDb';
+import {
+    collectActorAvatarSigs,
+    exportLibrarySnapshot,
+    mergeLibrarySnapshot,
+    syncWorkLocationPath,
+    type LibraryBackupSnapshot,
+} from './libraryRepo';
 import type { CacheMeta, OpenMode, SearchCache } from './nedb';
 import { diskTops } from './diskTops';
 import { LOCAL_TOKEN } from './token';
@@ -1676,6 +1683,8 @@ export async function runBackupToFile(
         playlists: number;
         hits: number;
         siteRules: number;
+        libraryWorks?: number;
+        libraryActors?: number;
     };
 }> {
     if (binStoreFailed()) {
@@ -1709,11 +1718,19 @@ export async function runBackupToFile(
         siteRules = await loadRules(dataDir);
     } catch { /* 保持空数组 */ }
 
+    let librarySnapshot: LibraryBackupSnapshot | undefined;
+    try {
+        librarySnapshot = exportLibrarySnapshot();
+    } catch { /* 领域库未就绪时忽略 */ }
+
     const activeSigs = new Set<string>(cacheRefs.sigs);
     for (const pl of playlists) {
         for (const it of pl.items || []) {
             if (it?.sig) activeSigs.add(it.sig);
         }
+    }
+    for (const sig of collectActorAvatarSigs()) {
+        activeSigs.add(sig);
     }
 
     let expectedImages = 0;
@@ -1737,6 +1754,8 @@ export async function runBackupToFile(
         playlists: playlists.length,
         hits: hits.length,
         siteRules: siteRules.length,
+        libraryWorks: librarySnapshot?.works.length ?? 0,
+        libraryActors: librarySnapshot?.actors.length ?? 0,
     };
 
     async function* streamActiveImages(): AsyncGenerator<FfbakImageInput> {
@@ -1763,6 +1782,7 @@ export async function runBackupToFile(
             playlists,
             hits,
             siteRules,
+            ...(librarySnapshot ? { library: librarySnapshot } : {}),
         },
         images: streamActiveImages(),
     });
@@ -1801,10 +1821,17 @@ async function importFfbakBins(filePath: string, imagesOffset: number, binCount:
     return added;
 }
 
-/** 并入附属元数据：盘注册表（只补缺）、收藏夹（只增不删）、命中记录（只增不删）、站点规则（只增不删） */
-async function mergeAuxiliaryBackupData(
+/** 并入附属元数据：盘注册表（只补缺）、收藏夹（只增不删）、命中记录（只增不删）、站点规则（只增不删）、领域库（增量合并） */
+export async function mergeAuxiliaryBackupData(
     dataDir: string,
-    opts: { disks: DiskRegistry | null; playlists: unknown; hits: unknown; siteRules: unknown },
+    opts: {
+        disks: DiskRegistry | null;
+        playlists: unknown;
+        hits: unknown;
+        siteRules: unknown;
+        library?: unknown;
+        snapshotBeforeLibraryMerge?: boolean;
+    },
 ): Promise<{ playlists: number; playlistItems: number; hitsAdded: number; hitsUpdated: number; siteRules: number }> {
     if (opts.disks) {
         await mergeRegistryMissing(opts.disks);
@@ -1834,6 +1861,21 @@ async function mergeAuxiliaryBackupData(
             siteRulesAdded = await mergeRules(dataDir, opts.siteRules);
         } catch (e) {
             console.error('[backup] 站点规则并入失败（缓存库已处理）:', e);
+        }
+    }
+
+    if (opts.library && typeof opts.library === 'object') {
+        if (opts.snapshotBeforeLibraryMerge) {
+            try {
+                await snapshotLibraryTo(BEFORE_RESTORE_LIBRARY_PATH);
+            } catch (e) {
+                console.error('[restore] 领域库快照失败（继续增量合并）:', e);
+            }
+        }
+        try {
+            await mergeLibrarySnapshot(opts.library as LibraryBackupSnapshot);
+        } catch (e) {
+            console.error('[backup] 领域库增量合并失败（缓存库已处理）:', e);
         }
     }
 
@@ -1896,6 +1938,8 @@ export async function runRestoreFromFile(dataDir: string, source: string) {
         playlists: playlistsInPkg,
         hits: hitsInPkg,
         siteRules: siteRulesInPkg,
+        library: ffbakVerified.meta.library,
+        snapshotBeforeLibraryMerge: true,
     });
 
     return {
@@ -2001,6 +2045,7 @@ export async function runMergeCache(dataDir: string, source: string) {
         playlists: playlistsInPkg,
         hits: hitsInPkg,
         siteRules: siteRulesInPkg,
+        library: ffbakVerified.meta.library,
     });
 
     return {
@@ -2428,6 +2473,10 @@ async function renameItemController(req: Req, res: http.ServerResponse) {
         return { changed: false, item: plItem };
     });
 
+    await syncWorkLocationPath(disk.serial, parts.relPath, newRelPath).catch((err) => {
+        console.error('[rename] 领域库路径同步失败:', err);
+    });
+
     const renamedMapObj: Record<string, string> = {};
     for (const p of doneInner) {
         renamedMapObj[p.oldName] = p.newName;
@@ -2794,6 +2843,7 @@ export function getServerPort(): number {
 }
 
 export function whenServerReady(): Promise<number> {
+    if (process.env.FF_NO_AUTO_LISTEN === '1') return Promise.resolve(0);
     if (serverReadyPromise) return serverReadyPromise;
     serverReadyPromise = (async () => {
         await whenBinReady();

@@ -83,6 +83,7 @@ try {
     const res = spawnSync(process.execPath, ['--test', ...outFiles], {
         stdio: 'inherit',
         cwd: ROOT,
+        env: { ...process.env, FF_NO_AUTO_LISTEN: '1' },
     });
 
     process.exitCode = res.status ?? 1;
