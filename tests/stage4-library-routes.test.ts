@@ -177,6 +177,21 @@ test('/library/work 支持按 key 与按 (serial, relPath) 两种定位；没入
         const byLocation = await call('GET', '/library/work', { serial: 'AAA11111', relPath: 'a/W-1' });
         assert.equal(byLocation.body.work.workKey, 'W-1');
 
+        // 渲染层手上是**绝对路径**（在线盘）或**只读锚点**（离线盘），不是盘内相对路径。
+        // 2026-11-28 之前这里直接拿原串比对 ⇒ 预览资料栏永远是空的（点卡进不到详情）。
+        const byFullPath = await call('GET', '/library/work', { serial: 'AAA11111', relPath: 'H:/a/W-1' });
+        assert.equal(byFullPath.body.work?.workKey, 'W-1', '绝对路径要能定位到');
+        const byAnchor = await call('GET', '/library/work', { serial: 'AAA11111', relPath: '#AAA11111/a/W-1' });
+        assert.equal(byAnchor.body.work?.workKey, 'W-1', '只读锚点要能定位到');
+
+        // 前端**只传完整路径**（不猜 serial）—— 盘符换 serial 由服务端用盘表做
+        const byDiskPath = await call('GET', '/library/work', { path: 'H:/a/W-1' });
+        assert.equal(byDiskPath.body.work?.workKey, 'W-1', '只给 ?path= 也要能定位');
+        const byAnchorPath = await call('GET', '/library/work', { path: '#AAA11111/a/W-1' });
+        assert.equal(byAnchorPath.body.work?.workKey, 'W-1', '只给锚点 ?path= 也要能定位');
+        const byUnknownRoot = await call('GET', '/library/work', { path: 'Z:/a/W-1' });
+        assert.equal(byUnknownRoot.body.code, 400, '盘表里没有的盘符 ⇒ 定位不到（不是崩）');
+
         const notInLibrary = await call('GET', '/library/work', { key: 'NOPE-1' });
         assert.equal(notInLibrary.body.code, 200);
         assert.equal(notInLibrary.body.work, null, '没入库不是错误，预览层据此走纯图片路径');

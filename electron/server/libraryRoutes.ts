@@ -23,6 +23,7 @@ import {
 import type { WorkLocationRecord } from './libraryRepo';
 import { getLibraryDb } from './libraryDb';
 import { startAvatarFillJob } from './assistant/actorMatch';
+import { relOfPath } from './assistant/textNormalize';
 
 type ReqLike = http.IncomingMessage & { params?: URLSearchParams; body?: any };
 type SendJson = (res: http.ServerResponse, body: unknown, status?: number) => void;
@@ -156,12 +157,14 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         const key = req.params?.get('key') || '';
         const serial = req.params?.get('serial') || '';
         const relPath = req.params?.get('relPath') || '';
+        const diskPath = req.params?.get('path') || '';
 
-        // 支持"只知道物理位置"的调用方（预览层手上是 serial + relPath）
+        // 支持"只知道物理位置"的调用方（预览层手上是完整路径 / 只读锚点）
         let workKey = key;
+        if (!workKey && diskPath) workKey = await findWorkKeyByDiskPath(diskPath, readRoots);
         if (!workKey && serial && relPath) workKey = findWorkKeyByLocation(serial, relPath);
         if (!workKey) {
-            sendJson(res, { code: 400, error: '缺少 key，或 serial + relPath 定位不到作品' });
+            sendJson(res, { code: 400, error: '缺少 key，或 path / serial + relPath 定位不到作品' });
             return;
         }
         const detail = getWorkDetail(workKey);
@@ -242,15 +245,55 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
 
 // ── 两个小查询：只在「按位置找作品」与「演员头像指纹」用得到 ────────────────────
 
+/**
+ * 按物理位置找作品。
+ *
+ * ⚠️ 调用方（渲染层）手上的路径是**绝对路径**（`H:/影片/SSIS-001`）或**只读锚点**
+ * （`#<serial>/影片/SSIS-001`），而库里 `work_locations.rel_path` 存的是**盘内相对路径**
+ * （`影片/SSIS-001`）。2026-11-28 之前这里直接拿原串比对 ⇒ 永远查不到、`/library/work`
+ * 一律 400（预览资料栏一直是空的，只在 API 手测时"能用"）。
+ * 归一只有一份实现（`relOfPath`），放服务端而不是渲染层：界面上任何位置都能传原样路径。
+ */
 function findWorkKeyByLocation(serial: string, relPath: string): string {
     try {
+        const rel = relOfPath(relPath);
+        if (!rel) return '';
         const row = getLibraryDb()
             .prepare('SELECT work_key FROM work_locations WHERE serial = ? AND rel_path = ?')
-            .get(serial, relPath) as { work_key: string } | undefined;
+            .get(serial, rel) as { work_key: string } | undefined;
         return row?.work_key ?? '';
     } catch {
         return '';
     }
+}
+
+/**
+ * 完整位置 → 作品。盘符换 serial 这一步只有服务端做得了（盘表在主进程），
+ * 所以渲染层直接传 `?path=` 原样路径，别自己猜 serial。
+ */
+async function findWorkKeyByDiskPath(
+    diskPath: string,
+    readRoots: () => Promise<Map<string, string>>,
+): Promise<string> {
+    const p = diskPath.replace(/\\/g, '/').trim();
+    if (!p) return '';
+    if (p.startsWith('#')) {
+        const cut = p.indexOf('/', 1);
+        const serial = (cut === -1 ? p.slice(1) : p.slice(1, cut)).toUpperCase();
+        const rest = cut === -1 ? '' : p.slice(cut + 1);
+        return serial ? findWorkKeyByLocation(serial, rest) : '';
+    }
+
+    const lower = p.toLowerCase();
+    for (const [serial, root] of await readRoots()) {
+        const norm = String(root || '').replace(/\\/g, '/');
+        if (!norm) continue;
+        const prefix = norm.endsWith('/') ? norm : `${norm}/`;
+        if (lower.startsWith(prefix.toLowerCase())) {
+            return findWorkKeyByLocation(serial.toUpperCase(), p.slice(prefix.length));
+        }
+    }
+    return '';
 }
 
 function getActorAvatarSig(actorId: string): string | null {

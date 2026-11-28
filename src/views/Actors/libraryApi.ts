@@ -114,14 +114,15 @@ export async function fetchWorkDetail(key: string): Promise<WorkDetailRow | null
 }
 
 /**
- * 按**盘内位置**取作品资料（点卡片时手上只有 serial + relPath，没有番号）。
+ * 按**盘上位置**取作品资料（点卡片时手上只有路径，没有番号）。
+ * 传的是该条目在盘上的完整位置：在线盘是绝对路径 `H:/影片/SSIS-001`，
+ * 离线盘是只读锚点 `#<serial>/影片/SSIS-001` —— 换算成 serial + 盘内相对路径由服务端做
+ * （盘表只有它认识；前端自己猜 serial 会静默猜错）。
  * 没入库返回 null —— 调用方据此决定"进详情"还是"直接看图"。
  */
-export async function fetchWorkByPath(serial: string, relPath: string): Promise<WorkDetailRow | null> {
-    if (!serial || !relPath) return null;
-    const res = await getAction(
-        `${API_BASE}/library/work?serial=${encodeURIComponent(serial)}&relPath=${encodeURIComponent(relPath)}`,
-    );
+export async function fetchWorkByPath(diskPath: string): Promise<WorkDetailRow | null> {
+    if (!diskPath) return null;
+    const res = await getAction(`${API_BASE}/library/work?path=${encodeURIComponent(diskPath)}`);
     return (res?.work ?? null) as WorkDetailRow | null;
 }
 

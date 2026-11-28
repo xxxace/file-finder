@@ -2472,7 +2472,7 @@ const onPreviewClick = async (item: WiredFileInfo) => {
     }
     previewWork.value = work;
     detailLoading.value = false;
-    loadedWorkRel = relPathOf(item);
+    loadedWorkPath = pathOf(item);
     // 打不开详情（条目没图、进不了序列）时退回看图，别让点击落空
     if (!openDetail(item)) openPreview(item);
 };
@@ -2508,73 +2508,56 @@ const onPreviewZoom = (dir: number) => {
 };
 
 /**
- * 当前预览作品的**盘上位置** → `/library/work`。
+ * 作品在盘上的**完整位置**（在线盘是绝对路径、离线盘是只读锚点）→ `/library/work?path=`。
  *
- * ⚠️ 为什么交给服务端按位置查（而不是前端自己解析番号）：`serial → 盘符` 的映射只有
- *    服务端有，`parseTitle` 也只有一份（L2 识别器）。前端再写一遍正则 = 两套番号口径。
- */
-const currentSerial = computed(() => {
-    const top = nav.current.value;
-    const rootPath = top?.path || '';
-    if (rootPath.startsWith(ANCHOR_PREFIX)) {
-        const rest = rootPath.slice(ANCHOR_PREFIX.length);
-        const cut = rest.indexOf('/');
-        return (cut === -1 ? rest : rest.slice(0, cut)).toUpperCase();
-    }
-    const m = /^([A-Za-z]):/.exec(rootPath);
-    if (!m) return '';
-    const letter = m[1].toUpperCase();
-    return homeDisks.value.find(d => d.online && (d.drive || '').toUpperCase().startsWith(letter))?.serial ?? '';
-});
-
-/**
- * 作品在盘上的相对位置。
+ * ⚠️ 为什么交给服务端按位置查（而不是前端自己解析番号）：`路径 → serial` 的换算要盘表，
+ *    `parseTitle` 也只有一份（L2 识别器）。前端再写一遍 = 两套口径。
+ * ⚠️ 也**不再**由前端算 serial：那要多一步"当前目录 → 盘符 → serial"的猜测，
+ *    猜错一位就静默查不到（2026-11-28 之前就是这样，资料栏一直是空的）。
+ *
+ * 路径口径只此一份：
  *   · `work`（折叠卡）⇒ `dir` **就是**作品文件夹（`handleCover` 的 storeDir）
  *   · `folder` ⇒ `dir` 是**父目录**，真身要拼上自己的名字
  *   · 裸视频 / 图片 ⇒ 含文件名的完整路径
- *
- * 端口径只此一份：预览资料栏、详情浮层点卡查资料都走它（两份必然漂移）。
  */
-function relPathOf(f: WiredFileInfo | undefined): string {
+function pathOf(f: WiredFileInfo | undefined): string {
     if (!f) return '';
     if (f.type === 'work') return f.dir || '';
     if (f.type === 'folder') return f.dir ? `${f.dir}/${f.name}` : f.name;
     return `${f.dir ? `${f.dir}/` : ''}${f.name}${f.ext ? `.${f.ext}` : ''}`;
 }
 
-const previewRelPath = computed(() => relPathOf(previewFile.value));
+const previewPath = computed(() => pathOf(previewFile.value));
 
 const previewWork = ref<WorkDetailRow | null>(null);
 /** 正在查这部片的资料（详情浮层据此显示"正在读资料…"而不是"没有资料"） */
 const detailLoading = ref(false);
 /**
- * 上一次装载资料对应的盘内位置。
+ * 上一次装载资料对应的位置。
  * 用处：单击点卡时已经查过一次，`previewKey` 随后才变 ⇒ 那个 watcher 不该再查一次
  * （重复请求事小，把刚装好的资料清空、画面闪一下"正在读资料…"事大）。
  */
-let loadedWorkRel = '';
+let loadedWorkPath = '';
 
-/** 按盘内位置查资料。查不到不是错误：调用方据此降级为"直接看图" */
+/** 按位置查资料。查不到不是错误：调用方据此降级为"直接看图" */
 async function loadWorkFor(item: WiredFileInfo | undefined): Promise<WorkDetailRow | null> {
-    const serial = currentSerial.value;
-    const relPath = relPathOf(item);
-    if (!serial || !relPath) return null;
+    const fullPath = pathOf(item);
+    if (!fullPath) return null;
     try {
-        return await fetchWorkByPath(serial, relPath);
+        return await fetchWorkByPath(fullPath);
     } catch {
         return null;
     }
 }
 
 async function loadPreviewWork() {
-    const serial = currentSerial.value;
-    const relPath = previewRelPath.value;
+    const fullPath = previewPath.value;
     previewWork.value = null;
-    loadedWorkRel = relPath;
-    if (!serial || !relPath) return;
+    loadedWorkPath = fullPath;
+    if (!fullPath) return;
     detailLoading.value = true;
     try {
-        previewWork.value = await fetchWorkByPath(serial, relPath);
+        previewWork.value = await fetchWorkByPath(fullPath);
     } catch {
         // 查不到资料不是错误：预览照样看图，只是没有资料栏
         previewWork.value = null;
@@ -2586,8 +2569,8 @@ async function loadPreviewWork() {
 // 换一条就换一份资料（打开、翻页、换屏都覆盖：previewKey 是唯一真相）
 watch(previewKey, () => {
     if (!previewOpen.value && !detailOpen.value) return;
-    // 单击点卡那条路已经先查过了（`loadedWorkRel` 就是它查的那一格），别再查一遍
-    if (previewRelPath.value && previewRelPath.value === loadedWorkRel) return;
+    // 单击点卡那条路已经先查过了（`loadedWorkPath` 就是它查的那一格），别再查一遍
+    if (previewPath.value && previewPath.value === loadedWorkPath) return;
     void loadPreviewWork();
 });
 
