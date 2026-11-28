@@ -44,18 +44,17 @@ import { runGrab } from './grab';
 import { JAVDB_SITE_ID, javdbRule } from './sources/javdb';
 
 /**
- * 补资料用哪些站 —— **只有 javdb，一个**。
+ * 补资料用哪些站 —— **用户启用的站排前面，javdb 压尾**。
  *
- * 为什么不留备用：javbus 这类站给不出「日期 + 类型」，但它只要给个标题就会被判命中
- * （`metadataReady` 是宽松判据），于是轮询提前结束、`meta_updated_at` 被写上、
- * 以后再也不会补 ⇒ 库里永久留下"有标题、没日期没类型"的记录。
- * 2026-11-28 实测：115 部里 79 部就是这么来的。**半残比空着更坏**。
+ * 顺序的判据是**耗时**而不是字段多少：javbus 一步直达（约 2 秒），javdb 要
+ * 「搜索 → 详情」两步、首访还要过 Cloudflare（5~40 秒）。两个站现在都能给全
+ * 八字段（前提是 javbus 的规则是 10 字段那版 —— 老版本只有 4 个字段，已升级）。
  *
- * 查不到的怎么办：什么都不写，`meta_updated_at` 留空 ⇒ 下次补资料还会捞回来，
- * 待补清单里也看得见。将来有第二个全字段源，往这个数组里加一行即可。
+ * ⚠️ 不要把 javdb 排前面：它慢，且 `fetchOnce` 命中即停，排前面等于让每部片都付两份成本。
+ * ⚠️ 之前"只留 javdb"的做法是权宜 —— 真正的病根是 javbus 的规则文件停在 4 字段老版本。
  */
-function metadataSources(): SiteRule[] {
-    return [javdbRule()];
+function metadataSources(rules: SiteRule[]): SiteRule[] {
+    return [...rules.filter((r) => r.id !== JAVDB_SITE_ID), javdbRule()];
 }
 import type { GrabRow } from './grab';
 import { bumpProgress, cancelJob, createJob, finishJob, getJob, listJobs, pauseJob, reopenJob, resumeJob, snapshotJob } from './jobs';
@@ -868,7 +867,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         }
 
         const job = createJob<GrabRow>('metadata', targets.length);
-        void runGrab(targets, metadataSources(), job, dataDir, {
+        void runGrab(targets, metadataSources(picked), job, dataDir, {
             mode: 'metadata',
             serial: body.serial,
         });

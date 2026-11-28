@@ -201,8 +201,8 @@ const javbusPage = el('html', {}, [
             ]),
             el('p', {}, [
                 el('span', { class: 'header' }, ['類別:']),
-                el('a', { class: 'genre', href: '/genre/g1' }, ['巨乳']),
-                el('a', { class: 'genre', href: '/genre/g2' }, ['單體']),
+                el('span', { class: 'genre' }, [el('label', {}, [el('a', { href: '/genre/g1' }, ['巨乳'])])]),
+                el('span', { class: 'genre' }, [el('label', {}, [el('a', { href: '/genre/g2' }, ['單體'])])]),
             ]),
         ]),
         el('div', { class: 'col-md-9 info' }, [

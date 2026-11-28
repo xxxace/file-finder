@@ -685,7 +685,14 @@ export const PRESET_RULES: SiteRule[] = [
                 { kind: 'xpath', selector: '//span[contains(.,"系列")]/following::a[1]', attr: 'text' },
             ] },
             tags: { candidates: [
-                { kind: 'css', selector: '.movie-information .col-md-3 a.genre', attr: 'text', multi: true },
+                // ⚠️ 这版页面上的两个坑（2026-11-28 实测）：
+                //  1. `a.genre` 一条都匹配不到 —— 带 genre 类的是外层 `span`，不是 `a`；
+                //  2. `.movie-information` 这个父容器**根本不存在**了（改版），任何带它的选择器全废。
+                // 而且 `span.genre a` 会把演员链接一起捞进来（演员的 `<a>` 也在同一种容器里），
+                // 所以必须再按 href 筛一次。
+                { kind: 'css', selector: 'span.genre a[href*="/genre/"]', attr: 'text', multi: true },
+                { kind: 'css', selector: 'a[href*="javbus.com/genre/"]', attr: 'text', multi: true },
+                { kind: 'css', selector: 'span.genre a', attr: 'text', multi: true },
                 { kind: 'xpath', selector: '//span[contains(.,"類別")]/following-sibling::a', attr: 'text', multi: true },
             ] },
             summary: { candidates: [
