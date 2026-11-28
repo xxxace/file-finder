@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { getLibraryDb, enqueueLibraryWrite } from './libraryDb';
+import { parseTagsJson, syncWorkTagsInConn } from './libraryTags';
 import { normalizeActorName, toKanjiVariant } from './assistant/textNormalize';
 
 export type WorkLocationKind = 'work' | 'bare-file';
@@ -115,16 +116,6 @@ function withWriteTx<T>(fn: (conn: DatabaseSync) => T): Promise<T> {
             throw err;
         }
     });
-}
-
-function safeParseJsonArray(raw: string | null): string[] {
-    if (!raw) return [];
-    try {
-        const parsed = JSON.parse(raw);
-        return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
-    } catch {
-        return [];
-    }
 }
 
 function safeParseJson(raw: string | null): unknown {
@@ -319,6 +310,12 @@ export function upsertWorkAndActors(
             metaUpdatedAt,
             now,
         );
+
+        // 类型归一：只有这一次**真的写了 tags_json** 才重算 work_tags。
+        // `input.tags` 为空 ⇒ 上面的 COALESCE 保留了旧 tags_json，此时动 work_tags 会让两边打架。
+        if (input.tags) {
+            syncWorkTagsInConn(conn, input.workKey, input.tags, now);
+        }
 
         if (location) {
             conn.prepare(`
@@ -566,6 +563,21 @@ export function getWorkDetail(workKey: string): WorkDetail | null {
 
     if (!work) return null;
 
+    // 归一后的类型名（同一概念只出现一次，用站点给的顺序）。
+    // 一行都没有 ⇒ 说明还没归一（旧库/刚还原），退回原始串，别让详情页凭空变空。
+    const tagRows = conn
+        .prepare(`
+            SELECT wtag.tag_key, tag.name
+            FROM work_tags wtag
+            LEFT JOIN tags tag ON tag.tag_key = wtag.tag_key
+            WHERE wtag.work_key = ?
+            ORDER BY wtag.sort_order ASC, wtag.tag_key ASC
+        `)
+        .all(workKey) as Array<{ tag_key: string; name: string | null }>;
+    const tags = tagRows.length
+        ? tagRows.map((t) => t.name ?? t.tag_key)
+        : parseTagsJson(work.tags_json);
+
     const locations = conn
         .prepare('SELECT serial, rel_path, kind, last_seen_at FROM work_locations WHERE work_key = ? ORDER BY serial, rel_path')
         .all(workKey) as Array<{
@@ -599,7 +611,7 @@ export function getWorkDetail(workKey: string): WorkDetail | null {
         director: work.director,
         studio: work.studio,
         series: work.series,
-        tags: safeParseJsonArray(work.tags_json),
+        tags,
         summary: work.summary,
         metaSource: work.meta_source,
         metaUpdatedAt: work.meta_updated_at,
@@ -1108,6 +1120,7 @@ export function mergeLibrarySnapshot(
                 series = ?, tags_json = ?, summary = ?, meta_source = ?, meta_updated_at = ?, created_at = ?
             WHERE work_key = ?
         `);
+        const touchedWorks = new Set<string>();
 
         for (const w of Array.isArray(incoming.works) ? incoming.works : []) {
             if (!w?.work_key) continue;
@@ -1128,9 +1141,9 @@ export function mergeLibrarySnapshot(
                     w.created_at ?? null,
                 );
                 worksCount += 1;
+                touchedWorks.add(w.work_key);
             } else {
-                const incomingNewer = (w.meta_updated_at ?? 0) > (existing.meta_updated_at ?? 0);
-                const pick = <T>(cur: T | null, inc: T | null): T | null =>
+                const incomingNewer = (w.meta_updated_at ?? 0) > (existing.meta_updated_at ?? 0);                const pick = <T>(cur: T | null, inc: T | null): T | null =>
                     incomingNewer ? (inc ?? cur) : (cur ?? inc);
                 const minCreated =
                     existing.created_at != null && w.created_at != null
@@ -1151,6 +1164,17 @@ export function mergeLibrarySnapshot(
                     w.work_key,
                 );
                 worksCount += 1;
+                touchedWorks.add(w.work_key);
+            }
+        }
+
+        // 1.5 归一后的类型跟着 tags_json 重算：`work_tags` 只在这一个写入点产生，
+        //     快照里的 tags_json 比本地新时也不会留下上一版残留。
+        if (touchedWorks.size) {
+            const tagNow = Date.now();
+            for (const workKey of touchedWorks) {
+                const row = findWorkStmt.get(workKey) as LibraryWorkRow | undefined;
+                syncWorkTagsInConn(conn, workKey, parseTagsJson(row?.tags_json ?? null), tagNow);
             }
         }
 

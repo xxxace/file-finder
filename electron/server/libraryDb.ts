@@ -6,6 +6,7 @@ import config from '../config';
 import { ALIAS_MAP } from './assistant/gfriends';
 import type { HitRecord } from './assistant/hits';
 import { normalizeActorName } from './assistant/textNormalize';
+import { rebuildWorkTagsInConn } from './libraryTags';
 
 /**
  * 旧 `javbus-actresses.json` 的一条记录（**只用于一次性迁移**）。
@@ -115,6 +116,40 @@ function applyPragmasAndSchema(conn: DatabaseSync): void {
             tombstone INTEGER NOT NULL DEFAULT 0,
             updated_at INTEGER,
             PRIMARY KEY (work_key, field_kind)
+        );
+
+        -- 类型归一（派生自 works.tags_json，见 libraryTags.ts）
+        CREATE TABLE IF NOT EXISTS tags (
+            tag_key TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            created_at INTEGER
+        );
+
+        CREATE TABLE IF NOT EXISTS tag_aliases (
+            alias_norm TEXT PRIMARY KEY,
+            alias_raw TEXT NOT NULL,
+            tag_key TEXT NOT NULL,
+            source TEXT NOT NULL,
+            created_at INTEGER
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_tag_aliases_tag_key
+            ON tag_aliases (tag_key);
+
+        CREATE TABLE IF NOT EXISTS work_tags (
+            work_key TEXT NOT NULL,
+            tag_key TEXT NOT NULL,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (work_key, tag_key)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_work_tags_tag_key
+            ON work_tags (tag_key);
+
+        -- 领域库自身的元信息（目前只存词表版本）
+        CREATE TABLE IF NOT EXISTS library_meta (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
         );
     `);
 }
@@ -399,6 +434,11 @@ export async function initLibraryDb(dataDir?: string): Promise<void> {
         seedAliasMap(conn);
         await migrateLegacyAssistantHits(targetDir, conn);
         await migrateLegacyJavbusActresses(targetDir, conn);
+
+        // 类型归一：词表版本变了（或库里有没归一的旧记录）就整体重算
+        runInTransaction(conn, () => {
+            rebuildWorkTagsInConn(conn);
+        });
     }).catch((err) => {
         loadError = err instanceof Error ? err : new Error(String(err));
         console.error('[libraryDb] 领域库载入失败:', loadError);
