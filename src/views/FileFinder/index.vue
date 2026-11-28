@@ -501,6 +501,13 @@
             <PlaylistPicker v-if="plPicker.card" :card="plPicker.card" :item-key="plPicker.key" @added="onPickerAdded"
                 @failed="onPickerFailed" />
         </n-popover>
+        <!-- 详情浮层：**单击卡片 = 看详情**（2026-11-28）。有资料才进这里，没资料仍直接看图。
+             封面是里的一项，点它/点"看大图"仍然进下面那层放大预览（大图能力原样保留）。 -->
+        <WorkDetailOverlay :show="detailOpen" :suspended="previewOpen" :src="previewSrc"
+            :name="previewFile?.name ?? ''" :index="previewIndex" :total="previewTotal"
+            :work="previewWork" :loading="detailLoading"
+            @close="closeDetail" @prev="stepPreview(-1)" @next="stepPreview(1)" @locate-grid="closeDetail"
+            @open-image="openImageFromDetail" @open-actor="jumpToActor" @refresh-work="loadPreviewWork" />
         <!-- 放大预览：自绘浮层（2026-11-27 Stage 4）。纯图片保持原样；已入库作品多一栏资料。 -->
         <WorkPreviewOverlay :show="previewOpen" :src="previewSrc" :name="previewFile?.name ?? ''"
             :index="previewIndex" :total="previewTotal" :zoom="zoomScale" :work="previewWork"
@@ -557,7 +564,8 @@ import useConfirm from '@/hooks/useConfirm';
 import Banner from '@/components/Overlay/Banner.vue';
 import { usePreview } from './usePreview';
 import WorkPreviewOverlay from './WorkPreviewOverlay.vue';
-import { fetchWorkDetail } from '@/views/Actors/libraryApi';
+import WorkDetailOverlay from './WorkDetailOverlay.vue';
+import { fetchWorkByPath, fetchWorkDetail } from '@/views/Actors/libraryApi';
 import type { WorkDetailRow } from '@/views/Actors/libraryApi';
 import { useGridCursor } from './useGridCursor';
 import GridDensityMenu from './GridDensityMenu.vue';
@@ -2404,14 +2412,14 @@ const {
     focusCursor, setCursorKey, noteIntent, dispose: disposeGridCursor,
 } = useGridCursor({
     fileList, keyOf, imageBox,
-    isPreviewOpen: () => previewOpen.value,
+    isPreviewOpen: () => previewOpen.value || detailOpen.value,
     // 扫描动效期间连方向键也让出去：遮罩底下那层网格是糊的，
     // 这时候还能用方向键挪光标、滚列表，只会让画面更乱。
     isActive: () => pageActive.value && !glow.value,
     onConfirm: onCursorConfirm,
-    // ⚠️ 必须写成箭头函数：`openPreview` 在下面 `usePreview` 那一块才声明
-    // （它要拿本块的 `focusCursor`）⇒ 裸引用 `onPreview: openPreview` 会在 setup 期间 TDZ 报错。
-    onPreview: (item) => openPreview(item),
+    // ⚠️ 必须写成箭头函数：`onPreviewClick` 在下面才声明 ⇒ 裸引用会在 setup 期间 TDZ 报错。
+    // 空格和单击走**同一条判据**（有资料进详情、没资料直接看图），别让键盘和鼠标各一套。
+    onPreview: (item) => void onPreviewClick(item),
     // 列数变 ⇒ 每行装几个变 ⇒ 行结构缓存必须作废（否则切档后方向键按旧列数跳）
     cols: gridCols,
 });
@@ -2447,9 +2455,26 @@ const revealAndFlash = (key: string) => {
     locateTimer = window.setTimeout(() => box.classList.remove('is-locating'), 600);
 };
 
-const onPreviewClick = (item: WiredFileInfo) => {
+/**
+ * 单击封面（2026-11-28 起）：**有资料 ⇒ 详情浮层；没资料 ⇒ 直接看图**。
+ *
+ * 判据不是"一刀切全进详情"：纯图片目录（主人的日常浏览）原来一次点击就到大图，
+ * 多加一层"没资料"的空详情等于把这条路变慢。查库是一次本地 SQLite 往返（C 盘，不碰移动盘），
+ * 拿不到就是 `null`，静默降级。
+ */
+const onPreviewClick = async (item: WiredFileInfo) => {
     if (performance.now() < navClickLockedUntil) return;
-    openPreview(item);
+    if (picking.value) return;
+    const work = await loadWorkFor(item);
+    if (!work) {
+        openPreview(item);
+        return;
+    }
+    previewWork.value = work;
+    detailLoading.value = false;
+    loadedWorkRel = relPathOf(item);
+    // 打不开详情（条目没图、进不了序列）时退回看图，别让点击落空
+    if (!openDetail(item)) openPreview(item);
 };
 
 const previewApi = usePreview({
@@ -2461,9 +2486,15 @@ const previewApi = usePreview({
 });
 const {
     openPreview, closePreview, locateInGrid, goStep: stepPreview,
-    previewKey, previewFile, previewIndex, previewOpen, total: previewTotalRef,
+    openDetail, closeDetail,
+    previewKey, previewFile, previewIndex, previewOpen, detailOpen, total: previewTotalRef,
     currentSrc, zoomScale, zoomIn, zoomOut, resetZoom, dispose: disposePreview,
 } = previewApi;
+
+/** 详情里点封面 / 点"看大图"：进放大预览（同一 `previewKey`，关掉大图还停在详情） */
+const openImageFromDetail = () => {
+    if (previewFile.value) openPreview(previewFile.value);
+};
 
 /** 图上那张（模板要 src 字符串，不是 ref） */
 const previewSrc = computed(() => currentSrc.value);
@@ -2501,35 +2532,64 @@ const currentSerial = computed(() => {
  *   · `work`（折叠卡）⇒ `dir` **就是**作品文件夹（`handleCover` 的 storeDir）
  *   · `folder` ⇒ `dir` 是**父目录**，真身要拼上自己的名字
  *   · 裸视频 / 图片 ⇒ 含文件名的完整路径
+ *
+ * 端口径只此一份：预览资料栏、详情浮层点卡查资料都走它（两份必然漂移）。
  */
-const previewRelPath = computed(() => {
-    const f = previewFile.value;
+function relPathOf(f: WiredFileInfo | undefined): string {
     if (!f) return '';
     if (f.type === 'work') return f.dir || '';
     if (f.type === 'folder') return f.dir ? `${f.dir}/${f.name}` : f.name;
     return `${f.dir ? `${f.dir}/` : ''}${f.name}${f.ext ? `.${f.ext}` : ''}`;
-});
+}
+
+const previewRelPath = computed(() => relPathOf(previewFile.value));
 
 const previewWork = ref<WorkDetailRow | null>(null);
+/** 正在查这部片的资料（详情浮层据此显示"正在读资料…"而不是"没有资料"） */
+const detailLoading = ref(false);
+/**
+ * 上一次装载资料对应的盘内位置。
+ * 用处：单击点卡时已经查过一次，`previewKey` 随后才变 ⇒ 那个 watcher 不该再查一次
+ * （重复请求事小，把刚装好的资料清空、画面闪一下"正在读资料…"事大）。
+ */
+let loadedWorkRel = '';
+
+/** 按盘内位置查资料。查不到不是错误：调用方据此降级为"直接看图" */
+async function loadWorkFor(item: WiredFileInfo | undefined): Promise<WorkDetailRow | null> {
+    const serial = currentSerial.value;
+    const relPath = relPathOf(item);
+    if (!serial || !relPath) return null;
+    try {
+        return await fetchWorkByPath(serial, relPath);
+    } catch {
+        return null;
+    }
+}
 
 async function loadPreviewWork() {
     const serial = currentSerial.value;
     const relPath = previewRelPath.value;
     previewWork.value = null;
+    loadedWorkRel = relPath;
     if (!serial || !relPath) return;
+    detailLoading.value = true;
     try {
-        const res = await getAction(
-            `${API_BASE}/library/work?serial=${encodeURIComponent(serial)}&relPath=${encodeURIComponent(relPath)}`,
-        );
-        previewWork.value = (res?.work ?? null) as WorkDetailRow | null;
+        previewWork.value = await fetchWorkByPath(serial, relPath);
     } catch {
         // 查不到资料不是错误：预览照样看图，只是没有资料栏
         previewWork.value = null;
+    } finally {
+        detailLoading.value = false;
     }
 }
 
 // 换一条就换一份资料（打开、翻页、换屏都覆盖：previewKey 是唯一真相）
-watch(previewKey, () => { if (previewOpen.value) void loadPreviewWork(); });
+watch(previewKey, () => {
+    if (!previewOpen.value && !detailOpen.value) return;
+    // 单击点卡那条路已经先查过了（`loadedWorkRel` 就是它查的那一格），别再查一遍
+    if (previewRelPath.value && previewRelPath.value === loadedWorkRel) return;
+    void loadPreviewWork();
+});
 
 /** 演员 chip：先关预览（释放键盘守卫），再跳「演员」页并打开这位演员 */
 const jumpToActor = (actorId: string) => {

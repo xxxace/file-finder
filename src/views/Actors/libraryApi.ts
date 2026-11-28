@@ -113,6 +113,18 @@ export async function fetchWorkDetail(key: string): Promise<WorkDetailRow | null
     return (res?.work ?? null) as WorkDetailRow | null;
 }
 
+/**
+ * 按**盘内位置**取作品资料（点卡片时手上只有 serial + relPath，没有番号）。
+ * 没入库返回 null —— 调用方据此决定"进详情"还是"直接看图"。
+ */
+export async function fetchWorkByPath(serial: string, relPath: string): Promise<WorkDetailRow | null> {
+    if (!serial || !relPath) return null;
+    const res = await getAction(
+        `${API_BASE}/library/work?serial=${encodeURIComponent(serial)}&relPath=${encodeURIComponent(relPath)}`,
+    );
+    return (res?.work ?? null) as WorkDetailRow | null;
+}
+
 export async function fillActorAvatars(actorIds?: string[]): Promise<{ jobId: string | null; total: number; message?: string }> {
     return await postAction(`${API_BASE}/library/actors/avatars/fill`, { actorIds });
 }

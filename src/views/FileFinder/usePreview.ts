@@ -18,6 +18,12 @@
  *  3. **`previewKey → cursorKey` 单向同步**，出口只有两处（打开 / 翻页）；
  *     关预览时无条件 `revealCursor()`（翻页只同步不滚动 ⇒ 高亮可能在视口外）。
  *  4. **停住 0.3 秒才升级大图**，且关闭时必须掐掉那个计时器 —— 它可能要去读移动硬盘。
+ *
+ * 2026-11-28 起这里有**两个展示面**共用同一条序列与同一个 `previewKey`：
+ *   - `previewOpen`  = 放大看图（大图浮层）
+ *   - `detailOpen`   = 看详情（详情浮层，单击卡片默认进这里）
+ *   两者可以叠着（详情在下、大图在上），但**序列和当前条目只有一份**，
+ *   所以「从详情点封面放大 → 关大图 → 还停在详情」是自然结果，不需要第二套状态。
  */
 import { computed, ref, watch } from 'vue';
 import type { WiredFileInfo } from '../../../electron/server/index';
@@ -78,6 +84,10 @@ export function usePreview(deps: {
     const previewOpenState = ref(false);
     const previewOpen = computed(() => previewOpenState.value && previewIndex.value >= 0);
 
+    /** 详情浮层开着（与 `previewOpen` 共用同一条序列，见文件头） */
+    const detailOpenState = ref(false);
+    const detailOpen = computed(() => detailOpenState.value && previewIndex.value >= 0);
+
     // ── 图片地址 ────────────────────────────────────────────────────────────
     const scheduleSharpUpgrade = () => {
         cancelSharpTimer();
@@ -126,6 +136,25 @@ export function usePreview(deps: {
 
     const locateInGrid = () => { closePreview(); };
 
+    /** 关详情（点遮罩 / Esc / 定位）。与大图浮层互不牵连：它只关自己那一面 */
+    const closeDetail = () => {
+        detailOpenState.value = false;
+        revealCursor();
+    };
+
+    /**
+     * 打开详情。**不点亮 `previewOpen`** —— 大图是详情里再点封面才进的那一层。
+     * 返回是否真的打开了（条目不在序列里时为 false，调用方据此决定降级到大图）。
+     */
+    const openDetail = (item: WiredFileInfo): boolean => {
+        const e = previewEntries.value.find(x => x.key === keyOf(item));
+        if (!e) return false;
+        previewKey.value = e.key;
+        syncCursor(e.key);
+        detailOpenState.value = true;
+        return true;
+    };
+
     const openPreview = (item: WiredFileInfo) => {
         if (picking.value) return;
         const e = previewEntries.value.find(x => x.key === keyOf(item));
@@ -146,7 +175,8 @@ export function usePreview(deps: {
      * （放在这里时，快速连点两下"下一条"会静默丢掉第二下）。
      */
     const goStep = (delta: number) => {
-        if (!previewOpen.value) return;
+        // 两个展示面都能翻：详情在翻，大图也在翻（叠着时翻的是同一条序列）
+        if (!previewOpen.value && !detailOpen.value) return;
         const n = total.value;
         if (n <= 1) return;
         const i = previewIndex.value;
@@ -168,8 +198,10 @@ export function usePreview(deps: {
     return {
         // 写入口
         openPreview, closePreview, locateInGrid, goStep,
+        openDetail, closeDetail,
         // 状态
         previewKey, previewFile, previewIndex, previewOpen, previewEntries, total, canStep,
+        detailOpen,
         currentSrc, zoomScale, setZoom, zoomIn, zoomOut, resetZoom,
         dispose,
     };
