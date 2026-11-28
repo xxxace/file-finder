@@ -199,7 +199,14 @@ function nonEmptyList(v: unknown): string[] {
     return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && !!x.trim()) : [];
 }
 
-/** `title` + 至少一项详情字段 = 结构化资料可用（素人物允许 `actors` 为空） */
+/**
+ * 「页面抽到可用的资料了吗」—— 只决定**轮询什么时候停**，不决定"够不够"。
+ *
+ * ⚠️ 保持宽松是故意的：这个判据要的是"页面渲染出来了"，等太久纯属浪费预算。
+ *    用它的地方是 `isExtractReady`（轮询）与 `markMetaComplete`。
+ * ⚠️ "够不够齐"是另一回事 —— 半残记录不靠这里拦，靠**只让全字段源参与补资料**
+ *    （见 `index.ts` 的 `withBuiltinSources`），以及待补清单兜底。
+ */
 export function metadataReady(fields: ExtractedFields): boolean {
     if (!fields.title) return false;
     return Boolean(

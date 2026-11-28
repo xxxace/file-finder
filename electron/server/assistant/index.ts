@@ -44,15 +44,18 @@ import { runGrab } from './grab';
 import { JAVDB_SITE_ID, javdbRule } from './sources/javdb';
 
 /**
- * 内置源补进规则列表。
+ * 补资料用哪些站 —— **只有 javdb，一个**。
  *
- * 为什么不放进 `runGrab`：`runGrab` 单测靠注入假规则跑，内部偷偷加一个真站点会让
- * 每个 metadata 用例都去打真网络（2026-11-28 已踩：3 个用例直接变 error）。
- * 内置源属于"这个入口要带哪些站"，是调用方的事。
+ * 为什么不留备用：javbus 这类站给不出「日期 + 类型」，但它只要给个标题就会被判命中
+ * （`metadataReady` 是宽松判据），于是轮询提前结束、`meta_updated_at` 被写上、
+ * 以后再也不会补 ⇒ 库里永久留下"有标题、没日期没类型"的记录。
+ * 2026-11-28 实测：115 部里 79 部就是这么来的。**半残比空着更坏**。
+ *
+ * 查不到的怎么办：什么都不写，`meta_updated_at` 留空 ⇒ 下次补资料还会捞回来，
+ * 待补清单里也看得见。将来有第二个全字段源，往这个数组里加一行即可。
  */
-function withBuiltinSources(rules: SiteRule[], mode: 'metadata' | 'cover'): SiteRule[] {
-    if (mode !== 'metadata') return rules;
-    return rules.some((r) => r.id === JAVDB_SITE_ID) ? rules : [javdbRule(), ...rules];
+function metadataSources(): SiteRule[] {
+    return [javdbRule()];
 }
 import type { GrabRow } from './grab';
 import { bumpProgress, cancelJob, createJob, finishJob, getJob, listJobs, pauseJob, reopenJob, resumeJob, snapshotJob } from './jobs';
@@ -865,7 +868,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         }
 
         const job = createJob<GrabRow>('metadata', targets.length);
-        void runGrab(targets, withBuiltinSources(picked, 'metadata'), job, dataDir, {
+        void runGrab(targets, metadataSources(), job, dataDir, {
             mode: 'metadata',
             serial: body.serial,
         });

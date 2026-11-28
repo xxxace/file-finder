@@ -369,11 +369,16 @@ export async function runGrab(
             if (signal.aborted || job.cancelled) throw new CancelledError();
 
             badCover = false;
+            const siteStart = Date.now();
             const remaining = deadline - Date.now();
             if (remaining <= 0) break;
 
-            // 单站硬上限，避免第 1 站占满整张卡预算导致后续站点零机会
-            const siteDeadline = Math.min(deadline, Date.now() + SITE_BUDGET_MS);
+            // 单站硬上限，避免第 1 站占满整张卡预算导致后续站点零机会。
+            // ⚠️ javdb 是**两步站**（先搜索再进详情），且首次要过 Cloudflare 挑战
+            //    （实测首访 11s、cookie 复用后 2~3s），按单步的 16s 算会把搜索就吃光、
+            //    详情必然超时 —— 2026-11-28 第一张卡整卡失败就是这个。
+            const siteBudget = rule.id === JAVDB_SITE_ID ? SITE_BUDGET_MS * 2 : SITE_BUDGET_MS;
+            const siteDeadline = Math.min(deadline, Date.now() + siteBudget);
             const siteName = rule.name || rule.id;
 
             bumpProgress(job, { current: `${id} → ${rule.id}` });
@@ -385,15 +390,22 @@ export async function runGrab(
                     url = cached;
                 } else {
                     const r = await resolveJavdbDetailUrl(id, (u, s) =>
-                        runExtract<{ items?: unknown }>(u, s, {
+                        runExtract<{ items?: unknown; rendered?: boolean }>(u, s, {
                             signal,
                             deadline: siteDeadline,
                             captureSnapshot: false,
+                            // ⚠️ 必须是 `rendered`，不能靠默认的 `!!data`：
+                            // 空结果的返回值也是对象，会在页面渲染前就被判成"抽完了"，
+                            // 于是全部误报"查无"、整批退回 javbus（2026-11-28 实测 112/112）。
+                            isReady: (d) => Boolean(d && d.rendered),
                         }),
                     );
                     if (!r.url) {
-                        // 查无/歧义/网络错都记进站点日志，交给上层决定"下一个站"
+                        // 查无/歧义/网络错都记进站点日志，交给上层决定"下一个站"。
+                        // 同时打一行到主进程输出：这条日志是排查"为什么全走了备用站"的唯一线索
+                        // （`siteLogs` 只在任务结束时汇总，跑完就找不回来了）。
                         siteLogs.push(`javdb:${r.reason} ${r.detail}`);
+                        console.warn(`[javdb] ${id} ${r.reason} ${r.detail} 用时 ${Date.now() - siteStart}ms`);
                         continue;
                     }
                     resolved.set(id, r.url);

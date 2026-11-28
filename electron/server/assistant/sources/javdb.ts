@@ -14,6 +14,7 @@
  * ⚠️ 演员与标签**按链接特征取，不按键名取** —— 键名有繁简/措辞差异，`href` 没有。
  */
 import { normalizeCode } from '../textNormalize';
+import { metadataReady } from '../rules';
 import type { WorkMetadataInput } from '../../libraryRepo';
 import type { SiteRule } from '../rules';
 
@@ -50,6 +51,9 @@ export interface JavdbMeta {
     series: string;
     tags: string[];
     actors: { name: string; link?: string }[];
+    /** 抽取层的固定键（脚本恒返回 0 / []），为了让本类型直接兼容 `ExtractedFields` */
+    imgCount: number;
+    sampleSrcs: string[];
 }
 
 const EMPTY_META: JavdbMeta = {
@@ -63,12 +67,21 @@ const EMPTY_META: JavdbMeta = {
     series: '',
     tags: [],
     actors: [],
+    imgCount: 0,
+    sampleSrcs: [],
 };
 
-/** 搜索结果页脚本：把结果卡片的 (id, 番号, 标题) 全带回来，由 Node 侧决定用哪个 */
+/**
+ * 搜索结果页脚本：把结果卡片的 (id, 番号, 标题) 全带回来，由 Node 侧决定用哪个。
+ *
+ * ⚠️ 必须回 `rendered`：`runExtract` 的默认就绪判据是 `!!data`，
+ *    而空结果的返回值也是对象（恒真）⇒ 会在**页面还没渲染**时就被判成"抽完了"，
+ *    于是每次都拿到空列表、全部误报"查无"。这个字段是"还没加载"与"确实没有"的分界。
+ */
 export function buildJavdbSearchScript(): string {
     return `(function(){
   var out = [], seen = {};
+  var list = document.querySelector('.movie-list');
   var items = document.querySelectorAll('.movie-list .item');
   for (var i = 0; i < items.length; i++) {
     var a = items[i].querySelector('a[href^="/v/"]');
@@ -84,7 +97,7 @@ export function buildJavdbSearchScript(): string {
     });
     if (out.length >= 8) break;
   }
-  return { items: out, count: out.length };
+  return { items: out, count: out.length, rendered: !!list };
 })()`;
 }
 
@@ -162,11 +175,12 @@ export function pickJavdbHit(
     return { reason: 'ambiguous' };
 }
 
-/** 必备七项 —— 决定这条记录算不算「抓全了」。简介不在其中（站本身不提供） */
+/**
+ * 必备项判据**不在这里另写一份** —— 直接复用 `metadataReady`。
+ * 两处各写一套的下场是"抓取觉得齐、落库觉得不齐"，`meta_updated_at` 与轮询判据打架。
+ */
 export function isJavdbComplete(meta: JavdbMeta): boolean {
-    return Boolean(
-        meta.code && meta.title && meta.releaseDate && meta.duration && meta.studio && meta.tags.length && meta.actors.length,
-    );
+    return metadataReady(meta);
 }
 
 /**
