@@ -17,6 +17,7 @@
 import crypto from 'node:crypto';
 import { scaleToThumb } from '../../utils/thumbnail';
 import { putBin, thumbNameOf } from '../../utils/binStore';
+import { hostOf, runPaced } from './queue';
 import { runExtract } from './siteFetch';
 import { getVerifiedCover, toJpeg } from './coverImage';
 import { ensureGfriendsIndex, getAvatarUrl, matchGfriends } from './gfriends';
@@ -57,11 +58,11 @@ export interface ActorMatchDeps {
 }
 
 const realExtract: NonNullable<ActorMatchDeps['extract']> = async (url, script, isReady, signal) => {
-    const res = await runExtract<Record<string, unknown>>(url, script, {
+    const res = await runPaced(hostOf(url), () => runExtract<Record<string, unknown>>(url, script, {
         signal,
         deadline: Date.now() + SEARCH_TIMEOUT_MS,
         isReady,
-    });
+    }), signal);
     return res.ok ? { ok: true, data: res.data } : { ok: false, err: res.err ?? 'error' };
 };
 

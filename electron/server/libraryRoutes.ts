@@ -160,8 +160,11 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         const diskPath = req.params?.get('path') || '';
 
         // 支持"只知道物理位置"的调用方（预览层手上是完整路径 / 只读锚点）
+        let rootsPromise: Promise<Map<string, string>> | null = null;
+        const getRoots = () => (rootsPromise ??= readRoots());
+
         let workKey = key;
-        if (!workKey && diskPath) workKey = await findWorkKeyByDiskPath(diskPath, readRoots);
+        if (!workKey && diskPath) workKey = await findWorkKeyByDiskPath(diskPath, getRoots);
         if (!workKey && serial && relPath) workKey = findWorkKeyByLocation(serial, relPath);
         if (!workKey) {
             sendJson(res, { code: 400, error: '缺少 key，或 path / serial + relPath 定位不到作品' });
@@ -173,12 +176,12 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             sendJson(res, { code: 200, work: null });
             return;
         }
-        const roots = await readRoots();
+        const roots = await getRoots();
         sendJson(res, {
             code: 200,
             work: {
                 ...detail,
-                actors: detail.actors.map(a => ({ ...a, avatarThumb: avatarThumbOf(getActorAvatarSig(a.actorId)) })),
+                actors: detail.actors.map(a => ({ ...a, avatarThumb: avatarThumbOf(a.avatarSig) })),
                 locations: detail.locations.map(l => ({ ...l, ...locationPath(l, roots) })),
             },
         });
@@ -270,6 +273,10 @@ function findWorkKeyByLocation(serial: string, relPath: string): string {
 /**
  * 完整位置 → 作品。盘符换 serial 这一步只有服务端做得了（盘表在主进程），
  * 所以渲染层直接传 `?path=` 原样路径，别自己猜 serial。
+ *
+ * ⚠️ **一部作品 = 一个目录**，而用户点的往往是那个目录里的**封面图**
+ * （实测：`F:/videos/EBOD-332/EBOD-332.jpg`）。所以按"自己 → 父目录 → 祖父目录"逐级试，
+ * 命中即停 —— 只按原样路径比对的话，点封面永远查不到（2026-11-28 真机日志证实）。
  */
 async function findWorkKeyByDiskPath(
     diskPath: string,
@@ -277,32 +284,65 @@ async function findWorkKeyByDiskPath(
 ): Promise<string> {
     const p = diskPath.replace(/\\/g, '/').trim();
     if (!p) return '';
+
+    // 锚点自带 serial，逐级试就等价于对 rest 逐级试
     if (p.startsWith('#')) {
         const cut = p.indexOf('/', 1);
         const serial = (cut === -1 ? p.slice(1) : p.slice(1, cut)).toUpperCase();
+        if (!serial) return '';
         const rest = cut === -1 ? '' : p.slice(cut + 1);
-        return serial ? findWorkKeyByLocation(serial, rest) : '';
+        for (const cand of withParents(rest)) {
+            const hit = findWorkKeyByLocation(serial, cand);
+            if (hit) return hit;
+        }
+        return '';
     }
 
-    const lower = p.toLowerCase();
-    for (const [serial, root] of await readRoots()) {
-        const norm = String(root || '').replace(/\\/g, '/');
-        if (!norm) continue;
-        const prefix = norm.endsWith('/') ? norm : `${norm}/`;
-        if (lower.startsWith(prefix.toLowerCase())) {
-            return findWorkKeyByLocation(serial.toUpperCase(), p.slice(prefix.length));
+    const roots = await readRoots();
+    for (const cand of withParents(p)) {
+        // ① 盘符前缀命中 ⇒ 换成 serial + 盘内相对路径
+        for (const [serial, root] of roots) {
+            const prefix = rootPrefix(root);
+            if (!prefix) continue;
+            if (cand.toLowerCase().startsWith(prefix.toLowerCase())) {
+                const hit = findWorkKeyByLocation(serial.toUpperCase(), cand.slice(prefix.length));
+                if (hit) return hit;
+            }
+        }
+        // ② 兜底：既没有盘符也没有 `#`（有出口下发的是盘内相对路径）⇒ 直接按 rel_path 找。
+        //    带盘符但不在盘表里的路径绝不走兜底，否则未挂载/未知盘符会误撞其他盘的同名相对路径。
+        //    只认"唯一命中"：两块盘放着同一条相对路径时，宁可查不到，也不要张冠李戴。
+        if (/^[A-Za-z]:/.test(cand)) continue;
+        try {
+            const rel = relOfPath(cand);
+            if (!rel) continue;
+            const rows = getLibraryDb()
+                .prepare('SELECT work_key FROM work_locations WHERE rel_path = ?')
+                .all(rel) as Array<{ work_key: string }>;
+            if (rows.length === 1) return rows[0].work_key;
+        } catch {
+            // ignore
         }
     }
     return '';
 }
 
-function getActorAvatarSig(actorId: string): string | null {
-    try {
-        const row = getLibraryDb()
-            .prepare('SELECT avatar_sig FROM actors WHERE actor_id = ?')
-            .get(actorId) as { avatar_sig: string | null } | undefined;
-        return row?.avatar_sig ?? null;
-    } catch {
-        return null;
+/** 盘根补分隔符并统一斜杠（`H:\\` / `H:` → `H:/`） */
+function rootPrefix(root: string): string {
+    const norm = String(root || '').replace(/\\/g, '/');
+    if (!norm) return '';
+    return norm.endsWith('/') ? norm : `${norm}/`;
+}
+
+/** 路径本身 + 上两级目录（点封面/样张时，作品是它的祖先目录） */
+function withParents(p: string): string[] {
+    const out = [p];
+    let cur = p;
+    for (let i = 0; i < 2; i++) {
+        const cut = cur.lastIndexOf('/');
+        if (cut <= 0) break;
+        cur = cur.slice(0, cut);
+        out.push(cur);
     }
+    return out;
 }

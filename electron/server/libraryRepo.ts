@@ -40,6 +40,7 @@ export interface WorkActorRecord {
     actorId: string;
     canonicalName: string;
     avatarUrl: string | null;
+    avatarSig: string | null;
     roleOrder: number;
     source: string;
 }
@@ -589,7 +590,7 @@ export function getWorkDetail(workKey: string): WorkDetail | null {
 
     const actors = conn
         .prepare(`
-            SELECT a.actor_id, a.canonical_name, a.avatar_url, wa.role_order, wa.source
+            SELECT a.actor_id, a.canonical_name, a.avatar_url, a.avatar_sig, wa.role_order, wa.source
             FROM work_actors wa
             JOIN actors a ON a.actor_id = wa.actor_id
             WHERE wa.work_key = ?
@@ -599,6 +600,7 @@ export function getWorkDetail(workKey: string): WorkDetail | null {
         actor_id: string;
         canonical_name: string;
         avatar_url: string | null;
+        avatar_sig: string | null;
         role_order: number;
         source: string;
     }>;
@@ -626,6 +628,7 @@ export function getWorkDetail(workKey: string): WorkDetail | null {
             actorId: a.actor_id,
             canonicalName: a.canonical_name,
             avatarUrl: a.avatar_url,
+            avatarSig: a.avatar_sig,
             roleOrder: a.role_order,
             source: a.source,
         })),

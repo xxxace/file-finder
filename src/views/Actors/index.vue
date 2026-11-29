@@ -4,52 +4,104 @@
          这一页只承接"以片推人"之后的人物聚合与别名治理。 -->
     <div class="page">
         <header class="page-head">
-            <div class="page-head-left">
+            <div class="head-left">
                 <h1>演员</h1>
-                <span class="page-sub">{{ subtitle }}</span>
+                <div class="stat-pills">
+                    <button type="button" class="stat-pill" :class="{ active: tab === 'actors' }" @click="tab = 'actors'">
+                        <span>全部演员</span>
+                        <b>{{ actors.length }}</b>
+                    </button>
+                    <button type="button" class="stat-pill" :class="{ active: tab === 'missing' }" @click="tab = 'missing'">
+                        <span>待分配</span>
+                        <b>{{ missing.length }}</b>
+                    </button>
+                </div>
             </div>
+
             <div class="head-acts">
-                <n-input v-model:value="query" size="small" clearable placeholder="搜名字或别名" class="search" />
-                <n-button size="small" secondary :loading="filling" @click="fillAll">补齐头像</n-button>
+                <div class="search-box">
+                    <n-icon :component="SearchOutline" :size="14" class="search-ico" />
+                    <input v-model="query" type="text" class="search-input" placeholder="搜演员名字或别名" />
+                    <button v-if="query" type="button" class="search-clear" title="清空" @click="query = ''">
+                        <n-icon :component="CloseOutline" :size="13" />
+                    </button>
+                </div>
+
+                <button type="button" class="primary-btn" :disabled="filling" @click="fillAll">
+                    <n-icon :component="SparklesOutline" :size="14" />
+                    {{ filling ? '启动中…' : '补齐头像' }}
+                </button>
             </div>
         </header>
 
-        <n-tabs v-model:value="tab" type="segment" size="small" class="tabs">
-            <n-tab-pane name="actors" :tab="`全部演员（${actors.length}）`">
-                <div v-if="!actors.length" class="empty">
-                    还没有入库演员。补封面 / 补资料命中后，演员会按「以片推人」自动进来。
+        <main class="page-body">
+            <template v-if="tab === 'actors'">
+                <div v-if="loading && !actors.length" class="actor-grid" aria-busy="true">
+                    <div v-for="i in 12" :key="i" class="actor-card sk-card">
+                        <div class="face sk" />
+                        <div class="sk sk-name" />
+                        <div class="sk sk-count" />
+                    </div>
                 </div>
+
+                <div v-else-if="!actors.length" class="empty-card">
+                    <div class="empty-ico">
+                        <n-icon :component="PeopleOutline" :size="28" />
+                    </div>
+                    <div class="empty-title">{{ query ? '没有匹配的演员' : '还没有入库演员' }}</div>
+                    <div class="empty-desc">
+                        {{ query ? '试试换个关键词，或者清空搜索查看全部演员。' : '在文件页运行「补封面」或「补全影片资料」后，演员会自动聚合到这里。' }}
+                    </div>
+                </div>
+
                 <div v-else class="actor-grid">
-                    <button v-for="a in actors" :key="a.actorId" class="actor-card" @click="openActor(a)">
+                    <button v-for="a in actors" :key="a.actorId" type="button" class="actor-card" @click="openActor(a)">
                         <div class="face">
                             <img v-if="a.avatarThumb" :src="thumbUrl(a.avatarThumb)" alt="" loading="lazy" />
-                            <span v-else class="initial">{{ a.canonicalName.slice(0, 1) }}</span>
+                            <div v-else class="face-placeholder">
+                                <span>{{ a.canonicalName.slice(0, 1) }}</span>
+                            </div>
+                            <span class="work-badge">{{ a.workCount }} 部</span>
                         </div>
-                        <div class="name" :title="a.canonicalName">{{ a.canonicalName }}</div>
-                        <div class="count">{{ a.workCount }} 部</div>
+                        <div class="card-foot">
+                            <div class="name" :title="a.canonicalName">{{ a.canonicalName }}</div>
+                            <div class="sub-line">
+                                <span>{{ a.avatarThumb ? (a.avatarSource || '已缓存头像') : '待补头像' }}</span>
+                            </div>
+                        </div>
                     </button>
                 </div>
-            </n-tab-pane>
+            </template>
 
-            <n-tab-pane name="missing" :tab="`待分配演员影片（${missing.length}）`">
-                <div v-if="!missing.length" class="empty">没有待分配的影片 —— 每部入库作品都有人了。</div>
+            <template v-else>
+                <div v-if="!missing.length" class="empty-card">
+                    <div class="empty-ico">
+                        <n-icon :component="CheckmarkCircleOutline" :size="28" />
+                    </div>
+                    <div class="empty-title">没有待分配的影片</div>
+                    <div class="empty-desc">每一部已入库的作品都已经关联了至少一位演员。</div>
+                </div>
+
                 <div v-else class="work-list">
                     <div v-for="w in missing" :key="w.workKey" class="work-row">
                         <div class="work-main">
-                            <div class="work-title" :title="w.title || w.workKey">{{ w.title || w.workKey }}</div>
+                            <div class="work-title-row">
+                                <span class="code-pill mono">{{ w.workKey }}</span>
+                                <span class="work-title" :title="w.title || w.workKey">{{ w.title || w.workKey }}</span>
+                            </div>
                             <div class="work-sub">
-                                <span class="mono">{{ w.workKey }}</span>
-                                <span v-if="w.metaSource">· {{ w.metaSource }}</span>
-                                <span v-for="loc in w.locations" :key="`${loc.serial}${loc.relPath}`" class="loc-chip">
-                                    {{ loc.online ? loc.path : `#${loc.serial}` }}
+                                <span v-if="w.metaSource" class="src-pill">{{ w.metaSource }}</span>
+                                <span v-for="loc in w.locations" :key="`${loc.serial}${loc.relPath}`" class="loc-chip"
+                                    :class="{ off: !loc.online }" :title="loc.path">
+                                    {{ loc.online ? loc.path : `#${loc.serial}/${loc.relPath}` }}
                                 </span>
                             </div>
                         </div>
-                        <n-button size="tiny" secondary @click="openAssign(w.workKey)">分配演员</n-button>
+                        <button type="button" class="assign-btn" @click="openAssign(w.workKey)">分配演员</button>
                     </div>
                 </div>
-            </n-tab-pane>
-        </n-tabs>
+            </template>
+        </main>
 
         <ActorDetailDrawer v-model:show="drawerShow" :actor-id="activeId" @merge="onMerge" @refresh="reloadAll" />
         <ActorMergeModal v-model:show="mergeShow" :from-id="mergeFrom?.actorId ?? ''"
@@ -63,9 +115,10 @@
  * 数据只有两路（演员列表 / 待分配清单），都走 `/library/*`，**零读盘**：
  * 拔着盘也能把人物关系整理完。
  */
-import { computed, onActivated, onMounted, ref, watch } from 'vue';
+import { onActivated, onMounted, ref, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { NButton, NInput, NTabPane, NTabs } from 'naive-ui';
+import { NIcon } from 'naive-ui';
+import { CheckmarkCircleOutline, CloseOutline, PeopleOutline, SearchOutline, SparklesOutline } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
 import { thumbUrl } from '@/utils/thumb';
 import ActorAssignModal from './ActorAssignModal.vue';
@@ -80,6 +133,7 @@ const notify = useNotify();
 const route = useRoute();
 const tab = ref<'actors' | 'missing'>('actors');
 const query = ref('');
+const loading = ref(true);
 const actors = ref<ActorSummaryRow[]>([]);
 const missing = ref<MissingActorWorkRow[]>([]);
 const filling = ref(false);
@@ -90,8 +144,6 @@ const mergeShow = ref(false);
 const mergeFrom = ref<ActorDetailRow | null>(null);
 const assignShow = ref(false);
 const assignKey = ref('');
-
-const subtitle = computed(() => `${actors.value.length} 位演员 · ${missing.value.length} 部待分配`);
 
 async function reloadActors() {
     try {
@@ -110,10 +162,15 @@ async function reloadMissing() {
 }
 
 async function reloadAll() {
-    await Promise.all([reloadActors(), reloadMissing()]);
+    loading.value = true;
+    try {
+        await Promise.all([reloadActors(), reloadMissing()]);
+    } finally {
+        loading.value = false;
+    }
 }
 
-/** 输入即筛：本地已经是全量（服务端按 q 过滤也没问题，但按键不该打请求） */
+/** 防抖搜索：180ms 后向服务端按名字/别名过滤 */
 let searchTimer = 0;
 watch(query, () => {
     window.clearTimeout(searchTimer);
@@ -175,33 +232,71 @@ onActivated(() => { void reloadAll(); openFromQuery(); });
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
-    padding: 20px 24px 24px;
-    box-sizing: border-box;
+    background: var(--ff-canvas);
 }
 
 .page-head {
+    position: sticky;
+    top: 0;
+    z-index: 10;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--ff-sp-3);
-    margin-bottom: var(--ff-sp-3);
+    gap: var(--ff-sp-4);
+    padding: var(--ff-sp-3) var(--ff-sp-6);
+    background: var(--ff-glass-cover-bg);
+    backdrop-filter: var(--ff-glass-cover-backdrop);
+    box-shadow: var(--ff-glass-cover-shadow);
 }
 
-.page-head-left {
+.head-left {
     display: flex;
-    align-items: baseline;
-    gap: var(--ff-sp-2);
+    align-items: center;
+    gap: var(--ff-sp-4);
 
     h1 {
         margin: 0;
-        font-size: var(--ff-fs-title);
+        font-size: 16px;
+        font-weight: 600;
         color: var(--ff-text-1);
     }
 }
 
-.page-sub {
-    font-size: var(--ff-fs-meta);
+.stat-pills {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px;
+    border-radius: var(--ff-radius-ctl);
+    background: var(--ff-raised);
+    gap: 2px;
+}
+
+.stat-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 26px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: var(--ff-radius-pill, 6px);
+    background: transparent;
     color: var(--ff-text-2);
+    font-size: var(--ff-fs-meta);
+    cursor: pointer;
+    transition: background-color 140ms var(--ff-ease-move), color 140ms var(--ff-ease-move);
+
+    b {
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+    }
+
+    &:hover { color: var(--ff-text-1); }
+
+    &.active {
+        background: var(--ff-panel);
+        color: var(--ff-text-1);
+        box-shadow: var(--ff-shadow-1);
+    }
 }
 
 .head-acts {
@@ -210,71 +305,242 @@ onActivated(() => { void reloadAll(); openFromQuery(); });
     gap: var(--ff-sp-2);
 }
 
-.search { width: 200px; }
+.search-box {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 220px;
+    height: 30px;
+    padding: 0 10px;
+    box-sizing: border-box;
+    border-radius: var(--ff-radius-ctl);
+    background: var(--ff-field);
+    border: 1px solid transparent;
+    transition: border-color 140ms var(--ff-ease-move);
 
-.tabs { margin-top: var(--ff-sp-1); }
+    &:focus-within {
+        border-color: var(--ff-highlight-line);
+    }
+}
 
-.empty {
-    padding: var(--ff-sp-6) 0;
+.search-ico {
+    flex: 0 0 auto;
+    color: var(--ff-text-2);
+    margin-right: 6px;
+}
+
+.search-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--ff-text-1);
+    font-family: var(--ff-font);
+    font-size: var(--ff-fs-meta);
+
+    &::placeholder { color: var(--ff-text-2); }
+}
+
+.search-clear {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--ff-text-2);
+    cursor: pointer;
+
+    &:hover {
+        background: var(--ff-ctl-hover);
+        color: var(--ff-text-1);
+    }
+}
+
+.primary-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 30px;
+    padding: 0 12px;
+    border: 0;
+    border-radius: var(--ff-radius-ctl);
+    background: var(--ff-action);
+    color: var(--ff-on-action);
+    font-size: var(--ff-fs-meta);
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color 140ms var(--ff-ease-move), opacity 140ms var(--ff-ease-move);
+
+    &:hover:not(:disabled) { background: var(--ff-action-hover); }
+    &:active:not(:disabled) { background: var(--ff-action-pressed); }
+    &:disabled { opacity: 0.55; cursor: not-allowed; }
+}
+
+.page-body {
+    padding: var(--ff-sp-4) var(--ff-sp-6) var(--ff-sp-6);
+}
+
+.empty-card {
+    max-width: 440px;
+    margin: 48px auto;
+    padding: var(--ff-sp-6);
+    border-radius: var(--ff-radius-card);
+    background: var(--ff-panel);
+    box-shadow: inset 0 0 0 1px var(--ff-card-outline);
+    text-align: center;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--ff-sp-2);
+}
+
+.empty-ico {
+    width: 48px;
+    height: 48px;
+    border-radius: 50%;
+    background: var(--ff-raised);
+    color: var(--ff-text-2);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: var(--ff-sp-1);
+}
+
+.empty-title {
+    font-size: var(--ff-fs-title);
+    font-weight: 500;
+    color: var(--ff-text-1);
+}
+
+.empty-desc {
     font-size: var(--ff-fs-meta);
     color: var(--ff-text-2);
+    line-height: 1.6;
 }
 
 .actor-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
     gap: var(--ff-sp-3);
 }
 
 .actor-card {
     border: 0;
-    padding: 0;
-    background: transparent;
+    padding: var(--ff-sp-2);
+    border-radius: var(--ff-radius-card);
+    background: var(--ff-panel);
+    box-shadow: inset 0 0 0 1px var(--ff-card-outline);
     cursor: pointer;
     text-align: left;
     display: flex;
     flex-direction: column;
-    gap: var(--ff-sp-1);
-    border-radius: var(--ff-radius-card);
+    gap: var(--ff-sp-2);
+    transition: transform 160ms var(--ff-ease-move), box-shadow 160ms var(--ff-ease-move);
 
-    &:hover .face { outline-color: var(--ff-highlight-line); }
+    &:hover {
+        transform: translateY(-2px);
+        box-shadow: var(--ff-shadow-1), inset 0 0 0 1px var(--ff-highlight-line);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--ff-highlight);
+        outline-offset: 2px;
+    }
 }
 
 .face {
+    position: relative;
     aspect-ratio: 1 / 1;
-    border-radius: var(--ff-radius-card);
+    border-radius: var(--ff-radius-ctl);
     overflow: hidden;
     background: var(--ff-raised);
     display: flex;
     align-items: center;
     justify-content: center;
-    outline: 1px solid transparent;
-    transition: outline-color 160ms var(--ff-ease-move);
 
-    img { width: 100%; height: 100%; object-fit: cover; }
+    img { width: 100%; height: 100%; object-fit: cover; display: block; }
 }
 
-.initial {
-    font-size: var(--ff-fs-title);
+.face-placeholder {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--ff-raised);
     color: var(--ff-text-2);
+
+    span {
+        width: 44px;
+        height: 44px;
+        border-radius: 50%;
+        background: var(--ff-panel);
+        box-shadow: inset 0 0 0 1px var(--ff-line);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 18px;
+        font-weight: 500;
+    }
+}
+
+.work-badge {
+    position: absolute;
+    right: 6px;
+    bottom: 6px;
+    padding: 2px 7px;
+    border-radius: var(--ff-radius-pill, 6px);
+    background: var(--ff-badge-bg);
+    backdrop-filter: var(--ff-badge-blur);
+    box-shadow: var(--ff-badge-shadow);
+    color: var(--ff-on-highlight);
+    font-size: var(--ff-fs-eyebrow);
+    font-variant-numeric: tabular-nums;
+}
+
+.card-foot {
+    padding: 0 2px 2px;
+    min-width: 0;
 }
 
 .name {
     font-size: var(--ff-fs-body);
+    font-weight: 500;
     color: var(--ff-text-1);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
-.count {
-    font-size: var(--ff-fs-meta);
+.sub-line {
+    margin-top: 2px;
+    font-size: var(--ff-fs-eyebrow);
     color: var(--ff-text-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.sk-card { cursor: default; &:hover { transform: none; box-shadow: inset 0 0 0 1px var(--ff-card-outline); } }
+.sk { background: var(--ff-raised); animation: actor-pulse 1.4s ease-in-out infinite; }
+.sk-name { height: 14px; width: 70%; border-radius: 4px; }
+.sk-count { height: 11px; width: 42%; border-radius: 4px; }
+
+@keyframes actor-pulse {
+    0%, 100% { opacity: 0.55; }
+    50% { opacity: 0.95; }
 }
 
 .work-list {
     display: flex;
     flex-direction: column;
+    gap: var(--ff-sp-2);
 }
 
 .work-row {
@@ -282,14 +548,40 @@ onActivated(() => { void reloadAll(); openFromQuery(); });
     align-items: center;
     justify-content: space-between;
     gap: var(--ff-sp-3);
-    padding: var(--ff-sp-2) 0;
-    border-bottom: 1px solid var(--ff-line);
+    padding: var(--ff-sp-3) var(--ff-sp-4);
+    border-radius: var(--ff-radius-card);
+    background: var(--ff-panel);
+    box-shadow: inset 0 0 0 1px var(--ff-card-outline);
 }
 
-.work-main { min-width: 0; }
+.work-main {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.work-title-row {
+    display: flex;
+    align-items: center;
+    gap: var(--ff-sp-2);
+    min-width: 0;
+}
+
+.code-pill {
+    flex: 0 0 auto;
+    padding: 2px 7px;
+    border-radius: var(--ff-radius-pill, 6px);
+    background: var(--ff-raised);
+    border: 1px solid var(--ff-line);
+    color: var(--ff-text-1);
+    font-size: var(--ff-fs-eyebrow);
+    font-weight: 500;
+}
 
 .work-title {
     font-size: var(--ff-fs-body);
+    font-weight: 500;
     color: var(--ff-text-1);
     white-space: nowrap;
     overflow: hidden;
@@ -299,16 +591,50 @@ onActivated(() => { void reloadAll(); openFromQuery(); });
 .work-sub {
     display: flex;
     flex-wrap: wrap;
-    gap: var(--ff-sp-1);
+    gap: 6px;
     font-size: var(--ff-fs-meta);
     color: var(--ff-text-2);
 }
 
-.mono { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; }
-
-.loc-chip {
-    padding: 0 6px;
+.src-pill {
+    padding: 1px 6px;
     border-radius: var(--ff-radius-pill, 6px);
     background: var(--ff-raised);
+    font-size: var(--ff-fs-eyebrow);
+    text-transform: uppercase;
 }
+
+.loc-chip {
+    max-width: 380px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding: 1px 7px;
+    border-radius: var(--ff-radius-pill, 6px);
+    background: var(--ff-raised);
+    font-size: var(--ff-fs-eyebrow);
+
+    &.off { opacity: 0.7; }
+}
+
+.assign-btn {
+    flex: 0 0 auto;
+    height: 28px;
+    padding: 0 12px;
+    border: 1px solid var(--ff-line);
+    border-radius: var(--ff-radius-ctl);
+    background: var(--ff-panel);
+    color: var(--ff-text-1);
+    font-size: var(--ff-fs-meta);
+    font-weight: 500;
+    cursor: pointer;
+    transition: border-color 140ms var(--ff-ease-move), background-color 140ms var(--ff-ease-move);
+
+    &:hover {
+        border-color: var(--ff-highlight-line);
+        background: var(--ff-highlight-weak);
+    }
+}
+
+.mono { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; }
 </style>

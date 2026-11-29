@@ -230,7 +230,7 @@ export function javdbRule(): SiteRule {
 
 export interface ResolveResult {
     url?: string;
-    reason: 'ok' | 'not_found' | 'ambiguous' | 'error';
+    reason: 'ok' | 'not_found' | 'ambiguous' | 'aborted' | 'blocked' | 'error';
     detail: string;
 }
 
@@ -245,7 +245,11 @@ export async function resolveJavdbDetailUrl(
     run: (url: string, script: string) => Promise<{ ok: boolean; data?: unknown; err?: string }>,
 ): Promise<ResolveResult> {
     const res = await run(javdbSearchUrl(query), buildJavdbSearchScript());
-    if (!res.ok) return { reason: 'error', detail: res.err || 'search-failed' };
+    if (!res.ok) {
+        if (res.err === 'aborted') return { reason: 'aborted', detail: 'aborted' };
+        if (res.err === 'cloudflare') return { reason: 'blocked', detail: 'cloudflare' };
+        return { reason: 'error', detail: res.err || 'search-failed' };
+    }
     const items = ((res.data as { items?: JavdbHit[] } | undefined)?.items ?? []).filter(
         (x): x is JavdbHit => Boolean(x && typeof x.id === 'string'),
     );

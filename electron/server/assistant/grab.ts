@@ -30,7 +30,7 @@
  *  6. **只有 `cover` / `metadata` 两种模式写 `library.sqlite`**，`face-replace`（换封面）
  *     一个字都不碰资料 —— 用户换一张图不该顺手改掉他的演员表（设计 §5.2 L4）。
  */
-import { CancelledError, combineSignals, enqueueWithRetry, hostOf } from './queue';
+import { CancelledError, combineSignals, enqueueWithRetry, hostOf, runPaced } from './queue';
 import { runExtract, SITE_BUDGET_MS, TARGET_BUDGET_MS } from './siteFetch';
 import type { FetchResult } from './siteFetch';
 import { getVerifiedCover, isUsableCoverUrl } from './coverImage';
@@ -390,7 +390,7 @@ export async function runGrab(
                     url = cached;
                 } else {
                     const r = await resolveJavdbDetailUrl(id, (u, s) =>
-                        runExtract<{ items?: unknown; rendered?: boolean }>(u, s, {
+                        runPaced(hostOf(u), () => runExtract<{ items?: unknown; rendered?: boolean }>(u, s, {
                             signal,
                             deadline: siteDeadline,
                             captureSnapshot: false,
@@ -398,9 +398,15 @@ export async function runGrab(
                             // 空结果的返回值也是对象，会在页面渲染前就被判成"抽完了"，
                             // 于是全部误报"查无"、整批退回 javbus（2026-11-28 实测 112/112）。
                             isReady: (d) => Boolean(d && d.rendered),
-                        }),
+                        }), signal),
                     );
+                    if (signal.aborted || r.reason === 'aborted') throw new CancelledError();
                     if (!r.url) {
+                        if (r.reason === 'blocked') {
+                            blocked = true;
+                            blockedSite = blockedSite || rule.id;
+                            blockedUrl = blockedUrl || url;
+                        }
                         // 查无/歧义/网络错都记进站点日志，交给上层决定"下一个站"。
                         // 同时打一行到主进程输出：这条日志是排查"为什么全走了备用站"的唯一线索
                         // （`siteLogs` 只在任务结束时汇总，跑完就找不回来了）。

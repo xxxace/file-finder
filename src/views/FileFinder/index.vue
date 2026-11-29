@@ -2466,13 +2466,14 @@ const onPreviewClick = async (item: WiredFileInfo) => {
     if (performance.now() < navClickLockedUntil) return;
     if (picking.value) return;
     const work = await loadWorkFor(item);
+    // 无论查到没查到，这条路径都刚查过了 ⇒ 让下面的 watcher 别再发第二次
+    loadedWorkPath = pathOf(item);
     if (!work) {
         openPreview(item);
         return;
     }
     previewWork.value = work;
     detailLoading.value = false;
-    loadedWorkPath = pathOf(item);
     // 打不开详情（条目没图、进不了序列）时退回看图，别让点击落空
     if (!openDetail(item)) openPreview(item);
 };
