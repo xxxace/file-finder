@@ -4,7 +4,9 @@
  * 三个页面（演员页、演员详情抽屉、预览浮层）都要读同一批端点，
  * 把它们收在这里：**地址口径与字段形状只有一份**，页面只负责画。
  */
-import { API_BASE, getAction, postAction } from '@/utils/request';
+import { API_BASE, deletAction, getAction, postAction } from '@/utils/request';
+
+export type ActorGender = 'female' | 'male' | 'unknown';
 
 export interface WorkLocationRow {
     serial: string;
@@ -19,6 +21,7 @@ export interface WorkLocationRow {
 export interface ActorSummaryRow {
     actorId: string;
     canonicalName: string;
+    gender?: ActorGender;
     avatarUrl: string | null;
     avatarSig: string | null;
     avatarSource: string | null;
@@ -34,6 +37,8 @@ export interface ActorWorkRow {
     releaseDate: string | null;
     roleOrder: number;
     source: string;
+    coverThumb: string | null;
+    playPath: string | null;
     locations: WorkLocationRow[];
 }
 
@@ -47,6 +52,7 @@ export interface ActorDetailRow extends ActorSummaryRow {
 export interface WorkActorRow {
     actorId: string;
     canonicalName: string;
+    gender?: ActorGender;
     avatarUrl: string | null;
     roleOrder: number;
     source: string;
@@ -77,8 +83,10 @@ export interface MissingActorWorkRow {
     locations: WorkLocationRow[];
 }
 
-export async function fetchActors(q = ''): Promise<ActorSummaryRow[]> {
-    const res = await getAction(`${API_BASE}/library/actors?q=${encodeURIComponent(q)}`);
+export async function fetchActors(q = '', onlyWithWorks = false): Promise<ActorSummaryRow[]> {
+    const qs = new URLSearchParams({ q });
+    if (onlyWithWorks) qs.set('onlyWithWorks', '1');
+    const res = await getAction(`${API_BASE}/library/actors?${qs.toString()}`);
     return (res?.actors ?? []) as ActorSummaryRow[];
 }
 
@@ -126,6 +134,86 @@ export async function fetchWorkByPath(diskPath: string): Promise<WorkDetailRow |
     return (res?.work ?? null) as WorkDetailRow | null;
 }
 
-export async function fillActorAvatars(actorIds?: string[]): Promise<{ jobId: string | null; total: number; message?: string }> {
-    return await postAction(`${API_BASE}/library/actors/avatars/fill`, { actorIds });
+export interface AvatarFillRowItem {
+    actorId: string;
+    name: string;
+    ok: boolean;
+    status: 'ok' | 'miss' | 'blocked' | 'error';
+    source?: string;
+    blockedUrl?: string;
+    message: string;
+}
+
+export interface AvatarFillJobSnapshot {
+    id: string;
+    status: 'running' | 'paused' | 'done' | 'cancelled' | 'error';
+    message: string;
+    rows: AvatarFillRowItem[];
+    progress: {
+        total: number;
+        processed: number;
+        hits: number;
+        misses?: number;
+        blocked?: number;
+        current: string;
+    };
+}
+
+export async function fillActorAvatars(
+    actorIds?: string[],
+    includeExisting = false,
+): Promise<{ jobId: string | null; total: number; message?: string }> {
+    return await postAction(`${API_BASE}/library/actors/avatars/fill`, {
+        actorIds,
+        includeExisting,
+        onlyWithWorks: true,
+    });
+}
+
+export async function fetchAvatarFillJob(jobId: string): Promise<AvatarFillJobSnapshot | null> {
+    const res = await getAction(`${API_BASE}/assistant/jobs?id=${encodeURIComponent(jobId)}`);
+    return (res?.job ?? null) as AvatarFillJobSnapshot | null;
+}
+
+/**
+ * 清除一部作品的资料（不动盘上文件）。
+ * 返回各表实际删掉的行数 —— 界面拿它说"清了几项"，而不是一句"已完成"。
+ */
+export async function clearWorkMetaApi(workKey: string): Promise<{
+    works: number; actors: number; tags: number; hits: number;
+}> {
+    const res = await postAction(`${API_BASE}/library/work/meta/clear`, { workKey });
+    return res?.removed ?? { works: 0, actors: 0, tags: 0, hits: 0 };
+}
+
+export async function controlAvatarFillJob(jobId: string, act: 'pause' | 'resume' | 'cancel'): Promise<void> {
+    if (act === 'cancel') {
+        await deletAction(`${API_BASE}/assistant/jobs?id=${encodeURIComponent(jobId)}`);
+        return;
+    }
+    await postAction(`${API_BASE}/assistant/jobs?id=${encodeURIComponent(jobId)}&act=${act}`, {});
+}
+
+export async function startAvatarChallenge(url: string): Promise<void> {
+    await postAction(`${API_BASE}/assistant/jobs`, { kind: 'challenge', url });
+}
+
+export async function setActorGenderApi(actorId: string, gender: ActorGender): Promise<void> {
+    await postAction(`${API_BASE}/library/actor/gender`, { actorId, gender });
+}
+
+export async function setActorAvatarApi(actorId: string, payload: { filePath?: string; url?: string; clear?: boolean }): Promise<{ sig: string | null; avatarThumb: string | null }> {
+    return await postAction(`${API_BASE}/library/actor/avatar`, { actorId, ...payload });
+}
+
+export async function clearAllActorAvatarsApi(): Promise<{ cleared: number }> {
+    return await postAction(`${API_BASE}/library/actors/avatars/clear`, {});
+}
+
+export async function unlinkWorkActorApi(workKey: string, actorId: string): Promise<void> {
+    await postAction(`${API_BASE}/library/work/actors/unlink`, { workKey, actorId });
+}
+
+export async function removeActorAliasApi(actorId: string, aliasNorm: string): Promise<void> {
+    await postAction(`${API_BASE}/library/actor/alias/remove`, { actorId, aliasNorm });
 }
