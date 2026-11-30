@@ -1,0 +1,12 @@
+todo.txt
+ignored.txt
+results.jsonl
+failed.jsonl
+summary.csv
+daily-count.json
+_archive/
+__pycache__/
+*.pyc
+unmatched.csv
+*.bak
+*.before-refresh

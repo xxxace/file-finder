@@ -29,9 +29,10 @@
                      与「返回」同属位置动作。tooltip 只为说清它和「重读这一片」的分工。
                      扫描期间禁掉：它带 noCache、会真的再读一次盘，与整片扫描并发就是两路读盘。
                      只读层 / 清单屏也禁掉：那两种屏的源就是缓存，没有"重读"这回事。
-                     ⚠️ 首页（没有当前屏）同样禁掉：那时按下去**什么也不会发生**（`onRefresh` 会早退），
-                     一颗亮着却没反应的按钮，比置灰更让人以为程序卡了。 -->
-                <n-button size="small" :disabled="scanning || readOnlyLevel || playlistLevel || atHome"
+                     ⚠️ 首页**不禁**（2026-11-30 改）：首页的"刷新"= 重取盘卡片与顶层下拉
+                     （`/getDisks`，零读盘），不是重读某一层。原来连这里一起置灰，
+                     于是在盘里扫完退回首页 —— 卡片停在旧快照、F5 又按不动（业主报的那条）。 -->
+                <n-button size="small" :disabled="scanning || readOnlyLevel || playlistLevel"
                     aria-label="刷新" v-tip="{ text: '刷新', keys: 'F5' }" @click="onRefresh">
                     <template #icon>
                         <n-icon :component="RefreshOutline" />
@@ -2104,11 +2105,21 @@ const toggleFlatView = async () => {
 };
 
 const onRefresh = () => {
-    // 只读层没有"重读"这回事：它的源就是缓存，盘不在，F5 也读不出新东西。
+    /**
+     * 首页：没有"这一层"可读，要重取的是**盘列表卡片**（`/getDisks`，零读盘）。
+     *
+     * ⚠️ 2026-11-30 补：原来这里直接早退、按钮也置灰 —— 于是在盘里扫完一层退回首页，
+     * 卡片上的目录数、以及那张「顶层目录」下拉**都停在扫描前的快照**，F5 按下去毫无反应
+     * （业主原话："我想刷新也不允许"）。首页的刷新与别处的刷新**语义不同但同名**：
+     * 别处 = 重读这一层（真读盘），这里 = 重取缓存聚合（零读盘）。
+     */
+    if (atHome.value) {
+        void reloadHome();
+        return;
+    }
+    if (loading.value || readOnlyLevel.value || playlistLevel.value) return;    // 只读层没有"重读"这回事：它的源就是缓存，盘不在，F5 也读不出新东西。
     // 拦住而不是让服务端静默回一份缓存 —— 静默最坏（用户以为他重读过了）。
     // 清单屏同理：它的源是系统盘上的收录快照，没有"重读硬盘"这个动作。
-    // 首页同理：没有"这一层"可读，卡片归 `/getDisks` 管（且那是零读盘，不需要 F5）。
-    if (loading.value || readOnlyLevel.value || playlistLevel.value || atHome.value) return;
     const cur = nav.current.value;
     if (!cur) return;
     // F5 = 重新扫盘，要带 noCache 让服务端真去读盘；
@@ -2183,6 +2194,32 @@ const onCtxClearNav = () => {
     clearNav();
 };
 
+/** 地址形态换了（锚点 ⇄ 实时），以它为前缀的 `focusKey` 要一起搬 —— 否则定位高亮静默消失。 */
+const shiftPrefix = (s: string | undefined, from: string, to: string): string | undefined => {
+    if (!s) return s;
+    if (s === from) return to;
+    return s.startsWith(`${from}/`) ? `${to}${s.slice(from.length)}` : s;
+};
+
+/**
+ * 快照地址 → **当下**地址。
+ *
+ * 跨页带来的路径都是别人算出来的**快照**：演员页的作品卡、清单、缓存记录页，都可能是在
+ * "那块盘当时不在线"的时刻算的（`#serial/rel`）—— 他事后插上盘，那个字符串不会自己变。
+ * 所以进屏前按**此刻**的盘表复核一次：盘在线就换成实时路径再进，屏里就不会先闪一下
+ * 离线态、`focusKey`（跳过来要定位的那一格）也不会因为列表键从 `#…` 变成 `G:/…` 而失配。
+ *
+ * 判据只认 `homeDisks`（= `/getDisks` 的 `online`）—— 与卡片绿点、面包屑「离线 · X」同一份盘表。
+ */
+const resolveLivePath = async (path: string, focusKey?: string): Promise<{ path: string; focusKey?: string }> => {
+    if (!isReadOnlyPath(path)) return { path, focusKey };
+    const serial = path.slice(1).split('/')[0].toUpperCase();
+    if (!homeDisks.value.some((d) => d.online && d.serial.toUpperCase() === serial)) return { path, focusKey };
+    const real = await resolveAnchor(path);
+    if (!real) return { path, focusKey };
+    return { path: real, focusKey: shiftPrefix(focusKey, path, real) };
+};
+
 /**
  * 从缓存记录打开一个目录。**这是一次「跳转」，不是"以它为根"**。
  *
@@ -2194,8 +2231,10 @@ const onCtxClearNav = () => {
  *
  * `mode` 仍然不看：那是"这条记录当初怎么被扫出来的"（缓存记录的属性），
  * 不该决定"导航长什么样"。三条入口一律 `'cover'`。
+ *
+ * ⚠️ 进来先过一遍 `resolveLivePath`：调用方给的多半是**快照地址**（见那个函数的注释）。
  */
-const openHistory = (path: string, focusKey?: string) => {
+const openHistory = async (path: string, focusKey?: string) => {
     const norm = (p: string) => (p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
     // 已经处于该目录：不重复处理/取数，直接保留当前展示并定位高亮
     if (norm(currentPath.value) === norm(path)) {
@@ -2204,9 +2243,16 @@ const openHistory = (path: string, focusKey?: string) => {
         }
         return;
     }
-    // 若当前为 flat 模式，从缓存记录打开另一根目录时沿用 flat 模式
+    // 若当前为 flat 模式，从缓存记录打开另一根目录时沿用 flat 模式（在 await 之前取，期间不许变）
     const wasFlat = isFlatView.value;
-    enterScreen(path, 'cover', undefined, wasFlat, focusKey);
+    const live = await resolveLivePath(path, focusKey);
+    // 解析期间他可能又点了别处 / 连点同一行 ⇒ 地址换算完再判一次"是不是已经在这一屏"
+    if (norm(currentPath.value) === norm(live.path)) {
+        const fk = live.focusKey;
+        if (fk) void nextTick(() => revealAndFlash(resolveFocusKey(fk)));
+        return;
+    }
+    enterScreen(live.path, 'cover', undefined, wasFlat, live.focusKey);
 };
 
 /**
@@ -2780,6 +2826,22 @@ onUnmounted(() => {
 });
 
 /**
+ * 进到首页就重取一次盘列表。
+ *
+ * ⚠️ 2026-11-30 补的缺口：首页数据原来只有三个触发点 —— 冷启动挂载、从别的**路由**回来
+ * （`onActivated`）、插拔盘（`onDisksChanged`）。但"首页 → 进某块盘 → 扫完 → 按 Back 退回首页"
+ * 全程都在**同一条路由**里：`onActivated` 不触发 ⇒ 卡片上的目录数、以及那张
+ * 「顶层目录」下拉全是扫描前的快照，而且页面上没有任何入口能让它更新。
+ *
+ * 判据取"首页成为当前屏"这一件事，不逐个去挂"扫描完成 / 缓存记录增删"的钩子 ——
+ * 后者每新增一个改缓存的入口就复发一次（与本页"同一件事只有一处实现"同一条纪律）。
+ * 代价：`/getDisks` 一次进程内聚合（零读盘），与 `onActivated` 那条完全同价。
+ */
+watch(atHome, (now) => {
+    if (now) void reloadHome();
+});
+
+/**
  * 路由切回本页时：恢复键盘 + 消费"跨页跳转"的意图。
  *
  * ⚠️ 为什么不用 props 传：现在两侧是**两条路由**，没有父子关系；
@@ -2832,6 +2894,47 @@ const getAnchor = async (path: string): Promise<string> => {
 };
 
 /**
+ * 换掉**当前这一屏**的地址。**替换**而不是 push —— 用户眼里还是同一层，只是地址变了。
+ *
+ * 拔盘降级 / 插盘升级是同一件事的两个方向 ⇒ 只留这一份实现。各写一次的话，
+ * 迟早有一处忘了跟 `fetchFolder`（那一屏就变成"地址换了、内容还是旧的"）。
+ */
+const swapTopPath = async (path: string, top: NavEntry) => {
+    nav.replaceCurrent({ path });
+    await fetchFolder(path, top.mode, { noSave: top.noSave });
+};
+
+/**
+ * 只读层复核：这一屏算不算"离线"，取决于**那块盘此刻在不在**，不是"当初是怎么打开的"。
+ *
+ * ⚠️ 判据与换算都走 `resolveLivePath`（只认 `homeDisks` = `/getDisks` 的 `online`）：
+ *    卡片上的绿点、面包屑里的「离线 · X」、这一屏能不能升回实时 —— 三处读**同一份**盘表。
+ *    各用各的判据就会出现"卡片说在线、面包屑说离线"（2026-11-30 业主报的那条）。
+ *
+ * ⚠️ 为什么不能只在插拔事件里升级一次（原来的做法）：那个事件是**瞬时**的 ——
+ *    IPC 丢了 / 监听还没挂上 / 事件到来时他不在只读层，就永久错过，之后再没有任何入口复核。
+ *    ⇒ 现在"每次进屏 + 每次盘表刷新"都复核一次，插拔事件只负责把盘表刷新（见 `onDisksChanged`）。
+ */
+const syncAnchoredLevel = async () => {
+    const p = currentPath.value;
+    if (!isReadOnlyPath(p)) return;
+    const top = nav.current.value;
+    if (!top) return;
+    const live = await resolveLivePath(p);
+    // 盘不在线（地址没变）/ 解析期间他切屏了 ⇒ 什么都不做，别把别的屏顶掉
+    if (live.path === p || currentPath.value !== p) return;
+    await swapTopPath(live.path, top);
+    notify('success', '已切换到实时内容', '这块盘在线，这一屏改读盘上的实际内容', { silent: true });
+};
+
+/**
+ * 进屏 / 盘表刷新之后复核一次只读层。
+ * ⚠️ 必须连 `homeDisks` 一起 watch：插盘时他可能停在别的页面上，`currentPath` 没变，
+ *    只 watch 路径就永远等不到那次复核，只能等他碰巧再导航一次。
+ */
+watch([currentPath, homeDisks], () => { void syncAnchoredLevel(); });
+
+/**
  * 主进程报「盘列表变了」：【插】只读层→自动切实时；【拔】实时层→自动降级成只读锚点。
  * ⚠️ 拔盘不降级的话列表靠内存看着正常，但一刷新就 offline、双击也打不开；
  *    降级后服务端走 `findCache`，**零读盘**。
@@ -2849,23 +2952,18 @@ const onDisksChanged = async (disks: { serial: string; drive: string }[]) => {
         return;
     }
 
-    const top = nav.current.value;
-    // 首页（盘列表）：插拔盘只影响"列出哪几块盘"，重取一次就够。
-    // ⚠️ 判据必须是 `atHome`：首页现在**也有** `nav.current`（常驻第 0 条），
-    //    靠 `!top` 判会让下面那段盘符解析拿到 `@home` 而静默返回 —— 卡片不会更新。
-    if (atHome.value) {
-        void reloadHome();
-        return;
-    }
-    if (!top) return;
+    /**
+     * 盘表是"在线 / 离线"的**唯一判据** ⇒ 先刷到最新，再让当前屏按它复核。
+     * 首页靠这一步换卡片，只读层靠它拿到"盘已经回来了"这个事实。
+     */
+    await reloadHome();
 
-    /** 换掉当前这一屏的地址。**替换**而不是 push —— 用户眼里还是同一层，只是地址变了 */
-    const swapTop = async (path: string) => {
-        // 替换**当前这一屏**的地址，不新增历史（用户眼里还是同一层）⇒ 走模型的 replaceCurrent，
-        // 别在这里手写 splice：游标一旦和数组长度分开，任何"按下标改数组"的代码都会让 index 失步。
-        nav.replaceCurrent({ path });
-        await fetchFolder(path, top.mode, { noSave: top.noSave });
-    };
+    // 首页：卡片已经随上面那次重取换新，没有"当前这一屏"要处理。
+    // ⚠️ 判据必须是 `atHome`：首页现在**也有** `nav.current`（常驻第 0 条），
+    //    靠 `!top` 判会让下面的盘符解析拿到 `@home` 而静默返回。
+    if (atHome.value) return;
+    const top = nav.current.value;
+    if (!top) return;
 
     if (!isReadOnlyPath(top.path)) {
         // ── 拔盘：盘符没了就降级成只读 ──────────────────────────────────
@@ -2874,16 +2972,13 @@ const onDisksChanged = async (disks: { serial: string; drive: string }[]) => {
         if (disks.some((d) => d.drive === letter)) return;     // 这块盘还在，不关我们的事
         const anchor = await getAnchor(top.path);
         if (!anchor) return;                                  // 从没扫到过这个盘符 ⇒ 没缓存可用，保持原样
-        await swapTop(anchor);
+        await swapTopPath(anchor, top);
         notify('warning', '这块盘已拔出', '已切换到缓存内容，缩略图仍可用', { silent: true });
         return;
     }
 
-    // ── 插盘：盘回来了就切实时 ────────────────────────────────────────
-    const real = await resolveAnchor(top.path);
-    if (!real) return;
-    await swapTop(real);
-    notify('success', '盘已插回', '列表已切换到实时内容', { silent: true });
+    // ── 插盘：盘回来了就切实时（与"进屏复核"共用同一份实现）────────────
+    await syncAnchoredLevel();
 };
 
 /** 插拔音走**设备消息**（主进程 `ff-device-change`），不走盘列表差分：

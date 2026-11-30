@@ -248,6 +248,19 @@ const closeMenu = () => {
 };
 
 /**
+ * 卡片数据一换就收起浮层。
+ *
+ * `menu.tops` 是**打开那一刻的切片**（见 `openMenu`），数据换了它不会跟着换 ——
+ * 留着就是一列过期条目，点下去还会去打开一个已经不存在的目录。
+ * 首页现在 F5 / 退回首页都会重取（见 index.vue 的 `atHome` watch），这条必须跟上。
+ * ⚠️ 必须写在 `menu` / `closeMenu` 之后：上面那个 `immediate` 的 watch 在 setup 期就跑，
+ *    挪到前面会撞上 TDZ（`menu` 还没初始化）。
+ */
+watch(() => props.disks, () => {
+    if (menu.value.visible) closeMenu();
+});
+
+/**
  * 把弹层收进视口。
  * `:x/:y` 是**固定坐标**，manual 定位下 naive 不做翻转 ⇒ 靠窗口底部的那张卡
  * 从指针位置往下展开会顶出视口，最后一项被截掉。

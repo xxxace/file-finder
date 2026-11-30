@@ -315,6 +315,9 @@ const ALIAS_GROUPS: Map<string, string[]> = (() => {
     return out;
 })();
 
+/** 目录反推需要的最少覆盖作品数（见下方门槛注释） */
+const MIN_FOLDER_VOTES = 2;
+
 function findInLocalCache(detail: ActorDetail, index: LocalPersonCacheIndex): { sig: string; folderName?: string } | null {
     // 1. 按名字 / 别名 / 括号拆分 / 异体字匹配
     if (index.byName.size) {
@@ -364,7 +367,16 @@ function findInLocalCache(detail: ActorDetail, index: LocalPersonCacheIndex): { 
                 bestName = info.name;
             }
         }
-        if (bestSig) return { sig: bestSig, folderName: bestName };
+        // ⚠️ 门槛（2026-11-30 主人报"不同名也能用上别人的头像"）：
+        //    这里原本算出了票数却**从不比较**，只要有 1 部作品落进某个 person 目录就直接采信 ⇒
+        //    她出演了别人的作品（共演 / 合集）就把那个人的脸当成她的头像。
+        //    判据：这个目录至少要覆盖她**过半**的作品、且不少于 2 部，才算"她的目录"。
+        //    只有 1 部作品的演员永远不满足 —— 那本来就无法区分"她的目录"和"别人的目录"，
+        //    宁可空着让她去站点取（下一步），也不张冠李戴。
+        const totalWorks = detail.works.length;
+        if (bestSig && bestCount >= MIN_FOLDER_VOTES && bestCount * 2 >= totalWorks) {
+            return { sig: bestSig, folderName: bestName };
+        }
     }
 
     return null;

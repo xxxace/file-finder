@@ -38,6 +38,13 @@
 
             <template v-else>
                 <section class="hero">
+                    <!-- 环境底：拿**本人头像**自己糊自己（与详情浮层同一套手法），
+                         没有头像就不画这一层 —— 空图会糊出一块纯灰，比没有更难看。 -->
+                    <div v-if="actor.avatarThumb" class="hero-ambient" aria-hidden="true">
+                        <img :src="thumbUrl(actor.avatarThumb)" alt="" />
+                        <div class="hero-scrim" />
+                    </div>
+
                     <div class="hero-avatar">
                         <img v-if="actor.avatarThumb" :src="thumbUrl(actor.avatarThumb)" alt="" />
                         <span v-else class="hero-initial">{{ actor.canonicalName.slice(0, 1) }}</span>
@@ -47,7 +54,30 @@
                         <div class="hero-title-row">
                             <h1>{{ actor.canonicalName }}</h1>
                             <span class="pill">{{ actor.workCount }} 部作品</span>
+                            <span v-if="zodiac" class="zodiac" :class="`is-${zodiac.el}`"
+                                :title="`星座：${zodiac.name}（${ELEMENT_LABEL[zodiac.el]}）`">
+                                <span class="zodiac-glyph" aria-hidden="true">{{ zodiac.glyph }}</span>
+                                <span>{{ zodiac.name }}</span>
+                            </span>
                             <span v-if="!actor.avatarThumb" class="pill pill-muted">暂无头像</span>
+                        </div>
+
+                        <!-- 读音行：站点给的「かな / Romaji」，同一个人的另外两种写法 -->
+                        <div v-if="readingLine" class="hero-reading">{{ readingLine }}</div>
+
+                        <!-- 资料规格：5 列 × 2 行**固定槽位**。缺哪项就留一个洞，
+                             后面的格子不会往前挤 —— 换个人看时位置是同一处，眼睛不用重新找。 -->
+                        <div v-if="specCells.length" class="spec-block">
+                            <div class="spec-grid">
+                                <div v-for="c in specCells" :key="c.label" class="spec-cell"
+                                    :style="{ gridRow: c.row, gridColumn: `${c.slot} / span ${c.span ?? 1}` }"
+                                    :title="c.title || c.value">
+                                    <span class="spec-lbl">{{ c.label }}</span>
+                                    <span class="spec-val" :class="{ 'is-empty': !c.value }">
+                                        {{ c.value || '—' }}<span v-if="c.sub" class="spec-sub">{{ c.sub }}</span>
+                                    </span>
+                                </div>
+                            </div>
                         </div>
 
                         <div v-if="actor.aliases.length" class="meta-group">
@@ -56,6 +86,7 @@
                                 <span v-for="a in actor.aliases" :key="a.aliasNorm" class="chip"
                                     :title="`来源：${a.source}`">
                                     <span>{{ a.aliasRaw }}</span>
+                                    <span v-if="kanaOf(a.aliasRaw)" class="chip-kana">{{ kanaOf(a.aliasRaw) }}</span>
                                     <!-- 破坏性操作收进「编辑」里：平时只读，进编辑才露出移除 -->
                                     <n-popconfirm v-if="editing" positive-text="移除" negative-text="取消"
                                         @positive-click="removeAlias(a.aliasNorm)">
@@ -65,6 +96,13 @@
                                         确定移除别名「{{ a.aliasRaw }}」吗？
                                     </n-popconfirm>
                                 </span>
+                            </div>
+                        </div>
+
+                        <div v-if="tags.length" class="meta-group">
+                            <span class="meta-label">类型</span>
+                            <div class="chips">
+                                <span v-for="t in tags" :key="t" class="chip chip-plain">{{ t }}</span>
                             </div>
                         </div>
 
@@ -229,7 +267,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onActivated, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ipcRenderer } from 'electron';
 import { NButton, NDropdown, NIcon, NInput, NModal, NPopconfirm } from 'naive-ui';
@@ -330,6 +368,195 @@ async function reload() {
 watch(() => [props.actorId, props.refreshTick] as const, () => {
     void reload();
 }, { immediate: true });
+
+/**
+ * 回到这一页就重取一次演员详情。
+ *
+ * ⚠️ 本页在 KeepAlive 里 ⇒ 从文件页返回时**不会重新 mount**，数据停在"上次打开那一刻"。
+ *    而补封面 / 清资料 / 合并这些改库的动作全发生在**别的页面**上 ⇒ 不重取就只能重启应用
+ *    才看得见新封面（2026-11-30 业主报的："每次都要重启应用，因为我之前打开过一次某演员详情"）。
+ *
+ * 判据取"这一页重新可见"，不逐个去挂"封面写完了 / 资料删掉了"的回调 ——
+ * 后者每新增一个改库的入口就漏一次（与首页「进屏即重取」同一条纪律）。
+ * `actor.value` 为空时跳过：首次挂载那个 `immediate` watch 本来就会取一次，不必重复。
+ */
+onActivated(() => {
+    if (actor.value) void reload();
+});
+
+/** 资料块（来自 actors.bio_json，采集器写入；手填的也走这里）。
+ *  ⚠️ 只读渲染，缺项返回空串 ⇒ 外层过滤掉那一格，绝不打 "—" 占位（满屏横线更像坏数据）。 */
+interface SpecCell { label: string; value: string; sub?: string; title?: string; row: number; slot: number; span?: number; }
+
+/** 与后端 normalizeActorName 同一口径：去空白与标点后小写，别名与读音才对得上 */
+function normKey(v: string): string {
+    return v.replace(/[\s\u3000]+/g, '').replace(/[·・.,，。!！?？~～\-—–_/\\()（）]/g, '').toLowerCase();
+}
+type Element = 'fire' | 'earth' | 'air' | 'water';
+interface Zodiac { name: string; glyph: string; el: Element; }
+
+/** 十二星座：[月, 起始日, 名称, 符号, 元素]。区间都是**当月起始日**，跨年的两档由 zodiacOf 兜。
+ *  符号后面那个 `\uFE0E` 是文本变体选择符 —— 没有它，Windows 会拿彩色 emoji 字体画（截图里那个紫方块）。 */
+const ELEMENT_LABEL: Record<Element, string> = {
+    fire: '火象', earth: '土象', air: '风象', water: '水象',
+};
+
+const ZODIACS: Array<[number, number, string, string, Element]> = [
+    [1, 20, '水瓶座', '♒', 'air'], [2, 19, '双鱼座', '♓', 'water'], [3, 21, '白羊座', '♈', 'fire'],
+    [4, 20, '金牛座', '♉', 'earth'], [5, 21, '双子座', '♊', 'air'], [6, 22, '巨蟹座', '♋', 'water'],
+    [7, 23, '狮子座', '♌', 'fire'], [8, 23, '处女座', '♍', 'earth'], [9, 23, '天秤座', '♎', 'air'],
+    [10, 24, '天蝎座', '♏', 'water'], [11, 23, '射手座', '♐', 'fire'], [12, 22, '摩羯座', '♑', 'earth'],
+];
+
+/** 生日只认 `YYYY-MM-DD`（也吃 `/`）。`1995-11` / `1995` 这种半截的不算 —— 算年龄靠猜就等于写错。 */
+function parseBirthday(raw: string): { y: number; m: number; d: number } | null {
+    const m = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(raw.trim());
+    if (!m) return null;
+    const y = Number(m[1]);
+    const mo = Number(m[2]);
+    const d = Number(m[3]);
+    if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+    return { y, m: mo, d };
+}
+
+/** 周岁：今年生日还没到就减一岁 */
+function ageOf(bd: { y: number; m: number; d: number }, now: Date): number {
+    const beforeBirthday = now.getMonth() + 1 < bd.m
+        || (now.getMonth() + 1 === bd.m && now.getDate() < bd.d);
+    return now.getFullYear() - bd.y - (beforeBirthday ? 1 : 0);
+}
+
+function zodiacOf(bd: { m: number; d: number }): Zodiac {
+    // 从 12 月起往前找最后一个「起始日 <= 生日」的档；1 月初会落到 12-22 的摩羯
+    for (let i = ZODIACS.length - 1; i >= 0; i -= 1) {
+        const [m, start, name, glyph, el] = ZODIACS[i];
+        if (bd.m > m || (bd.m === m && bd.d >= start)) return { name, glyph: `${glyph}\uFE0E`, el };
+    }
+    return { name: '摩羯座', glyph: '♑\uFE0E', el: 'earth' };
+}
+
+const bio = computed<Record<string, unknown> | null>(() => {
+    const raw = actor.value?.bioJson;
+    if (!raw) return null;
+    try {
+        const parsed: unknown = JSON.parse(raw);
+        return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : null;
+    } catch {
+        return null;  // JSON 坏了就当没有，不要把整页搞崩
+    }
+});
+
+function txt(v: unknown): string {
+    return typeof v === 'string' || typeof v === 'number' ? String(v).trim() : '';
+}
+
+const birthday = computed(() => {
+    const raw = txt(bio.value?.birthday);
+    return raw ? parseBirthday(raw) : null;
+});
+
+const zodiac = computed<Zodiac | null>(() => (birthday.value ? zodiacOf(birthday.value) : null));
+
+const ageText = computed(() => {
+    const bd = birthday.value;
+    if (!bd) return '';
+    const age = ageOf(bd, new Date());
+    return age > 0 && age < 120 ? `${age} 岁` : '';
+});
+
+/** 站点的「かな / Romaji」——**只在站点主名与本地名是同一个名字时才显示**。
+ *  ⚠️ 有 19 位在站点上的主名跟库里的名字不是一个（改名 / 一人两条目，比如库里叫 A、站点主名是 B）。
+ *     那种情况下这行会读成"她的名字是 B"，比不显示更糟 ⇒ 只在名字归一后相等时才铺出来。 */
+const readingLine = computed(() => {
+    const b = bio.value;
+    const site = txt(b?.minnano_name);
+    if (!b || !site) return '';
+    const canonical = actor.value?.canonicalName ?? '';
+    if (normKey(site) !== normKey(canonical)) return '';
+    return [txt(b.kana), txt(b.romaji)].filter(Boolean).join(' · ');
+});
+
+/** 别名 → 读音（来自 bio.aliasReadings）。按归一后的名字查，原文不匹配也能对上。 */
+const readingMap = computed(() => {
+    const map = new Map<string, string>();
+    const list = bio.value?.aliasReadings;
+    if (!Array.isArray(list)) return map;
+    for (const raw of list) {
+        if (!raw || typeof raw !== 'object') continue;
+        const r = raw as Record<string, unknown>;
+        const name = txt(r.name);
+        const kana = txt(r.kana);
+        if (name && kana) map.set(normKey(name), kana);
+    }
+    return map;
+});
+
+/** 站点给的类型标签（`巨乳` / `人妻` / `流出`…）—— 采集回来了一直没露过面 */
+const tags = computed<string[]>(() => {
+    const list = bio.value?.tags;
+    if (!Array.isArray(list)) return [];
+    const out: string[] = [];
+    for (const t of list) {
+        const v = txt(t);
+        if (v && !out.includes(v)) out.push(v);
+    }
+    return out;
+});
+
+function kanaOf(aliasRaw: string): string {
+    return readingMap.value.get(normKey(aliasRaw)) ?? '';
+}
+
+/** 官网的尺寸原文；老记录没有 sizeRaw 时按 T/B/W/H + 罩杯拼一份（S 鞋码缺就省掉那一段） */
+function sizeLine(b: Record<string, unknown>): string {
+    const raw = txt(b.sizeRaw);
+    // 官网原文里允许 `( Iカップ )` 和光秃秃的 `/ S`（站点自己没填数字）——
+    // 只整理成 `(I)` 与删掉空 S，其余一个字不动，保持"就是官网那行"。
+    if (raw) {
+        return raw
+            .replace(/[（(]\s*([A-Z]{1,3})カップ\s*[)）]/g, '($1)')
+            .replace(/\s*\/\s*S\s*$/, '')
+            .replace(/\s*\/\s*/g, ' / ')
+            .trim();
+    }
+    const t = txt(b.heightCm);
+    const parts = [
+        t ? `T${t}` : '',
+        txt(b.bustCm) ? `B${txt(b.bustCm)}${txt(b.cup) ? `(${txt(b.cup)})` : ''}` : '',
+        txt(b.waistCm) ? `W${txt(b.waistCm)}` : '',
+        txt(b.hipCm) ? `H${txt(b.hipCm)}` : '',
+        txt(b.shoeSize) ? `S${txt(b.shoeSize)}` : '',
+    ].filter(Boolean);
+    return parts.join(' / ');
+}
+
+const specCells = computed<SpecCell[]>(() => {
+    const b = bio.value;
+    if (!b) return [];
+    const year = txt(b.debutYear);
+    // ⚠️ 不再按"有没有值"过滤：**每一格都画**，空的显示 `—`。
+    //    判据（主人 2026-11-30）：缺项就少一块会让人以为是渲染坏了，标题常驻才知道"这项没采到"。
+    const defs: Array<Omit<SpecCell, 'row' | 'slot'>> = [
+        { label: '尺寸', value: sizeLine(b), span: 3 },
+        { label: '血液型', value: txt(b.bloodType) },
+        { label: '生日', value: txt(b.birthday), sub: ageText.value, title: txt(b.birthday) },
+        { label: '出身地', value: txt(b.birthplace) },
+        { label: '所属', value: txt(b.agency), title: txt(b.agency) },
+        { label: '出道', value: year ? `${year} 年` : '' },
+        { label: '出演期间', value: txt(b.activeYears).replace(/年/g, '').trim() },
+        { label: '趣味', value: txt(b.hobby), title: txt(b.hobby) },
+    ];
+    const cells: SpecCell[] = [];
+    let row = 1;
+    let slot = 1;
+    for (const d of defs) {
+        const span = d.span ?? 1;
+        if (slot + span - 1 > 5) { row += 1; slot = 1; }
+        cells.push({ ...d, row, slot });
+        slot += span;
+    }
+    return cells;
+});
 
 function primaryLoc(w: ActorWorkRow): WorkLocationRow | undefined {
     return w.locations.find(l => l.online) ?? w.locations[0];
@@ -614,6 +841,12 @@ async function removeAlias(aliasNorm: string) {
 }
 
 .hero {
+    position: relative;
+    /* ⚠️ `overflow: hidden` 会把 flex 子项的 `min-height: auto` 变成 0 ⇒ 这张卡会被
+       上面的滚动容器**压扁**（实测：整张卡只剩标题行高、头像被裁掉半截）。
+       环境底要裁边角，所以必须同时把它钉成不可压缩。 */
+    flex: 0 0 auto;
+    overflow: hidden;
     display: flex;
     gap: var(--ff-sp-6);
     align-items: flex-start;
@@ -622,6 +855,43 @@ async function removeAlias(aliasNorm: string) {
     /* 与演员墙的卡同一套玻璃材质：身份卡是"形象面"，不是数据面 */
     background: var(--ff-glass-bg);
     box-shadow: var(--ff-glass-shadow);
+}
+
+/* 环境底三层：图 → 模糊/提饱和 → 面板色柔化遮罩。
+   ⚠️ 遮罩用 `--ff-panel` 而不是近黑：浅色主题下黑罩会把卡压成一块脏灰，
+      用面板色才"还是这张卡，只是有了光"。
+   ⚠️ **只给演员资料卡**（2026-11-30 主人裁决）：作品卡是列表，一屏十几张各自高斯模糊，
+      既费 GPU 又让封面互相抢；作品卡的封面本身就是主体，不需要再垫一层。 */
+.hero-ambient {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    overflow: hidden;
+}
+
+.hero-ambient img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    /* 半径比浮层小一档：这些块面积小，56px 会把卡片糊成一片没有形状的色块 */
+    filter: blur(32px) saturate(1.2);
+    transform: scale(1.18);
+    opacity: 0.5;
+}
+
+.hero-scrim {
+    position: absolute;
+    inset: 0;
+    background: var(--ff-panel);
+    opacity: 0.74;
+}
+
+.hero-avatar,
+.hero-info {
+    position: relative;
+    z-index: 1;
 }
 
 .hero-avatar {
@@ -680,12 +950,116 @@ async function removeAlias(aliasNorm: string) {
 
 .pill-muted { color: var(--ff-text-2); }
 
+/* 星座：符号本身就是"点睛"，所以不再给 12 种颜色（一屏 12 色 = 没有主次）。
+   底沿用 hero 上的玻璃发丝片，与作品数 pill 同一档材质。 */
+.zodiac {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 9px 2px 7px;
+    border-radius: 999px;
+    background: var(--ff-tag-glass-bg);
+    box-shadow: inset 0 0 0 1px var(--ff-tag-glass-line);
+    color: var(--ff-text-1);
+    font-size: var(--ff-fs-meta);
+    font-weight: 500;
+    line-height: 1.5;
+}
+
+/* 符号给一个固定方槽居中：靠 flex 定位，不再用 translateY 拧 ——
+   字形自带上下不对称，硬压基线在不同字号下会翻车（截图里那个"偏上"就是这么来的）。
+   字体栈显式给 Segoe UI Symbol：让浏览器走**符号字体**而不是彩色 emoji 字体。 */
+.zodiac-glyph {
+    width: 16px;
+    height: 16px;
+    flex: 0 0 16px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: 'Segoe UI Symbol', 'Segoe UI', system-ui, sans-serif;
+    font-variant-emoji: text;
+    font-size: 13px;
+    line-height: 1;
+    color: var(--ff-text-2);
+}
+
+/* 四元素点睛：只染符号，底与字保持中性（一屏两个同色系符号是常态，底上色就成色块墙） */
+.zodiac.is-fire .zodiac-glyph { color: var(--ff-zx-fire); }
+.zodiac.is-earth .zodiac-glyph { color: var(--ff-zx-earth); }
+.zodiac.is-air .zodiac-glyph { color: var(--ff-zx-air); }
+.zodiac.is-water .zodiac-glyph { color: var(--ff-zx-water); }
+
+/* 资料规格块：4 列定宽 ⇒ 两行八格的位置恒定，缺一项只是那一格不画。
+   数值用 tabular-nums，`88 - 58 - 86` 三个数才对齐；长文本（所属）省略号 + title。 */
+.spec-block {
+    display: flex;
+    flex-direction: column;
+    gap: var(--ff-sp-3);
+    padding-bottom: var(--ff-sp-3);
+    border-bottom: 1px solid var(--ff-line);
+}
+
+.spec-grid {
+    display: grid;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: var(--ff-sp-2) var(--ff-sp-3);
+}
+
+.spec-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+/* 名字下面的读音行：退到第二档灰、字号比名字小三档以上，才有"注释"的关系 */
+.hero-reading {
+    margin-top: calc(-1 * var(--ff-sp-1));
+    font-size: var(--ff-fs-meta);
+    color: var(--ff-text-2);
+    letter-spacing: 0.01em;
+}
+
+/* 别名里的读音小字：同一 chip 内，比别名本体小一号、退一档灰 */
+.chip-kana {
+    font-size: var(--ff-fs-eyebrow);
+    color: var(--ff-text-2);
+}
+
+.spec-lbl {
+    font-size: var(--ff-fs-eyebrow);
+    color: var(--ff-text-2);
+}
+
+.spec-val {
+    font-size: var(--ff-fs-body);
+    font-weight: 500;
+    color: var(--ff-text-1);
+    font-variant-numeric: tabular-nums;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* 空值：只用最弱那一档灰，看得出"这里没有"，又不至于像报错 */
+.spec-val.is-empty {
+    color: var(--ff-text-2);
+    opacity: 0.55;
+}
+
+/* 年龄跟在生日后面：同一格、退一档灰 —— 它是派生值，不该和生日抢同一档权重 */
+.spec-sub {
+    margin-left: 6px;
+    font-size: var(--ff-fs-eyebrow);
+    font-weight: 400;
+    color: var(--ff-text-2);
+}
+
 .meta-group {
     display: flex;
     align-items: flex-start;
     gap: var(--ff-sp-3);
 }
-
 .meta-label {
     flex: 0 0 56px;
     padding-top: 3px;
@@ -709,6 +1083,13 @@ async function removeAlias(aliasNorm: string) {
     box-shadow: inset 0 0 0 1px var(--ff-tag-glass-line);
     color: var(--ff-text-1);
     font-size: var(--ff-fs-meta);
+}
+
+/* 站点标签是最弱的一层信息（不是"这个人的名字"）：底再退半档，避免和别名抢同一视觉档位 */
+.chip-plain {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--ff-line);
+    color: var(--ff-text-2);
 }
 
 .chip-del {
@@ -754,22 +1135,48 @@ async function removeAlias(aliasNorm: string) {
 }
 
 .work-card {
+    position: relative;
+    overflow: hidden;
     display: flex;
     gap: var(--ff-sp-3);
     padding: var(--ff-sp-2);
     border-radius: var(--ff-radius-card);
     background: var(--ff-panel);
-    box-shadow: inset 0 0 0 1px var(--ff-card-outline);
+    /* ⚠️ 描边**不能**再用 `inset box-shadow`：环境底（图片 + 遮罩）是子元素，
+       子元素永远画在父级 inset 阴影之上 ⇒ 1px 环被盖掉，hover 高亮看着像"没生效"。
+       改由 `::after` 画在最上层（见下）。这里只留外投影。 */
     transition: transform 160ms var(--ff-ease-move), box-shadow 160ms var(--ff-ease-move);
 
     &:hover {
         transform: translateY(-1px);
-        box-shadow: var(--ff-shadow-1), inset 0 0 0 1px var(--ff-highlight-line);
+        box-shadow: var(--ff-shadow-1);
     }
 }
 
-.work-cover {
+/* 描边环：盖在环境底与内容之上，圆角跟卡片一致（pointer-events 关掉，别抢点击） */
+.work-card::after,
+.hero::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    border-radius: inherit;
+    box-shadow: inset 0 0 0 1px var(--ff-card-outline);
+    pointer-events: none;
+    transition: box-shadow 160ms var(--ff-ease-move);
+}
+
+.work-card:hover::after {
+    box-shadow: inset 0 0 0 1px var(--ff-highlight-line);
+}
+
+.work-cover,
+.work-info {
     position: relative;
+    z-index: 1;
+}
+
+.work-cover {
     flex: 0 0 156px;
     aspect-ratio: 16 / 10;
     border-radius: var(--ff-radius-ctl);

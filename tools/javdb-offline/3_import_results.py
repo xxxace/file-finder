@@ -84,7 +84,18 @@ def resolve_or_create_actor(cur: sqlite3.Cursor, actor: dict, now_ms: int) -> st
             (ext_key,),
         ).fetchone()
         if row:
-            return row[0]
+            # ⚠️ 不能在这里 return —— 会跳过下面的补性别（2026-11-30 踩过：
+            #    第二次导入时全部走了这个分支，性别一个都没更新）
+            actor_id = row[0]
+            if gender in ("female", "male"):
+                cur.execute(
+                    """
+                    UPDATE actors SET gender = ?, updated_at = ?
+                    WHERE actor_id = ? AND (gender IS NULL OR gender = '' OR gender = 'unknown')
+                    """,
+                    (gender, now_ms, actor_id),
+                )
+            return actor_id
 
     anorm = norm_alias(name)
     row = cur.execute(

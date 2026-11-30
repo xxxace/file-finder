@@ -235,6 +235,13 @@ def parse_detail(html: str, work_key: str, javdb_id: str) -> dict:
                         elif "♂" in txt:
                             gender = "male"
                 actors.append({"name": name, "link": a.get("href", ""), "gender": gender})
+            # javdb 只给**女演员**打 `actor-female` class，男演员是裸链接（无 class）。
+            # ⇒ 同一演员块里若已有 female，其余未标注的按 male 处理（实测样本：裸链接，演员页 Male）。
+            # 整块一个 female 都没有时保持 unknown，不猜。
+            if any(x["gender"] == "female" for x in actors):
+                for x in actors:
+                    if x["gender"] == "unknown":
+                        x["gender"] = "male"
             meta["actors"] = actors
 
     # ⚠️ 空标题 = 详情页不是真详情（登录墙/结构变了）。按「命中=真拿到数据」的判据
