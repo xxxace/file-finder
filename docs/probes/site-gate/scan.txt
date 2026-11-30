@@ -1,0 +1,18 @@
+  PASS  老规则 → 只有一条 direct 流程
+  PASS  老规则两步都保留
+  PASS  没有 gates ⇒ plan.gates 为空（调用方据此一次都不扫）
+  PASS  css 命中
+  PASS  url 正则命中
+  PASS  text 命中（抗随机类名的最后一道）
+  PASS  不存在的特征不命中
+  PASS  什么都没命中时返回空数组
+  PASS  动作的 root 是 when 的容器列表
+  PASS  目标在容器内找
+  PASS  普通步骤仍是 document 作用域
+  PASS  普通步骤仍查原选择器
+  PASS  auto 且有目标 ⇒ 保留
+  PASS  auto 没目标 ⇒ 丢掉
+  PASS  human 没目标 ⇒ 保留（只认不做是有意义的）
+  PASS  空特征 ⇒ 丢掉
+
+结果：16 通过 / 0 失败

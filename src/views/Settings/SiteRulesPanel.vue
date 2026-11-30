@@ -47,7 +47,7 @@
 
             <!-- 试跑结果就近回显在工具栏下方，无需上下翻找 -->
             <RuleTestResult :last="last" :challenging="challenging" @challenge="challengeAndRetry"
-                @clear-session="clearSiteCookies" @close="last = null" />
+                @clear-session="clearSiteCookies" @takeover="takeoverNow" @close="last = null" />
 
             <!-- 第 1 步：入口 -->
             <div class="rule-card">
@@ -104,10 +104,33 @@
                         <template #icon><n-icon class="rec-dot"><RadioButtonOnOutline /></n-icon></template>
                         {{ recording ? '正在录制…' : '录一遍操作' }}
                     </n-button>
+                    <n-button v-if="recording" size="small" type="warning" @click="cancelRecord">取消录制</n-button>
                     <span class="note">打开网页后像平时那样搜索一次（支持输入、点击、按 Enter），点「结束录制」即可生成步骤</span>
                 </div>
                 <div class="mt">
                     <RuleStepList :steps="draft.steps" />
+                </div>
+
+                <!-- 门槛：撞过的墙。撞一次记一条，下次它自己过；认不出/必须由人做的标成「交给人」 -->
+                <div class="mt gate-block">
+                    <div class="row">
+                        <span class="lbl">门槛</span>
+                        <n-button size="small" secondary :loading="takingOver" :disabled="!draft.detailUrl"
+                            @click="takeoverNow">遇到拦截时点一下</n-button>
+                        <n-button v-if="takingOver" size="small" type="warning" @click="cancelTakeover">取消</n-button>
+                        <span class="note">年龄验证 / 登录页：在窗口里点一下要按的按钮，记住后下次不用再问</span>
+                    </div>
+                    <div v-if="draft.gates.length" class="gate-list">
+                        <div v-for="g in draft.gates" :key="g.id" class="gate-row">
+                            <span class="gate-name">{{ g.name }}</span>
+                            <code class="gate-sel">{{ gateSummary(g) }}</code>
+                            <span class="gate-on" :class="g.on === 'auto' ? 'is-auto' : 'is-human'">
+                                {{ g.on === 'auto' ? '自动过' : '交给人' }}
+                            </span>
+                            <n-switch :value="g.on === 'auto'" size="small" @update:value="setGateOn(g, $event)" />
+                            <n-button size="tiny" quaternary @click="removeGate(g)">删</n-button>
+                        </div>
+                    </div>
                 </div>
             </div>
 
@@ -124,6 +147,7 @@
                         <template #icon><n-icon><ColorWandOutline /></n-icon></template>
                         点选页面图片
                     </n-button>
+                    <n-button v-if="picking" size="small" type="warning" @click="cancelPick">取消点选</n-button>
                     <span class="note">{{ pickHint }}</span>
                 </div>
                 <div class="mt">
@@ -210,8 +234,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
-import { NButton, NCheckbox, NIcon, NInput, NSelect } from 'naive-ui';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { NButton, NCheckbox, NIcon, NInput, NSelect, NSwitch } from 'naive-ui';
 import {
     ColorWandOutline, LinkOutline, OpenOutline, PlayOutline,
     RadioButtonOnOutline, RefreshOutline, SaveOutline,
@@ -225,10 +249,10 @@ import RuleTestResult from '@/views/FileFinder/rules/RuleTestResult.vue';
 import {
     blankRule, canSave, cloneRule, previewUrl, suggestRuleId, toPayload, TRANSFORM_OPTIONS,
     CAPABILITY_OPTIONS, FIELD_LABELS, FIELD_MODES, FIELD_ORDER,
-    type FieldKey, type RuleCapability, type SiteRuleDraft, type TestRun,
+    type FieldKey, type GateDraft, type RuleCapability, type SiteRuleDraft, type TestRun,
 } from '@/views/FileFinder/rules/ruleDraft';
 
-const DEFAULT_PICK_HINT = '点选后自动识别 CSS / XPath 与图片属性（支持背景图与遮罩穿透）';
+const DEFAULT_PICK_HINT = '点在当前页就能选；若目标在下一页，先点窗口底部的「先浏览」走过去，再「开始拾取」';
 
 const notify = useNotify();
 const rules = ref<SiteRuleDraft[]>([]);
@@ -247,6 +271,11 @@ const picking = ref<FieldKey | ''>('');
 const recording = ref(false);
 const pickHint = ref(DEFAULT_PICK_HINT);
 const queryInputRef = ref<{ focus: () => void } | null>(null);
+/** 点选 / 录制都是长请求（最长 10 分钟）—— 必须有明确的取消出口，不能只靠"关掉窗口" */
+let pickAbort: AbortController | null = null;
+let recAbort: AbortController | null = null;
+let takeAbort: AbortController | null = null;
+const takingOver = ref(false);
 
 const VAR_OPTIONS = [
     { label: '{q} 番号原样', value: '{q}' },
@@ -413,6 +442,8 @@ function insertVar(v: string) {
 
 async function pickField(field: FieldKey) {
     if (!ensureQueryIfNeeded()) return;
+    const ac = new AbortController();
+    pickAbort = ac;
     picking.value = field;
     // 点选口径：封面用图，其余都是"点一段文字"（演员/标签的可点节点通常就是 <a>，
     // 名字取文本、链接由 `linkAttr` 在同一节点上取 href）
@@ -422,7 +453,7 @@ async function pickField(field: FieldKey) {
             rule: toPayload(draft.value),
             query: testQuery.value,
             kind,
-        });
+        }, { signal: ac.signal });
         if (res?.code !== 200) { notify('error', '站点规则', res?.error || '打不开这个地址'); return; }
         if (res.cancelled) { notify('warning', '站点规则', '已取消点选'); return; }
         if (!res.ok || (!res.selector && !res.xpath)) {
@@ -443,7 +474,12 @@ async function pickField(field: FieldKey) {
                 : `已添加到第 1 条：${cand.selector}（属性 ${cand.attr}）`;
         }
         notify('success', '站点规则', '已将点选结果加入第 1 条候选');
+    } catch (e) {
+        // abort 会让 fetch 抛 AbortError —— 这不是失败，是本该有的"取消"
+        if (ac.signal.aborted) notify('info', '站点规则', '已取消点选');
+        else notify('error', '站点规则', String(e));
     } finally {
+        if (pickAbort === ac) pickAbort = null;
         picking.value = '';
     }
 }
@@ -453,14 +489,16 @@ async function recordSteps() {
     if (!testQuery.value.trim()) {
         notify('info', '站点规则', '提示：未填调试番号时，输入的搜索词不会自动替换为 {q}');
     }
+    const ac = new AbortController();
+    recAbort = ac;
     recording.value = true;
     try {
         const res = await postAction(`${API_BASE}/assistant/record`, {
             rule: toPayload(draft.value),
             query: testQuery.value,
-        });
+        }, { signal: ac.signal });
         if (res?.code !== 200) { notify('error', '站点规则', res?.error || '打不开这个地址'); return; }
-        if (res.cancelled) { notify('warning', '站点规则', '已取消录制'); return; }
+        if (res.cancelled) { notify('info', '站点规则', '已取消录制'); return; }
         if (!res.ok) {
             notify('warning', '站点规则', '没录到动作 —— 操作完后记得点击底部红色的「结束录制」按钮');
             return;
@@ -469,7 +507,11 @@ async function recordSteps() {
         const mapped = list.map((s) => ({ act: s.act, selector: s.selector, value: s.value, key: s.key }));
         draft.value.steps = draft.value.steps.length ? [...draft.value.steps, ...mapped] : mapped;
         notify('success', '站点规则', `已录到 ${list.length} 步操作`);
+    } catch (e) {
+        if (ac.signal.aborted) notify('info', '站点规则', '已取消录制');
+        else notify('error', '站点规则', String(e));
     } finally {
+        if (recAbort === ac) recAbort = null;
         recording.value = false;
     }
 }
@@ -529,6 +571,8 @@ async function runTest() {
             sampleSrcs: (f.sampleSrcs ?? []) as string[],
             snapFile: String((res?.snapshot as { file?: string } | null)?.file ?? ''),
             snapUrl: String((res?.snapshot as { url?: string } | null)?.url ?? ''),
+            gate: (res?.gate as TestRun['gate']) ?? null,
+            gateLog: (res?.gateLog ?? []) as string[],
         };
     } catch (e) {
         if (ac.signal.aborted) notify('info', '站点规则', '已取消试跑');
@@ -569,6 +613,56 @@ async function clearSiteCookies() {
 const cancelTest = () => {
     testAbort?.abort();
 };
+const cancelPick = () => {
+    pickAbort?.abort();
+};
+const cancelRecord = () => {
+    recAbort?.abort();
+};
+
+/** 接管：撞上过不去的墙时，让人在真页面上点一下 —— 这一次就变成一条卡口 */
+async function takeoverNow() {
+    if (!ensureQueryIfNeeded()) return;
+    const ac = new AbortController();
+    takeAbort = ac;
+    takingOver.value = true;
+    try {
+        const res = await postAction(`${API_BASE}/assistant/takeover`, {
+            rule: toPayload(draft.value),
+            query: testQuery.value,
+        }, { signal: ac.signal });
+        if (res?.code !== 200) { notify('error', '站点规则', res?.error || '打不开这个地址'); return; }
+        if (res.cancelled) { notify('info', '站点规则', '已取消接管'); return; }
+        if (!res.ok || !res.gate) {
+            notify('warning', '站点规则', '没点到按钮 —— 在窗口里点「点这个」，再点要按的那个按钮');
+            return;
+        }
+        const g = res.gate as GateDraft;
+        draft.value.gates.push({ ...g, id: `g${Date.now().toString(36)}` });
+        notify('success', '站点规则', `记住了门槛「${g.name}」，记得保存`);
+    } catch (e) {
+        if (ac.signal.aborted) notify('info', '站点规则', '已取消接管');
+        else notify('error', '站点规则', String(e));
+    } finally {
+        if (takeAbort === ac) takeAbort = null;
+        takingOver.value = false;
+    }
+}
+const cancelTakeover = () => {
+    takeAbort?.abort();
+};
+
+function gateSummary(g: GateDraft): string {
+    const feat = g.when.map((w) => w.css || w.url || w.text || '').filter(Boolean).join(' | ');
+    return g.do ? `${feat} → ${g.do}` : feat;
+}
+function setGateOn(g: GateDraft, v: boolean | string | number) {
+    g.on = v ? 'auto' : 'human';
+}
+function removeGate(g: GateDraft) {
+    const i = draft.value.gates.indexOf(g);
+    if (i >= 0) draft.value.gates.splice(i, 1);
+}
 
 async function save() {
     saving.value = true;
@@ -597,6 +691,18 @@ async function init() {
 }
 
 onMounted(init);
+
+/**
+ * 组件卸载（关掉设置面板 / 切走页面）时把在飞的请求掐掉。
+ * 不掐 ⇒ 连接不断 ⇒ 服务端 `abortOnClose` 收不到信号 ⇒ 那个可见窗继续活到 10 分钟上限。
+ * 「关掉弹窗还一直转圈」的根因就在这里：只有按钮上的取消，没有"关窗即取消"。
+ */
+onBeforeUnmount(() => {
+    testAbort?.abort();
+    pickAbort?.abort();
+    recAbort?.abort();
+    takeAbort?.abort();
+});
 </script>
 
 <style lang="less" scoped>
@@ -804,6 +910,55 @@ onMounted(init);
     line-height: 1.5;
     color: var(--ff-text-2);
 }
+
+.gate-block {
+    padding-top: 10px;
+    border-top: 1px solid var(--ff-line);
+}
+
+.gate-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 8px;
+}
+
+.gate-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+}
+
+.gate-name {
+    flex: 0 0 auto;
+    max-width: 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--ff-fs-body);
+    color: var(--ff-text-1);
+}
+
+/* 选择器这一列天然超长：必须能缩，否则整行被撑破（详见 LAYOUT-GOTCHAS） */
+.gate-sel {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-family: ui-monospace, monospace;
+    font-size: var(--ff-fs-meta);
+    color: var(--ff-text-2);
+}
+
+.gate-on {
+    flex: 0 0 auto;
+    font-size: var(--ff-fs-meta);
+}
+
+.gate-on.is-auto { color: var(--ff-ok); }
+.gate-on.is-human { color: var(--ff-warn); }
 
 .adv-fields {
     margin-top: 12px;

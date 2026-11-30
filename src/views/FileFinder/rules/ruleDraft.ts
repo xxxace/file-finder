@@ -83,6 +83,27 @@ export const FIELD_MODES: Record<FieldKey, 'cover' | 'text' | 'link' | 'multi'> 
     summary: 'text',
 };
 
+
+export type GateOn = 'auto' | 'human';
+export type GateAct = 'click' | 'type' | 'press' | 'wait';
+export type GateWhenDraft = { css?: string; url?: string; text?: string };
+
+/**
+ * 卡口草稿（与后端 `Gate` 同形）。
+ * `when` 写**容器**（这一页的脸），`do` 写容器内目标 —— 只有一层会在正常页误点。
+ */
+export interface GateDraft {
+    id: string;
+    name: string;
+    when: GateWhenDraft[];
+    on: GateOn;
+    act?: GateAct;
+    do?: string;
+    value?: string;
+    key?: string;
+    hint?: string;
+}
+
 export interface SiteRuleDraft {
     id: string;
     name: string;
@@ -97,6 +118,8 @@ export interface SiteRuleDraft {
     verifiedAt?: string;
     /** 草稿内**一律是数组**（`cloneRule()` 兜底），免得模板里到处判空 */
     steps: ActionStep[];
+    /** 卡口库：撞过的墙。每条 = 一条「特征 → 动作」，`on` 由人标 */
+    gates: GateDraft[];
     fields: Record<FieldKey, FieldGroup>;
 }
 
@@ -153,6 +176,10 @@ export interface TestRun {
     snapFile?: string;
     /** 抓不到时页面实际停在哪个地址 */
     snapUrl?: string;
+    /** 撞上的门槛：`human` = 这条特征标了交给人；`stuck` = 点了没用/反复命中 */
+    gate?: { id: string; name?: string; hint?: string; reason?: 'human' | 'stuck' } | null;
+    /** 这次自动过掉的门槛（按顺序） */
+    gateLog?: string[];
 }
 
 export const TRANSFORM_OPTIONS = [
@@ -217,6 +244,7 @@ export const blankRule = (): SiteRuleDraft => ({
     actorSearch: emptyActorSearch(),
     verified: false,
     steps: [],
+    gates: [],
     fields: {
         cover: { candidates: newChain('cover') },
         title: { candidates: [] },
@@ -284,6 +312,9 @@ export function cloneRule(raw: unknown): SiteRuleDraft {
         transport: 'browser',
         queryTransform: (c.queryTransform ?? 'none') as Transform,
         steps,
+        gates: Array.isArray(c.gates)
+            ? (c.gates as GateDraft[]).map((g) => ({ ...g, when: Array.isArray(g.when) ? g.when : [] }))
+            : [],
         actorSearch: {
             ...emptyActorSearch(),
             ...(c.actorSearch ?? {}),
@@ -343,6 +374,10 @@ export function toPayload(d: SiteRuleDraft): SiteRuleWire {
             }
             return o;
         }),
+        // 空特征丢掉；`auto` 没有目标（do）等于点了没反应，也丢掉；`human` 只认不做，允许无 do
+        gates: d.gates
+            .map((g) => ({ ...g, when: g.when.filter((w) => !!(w.css || w.url || w.text || '').trim()) }))
+            .filter((g) => g.when.length > 0 && (g.on === 'human' || !!g.do)),
         fields,
     };
 }

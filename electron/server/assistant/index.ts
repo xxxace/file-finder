@@ -31,11 +31,13 @@
 import type http from 'node:http';
 import * as fsp from 'node:fs/promises';
 import path from 'node:path';
-import { applyQueryTransform, buildRuleScript, buildStepScript, deleteRule, loadRules, reorderRules, saveRule } from './rules';
+import { deleteRule, loadRules, reorderRules, saveRule } from './rules';
 import type { ExtractedFields, SiteRule } from './rules';
 import { clearSiteSession, passChallenge, runExtract } from './siteFetch';
 import type { PageSnapshot } from './siteFetch';
-import { openVisiblePage, runSteps, visiblePageUrl } from './siteActions';
+import { openVisiblePage, runFlows, visiblePageUrl } from './siteActions';
+import { prepareRun } from './gateScan';
+import { runTakeover } from './takeover';
 import { pickImageOnPage, recordOnPage } from './siteRecord';
 import { deriveTemplate, expandUrl } from './urlTemplate';
 import type { StepOutcome } from './siteActions';
@@ -123,6 +125,18 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
                 return;
             }
         }
+        // 卡口的软校验同口径：没有特征就永远命不中；`auto` 没有目标就是"点了没反应"。
+        // 两种都会在库里堆成"看着有、其实没用"的假规则，所以在唯一写入点挡掉。
+        for (const g of rule.gates ?? []) {
+            if (!Array.isArray(g.when) || !g.when.some(w => !!(w && (w.css || w.url || w.text)))) {
+                sendJson(res, { code: 400, error: `卡口「${g.name || g.id}」没有特征（when）` });
+                return;
+            }
+            if (g.on !== 'human' && !g.do) {
+                sendJson(res, { code: 400, error: `自动卡口「${g.name || g.id}」缺少目标（do）` });
+                return;
+            }
+        }
         sendJson(res, { code: 200, rules: await saveRule(dataDir, rule) });
     }
 
@@ -192,23 +206,22 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             sendJson(res, { code: 404, error: `未知站点：${body.siteId}` });
             return;
         }
-        const q = applyQueryTransform(query, rule.queryTransform);
-        const url = expandUrl(rule.detailUrl, query, rule.queryTransform);
-        const extract = buildRuleScript(rule);
+        /**
+         * 规则 → 执行计划（拼法在 `gateScan` 里，试跑与批量补封面**共用同一份**）。
+         * 试跑与批量必须走同一个 `prepareRun`：两处各拼一次，门槛/流程迟早漂移。
+         */
+        const plan = prepareRun(rule, query);
+        const url = plan.url;
         // 试跑也必须是**可中断**的：前端点「取消」⇒ 连接断开 ⇒ 立刻销毁抓取窗。
         // 原来没接这根信号，一次试跑最长会白等到超时（用户 2026-10-22 反馈）。
         const signal = abortOnClose(res);
 
         // ⚠️ 有动作就必须走**动作通道**（每步只执行一次）；没有动作才走原来的幂等抽取通道。
         // 两条通道不能混：把 click 塞进 runExtract 的轮询循环会反复点击。
-        const steps = rule.steps ?? [];
-        if (steps.length) {
-            const planned = steps.map(s => ({
-                act: s.act,
-                script: buildStepScript(s, q, rule.queryTransform),
-                waitSelector: (s.act === 'type' || s.act === 'click' || s.act === 'press') ? s.selector : undefined,
-            }));
-            const r = await runSteps<ExtractedFields>(url, planned, extract, {
+        // 有卡口也必须走动作通道 —— 一步到位（零 step）的站照样要过闸。
+        const noSteps = plan.flows.every(f => !f.steps.length);
+        if (!noSteps || plan.gates.length) {
+            const r = await runFlows<ExtractedFields>(plan, {
                 show,
                 signal,
                 isReady: (f) => !!(f && f.cover),
@@ -222,6 +235,9 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
                 err: r.err ?? null,
                 fields: r.data ?? null,
                 steps: r.steps,
+                gate: r.gate ?? null,
+                gateLog: r.gateLog ?? [],
+                flow: r.flow ?? null,
                 httpStatus: r.httpStatus ?? 0,
                 pageTitle: r.pageTitle || snap?.title || '',
                 snapshot: snap,
@@ -229,7 +245,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             return;
         }
 
-        const result = await runExtract<ExtractedFields>(url, extract, {
+        const result = await runExtract<ExtractedFields>(url, plan.extractScript, {
             show,
             signal,
             isReady: (f) => !!(f && f.cover),
@@ -313,12 +329,14 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
      */
     async function pickImage(req: ReqLike, res: http.ServerResponse) {
         const body = (req.body || {}) as { url?: string; rule?: SiteRule; query?: string; kind?: 'cover' | 'text' | 'link' };
-        const target = targetOf(body);
+        // 有规则就先按规则算计划：点选窗要**先走一遍站内动作**，否则人一开窗站在首页
+        const plan = body.rule ? prepareRun(body.rule, body.query || '') : undefined;
+        const target = plan?.url || targetOf(body);
         if (!target) {
             sendJson(res, { code: 400, error: '缺少 url 或 rule' });
             return;
         }
-        const r = await pickImageOnPage(target, abortOnClose(res), body.kind || 'cover');
+        const r = await pickImageOnPage(target, abortOnClose(res), body.kind || 'cover', plan);
         if (!res.writableEnded) sendJson(res, { code: 200, ...r });
     }
 
@@ -347,12 +365,31 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
     /** 录制动作：用户在可见窗里自己搜一次，我们把他做的「输入 / 点击」记成动作序列 */
     async function recordActions(req: ReqLike, res: http.ServerResponse) {
         const body = (req.body || {}) as { url?: string; rule?: SiteRule; query?: string };
+        // ⚠️ 录制**故意不预走流程**：录制的目的就是"从入口开始重新走一遍"，
+        // 先跳到详情页反而没东西可录。要重录就先把旧步骤删掉。
         const target = targetOf(body);
         if (!target) {
             sendJson(res, { code: 400, error: '缺少 url 或 rule' });
             return;
         }
         const r = await recordOnPage(target, body.query || '', abortOnClose(res));
+        if (!res.writableEnded) sendJson(res, { code: 200, ...r });
+    }
+
+    /**
+     * 接管：撞上过不去的墙（年龄验证 / 登录 / 验证码）时，开一个可见窗交给主人。
+     * 他点一下那个按钮 ⇒ 回传一条卡口候选（容器 + 目标），前端塞进规则的 `gates` 等他保存。
+     * ⚠️ 长请求，不要加超时；取消靠 `abortOnClose`（前端 abort / 关窗都会断连接）。
+     */
+    async function takeoverRule(req: ReqLike, res: http.ServerResponse) {
+        const body = (req.body || {}) as { url?: string; rule?: SiteRule; query?: string };
+        const plan = body.rule ? prepareRun(body.rule, body.query || '') : undefined;
+        const target = plan?.url || targetOf(body);
+        if (!target) {
+            sendJson(res, { code: 400, error: '缺少 url 或 rule' });
+            return;
+        }
+        const r = await runTakeover(target, abortOnClose(res), plan);
         if (!res.writableEnded) sendJson(res, { code: 200, ...r });
     }
 
@@ -1190,6 +1227,11 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         ['/assistant/record', (req, res) => {
             const method = req.method?.toUpperCase();
             if (method === 'POST') return recordActions(req, res);
+            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
+        }],
+        ['/assistant/takeover', (req, res) => {
+            const method = req.method?.toUpperCase();
+            if (method === 'POST') return takeoverRule(req, res);
             return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
         }],
         ['/assistant/faces', (req, res) => {

@@ -13,6 +13,14 @@ import { selectorCandidates } from './selectorGen';
 export const REC_KEY = '__ff_rec';
 export const PICK_KEY = '__ff_pick';
 export const DONE_KEY = '__ff_done';
+/**
+ * 拾取器的模式：'pick' | 'browse'。
+ * 存 `sessionStorage`（不是页面变量）—— 用户要先点进下一页，导航一发生页面内状态就没了，
+ * 而 sessionStorage 同源跨页保留，走过去再切回「拾取」不会白跑。
+ */
+export const PICK_MODE_KEY = '__ff_pick_mode';
+/** 接管窗的结果键：用户"点一下那个按钮"之后，把「容器 + 目标」写到这儿 */
+export const TAKE_KEY = '__ff_tk';
 
 /** 拾取/录制共用的页面内 helper：元素描述 + 唯一性校验后的最佳选择器 */
 function helperSource(): string {
@@ -79,7 +87,9 @@ function put(key, val){
 export function buildClearScript(): string {
     return `(function(){try{sessionStorage.removeItem(${JSON.stringify(REC_KEY)});`
         + `sessionStorage.removeItem(${JSON.stringify(PICK_KEY)});`
-        + `sessionStorage.removeItem(${JSON.stringify(DONE_KEY)});}catch(e){}return 1;})()`;
+        + `sessionStorage.removeItem(${JSON.stringify(DONE_KEY)});`
+        + `sessionStorage.removeItem(${JSON.stringify(PICK_MODE_KEY)});`
+        + `sessionStorage.removeItem(${JSON.stringify(TAKE_KEY)});}catch(e){}return 1;})()`;
 }
 
 /** 主进程轮询读结果 */
@@ -103,13 +113,51 @@ export function buildPickerScript(mode: 'cover' | 'text' | 'link' = 'cover'): st
   var MODE = ${JSON.stringify(mode)};
 ${helperSource()}
   var hot = null;
-  var tip = document.createElement('div');
-  tip.setAttribute('style', 'position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:2147483647;pointer-events:none;background:#111;color:#fff;font:12px/1.6 system-ui,sans-serif;padding:6px 12px;border-radius:8px;max-width:85vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 14px rgba(0,0,0,.4)');
+  var capturing = true;
+  try { capturing = (sessionStorage.getItem(MODE_KEY) || 'pick') !== 'browse'; } catch (e) {}
   var baseTip = MODE === 'cover'
     ? '点选封面图（支持背景图/穿透遮罩，↑↓微调层级，Esc 取消）'
     : MODE === 'link' ? '点选链接元素（Esc 取消）' : '点选文本元素（Esc 取消）';
-  tip.textContent = baseTip;
+  var tip = document.createElement('div');
+  tip.setAttribute('style', 'position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:2147483647;pointer-events:none;background:#111;color:#fff;font:12px/1.6 system-ui,sans-serif;padding:6px 12px;border-radius:8px;max-width:85vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 14px rgba(0,0,0,.4)');
   document.body.appendChild(tip);
+
+  // 「浏览 / 拾取」切换条。存在的理由：要抓的东西常常在下一页，而拾取模式把点击全吃掉，
+  // 用户根本走不过去。用一个显式开关，比修饰键可靠（Chrome 里 Alt+点击是"下载链接"）。
+  var bar = document.createElement('div');
+  bar.setAttribute('style', 'position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:2147483647;pointer-events:auto;display:flex;align-items:center;gap:8px;background:#111;color:#fff;font:12px/1.5 system-ui,sans-serif;padding:6px 10px;border-radius:999px;box-shadow:0 4px 16px rgba(0,0,0,.5)');
+  var stateTxt = document.createElement('span');
+  stateTxt.setAttribute('style', 'opacity:.75');
+  var bPick = document.createElement('button');
+  var bBrowse = document.createElement('button');
+  function styleBtn(b, on, tint){
+    b.setAttribute('style', 'cursor:pointer;border:0;border-radius:999px;padding:3px 10px;font:12px/1.5 system-ui,sans-serif;color:#fff;background:' + (on ? tint : 'rgba(255,255,255,.14)'));
+  }
+  bPick.textContent = '开始拾取';
+  bBrowse.textContent = '先浏览';
+  bar.appendChild(stateTxt); bar.appendChild(bPick); bar.appendChild(bBrowse);
+  document.body.appendChild(bar);
+
+  function isChrome(el){ return !!el && (el === tip || tip.contains(el) || el === bar || bar.contains(el)); }
+  function clearHot(){
+    if (hot && hot.style) { try { hot.style.outline = hot.__ffOld || ''; } catch (e) {} }
+    hot = null;
+  }
+  function render(){
+    stateTxt.textContent = capturing ? '拾取中' : '浏览中';
+    styleBtn(bPick, capturing, '#e24b4a');
+    styleBtn(bBrowse, !capturing, '#3a7afe');
+    tip.textContent = capturing ? baseTip : '浏览中：随便点，走到目标页再点「开始拾取」';
+    if (!capturing) clearHot();
+  }
+  function setCapture(on){
+    capturing = on;
+    try { sessionStorage.setItem(MODE_KEY, on ? 'pick' : 'browse'); } catch (e) {}
+    render();
+  }
+  bPick.addEventListener('click', function(ev){ ev.stopPropagation(); setCapture(true); }, true);
+  bBrowse.addEventListener('click', function(ev){ ev.stopPropagation(); setCapture(false); }, true);
+  render();
 
   function bgUrl(el){
     try {
@@ -134,7 +182,8 @@ ${helperSource()}
     };
   }
   function draw(el){
-    if (hot && hot.style) { try { hot.style.outline = hot.__ffOld || ''; } catch (e) {} }
+    if (!capturing) return;
+    clearHot();
     hot = el;
     if (el && el.style) {
       try { el.__ffOld = el.style.outline; el.style.outline = '2px solid #e24b4a'; } catch (e) {}
@@ -151,7 +200,7 @@ ${helperSource()}
     if (MODE === 'cover') {
       for (var i = 0; i < stack.length; i++) {
         var el = stack[i];
-        if (!el || el.nodeType !== 1 || el === tip || tip.contains(el)) continue;
+        if (!el || el.nodeType !== 1 || isChrome(el)) continue;
         if (el.tagName === 'IMG') return el;
         if (el.tagName === 'PICTURE') { var im = el.querySelector('img'); if (im) return im; }
         if (el.tagName === 'VIDEO' && el.getAttribute('poster')) return el;
@@ -164,17 +213,20 @@ ${helperSource()}
     if (MODE === 'link') {
       for (var j = 0; j < stack.length; j++) {
         var e2 = stack[j];
-        if (!e2 || e2.nodeType !== 1 || e2 === tip || tip.contains(e2)) continue;
+        if (!e2 || e2.nodeType !== 1 || isChrome(e2)) continue;
         var a = e2.tagName === 'A' ? e2 : (e2.closest ? e2.closest('a') : null);
         if (a) return a;
       }
     }
     var raw = ev.target;
-    if (!raw || raw.nodeType !== 1 || raw === tip || tip.contains(raw)) return null;
+    if (!raw || raw.nodeType !== 1 || isChrome(raw)) return null;
     return raw;
   }
   document.addEventListener('mouseover', function(ev){ draw(pick(ev)); }, true);
   document.addEventListener('click', function(ev){
+    // 浏览模式：一个像素都不拦，让用户自己走到目标页（点选取器最缺的就是这个）
+    if (!capturing) return;
+    if (isChrome(ev.target)) return;
     var el = hot || pick(ev);
     if (!el) return;
     ev.preventDefault(); ev.stopPropagation();
@@ -266,6 +318,113 @@ ${helperSource()}
   }, true);
 
   save();
+  return 1;
+})()`;
+}
+
+/**
+ * 接管脚本：让主人自己在一片**真实页面**上走一步，我们把他按的那个按钮记成一条卡口。
+ *
+ * 与拾取器的分工：拾取器抓"抽哪个字段"（一次点选即结束）；这里抓"这一页是什么 + 点什么能过"，
+ * 而且**允许先随便逛**（很多墙要翻两页才撞上）。
+ *
+ * 产出：`{ when: 容器选择器, do: 容器内目标, text: 按钮文案, pw: 这一页有没有密码框 }`。
+ * `pw` 决定这条卡口默认是 `human` —— 有密码框就必须叫人，不给"自动填"的口子。
+ */
+export function buildTakeoverScript(): string {
+    return `(function(){
+  if (window.__ffTk) return 1;
+  window.__ffTk = 1;
+  var KEY = ${JSON.stringify(TAKE_KEY)};
+${helperSource()}
+  function hashed(v){ return /^[a-z0-9]{8,}$/i.test(String(v || '')); }
+  function clsOf(el){
+    var c = (typeof el.className === 'string' ? el.className : '').trim();
+    if (!c) return [];
+    return c.split(/\\s+/).filter(function(x){ return x && !hashed(x); }).slice(0, 2);
+  }
+  function containerOf(el){
+    var cur = el;
+    while (cur && cur !== document.body) {
+      if (cur.id && !hashed(cur.id)) return cur;
+      cur = cur.parentElement;
+    }
+    return el.parentElement || el;
+  }
+  function selOf(el){
+    if (el.id && !hashed(el.id)) return '#' + esc(el.id);
+    var parts = [], cur = el;
+    while (cur && cur !== document.body && parts.length < 5) {
+      var seg = cur.tagName.toLowerCase(), cls = clsOf(cur);
+      if (cls.length) seg += '.' + cls.map(esc).join('.');
+      parts.unshift(seg);
+      cur = cur.parentElement;
+    }
+    return parts.join(' > ');
+  }
+  function rel(container, el){
+    var parts = [], cur = el;
+    while (cur && cur !== container && parts.length < 5) {
+      if (cur.id && !hashed(cur.id)) { parts.unshift('#' + esc(cur.id)); return parts.join(' > '); }
+      var seg = cur.tagName.toLowerCase(), cls = clsOf(cur);
+      if (cls.length) seg += '.' + cls.map(esc).join('.');
+      parts.unshift(seg);
+      var s = parts.join(' > ');
+      try { if (container.querySelectorAll(s).length === 1) return s; } catch (e) {}
+      cur = cur.parentElement;
+    }
+    return parts.join(' > ');
+  }
+  var cap = false, hot = null;
+  var tip = document.createElement('div');
+  tip.setAttribute('style', 'position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:2147483647;pointer-events:none;background:#111;color:#fff;font:12px/1.6 system-ui,sans-serif;padding:6px 12px;border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.4)');
+  var bar = document.createElement('div');
+  bar.setAttribute('style', 'position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:2147483647;pointer-events:auto;display:flex;align-items:center;gap:8px;background:#111;color:#fff;font:12px/1.5 system-ui,sans-serif;padding:6px 10px;border-radius:999px;box-shadow:0 4px 16px rgba(0,0,0,.5)');
+  var bPick = document.createElement('button');
+  var bStop = document.createElement('button');
+  function styleBtn(b, bg){ b.setAttribute('style', 'cursor:pointer;border:0;border-radius:999px;padding:3px 10px;font:12px/1.5 system-ui,sans-serif;color:#fff;background:' + bg); }
+  bPick.textContent = '点这个';
+  bStop.textContent = '放弃';
+  bar.appendChild(bPick); bar.appendChild(bStop);
+  document.body.appendChild(tip);
+  document.body.appendChild(bar);
+  function isChrome(el){ return !!el && (el === tip || el === bar || bar.contains(el)); }
+  function clearHot(){ if (hot) { try { hot.style.outline = hot.__ffOld || ''; } catch (e) {} hot = null; } }
+  function render(){
+    styleBtn(bPick, cap ? '#e24b4a' : 'rgba(255,255,255,.14)');
+    styleBtn(bStop, 'rgba(255,255,255,.14)');
+    tip.textContent = cap ? '点一下"要按的那个按钮"（Esc 退出）' : '先随便逛；要记按钮时点「点这个」';
+    if (!cap) clearHot();
+  }
+  bPick.addEventListener('click', function(ev){ ev.stopPropagation(); cap = !cap; render(); }, true);
+  bStop.addEventListener('click', function(ev){ ev.stopPropagation(); put(KEY, { a: 'cancel' }); }, true);
+  document.addEventListener('mouseover', function(ev){
+    if (!cap) return;
+    var el = ev.target;
+    if (!el || el.nodeType !== 1 || isChrome(el)) return;
+    clearHot();
+    hot = el;
+    try { hot.__ffOld = hot.style.outline; hot.style.outline = '2px solid #e24b4a'; } catch (e) {}
+  }, true);
+  document.addEventListener('click', function(ev){
+    if (!cap) return;
+    if (isChrome(ev.target)) return;
+    ev.preventDefault(); ev.stopPropagation();
+    var el = hot || ev.target;
+    if (!el || el.nodeType !== 1) return;
+    var c = containerOf(el);
+    put(KEY, {
+      a: 'pick',
+      when: selOf(c),
+      do: rel(c, el),
+      text: String(el.textContent || el.value || '').replace(/\\s+/g, ' ').trim().slice(0, 40),
+      pw: !!document.querySelector('input[type=password]')
+    });
+  }, true);
+  document.addEventListener('keydown', function(ev){
+    if (ev.key === 'Escape' && cap) { ev.preventDefault(); cap = false; render(); }
+  }, true);
+  render();
   return 1;
 })()`;
 }

@@ -108,6 +108,36 @@ export type ActionStep =
     | { act: 'goto'; url: string }                       // 跳转 URL（支持 {q}）
     | { act: 'wait'; selector?: string; ms?: number };
 
+/**
+ * 卡口（门槛）的判据：**任一命中**即算"这一页是它"。
+ *
+ * ⚠️ `css` 要写**容器**（`#age-verify` / `.modal--login`），不是"要点的那个按钮" ——
+ * 只写按钮级选择器会在正常页误点（2026-11-27 判据 1）。动作落在容器内（`do`）。
+ * `url` / `text` 是抗"类名随机化"的降级判据，别省。
+ */
+export interface GateWhen { css?: string; url?: string; text?: string }
+
+/**
+ * 一条卡口 = 一条可维护的「特征 → 动作」记录。
+ * `on` 由**维护者**标注（不是运行时猜）：`auto` 自动过，`human` 停下交给人。
+ */
+export interface Gate {
+    id: string;
+    name: string;
+    when: GateWhen[];
+    on: 'auto' | 'human';
+    /** 复用 ActionStep 的动词，不新造动作类型 */
+    act?: 'click' | 'type' | 'press' | 'wait';
+    /** 容器内目标；`when` 的作用域由调用方拼成选择器列表兜住 */
+    do?: string;
+    value?: string;
+    key?: string;
+    hint?: string;
+}
+
+/** 一条候选流程。哈希 URL 的站只能靠「搜索 → 点进详情」，直连流程会排在后面 */
+export interface Flow { id: string; name?: string; steps: ActionStep[] }
+
 export interface SiteRule {
     id: string;
     name: string;
@@ -139,6 +169,10 @@ export interface SiteRule {
      *    `isExtractReady` 与试跑面板直接读这两个键，缺了会被当成"没抽到"。
      */
     script?: string;
+    /** 卡口库（站级，所有流程共用）。空 ⇒ 执行时一次都不扫，零开销 */
+    gates?: Gate[];
+    /** 候选流程（按顺序试，第一条抽出封面即胜）。缺省 ⇒ 由 `steps` 包成一条 direct 流程 */
+    flows?: Flow[];
     fields: SiteFields;
 }
 
@@ -146,6 +180,14 @@ export interface SiteRule {
 export function hasCapability(rule: SiteRule, cap: RuleCapability): boolean {
     const caps = rule.capabilities?.length ? rule.capabilities : (['cover', 'metadata'] as RuleCapability[]);
     return caps.includes(cap);
+}
+
+/** 规则 → 候选流程。老规则的 `steps` 在这里被包成唯一一条 direct 流程（v1 兼容的唯一入口） */
+export function flowsOf(rule: SiteRule): Flow[] {
+    if (Array.isArray(rule.flows) && rule.flows.length) {
+        return rule.flows.map(f => ({ ...f, steps: Array.isArray(f.steps) ? f.steps : [] }));
+    }
+    return [{ id: 'direct', steps: Array.isArray(rule.steps) ? rule.steps : [] }];
 }
 
 export type ActorGender = 'female' | 'male' | 'unknown';
@@ -571,12 +613,24 @@ export interface ActorListFields {
     rendered?: boolean;
 }
 
-export function buildStepScript(step: ActionStep, query = '', transform?: QueryTransform): string {
+
+/**
+ * 生成一步动作的页面内脚本。
+ *
+ * `scope`：卡口动作必须落在 `when` 命中的**容器内**（判据 1）。普通步骤不传。
+ * 容器不存在时退回 document —— 但卡口的 `when` 已经命中了才调用，这里只是兜底。
+ */
+export function buildStepScript(step: ActionStep, query = '', transform?: QueryTransform, scope = ''): string {
+    const rootExpr = scope
+        ? `(document.querySelector(${JSON.stringify(scope)}) || document)`
+        : 'document';
+
     if (step.act === 'type') {
         const sel = JSON.stringify(step.selector);
         const val = JSON.stringify(expandUrl(step.value || '', query, transform, false));
         return `(function(){
-          var el = document.querySelector(${sel});
+          var root = ${rootExpr};
+          var el = root.querySelector(${sel});
           if(!el) return { ok:false, why:'not-found' };
           try { el.focus(); } catch(e){}
           try {
@@ -593,7 +647,8 @@ export function buildStepScript(step: ActionStep, query = '', transform?: QueryT
     if (step.act === 'click') {
         const sel = JSON.stringify(step.selector);
         return `(function(){
-          var el = document.querySelector(${sel});
+          var root = ${rootExpr};
+          var el = root.querySelector(${sel});
           if(!el) return { ok:false, why:'not-found' };
           try { el.scrollIntoView({ block:'center', inline:'center' }); } catch(e){}
           try { el.click(); } catch(e){}
@@ -604,7 +659,8 @@ export function buildStepScript(step: ActionStep, query = '', transform?: QueryT
         const sel = step.selector ? JSON.stringify(step.selector) : 'null';
         const key = JSON.stringify(step.key || 'Enter');
         return `(function(){
-          var el = ${sel} ? document.querySelector(${sel}) : document.activeElement;
+          var root = ${rootExpr};
+          var el = ${sel} ? root.querySelector(${sel}) : document.activeElement;
           if(!el) return { ok:false, why:'not-found' };
           try { el.focus(); } catch(e){}
           var k = ${key};
@@ -627,11 +683,12 @@ export function buildStepScript(step: ActionStep, query = '', transform?: QueryT
     const sel = step.selector ? JSON.stringify(step.selector) : 'null';
     const ms = Number(step.ms) > 0 ? Number(step.ms) : 8000;
     return `(async function(){
+      var root = ${rootExpr};
       var SEL = ${sel}, MS = ${ms};
       if(!SEL){ await new Promise(function(r){ setTimeout(r, MS); }); return { ok:true }; }
       var t0 = Date.now();
       while (Date.now() - t0 < MS) {
-        if (document.querySelector(SEL)) return { ok:true };
+        if (root.querySelector(SEL)) return { ok:true };
         await new Promise(function(r){ setTimeout(r, 200); });
       }
       return { ok:false, why:'timeout' };

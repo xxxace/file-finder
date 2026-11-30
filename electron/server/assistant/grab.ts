@@ -34,10 +34,11 @@ import { CancelledError, combineSignals, enqueueWithRetry, hostOf, runPaced, sle
 import { runExtract, SITE_BUDGET_MS, TARGET_BUDGET_MS } from './siteFetch';
 import type { FetchResult } from './siteFetch';
 import { getVerifiedCover, isUsableCoverUrl } from './coverImage';
-import { runSteps } from './siteActions';
+import { runFlows } from './siteActions';
+import { prepareRun } from './gateScan';
 import type { StepsResult } from './siteActions';
 import {
-    buildRuleScript, buildStepScript, hasCapability, isExtractReady, metadataReady, normalizeReleaseDate,
+    hasCapability, isExtractReady, metadataReady, normalizeReleaseDate,
 } from './rules';
 import type { ExtractedActor, ExtractedFields, ExtractMode, SiteRule } from './rules';
 import { expandUrl } from './urlTemplate';
@@ -426,7 +427,7 @@ export async function runGrab(
                         }
                         // 查无/歧义/网络错都记进站点日志，交给上层决定"下一个站"。
                         // 同时打一行到主进程输出：这条日志是排查"为什么全走了备用站"的唯一线索
-                        // （`siteLogs` 只在任务结束时汇总，跑完就找不回来了）。
+                        // （`logs` 只在任务结束时汇总，跑完就找不回来了）。
                         logs.push(`javdb:${r.reason} ${r.detail}`);
                         console.warn(`[javdb] ${id} ${r.reason} ${r.detail} 用时 ${Date.now() - siteStart}ms`);
                         continue;
@@ -435,31 +436,36 @@ export async function runGrab(
                     url = r.url;
                 }
             }
-            const extract = buildRuleScript(rule);
-            const steps = rule.steps ?? [];
-            const planned = steps.map((s) => ({
-                act: s.act,
-                script: buildStepScript(s, id, rule.queryTransform),
-                waitSelector: (s.act === 'type' || s.act === 'click' || s.act === 'press') ? s.selector : undefined,
-            }));
+            /**
+             * 执行计划：拼法在 `gateScan.prepareRun` 里 —— 试跑与批量**共用同一份**，
+             * 两处各拼一次，门槛/流程迟早漂移。
+             * ⚠️ javdb 的两步解析会给出真正的详情页地址，必须覆盖计划里的起点；
+             *    复制一份而不是改原对象：`plan` 还可能被别处按原起点用。
+             */
+            const plan = prepareRun(rule, id);
+            const runPlan = url === plan.url ? plan : { ...plan, url };
+            // 没有动作、也没有卡口 ⇒ 还是原来那条幂等抽取快路径（行为与 v1 完全一致）
+            const useFlows = runPlan.gates.length > 0 || runPlan.flows.some(f => f.steps.length > 0);
+            // 就绪判据按**任务**取（补封面要封面、补资料要字段齐），不是两种任务各写一份
             const readyMode = readyModeOf(mode);
             const isReady = (f: unknown) => isExtractReady(f as ExtractedFields | undefined, readyMode);
 
             let res: FetchResult<ExtractedFields> | StepsResult;
             try {
+                // 测试注入点（生产路径永不传）：命中判据/顺序的真实性由它之外的代码保证
                 res = deps?.extract
                     ? await deps.extract(rule, url, id, signal, isReady, siteDeadline)
                     : await enqueueWithRetry<FetchResult<ExtractedFields> | StepsResult>(
                         hostOf(url),
-                        () => (steps.length
-                            ? runSteps(url, planned, extract, {
+                        () => (useFlows
+                            ? runFlows<ExtractedFields>(runPlan, {
                                 signal, deadline: siteDeadline, captureSnapshot: false, isReady,
                             })
-                            : runExtract<ExtractedFields>(url, extract, {
+                            : runExtract<ExtractedFields>(url, runPlan.extractScript, {
                                 signal, deadline: siteDeadline, captureSnapshot: false, isReady,
                             })),
                         // 仅在剩余预算充足时对纯粹超时做一次快速重试；404/网络错/被拦绝不重试
-                        r => !steps.length && !r.ok && r.err === 'timeout' && siteDeadline - Date.now() > 3_500,
+                        r => !useFlows && !r.ok && r.err === 'timeout' && siteDeadline - Date.now() > 3_500,
                         signal,
                         siteDeadline,
                     );
@@ -473,7 +479,19 @@ export async function runGrab(
             if (signal.aborted || res.err === 'aborted') throw new CancelledError();
 
             if (!res.ok) {
-                if (res.err === 'cloudflare') {
+                const errKind = String(res.err || 'timeout');
+                // ⚠️ 批量里遇到「人工」卡口**不弹窗等人**（无人值守，一个登录墙会拖死整批）：
+                //    按条跳过、记一行，人下次在试跑面板处理一次，cookie 留在分区里就自动了。
+                if (errKind === 'gate') {
+                    const g = (res as StepsResult).gate;
+                    const why = g?.reason === 'human' ? '需人工' : '卡口过不去';
+                    // 按 blocked 记：这条卡在界面上就有"被拦"的入口（能跳到试跑去点一下）。
+                    // ⚠️ 只影响**这一张卡**，批量继续跑下一条 —— 不弹窗、不整站熔断（11-23 的裁决）。
+                    blocked = true;
+                    blockedSite = blockedSite || rule.id;
+                    blockedUrl = blockedUrl || res.finalUrl || url;
+                    logs.push(`${siteName}: ${why}（${g?.name || g?.id || '特征'}）`);
+                } else if (errKind === 'cloudflare') {
                     blocked = true;
                     blockedSite = blockedSite || rule.id;
                     blockedUrl = blockedUrl || res.finalUrl || url;
