@@ -570,6 +570,39 @@ export function syncWorkLocationPath(
     });
 }
 
+/**
+ * 位置自愈的写回（读时修）：旧位置在缓存里已对不上，而按身份（作品目录名 = work_key）
+ * 在全缓存里**唯一**命中了新位置 ⇒ 删旧插新（同一事务）。
+ *
+ * ⚠️ 调用方必须先保证"唯一命中"，这里不猜（0 个或多个命中都不许走到这）。
+ * ⚠️ DELETE 必须带 `work_key` 限定：坐标撞车时绝不能误删别的作品的行。
+ */
+export function relocateWorkLocation(
+    workKey: string,
+    from: Array<{ serial: string; relPath: string }>,
+    to: { serial: string; relPath: string },
+): Promise<void> {
+    return withWriteTx((conn) => {
+        const del = conn.prepare('DELETE FROM work_locations WHERE work_key = ? AND serial = ? AND rel_path = ?');
+        for (const f of from) del.run(workKey, f.serial, f.relPath);
+        // 占用守卫：目标坐标若已被**别的**作品占着（番号变体的两行挤同一个目录），绝不抢行 —— 放弃自愈
+        const owner = conn.prepare('SELECT work_key FROM work_locations WHERE serial = ? AND rel_path = ?')
+            .get(to.serial, to.relPath) as { work_key: string } | undefined;
+        if (owner && owner.work_key !== workKey) {
+            // ⚠️ 报错文案不带对方作品键 —— 日志可能入库，写值就违规了
+            throw new Error('目标位置已被其他作品占用，放弃自愈');
+        }
+        conn.prepare(`
+            INSERT INTO work_locations (serial, rel_path, work_key, kind, last_seen_at)
+            VALUES (?, ?, ?, 'work', ?)
+            ON CONFLICT(serial, rel_path) DO UPDATE SET
+                work_key = excluded.work_key,
+                kind = excluded.kind,
+                last_seen_at = excluded.last_seen_at
+        `).run(to.serial, to.relPath, workKey, Date.now());
+    });
+}
+
 export function getWorkDetail(workKey: string): WorkDetail | null {
     const conn = getLibraryDb();
     const work = conn

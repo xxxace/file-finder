@@ -17,14 +17,14 @@ import type http from 'node:http';
 import * as fsp from 'node:fs/promises';
 import { getDrives } from '../utils/driveIdentity';
 import { hasBin, thumbNameOf } from '../utils/binStore';
-import { findCache } from './nedb';
+import { findCache, loadMeta } from './nedb';
 import { isSubtitleFile } from './subtitleExt';
 import type { FileInfo } from './index';
 import {
     listActors, getActorDetail, mergeActors, importActorAliases, getWorkDetail,
     assignManualActors, listWorksMissingActors, listLocationsFor,
     clearAllActorAvatars, removeActorAlias, setActorGender, unlinkWorkActor, updateActorAvatar,
-    clearWorkMeta,
+    clearWorkMeta, relocateWorkLocation,
 } from './libraryRepo';
 import type { ActorGender, WorkLocationRecord } from './libraryRepo';
 import { getLibraryDb } from './libraryDb';
@@ -107,8 +107,12 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             return;
         }
         const roots = await readRoots();
-        const locations = listLocationsFor(detail.works.map(w => w.workKey));
-        const mediaMap = await resolveWorkMediaFromCache(detail.works.map(w => w.workKey), locations, roots);
+        const keys = detail.works.map(w => w.workKey);
+        // 先对账再取：位置刚被搬正的那一部，这一响应里封面 / 播放 / 定位立刻全对，
+        // 不用等他再刷一遍（2026-11-30 业主："数据更新了要能自愈"）。
+        await relocateStaleWorkLocations(keys, listLocationsFor(keys));
+        const locations = listLocationsFor(keys);
+        const mediaMap = await resolveWorkMediaFromCache(keys, locations, roots);
         sendJson(res, {
             code: 200,
             actor: {
@@ -192,6 +196,9 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             return;
         }
         const roots = await getRoots();
+        // 预览资料卡同一条自愈路径：位置失效时按身份唯一重定位（见 relocateStaleWorkLocations）
+        await relocateStaleWorkLocations([workKey], new Map([[workKey, detail.locations]]));
+        detail.locations = listLocationsFor([workKey]).get(workKey) ?? detail.locations;
         sendJson(res, {
             code: 200,
             work: {
@@ -544,4 +551,94 @@ async function resolveWorkMediaFromCache(
         out.set(wk, { coverThumb, playPath });
     }
     return out;
+}
+
+// ── 读时自愈：库里的位置是**快照**，盘上在应用外整理过就对不上 ──────────────────
+//
+// 第一性原理：作品的身份是**目录名**（= work_key；改了名身份就丢了，所以它不变），
+// 位置只是身份的**缓存值**。缓存值失效不靠"在每个改盘的入口挂同步代码"去追 ——
+// 那样每多一种整理方式就漏一次 —— 而是**在被消费的那一刻按身份重算**：
+// 消费者（这一页）本来就持有身份，缓存又是本地毫秒级小表，这就是全部成本。
+// 算完写回，下次连重算都省了。位置因此永远可以从「身份 + 缓存事实」重建。
+//
+// 三条保守判据，缺一不写：
+//   ① 这一部**所有**位置在缓存里都解析不出内容（有一个能解析就当它没错）；
+//   ② 全缓存按目录名找，**唯一**命中（0 个 = 真没这作品；多个 = 身份有歧义）；
+//   ③ 写回走 relocateWorkLocation（事务内删旧插新，且用 work_key 限定删除）。
+//
+// 副作用边界：找的时机是"有人看"，没人看的位置永远不动 —— 不做后台扫描，零新增读盘。
+
+/** 缓存里一个作品条目的落点（dir = 作品自己的目录，sig/files 供封面与播放直接用） */
+interface WorkCacheHit { serial: string; dir: string; sig?: string; files?: { name: string; size: number }[] }
+
+/** 全缓存的作品索引：目录名（小写）→ 出现处。百级记录 × 百字节级 blob，现算毫秒级 */
+async function buildWorkIndex(): Promise<Map<string, WorkCacheHit[]>> {
+    const idx = new Map<string, WorkCacheHit[]>();
+    for (const m of await loadMeta()) {
+        let doc: { data?: unknown } | null = null;
+        try { doc = (await findCache(m.serial, m.relPath, m.mode)) ?? null; } catch { continue; }
+        const items = (doc && Array.isArray(doc.data) ? doc.data : []) as FileInfo[];
+        for (const it of items) {
+            if (it.type !== 'work') continue;
+            const key = it.name.toLowerCase();
+            const list = idx.get(key) ?? [];
+            list.push({ serial: m.serial, dir: it.dir || `${m.relPath}/${it.name}`, sig: it.sig, files: it.files });
+            idx.set(key, list);
+        }
+    }
+    return idx;
+}
+
+/** 这条位置在缓存里还认不认得出来（命中判据与 `resolveWorkMediaFromCache` 逐字一致） */
+async function locResolves(loc: WorkLocationRecord): Promise<boolean> {
+    const norm = loc.relPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const cut = norm.lastIndexOf('/');
+    const parentRel = cut === -1 ? '' : norm.slice(0, cut);
+    let items: FileInfo[] = [];
+    try {
+        const doc = (await findCache(loc.serial, parentRel, 'cover')) ?? (await findCache(loc.serial, parentRel, 'folder'));
+        if (doc && Array.isArray(doc.data)) items = doc.data;
+    } catch {
+        return false;
+    }
+    return items.some((it) => {
+        if (it.type === 'work' || it.type === 'image') {
+            return (it.dir || '').replace(/\\/g, '/').toLowerCase() === norm.toLowerCase();
+        }
+        const full = `${it.dir ? `${it.dir}/` : ''}${it.name}${it.ext ? `.${it.ext}` : ''}`.toLowerCase();
+        return full === norm.toLowerCase();
+    });
+}
+
+/** 对账入口：解析不出内容的作品，按身份找唯一新位置并写回；找不到或命中多个一律不动 */
+async function relocateStaleWorkLocations(
+    keys: string[],
+    locations: Map<string, WorkLocationRecord[]>,
+): Promise<void> {
+    const stale: Array<{ key: string; from: WorkLocationRecord[] }> = [];
+    for (const key of keys) {
+        const locs = locations.get(key) ?? [];
+        if (!locs.length) continue;
+        let ok = false;
+        for (const loc of locs) {
+            if (await locResolves(loc)) { ok = true; break; }
+        }
+        if (!ok) stale.push({ key, from: locs });
+    }
+    if (!stale.length) return;
+
+    const idx = await buildWorkIndex();
+    for (const { key, from } of stale) {
+        const uniq = new Map<string, WorkCacheHit>();
+        for (const h of idx.get(key.toLowerCase()) ?? []) {
+            uniq.set(`${h.serial}\0${h.dir.toLowerCase()}`, h);
+        }
+        if (uniq.size !== 1) continue;
+        const hit = uniq.values().next().value as WorkCacheHit;
+        try {
+            await relocateWorkLocation(key, from, { serial: hit.serial, relPath: hit.dir });
+        } catch (e) {
+            console.error('[library] 位置自愈写回失败:', key, e);
+        }
+    }
 }
