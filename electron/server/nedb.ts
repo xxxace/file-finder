@@ -150,6 +150,24 @@ function synthId(serial: string, relPathLower: string, mode: string): string {
     return `${serial}\0${relPathLower}\0${mode}`;
 }
 
+/**
+ * rel_path 唯一形态：统一正斜杠。
+ * 反斜杠会绕过主键 `(serial, rel_path_lower, mode)` —— 同一物理目录存成两行，
+ * 普通浏览按归一路径读看不见阴影行，全盘搜索遍历全部行时撞出重复卡片
+ * （2026-11-30 MAGURO 重复实证，探针 docs/probes/global-search-dup/）。
+ */
+function normalizeRelPath(p: string): string {
+    return p.replace(/\\/g, '/');
+}
+
+/** 条目 dir 同样归一：仅在有脏值时才复制数组，省一次常态分配。 */
+function normalizeItemDirs(items: FileInfo[]): FileInfo[] {
+    if (!items.some(it => typeof it.dir === 'string' && it.dir.includes('\\'))) return items;
+    return items.map(it => (
+        typeof it.dir === 'string' && it.dir.includes('\\') ? { ...it, dir: normalizeRelPath(it.dir) } : it
+    ));
+}
+
 function computeBytes(data: FileInfo[] | undefined): number {
     if (!Array.isArray(data)) return 0;
     let total = 0;
@@ -183,6 +201,66 @@ function applyPragmasAndSchema(conn: DatabaseSync): void {
         CREATE INDEX IF NOT EXISTS idx_cache_serial_mode
             ON cache_entries (serial, mode);
     `);
+}
+
+/**
+ * 一次性修复历史脏行：rel_path 含反斜杠（老扫描 / NeDB 迁移期写入）。
+ * `\` 与 `/` 在主键 `(serial, rel_path_lower, mode)` 下是两个键 ⇒ 同一物理目录双行，
+ * 普通浏览按归一路径读看不见阴影行，全盘搜索遍历全部行时撞出重复卡片。
+ * - 归一键空位 → 整行搬正（blob 按归一路径重编码，条目 dir 一并归一）
+ * - 归一键已有行 → 保留 create_at 较新的一份，旧的一份删除
+ */
+function repairBackslashEntries(conn: DatabaseSync): void {
+    let rows: Array<CacheBlobRow & { bytes: number }>;
+    try {
+        rows = conn.prepare(`
+            SELECT serial, rel_path_lower, mode, rel_path, v, count, bytes, create_at, dir_mtime, data_zstd
+            FROM cache_entries
+            WHERE instr(rel_path, char(92)) > 0
+        `).all() as unknown as Array<CacheBlobRow & { bytes: number }>;
+    } catch (err) {
+        console.error('[cacheDb] rel_path 修复查询失败（跳过）:', err);
+        return;
+    }
+    if (!rows.length) return;
+
+    const canonAt = conn.prepare('SELECT create_at FROM cache_entries WHERE serial = ? AND rel_path_lower = ? AND mode = ?');
+    const del = conn.prepare('DELETE FROM cache_entries WHERE serial = ? AND rel_path_lower = ? AND mode = ?');
+    const upsert = conn.prepare(`
+        INSERT OR REPLACE INTO cache_entries
+        (serial, rel_path_lower, mode, rel_path, v, count, bytes, create_at, dir_mtime, data_zstd)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    let rewritten = 0, merged = 0;
+    conn.exec('BEGIN IMMEDIATE');
+    try {
+        for (const row of rows) {
+            const relPath = normalizeRelPath(row.rel_path);
+            const relPathLower = relPath.toLowerCase();
+            const canon = canonAt.get(row.serial, relPathLower, row.mode) as { create_at: string } | undefined;
+            if (canon && String(canon.create_at) > String(row.create_at)) {
+                del.run(row.serial, row.rel_path_lower, row.mode);
+                merged++;
+                continue;
+            }
+            // 按归一路径重解码再编码：省略的 `d` 落到归一路径上，残留的反斜杠 dir 一并归一
+            const items = normalizeItemDirs(decodeCacheData(relPath, row.data_zstd));
+            upsert.run(
+                row.serial, relPathLower, row.mode, relPath, row.v, row.count,
+                row.bytes || computeBytes(items), row.create_at, row.dir_mtime,
+                encodeCacheData(relPath, items),
+            );
+            del.run(row.serial, row.rel_path_lower, row.mode);
+            if (canon) merged++; else rewritten++;
+        }
+        conn.exec('COMMIT');
+    } catch (err) {
+        conn.exec('ROLLBACK');
+        console.error('[cacheDb] rel_path 修复失败（跳过）:', err);
+        return;
+    }
+    console.log(`[cacheDb] rel_path 分隔符修复：改写 ${rewritten} 行、合并 ${merged} 行`);
 }
 
 function assertUsable(): DatabaseSync {
@@ -332,10 +410,10 @@ async function migrateLegacyNedbFile(
         tempDb.exec('BEGIN IMMEDIATE');
         try {
             for (const doc of docs) {
-                const relPath = doc.relPath || '';
+                const relPath = normalizeRelPath(doc.relPath || '');
                 const relPathLower = relPath.toLowerCase();
                 expectedKeys.add(synthId(doc.serial, relPathLower, doc.mode));
-                const items = Array.isArray(doc.data) ? doc.data : [];
+                const items = normalizeItemDirs(Array.isArray(doc.data) ? doc.data : []);
                 const bytes = computeBytes(items);
                 const blob = encodeCacheData(relPath, items);
                 insertStmt.run(
@@ -402,6 +480,7 @@ export async function initCacheDb(dataDir?: string, opts?: InitCacheDbOptions): 
         }
 
         db = openSqliteConnection(CACHE_DB_PATH);
+        repairBackslashEntries(db);
     };
 
     const p = run()
@@ -433,6 +512,7 @@ export async function reloadFromDisk(): Promise<void> {
     closeDbHandle();
     try {
         db = openSqliteConnection(CACHE_DB_PATH);
+        repairBackslashEntries(db);
         loadError = null;
     } catch (err) {
         loadError = err instanceof Error ? err : new Error(String(err));
@@ -582,8 +662,8 @@ export async function replaceAllCacheDocs(docs: SearchCache[]): Promise<void> {
     try {
         conn.exec('DELETE FROM cache_entries');
         for (const doc of docs) {
-            const relPath = doc.relPath || '';
-            const items = Array.isArray(doc.data) ? doc.data : [];
+            const relPath = normalizeRelPath(doc.relPath || '');
+            const items = normalizeItemDirs(Array.isArray(doc.data) ? doc.data : []);
             const bytes = computeBytes(items);
             const blob = encodeCacheData(relPath, items);
             insertStmt.run(
@@ -663,7 +743,7 @@ export async function findCache(serial: string, relPath: string, mode: OpenMode)
         SELECT serial, rel_path_lower, mode, rel_path, v, count, create_at, dir_mtime, data_zstd
         FROM cache_entries
         WHERE serial = ? AND rel_path_lower = ? AND mode = ?
-    `).get(serial, (relPath || '').toLowerCase(), mode) as {
+    `).get(serial, normalizeRelPath(relPath || '').toLowerCase(), mode) as {
         serial: string;
         rel_path_lower: string;
         mode: OpenMode;
@@ -692,8 +772,8 @@ export async function findCache(serial: string, relPath: string, mode: OpenMode)
 
 export async function insertCache(doc: SearchCache): Promise<void> {
     const conn = await ensureReady();
-    const relPath = doc.relPath || '';
-    const items = Array.isArray(doc.data) ? doc.data : [];
+    const relPath = normalizeRelPath(doc.relPath || '');
+    const items = normalizeItemDirs(Array.isArray(doc.data) ? doc.data : []);
     const bytes = computeBytes(items);
     const blob = encodeCacheData(relPath, items);
 
@@ -720,7 +800,7 @@ export async function removeCache(serial: string, relPath: string, mode: OpenMod
     const res = conn.prepare(`
         DELETE FROM cache_entries
         WHERE serial = ? AND rel_path_lower = ? AND mode = ?
-    `).run(serial, (relPath || '').toLowerCase(), mode);
+    `).run(serial, normalizeRelPath(relPath || '').toLowerCase(), mode);
     return Number(res.changes ?? 0);
 }
 
@@ -1077,7 +1157,8 @@ export async function searchAllCachedItems(
             }
             if (matchRank < 0) continue;
 
-            const dedupKey = `${row.serial}\0${(item.dir || '').toLowerCase()}\0${nameLower}\0${item.type}`;
+            // dir 归一到正斜杠再比：`\` 与 `/` 曾让同目录双行躲过去重（见 normalizeRelPath）
+            const dedupKey = `${row.serial}\0${(item.dir || '').replace(/\\/g, '/').toLowerCase()}\0${nameLower}\0${item.type}`;
             if (seen.has(dedupKey)) continue;
             seen.add(dedupKey);
 

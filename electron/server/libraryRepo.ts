@@ -2,11 +2,16 @@ import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { getLibraryDb, enqueueLibraryWrite } from './libraryDb';
 import { parseTagsJson, syncWorkTagsInConn } from './libraryTags';
-import { normalizeActorName, toKanjiVariant } from './assistant/textNormalize';
+import { actorNameTokens, normalizeActorName, relOfPath, toKanjiVariant } from './assistant/textNormalize';
 
 export type WorkLocationKind = 'work' | 'bare-file';
 export type ActorLinkSource = 'manual' | 'folder' | 'scraped';
 export type ScrapeFieldKind = 'cover' | 'metadata';
+export type ActorGender = 'female' | 'male' | 'unknown';
+
+function normalizeGender(raw?: string | null): ActorGender {
+    return raw === 'female' || raw === 'male' ? raw : 'unknown';
+}
 
 export interface WorkMetadataInput {
     workKey: string;
@@ -18,7 +23,7 @@ export interface WorkMetadataInput {
     series?: string | null;
     tags?: string[] | null;
     summary?: string | null;
-    actors?: { name: string; link?: string }[];
+    actors?: { name: string; link?: string; gender?: ActorGender }[];
     metaSource: string;
     markMetaComplete: boolean;
 }
@@ -39,6 +44,7 @@ export interface WorkLocationRecord {
 export interface WorkActorRecord {
     actorId: string;
     canonicalName: string;
+    gender: ActorGender;
     avatarUrl: string | null;
     avatarSig: string | null;
     roleOrder: number;
@@ -65,6 +71,7 @@ export interface WorkDetail {
 export interface ActorSummary {
     actorId: string;
     canonicalName: string;
+    gender: ActorGender;
     avatarUrl: string | null;
     avatarSig: string | null;
     avatarSource: string | null;
@@ -190,11 +197,12 @@ function recordActorAliases(
 function resolveOrCreateActorInConn(
     conn: DatabaseSync,
     siteId: string | null,
-    actor: { name: string; link?: string },
+    actor: { name: string; link?: string; gender?: ActorGender },
     aliasSource: 'scraped' | 'manual' = 'scraped',
 ): string {
     const rawName = (actor.name || '').trim();
     const externalKey = extractSiteActorKey(siteId, actor.link);
+    const incomingGender = normalizeGender(actor.gender);
     const norm = normalizeActorName(rawName);
     const kanjiName = toKanjiVariant(rawName);
     const kanjiNorm = normalizeActorName(kanjiName);
@@ -223,6 +231,19 @@ function resolveOrCreateActorInConn(
             .get(kanjiNorm) as { actor_id: string } | undefined;
         actorId = aliasRow?.actor_id;
     }
+    // 2.5 括号拆解兜底（如 "Hitomi（田中瞳）" 命中已存在的 "Hitomi" 或 "田中瞳"）
+    if (!actorId && rawName) {
+        for (const tok of actorNameTokens(rawName)) {
+            if (tok === norm || tok === kanjiNorm) continue;
+            const aliasRow = conn
+                .prepare('SELECT actor_id FROM actor_aliases WHERE alias_norm = ?')
+                .get(tok) as { actor_id: string } | undefined;
+            if (aliasRow?.actor_id) {
+                actorId = aliasRow.actor_id;
+                break;
+            }
+        }
+    }
 
     // 3. 兜底按 actors.canonical_name 精确匹配
     if (!actorId && rawName) {
@@ -236,10 +257,16 @@ function resolveOrCreateActorInConn(
     if (!actorId) {
         actorId = crypto.randomUUID();
         const canonicalName = rawName || externalKey || 'Unknown';
-        conn.prepare('INSERT INTO actors (actor_id, canonical_name, updated_at) VALUES (?, ?, ?)').run(
+        conn.prepare('INSERT INTO actors (actor_id, canonical_name, gender, updated_at) VALUES (?, ?, ?, ?)').run(
             actorId,
             canonicalName,
+            incomingGender,
             now,
+        );
+    } else if (incomingGender !== 'unknown') {
+        conn.prepare("UPDATE actors SET gender = ? WHERE actor_id = ? AND gender = 'unknown'").run(
+            incomingGender,
+            actorId,
         );
     }
 
@@ -319,6 +346,13 @@ export function upsertWorkAndActors(
         }
 
         if (location) {
+            /**
+             * `rel_path` 只允许一种规范形式：`/` 分隔、无首尾分隔符（`relOfPath` 的口径）。
+             * ⚠️ 生产侧混进过 `path.join` 的 `\`（2026-11-30 实测库里 7/706 行是 `父目录\子目录/文件名`），
+             *    后果不只是详情页显示成 `F:/videos\美…`：`PRIMARY KEY (serial, rel_path)` 认不出它和
+             *    规范形式的"同一个位置" ⇒ 同一位置可能存两份、按路径反查会落空。
+             *    所以在这里（**唯一的写入点**）归一 —— 而不是在读取处各自擦屁股。
+             */
             conn.prepare(`
                 INSERT INTO work_locations (serial, rel_path, work_key, kind, last_seen_at)
                 VALUES (?, ?, ?, ?, ?)
@@ -326,7 +360,7 @@ export function upsertWorkAndActors(
                     work_key = excluded.work_key,
                     kind = excluded.kind,
                     last_seen_at = excluded.last_seen_at
-            `).run(location.serial, location.relPath, input.workKey, location.kind, now);
+            `).run(location.serial, relOfPath(location.relPath), input.workKey, location.kind, now);
         }
 
         if (input.actors !== undefined) {
@@ -590,7 +624,7 @@ export function getWorkDetail(workKey: string): WorkDetail | null {
 
     const actors = conn
         .prepare(`
-            SELECT a.actor_id, a.canonical_name, a.avatar_url, a.avatar_sig, wa.role_order, wa.source
+            SELECT a.actor_id, a.canonical_name, a.gender, a.avatar_url, a.avatar_sig, wa.role_order, wa.source
             FROM work_actors wa
             JOIN actors a ON a.actor_id = wa.actor_id
             WHERE wa.work_key = ?
@@ -599,6 +633,7 @@ export function getWorkDetail(workKey: string): WorkDetail | null {
         .all(workKey) as Array<{
         actor_id: string;
         canonical_name: string;
+        gender: string | null;
         avatar_url: string | null;
         avatar_sig: string | null;
         role_order: number;
@@ -627,6 +662,7 @@ export function getWorkDetail(workKey: string): WorkDetail | null {
         actors: actors.map((a) => ({
             actorId: a.actor_id,
             canonicalName: a.canonical_name,
+            gender: normalizeGender(a.gender),
             avatarUrl: a.avatar_url,
             avatarSig: a.avatar_sig,
             roleOrder: a.role_order,
@@ -667,12 +703,14 @@ export function listLocationsFor(workKeys: string[]): Map<string, WorkLocationRe
     return out;
 }
 
-export function listActors(opts?: { q?: string }): ActorSummary[] {
+export function listActors(opts?: { q?: string; includeMale?: boolean; minWorks?: number }): ActorSummary[] {
     const conn = getLibraryDb();
     const q = opts?.q?.trim() ?? '';
+    const genderFilter = opts?.includeMale ? '' : "a.gender != 'male'";
+    const havingClause = (opts?.minWorks ?? 0) > 0 ? `HAVING COUNT(wa.work_key) >= ${Number(opts!.minWorks)}` : '';
 
     const baseSelect = `
-        SELECT a.actor_id, a.canonical_name, a.avatar_url, a.avatar_sig, a.avatar_source, a.updated_at,
+        SELECT a.actor_id, a.canonical_name, a.gender, a.avatar_url, a.avatar_sig, a.avatar_source, a.updated_at,
                COUNT(wa.work_key) AS work_count
         FROM actors a
         LEFT JOIN work_actors wa ON wa.actor_id = a.actor_id
@@ -681,6 +719,7 @@ export function listActors(opts?: { q?: string }): ActorSummary[] {
     let rows: Array<{
         actor_id: string;
         canonical_name: string;
+        gender: string | null;
         avatar_url: string | null;
         avatar_sig: string | null;
         avatar_source: string | null;
@@ -692,23 +731,30 @@ export function listActors(opts?: { q?: string }): ActorSummary[] {
         const likeRaw = `%${q}%`;
         const qNorm = normalizeActorName(q);
         const likeNorm = qNorm ? `%${qNorm}%` : likeRaw;
+        const genderClause = genderFilter ? `${genderFilter} AND` : '';
         rows = conn
             .prepare(`
                 ${baseSelect}
-                WHERE a.canonical_name LIKE ?
-                   OR a.actor_id IN (
-                       SELECT actor_id FROM actor_aliases
-                       WHERE alias_raw LIKE ? OR alias_norm LIKE ?
-                   )
+                WHERE ${genderClause} (
+                    a.canonical_name LIKE ?
+                    OR a.actor_id IN (
+                        SELECT actor_id FROM actor_aliases
+                        WHERE alias_raw LIKE ? OR alias_norm LIKE ?
+                    )
+                )
                 GROUP BY a.actor_id
+                ${havingClause}
                 ORDER BY work_count DESC, a.canonical_name ASC
             `)
             .all(likeRaw, likeRaw, likeNorm) as typeof rows;
     } else {
+        const whereClause = genderFilter ? `WHERE ${genderFilter}` : '';
         rows = conn
             .prepare(`
                 ${baseSelect}
+                ${whereClause}
                 GROUP BY a.actor_id
+                ${havingClause}
                 ORDER BY work_count DESC, a.canonical_name ASC
             `)
             .all() as typeof rows;
@@ -717,6 +763,7 @@ export function listActors(opts?: { q?: string }): ActorSummary[] {
     return rows.map((r) => ({
         actorId: r.actor_id,
         canonicalName: r.canonical_name,
+        gender: normalizeGender(r.gender),
         avatarUrl: r.avatar_url,
         avatarSig: r.avatar_sig,
         avatarSource: r.avatar_source,
@@ -729,7 +776,7 @@ export function getActorDetail(actorId: string): ActorDetail | null {
     const conn = getLibraryDb();
     const actor = conn
         .prepare(`
-            SELECT actor_id, canonical_name, avatar_url, avatar_sig, avatar_source, bio_json, updated_at
+            SELECT actor_id, canonical_name, gender, avatar_url, avatar_sig, avatar_source, bio_json, updated_at
             FROM actors
             WHERE actor_id = ?
         `)
@@ -737,6 +784,7 @@ export function getActorDetail(actorId: string): ActorDetail | null {
         | {
               actor_id: string;
               canonical_name: string;
+              gender: string | null;
               avatar_url: string | null;
               avatar_sig: string | null;
               avatar_source: string | null;
@@ -779,6 +827,7 @@ export function getActorDetail(actorId: string): ActorDetail | null {
     return {
         actorId: actor.actor_id,
         canonicalName: actor.canonical_name,
+        gender: normalizeGender(actor.gender),
         avatarUrl: actor.avatar_url,
         avatarSig: actor.avatar_sig,
         avatarSource: actor.avatar_source,
@@ -876,9 +925,72 @@ export function importActorAliases(
     });
 }
 
+export function clearAllActorAvatars(): Promise<number> {
+    return withWriteTx((conn) => {
+        const res = conn.prepare(
+            'UPDATE actors SET avatar_url = NULL, avatar_sig = NULL, avatar_source = NULL, updated_at = ? WHERE avatar_url IS NOT NULL OR avatar_sig IS NOT NULL',
+        ).run(Date.now());
+        return Number(res.changes ?? 0);
+    });
+}
+
+export function unlinkWorkActor(workKey: string, actorId: string): Promise<void> {
+    return withWriteTx((conn) => {
+        conn.prepare('DELETE FROM work_actors WHERE work_key = ? AND actor_id = ?').run(workKey, actorId);
+    });
+}
+
+export interface WorkMetaClearResult {
+    works: number;
+    actors: number;
+    tags: number;
+    hits: number;
+}
+
+/**
+ * 清空一部作品的**资料**（不是文件）。
+ *
+ * 四张表一起删：`works`（元数据）/ `work_actors`（演员关联）/ `work_tags`（类型）/
+ * `scrape_hits`（抓取缓存）。
+ *
+ * ⚠️ **`scrape_hits` 必须一起删**：留着它，下次补资料 `readHit()` 会直接命中缓存、
+ *    把旧 payload 原样返回，等于没清（这是"清完重抓还是老样子"的唯一原因）。
+ * ⚠️ **`work_locations` 不许删**：那是作品与盘上文件的唯一联系。删了这部片就从库里
+ *    彻底消失，连"待补清单"都进不去 —— 而它其实还在盘上。
+ *    保留位置 ⇒ 它会自动重新出现在待补清单里，抓一次就回来。
+ * ⚠️ `actors` 表不碰：演员是跨作品共享实体，删掉会牵连别的片子。
+ */
+export function clearWorkMeta(workKey: string): Promise<WorkMetaClearResult> {
+    return withWriteTx((conn) => {
+        const del = (sql: string) => Number(conn.prepare(sql).run(workKey).changes ?? 0);
+        return {
+            works: del('DELETE FROM works WHERE work_key = ?'),
+            actors: del('DELETE FROM work_actors WHERE work_key = ?'),
+            tags: del('DELETE FROM work_tags WHERE work_key = ?'),
+            hits: del('DELETE FROM scrape_hits WHERE work_key = ?'),
+        };
+    });
+}
+
+export function removeActorAlias(actorId: string, aliasNorm: string): Promise<void> {
+    return withWriteTx((conn) => {
+        conn.prepare('DELETE FROM actor_aliases WHERE actor_id = ? AND alias_norm = ?').run(actorId, aliasNorm);
+    });
+}
+
+export function setActorGender(actorId: string, gender: ActorGender): Promise<void> {
+    return withWriteTx((conn) => {
+        conn.prepare('UPDATE actors SET gender = ?, updated_at = ? WHERE actor_id = ?').run(
+            normalizeGender(gender),
+            Date.now(),
+            actorId,
+        );
+    });
+}
+
 export function updateActorAvatar(
     actorId: string,
-    opts: { avatarUrl?: string | null; avatarSig?: string | null; avatarSource?: string },
+    opts: { avatarUrl?: string | null; avatarSig?: string | null; avatarSource?: string | null },
 ): Promise<void> {
     return withWriteTx((conn) => {
         const now = Date.now();

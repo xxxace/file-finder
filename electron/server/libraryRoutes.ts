@@ -14,15 +14,21 @@
  * 转换只在这一处做，前端拿到什么就展示什么 —— 两边各算一次必然漂。
  */
 import type http from 'node:http';
+import * as fsp from 'node:fs/promises';
 import { getDrives } from '../utils/driveIdentity';
 import { hasBin, thumbNameOf } from '../utils/binStore';
+import { findCache } from './nedb';
+import { isSubtitleFile } from './subtitleExt';
+import type { FileInfo } from './index';
 import {
     listActors, getActorDetail, mergeActors, importActorAliases, getWorkDetail,
     assignManualActors, listWorksMissingActors, listLocationsFor,
+    clearAllActorAvatars, removeActorAlias, setActorGender, unlinkWorkActor, updateActorAvatar,
+    clearWorkMeta,
 } from './libraryRepo';
-import type { WorkLocationRecord } from './libraryRepo';
+import type { ActorGender, WorkLocationRecord } from './libraryRepo';
 import { getLibraryDb } from './libraryDb';
-import { startAvatarFillJob } from './assistant/actorMatch';
+import { cacheAvatarBin, fetchAvatarToBin, startAvatarFillJob } from './assistant/actorMatch';
 import { relOfPath } from './assistant/textNormalize';
 
 type ReqLike = http.IncomingMessage & { params?: URLSearchParams; body?: any };
@@ -81,7 +87,8 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
 
     async function actors(req: ReqLike, res: http.ServerResponse) {
         const q = req.params?.get('q') || '';
-        const rows = listActors({ q });
+        const onlyWithWorks = req.params?.get('onlyWithWorks') === '1';
+        const rows = listActors({ q, minWorks: onlyWithWorks ? 1 : 0 });
         sendJson(res, {
             code: 200,
             actors: rows.map(a => ({ ...a, avatarThumb: avatarThumbOf(a.avatarSig) })),
@@ -101,15 +108,21 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         }
         const roots = await readRoots();
         const locations = listLocationsFor(detail.works.map(w => w.workKey));
+        const mediaMap = await resolveWorkMediaFromCache(detail.works.map(w => w.workKey), locations, roots);
         sendJson(res, {
             code: 200,
             actor: {
                 ...detail,
                 avatarThumb: avatarThumbOf(detail.avatarSig),
-                works: detail.works.map(w => ({
-                    ...w,
-                    locations: (locations.get(w.workKey) ?? []).map(l => ({ ...l, ...locationPath(l, roots) })),
-                })),
+                works: detail.works.map(w => {
+                    const media = mediaMap.get(w.workKey);
+                    return {
+                        ...w,
+                        coverThumb: media?.coverThumb ?? null,
+                        playPath: media?.playPath ?? null,
+                        locations: (locations.get(w.workKey) ?? []).map(l => ({ ...l, ...locationPath(l, roots) })),
+                    };
+                }),
             },
         });
     }
@@ -142,15 +155,17 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
      * （与「补封面」共用同一套 job/进度/暂停语义）。
      */
     async function fillAvatars(req: ReqLike, res: http.ServerResponse) {
-        const body = (req.body || {}) as { actorIds?: string[] };
+        const body = (req.body || {}) as { actorIds?: string[]; includeExisting?: boolean; onlyWithWorks?: boolean };
         const ids = Array.isArray(body.actorIds) && body.actorIds.length
             ? body.actorIds
-            : listActors({}).filter(a => !a.avatarSig).map(a => a.actorId);
+            : listActors({ minWorks: body.onlyWithWorks ? 1 : 0 })
+                .filter(a => body.includeExisting || !a.avatarSig)
+                .map(a => a.actorId);
         if (!ids.length) {
             sendJson(res, { code: 200, jobId: null, total: 0, message: '没有需要补头像的演员' });
             return;
         }
-        sendJson(res, { code: 200, ...(await startAvatarFillJob(ids, deps.dataDir)) });
+        sendJson(res, { code: 200, ...(await startAvatarFillJob(ids, deps.dataDir, { forceRefresh: body.includeExisting === true })) });
     }
 
     async function work(req: ReqLike, res: http.ServerResponse) {
@@ -210,6 +225,98 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         sendJson(res, { code: 200, actorIds: ids, work: getWorkDetail(body.workKey) });
     }
 
+    async function updateGender(req: ReqLike, res: http.ServerResponse) {
+        const body = (req.body || {}) as { actorId?: string; gender?: ActorGender };
+        if (!body.actorId || (body.gender !== 'female' && body.gender !== 'male' && body.gender !== 'unknown')) {
+            sendJson(res, { code: 400, error: '缺少 actorId 或非法 gender' });
+            return;
+        }
+        await setActorGender(body.actorId, body.gender);
+        sendJson(res, { code: 200, ok: true });
+    }
+
+    async function setManualAvatar(req: ReqLike, res: http.ServerResponse) {
+        const body = (req.body || {}) as { actorId?: string; filePath?: string; url?: string; clear?: boolean };
+        if (!body.actorId || (!body.clear && !body.filePath && !body.url)) {
+            sendJson(res, { code: 400, error: '缺少 actorId，以及 clear / filePath / url 之一' });
+            return;
+        }
+        if (body.clear) {
+            await updateActorAvatar(body.actorId, { avatarUrl: null, avatarSig: null, avatarSource: null });
+            sendJson(res, { code: 200, sig: null, avatarThumb: null });
+            return;
+        }
+        let sig: string | null = null;
+        if (body.filePath) {
+            try {
+                const buf = await fsp.readFile(body.filePath);
+                sig = await cacheAvatarBin(buf);
+            } catch {
+                sendJson(res, { code: 400, error: '读取本地图片失败' });
+                return;
+            }
+            if (!sig) {
+                sendJson(res, { code: 400, error: '不支持的图片格式' });
+                return;
+            }
+            await updateActorAvatar(body.actorId, { avatarSig: sig, avatarSource: 'disk' });
+        } else if (body.url) {
+            const ac = new AbortController();
+            const fetched = await fetchAvatarToBin(body.url, ac.signal);
+            if (!fetched) {
+                sendJson(res, { code: 400, error: '图片地址下载或解码失败' });
+                return;
+            }
+            sig = fetched.sig;
+            await updateActorAvatar(body.actorId, { avatarUrl: body.url, avatarSig: sig, avatarSource: 'manual' });
+        }
+        sendJson(res, { code: 200, sig, avatarThumb: avatarThumbOf(sig) });
+    }
+
+    async function clearAllAvatars(_req: ReqLike, res: http.ServerResponse) {
+        const cleared = await clearAllActorAvatars();
+        sendJson(res, { code: 200, cleared });
+    }
+
+    async function unlinkActorWork(req: ReqLike, res: http.ServerResponse) {
+        const body = (req.body || {}) as { workKey?: string; actorId?: string };
+        if (!body.workKey || !body.actorId) {
+            sendJson(res, { code: 400, error: '缺少 workKey / actorId' });
+            return;
+        }
+        await unlinkWorkActor(body.workKey, body.actorId);
+        sendJson(res, { code: 200, ok: true });
+    }
+
+    async function deleteActorAlias(req: ReqLike, res: http.ServerResponse) {
+        const body = (req.body || {}) as { actorId?: string; aliasNorm?: string };
+        if (!body.actorId || !body.aliasNorm) {
+            sendJson(res, { code: 400, error: '缺少 actorId / aliasNorm' });
+            return;
+        }
+        await removeActorAlias(body.actorId, body.aliasNorm);
+        sendJson(res, { code: 200, ok: true });
+    }
+
+    /**
+     * 清除一部作品的**资料**（不动文件）。
+     * 返回各表实际删掉的行数 —— 界面据此说"清了几项"，避免"点了没反应"。
+     */
+    async function clearMeta(req: ReqLike, res: http.ServerResponse) {
+        const body = (req.body || {}) as { workKey?: string };
+        const key = (body.workKey || '').trim();
+        if (!key) {
+            sendJson(res, { code: 400, error: '缺少 workKey' });
+            return;
+        }
+        const removed = await clearWorkMeta(key);
+        if (!removed.works) {
+            sendJson(res, { code: 404, error: '库里没有这部作品（可能已被清过）' });
+            return;
+        }
+        sendJson(res, { code: 200, removed });
+    }
+
     return [
         ['/library/actors', (req, res) => {
             if (req.method?.toUpperCase() !== 'GET') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
@@ -242,6 +349,30 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         ['/library/work/actors', (req, res) => {
             if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
             return bindActors(req, res);
+        }],
+        ['/library/actor/gender', (req, res) => {
+            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
+            return updateGender(req, res);
+        }],
+        ['/library/actor/avatar', (req, res) => {
+            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
+            return setManualAvatar(req, res);
+        }],
+        ['/library/actors/avatars/clear', (req, res) => {
+            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
+            return clearAllAvatars(req, res);
+        }],
+        ['/library/work/actors/unlink', (req, res) => {
+            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
+            return unlinkActorWork(req, res);
+        }],
+        ['/library/work/meta/clear', (req, res) => {
+            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
+            return clearMeta(req, res);
+        }],
+        ['/library/actor/alias/remove', (req, res) => {
+            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
+            return deleteActorAlias(req, res);
         }],
     ];
 }
@@ -343,6 +474,74 @@ function withParents(p: string): string[] {
         if (cut <= 0) break;
         cur = cur.slice(0, cut);
         out.push(cur);
+    }
+    return out;
+}
+
+/**
+ * 从内存/SQLite 缓存（cache.sqlite + bin.sqlite）零读盘补全作品的封面缩略图与主视频路径。
+ * 按 (serial, parentRel) 批量查一次，避免 N 次查询；缓存未就绪时静默降级为 null。
+ */
+async function resolveWorkMediaFromCache(
+    workKeys: string[],
+    locations: Map<string, WorkLocationRecord[]>,
+    roots: Map<string, string>,
+): Promise<Map<string, { coverThumb: string | null; playPath: string | null }>> {
+    const out = new Map<string, { coverThumb: string | null; playPath: string | null }>();
+    const cacheByParent = new Map<string, FileInfo[]>();
+
+    const loadParent = async (serial: string, parentRel: string): Promise<FileInfo[]> => {
+        const key = `${serial}\0${parentRel.toLowerCase()}`;
+        if (cacheByParent.has(key)) return cacheByParent.get(key)!;
+        let items: FileInfo[] = [];
+        try {
+            const doc = (await findCache(serial, parentRel, 'cover'))
+                ?? (await findCache(serial, parentRel, 'folder'));
+            if (doc && Array.isArray(doc.data)) items = doc.data as FileInfo[];
+        } catch {
+            items = [];
+        }
+        cacheByParent.set(key, items);
+        return items;
+    };
+
+    for (const wk of workKeys) {
+        const locs = locations.get(wk) ?? [];
+        let coverThumb: string | null = null;
+        let playPath: string | null = null;
+
+        for (const loc of locs) {
+            const norm = loc.relPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+            const cut = norm.lastIndexOf('/');
+            const parentRel = cut === -1 ? '' : norm.slice(0, cut);
+            const items = await loadParent(loc.serial, parentRel);
+
+            const hit = items.find(it => {
+                if (it.type === 'work' || it.type === 'image') {
+                    return (it.dir || '').replace(/\\/g, '/').toLowerCase() === norm.toLowerCase();
+                }
+                const full = `${it.dir ? `${it.dir}/` : ''}${it.name}${it.ext ? `.${it.ext}` : ''}`.toLowerCase();
+                return full === norm.toLowerCase();
+            });
+
+            if (!coverThumb && hit?.sig) {
+                const tn = thumbNameOf(hit.sig);
+                if (tn && hasBin(tn)) coverThumb = tn;
+            }
+            if (!playPath) {
+                const resolved = locationPath(loc, roots);
+                if (resolved.online) {
+                    if (loc.kind === 'bare-file') {
+                        playPath = resolved.path;
+                    } else if (hit?.files?.length) {
+                        const vid = hit.files.find(f => !isSubtitleFile(f.name)) ?? hit.files[0];
+                        if (vid?.name) playPath = `${resolved.path}/${vid.name}`;
+                    }
+                }
+            }
+            if (coverThumb && playPath) break;
+        }
+        out.set(wk, { coverThumb, playPath });
     }
     return out;
 }

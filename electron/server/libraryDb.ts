@@ -5,7 +5,7 @@ import path from 'node:path';
 import config from '../config';
 import { ALIAS_MAP } from './assistant/gfriends';
 import type { HitRecord } from './assistant/hits';
-import { normalizeActorName } from './assistant/textNormalize';
+import { normalizeActorName, relOfPath } from './assistant/textNormalize';
 import { rebuildWorkTagsInConn } from './libraryTags';
 
 /**
@@ -68,6 +68,7 @@ function applyPragmasAndSchema(conn: DatabaseSync): void {
         CREATE TABLE IF NOT EXISTS actors (
             actor_id TEXT PRIMARY KEY,
             canonical_name TEXT NOT NULL,
+            gender TEXT NOT NULL DEFAULT 'unknown',
             avatar_url TEXT,
             avatar_sig TEXT,
             avatar_source TEXT,
@@ -152,6 +153,11 @@ function applyPragmasAndSchema(conn: DatabaseSync): void {
             value TEXT NOT NULL
         );
     `);
+
+    const cols = conn.prepare('PRAGMA table_info(actors)').all() as Array<{ name: string }>;
+    if (!cols.some((c) => c.name === 'gender')) {
+        conn.exec("ALTER TABLE actors ADD COLUMN gender TEXT NOT NULL DEFAULT 'unknown'");
+    }
 }
 
 function openSqliteConnection(filePath: string): DatabaseSync {
@@ -254,6 +260,34 @@ function seedAliasMap(conn: DatabaseSync): void {
             }
         }
     });
+}
+
+/**
+ * 一次性迁移：把 `work_locations.rel_path` 里混进来的 `\` 归一成 `/`。
+ *
+ * ⚠️ 判据（`relOfPath`）：rel_path 只允许 `/` 分隔、无首尾分隔符。历史上有 7 行是
+ *    `父目录\子目录/文件名`（某条生产路径用了 `path.join` 再和 `/` 拼）。
+ *    **不只是显示难看**：`PRIMARY KEY (serial, rel_path)` 会把它和规范形式当成两行，
+ *    同一位置存两份、按路径反查会落空。
+ * ⚠️ 归一后若与已有行撞键 ⇒ **丢掉脏的那条**：同一位置留一份就够。
+ * 空跑成本：`instr` 一次全表扫（706 行，微秒级）；修完再跑就是 0 行。
+ */
+function normalizeWorkLocationRels(conn: DatabaseSync): void {
+    const dirty = conn.prepare(
+        'SELECT serial, rel_path FROM work_locations WHERE instr(rel_path, char(92)) > 0',
+    ).all() as Array<{ serial: string; rel_path: string }>;
+    if (!dirty.length) return;
+
+    const exists = conn.prepare('SELECT 1 FROM work_locations WHERE serial = ? AND rel_path = ?');
+    const update = conn.prepare('UPDATE work_locations SET rel_path = ? WHERE serial = ? AND rel_path = ?');
+    const drop = conn.prepare('DELETE FROM work_locations WHERE serial = ? AND rel_path = ?');
+
+    for (const row of dirty) {
+        const clean = relOfPath(row.rel_path);
+        if (!clean || clean === row.rel_path) continue;
+        if (exists.get(row.serial, clean)) drop.run(row.serial, row.rel_path);
+        else update.run(clean, row.serial, row.rel_path);
+    }
 }
 
 /**
@@ -434,6 +468,11 @@ export async function initLibraryDb(dataDir?: string): Promise<void> {
         seedAliasMap(conn);
         await migrateLegacyAssistantHits(targetDir, conn);
         await migrateLegacyJavbusActresses(targetDir, conn);
+
+        // rel_path 归一（混进过 `\` 的旧行），写盘侧已在 `upsertWork` 卡住，这里补历史
+        runInTransaction(conn, () => {
+            normalizeWorkLocationRels(conn);
+        });
 
         // 类型归一：词表版本变了（或库里有没归一的旧记录）就整体重算
         runInTransaction(conn, () => {
