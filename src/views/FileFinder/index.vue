@@ -319,6 +319,14 @@
                 <!-- 空状态：只有一行浅灰小字。不加边框、不加图标、不加按钮 —— 保持极简观感 -->
                 <div v-if="emptyTip" class="empty-tip">{{ emptyTip }}</div>
             </div>
+            <!-- 压暗层（2026-11-30）：视口大小的纯色层。压暗绝不能写在 .image-box 上 ——
+                 opacity<1 是组透明，会逼 Chromium 把几万 px 的滚动内容整块画进离屏表面，
+                 超预算的瓦片渲染成黑（"第一屏正常、越滚越黑"的根因，见 grid.less）。
+                 拍点：随 glow 挂载淡入，scanning 变 false（波浪扫出）即 420ms 退场。 -->
+            <Transition name="dim">
+                <div v-if="glow" class="grid-dim" :class="{ 'is-clearing': glow && !scanning }"
+                    aria-hidden="true"></div>
+            </Transition>
             <ScanGlow
                 v-if="glow"
                 :key="glowKey"
@@ -327,7 +335,7 @@
                 :cancelling="cancelling"
                 :done="scanDone"
                 :pending="scanPending"
-                :capture-target="imageBox"
+                :snapshot="lensShot"
                 @cancel="onScanCancel"
                 @swept="onScanSwept"
                 @closed="glow = ''"
@@ -504,13 +512,14 @@
         <!-- 详情浮层：**单击卡片 = 看详情**（2026-11-28）。有资料才进这里，没资料仍直接看图。
              封面是里的一项，点它/点"看大图"仍然进下面那层放大预览（大图能力原样保留）。 -->
         <WorkDetailOverlay :show="detailOpen" :suspended="previewOpen" :src="previewSrc"
-            :name="previewFile?.name ?? ''" :index="previewIndex" :total="previewTotal"
+            :name="previewFile?.name ?? ''" :index="previewIndex" :total="previewTotal" :zoom="zoomScale"
             :work="previewWork" :loading="detailLoading"
             @close="closeDetail" @prev="stepPreview(-1)" @next="stepPreview(1)" @locate-grid="closeDetail"
-            @open-image="openImageFromDetail" @open-actor="jumpToActor" @refresh-work="loadPreviewWork" />
+            @zoom="onPreviewZoom" @open-actor="jumpToActor" @refresh-work="loadPreviewWork" />
         <!-- 放大预览：自绘浮层（2026-11-27 Stage 4）。纯图片保持原样；已入库作品多一栏资料。 -->
         <WorkPreviewOverlay :show="previewOpen" :src="previewSrc" :name="previewFile?.name ?? ''"
             :index="previewIndex" :total="previewTotal" :zoom="zoomScale" :work="previewWork"
+            :loading="detailLoading"
             @close="closePreview" @prev="stepPreview(-1)" @next="stepPreview(1)" @locate-grid="locateInGrid"
             @zoom="onPreviewZoom" @open-actor="jumpToActor" @refresh-work="loadPreviewWork" />
         <!-- 清单 / 缓存 / 站点规则 2026-10-21 起是**独立页**（左轨切换），不再挂在这里。
@@ -547,7 +556,7 @@ import type { Component } from 'vue';
 import { API_BASE, apiUrl, getAction, postAction } from '@/utils/request';
 import { useContextMenu } from './useContextMenu';
 import { useFileListPopover } from './useFileListPopover';
-import { useScanFlow } from './useScanFlow';
+import { useScanFlow, type ScanMode } from './useScanFlow';
 import { usePickMode } from './usePickMode';
 import { useSearchSlot } from './useSearchSlot';
 import { useScreenData } from './useScreenData';
@@ -1684,9 +1693,10 @@ const enterScreen = async (path: string, mode: OpenMode = 'cover', pl?: NavEntry
         }
         if (focusKey) {
             void nextTick(() => {
-                revealAndFlash(focusKey);
+                const resolved = resolveFocusKey(focusKey);
+                revealAndFlash(resolved);
                 setTimeout(() => {
-                    focusCursor(focusKey);
+                    focusCursor(resolved);
                 }, 80);
             });
         } else {
@@ -2190,7 +2200,7 @@ const openHistory = (path: string, focusKey?: string) => {
     // 已经处于该目录：不重复处理/取数，直接保留当前展示并定位高亮
     if (norm(currentPath.value) === norm(path)) {
         if (focusKey) {
-            void nextTick(() => revealAndFlash(focusKey));
+            void nextTick(() => revealAndFlash(resolveFocusKey(focusKey)));
         }
         return;
     }
@@ -2221,6 +2231,39 @@ const { scanning, scanDone, scanPending, cancelling, scanOk, glow, glowKey, scan
         refreshScreen: reloadCurrentScreen,
         fullPathOf,
     });
+
+/**
+ * 扫描入口（三个菜单动作共用）。动效的透镜素材在 glow 挂载**之前**取：
+ * 让主进程把合成器已画好的那一帧读回来（`ff-capture-page`）。
+ *
+ * 为什么不走渲染层 DOM 序列化（旧 SVG foreignObject 方案）：它要把几百张封面塞进
+ * SVG 重新解码（显存尖峰会把页面已解码的位图挤掉 ⇒ 第一屏正常、越滚越黑），
+ * 而且 foreignObject 重栅格在 Chromium 里只成功一部分（其余是背景色，暗色读作黑、
+ * 浅色读作白）。合成器手里本来就有最终像素 —— 主题切换整页重绘从不发黑，同一个
+ * 道理：读现成的，不自己重画。
+ * 拿不到快照（窗口被遮挡等）就静默降级为无透镜彩浪，扫描照常。
+ */
+const lensShot = ref<string | null>(null);
+/**
+ * 动效退场后立刻丢掉快照：那是一张整块视口的 PNG dataURL（几 MB），
+ * 常驻着既占内存，又会在下一次抓取失败时被当成"这一次的透镜素材"（画面张冠李戴）。
+ */
+watch(glow, (v) => { if (!v) lensShot.value = null; });
+const runScan = async (mode: ScanMode) => {
+    lensShot.value = null;
+    try {
+        const rect = imageBox.value?.getBoundingClientRect();
+        if (rect && rect.width > 0 && rect.height > 0) {
+            const shot = await ipcRenderer.invoke('ff-capture-page', {
+                x: rect.x, y: rect.y, width: rect.width, height: rect.height,
+            });
+            if (typeof shot === 'string') lensShot.value = shot;
+        }
+    } catch {
+        // 快照是锦上添花，失败不影响扫描
+    }
+    void startScan(mode);
+};
 
 /**
  * 扫描动效**扫到顶**的那一刻（淡出开始前）—— 完成音挂这里。
@@ -2331,16 +2374,16 @@ const onMoreSelect = (key: string) => {
     if (key === 'refresh') {
         onRefresh();
     } else if (key === 'update') {
-        void startScan('update');
+        void runScan('update');
     } else if (key === 'fill') {
-        void startScan('fill');
+        void runScan('fill');
     } else if (key === 'reload') {
         dialog.warning({
             title: '重读这一片？',
             content: '忽略缓存，把这一片重新读一遍硬盘。',
             positiveText: '重读',
             negativeText: '取消',
-            onPositiveClick: () => { void startScan('reload'); },
+            onPositiveClick: () => { void runScan('reload'); },
         });
     } else if (key === 'cover') {
         // 带上当前路径：多盘机器上「补封面」能直接把正在看的那块盘选好（离线则留空）
@@ -2446,6 +2489,17 @@ let locateTimer = 0;
  * 为什么是「压暗其余」而不是「把选中项做得更花」：满屏几百格里，加深选中项只会让
  * 它和封面抢眼；压暗其余才是游戏机相册那套通用手法。
  */
+const resolveFocusKey = (target: string): string => {
+    const exact = fileList.value.find(it => keyOf(it) === target);
+    if (exact) return keyOf(exact);
+    const low = target.replace(/\\/g, '/').toLowerCase();
+    const byPath = fileList.value.find(it =>
+        it.dir.replace(/\\/g, '/').toLowerCase() === low
+        || fullPathOf(it).replace(/\\/g, '/').toLowerCase() === low,
+    );
+    return byPath ? keyOf(byPath) : target;
+};
+
 const revealAndFlash = (key: string) => {
     focusCursor(key);
     const box = imageBox.value;
@@ -2456,11 +2510,14 @@ const revealAndFlash = (key: string) => {
 };
 
 /**
- * 单击封面（2026-11-28 起）：**有资料 ⇒ 详情浮层；没资料 ⇒ 直接看图**。
+ * 单击封面（2026-11-29 再定）：**一律进详情浮层**，有资料就显示资料、没有就显示"暂无"。
  *
- * 判据不是"一刀切全进详情"：纯图片目录（主人的日常浏览）原来一次点击就到大图，
- * 多加一层"没资料"的空详情等于把这条路变慢。查库是一次本地 SQLite 往返（C 盘，不碰移动盘），
- * 拿不到就是 `null`，静默降级。
+ * 为什么不再分叉（原来是"有资料⇒详情 / 没资料⇒直接看图"）：
+ *   那样同一个"没资料的片"会有两套渲染 —— 单击进预览层（图占满、`wp-fade-in`）、
+ *   在详情里用方向键翻到它却停在详情层（左图右栏）—— 同一部片两种样子，
+ *   过渡和布局都不一样（2026-11-29 主人：「之前不是说好了吗要一致」）。
+ *   现在入口只有一个：`openDetail`；大图是"在详情里点封面"才进的那一层。
+ *   资料栏由底部按钮控制显隐，没有资料时那里是空态而不是整块消失。
  */
 const onPreviewClick = async (item: WiredFileInfo) => {
     if (performance.now() < navClickLockedUntil) return;
@@ -2468,13 +2525,14 @@ const onPreviewClick = async (item: WiredFileInfo) => {
     const work = await loadWorkFor(item);
     // 无论查到没查到，这条路径都刚查过了 ⇒ 让下面的 watcher 别再发第二次
     loadedWorkPath = pathOf(item);
-    if (!work) {
-        openPreview(item);
-        return;
-    }
-    previewWork.value = work;
+    /**
+     * ⚠️ 查到 `null` 也要**写回**：`previewWork` 是资料栏的唯一真相。
+     *    留着上一部作品的值，再加上 `loadedWorkPath` 已记成新路径（watcher 会提前 return），
+     *    就会出现"点一部没资料的片、显示上一部的详情"（2026-11-29 串台 bug）。
+     */
+    previewWork.value = work ?? null;
     detailLoading.value = false;
-    // 打不开详情（条目没图、进不了序列）时退回看图，别让点击落空
+    // 条目不在可翻页序列里（没有图）时才退回看图，别让点击落空
     if (!openDetail(item)) openPreview(item);
 };
 
@@ -2491,11 +2549,6 @@ const {
     previewKey, previewFile, previewIndex, previewOpen, detailOpen, total: previewTotalRef,
     currentSrc, zoomScale, zoomIn, zoomOut, resetZoom, dispose: disposePreview,
 } = previewApi;
-
-/** 详情里点封面 / 点"看大图"：进放大预览（同一 `previewKey`，关掉大图还停在详情） */
-const openImageFromDetail = () => {
-    if (previewFile.value) openPreview(previewFile.value);
-};
 
 /** 图上那张（模板要 src 字符串，不是 ref） */
 const previewSrc = computed(() => currentSrc.value);
@@ -2575,9 +2628,10 @@ watch(previewKey, () => {
     void loadPreviewWork();
 });
 
-/** 演员 chip：先关预览（释放键盘守卫），再跳「演员」页并打开这位演员 */
+/** 演员 chip：先关预览与详情（释放键盘守卫），再跳「演员」页并打开这位演员 */
 const jumpToActor = (actorId: string) => {
     closePreview();
+    closeDetail();
     void router.push({ path: '/actors', query: { id: actorId } });
 };
 
@@ -2589,7 +2643,8 @@ const {
     keyOf,
     focusCursor,
     // 选中的位置交给既有的补封面弹窗（展开 → 抓取 → 写入，整条链路零改动）
-    openFacesModal: (picks) => assistantModal.value?.setShowModal(true, picks),
+    // 第三个参数是"站在哪"，面板拿它推盘。换封面同样要带 —— 不带就是空盘（2026-11-29 修）
+    openFacesModal: (picks) => assistantModal.value?.setShowModal(true, picks, currentPath.value),
 });
 
 const onKeyup = (e: KeyboardEvent) => {
@@ -2752,6 +2807,8 @@ onActivated(() => {
 
 onDeactivated(() => {
     pageActive.value = false;
+    closePreview();
+    closeDetail();
 });
 
 

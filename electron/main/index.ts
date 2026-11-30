@@ -205,6 +205,24 @@ ipcMain.handle('copyText', async function (_e, text: string) {
 });
 
 /**
+ * 把合成器**已经画好的**页面区域读回来（扫描动效的透镜素材用）。
+ *
+ * 为什么走 capturePage 而不是渲染层自己序列化 DOM：foreignObject 方案要把几百张封面
+ * 塞进 SVG 重新解码，显存尖峰会把页面自己已解码的位图挤掉（症状：第一屏正常、
+ * 越滚越黑）；而合成器手里本来就有最终像素 —— 读现成的，不自己重画。
+ * 调用方必须在动效层挂载**之前**调用，这样拍到的画面是干净的网格。
+ * 失败/空图返回 null，渲染层自行降级（无透镜的纯彩浪）。
+ */
+ipcMain.handle('ff-capture-page', async function (_e, rect: {
+  x: number; y: number; width: number; height: number;
+}) {
+  const win = BrowserWindow.fromWebContents(_e.sender);
+  if (!win || !rect || !(rect.width > 0 && rect.height > 0)) return null;
+  const image = await win.webContents.capturePage(rect);
+  return image.isEmpty() ? null : image.toDataURL();
+});
+
+/**
  * 在资源管理器里定位一个文件（右键菜单「打开所在文件夹」用）。
  * `showItemInFolder`：开资源管理器并**选中**该文件 —— 比 openPath(目录) 多一层"指哪是哪"。
  * 路径归一化与 openFile 同一条规矩（`/` → Windows 形式）；无返回值即成功。

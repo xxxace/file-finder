@@ -362,20 +362,41 @@
     flex-direction: column;
 }
 
-/* 扫描动效期间网格整体失焦（transfer-glow 的第一步：内容先退到后面去）。
-   ⚠️ `filter: blur()` 会整层重新栅格化，面积大就有掉帧风险（STUDY-MOTION §五 的警告）——
-   这里刻意把半径压到 7px、时长 420ms，且只在动效期间存在，动效结束立刻移除。 */
+/* 扫描动效期间网格整体退到后面（transfer-glow 第一步）。
+   ⚠️⚠️ 2026-11-30 定谳（三版同症状反推出来的源码级根因）：**任何让整张滚动内容
+   进 GPU 离屏表面的东西都会黑** —— `filter: blur`（v1）、wrap 里 backdrop-filter（v2）、
+   以及一直没删掉的 `.image-box { opacity: 0.72 }`（v3，组透明）全都一样：
+   Chromium 要把几万 px 的内容先画进一张中间表面再合成，第一屏的瓦片在预算内 ⇒ 正常，
+   超出预算的瓦片画不出来 ⇒ 黑 ——「第一屏正常、越滚越黑、到一定高度全黑」的预算边界就是它。
+   ⇒ `is-glowing` 只留 pointer-events:none，压暗改走 wrap 里**视口大小**的纯色层
+   `.grid-dim`（canvas 色，零离屏表面）。 */
 .image-box.is-glowing {
-    filter: blur(7px) saturate(0.92);
-    opacity: 0.72;
     pointer-events: none;
 }
 
-@media (prefers-reduced-motion: reduce) {
-    .image-box.is-glowing {
-        filter: none;
-        opacity: 0.5;
-    }
+/* 压暗层：铺满网格可视区，颜色跟画布走（深色压向深、浅色洗向浅，等价旧版组透明的观感）。
+   显隐拍点沿用已验收的那套：随 glow 挂载淡入，scanning 变 false（波浪开始扫出）即退场。 */
+.grid-dim {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    opacity: 0.35;
+    pointer-events: none;
+    background: var(--ff-canvas);
+    transition: opacity 420ms ease;
+}
+
+.grid-dim.is-clearing {
+    opacity: 0;
+}
+
+/* 进场淡入（Transition 钩子）；退场走 is-clearing，卸载时 opacity 已是 0，无需 leave */
+.dim-enter-active {
+    transition: opacity 420ms ease;
+}
+
+.dim-enter-from {
+    opacity: 0;
 }
 
 .image-box {
@@ -402,7 +423,6 @@
     padding: var(--ff-content-inset) var(--ff-content-inset) var(--ff-grid-ring-room);
     box-sizing: border-box;
     overflow: hidden auto;
-    transition: filter 420ms ease, opacity 420ms ease;
 
     &.has-bar {
         padding-bottom: calc(var(--ff-grid-ring-room) + 56px);
