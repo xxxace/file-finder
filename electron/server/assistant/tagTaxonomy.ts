@@ -51,8 +51,31 @@ interface TaxonomyRow {
     key: string;
 }
 
-/** 显示名择优：站点优先级 → 名字更短 → 码位序（全部与数据顺序无关） */
+/** 有没有假名（平假/片假）—— 有假名就不是中文名 */
+const hasKana = (s: string): boolean => /[\u3040-\u30ff]/.test(s);
+/** 有没有汉字（简/繁/日汉字都算；`お尻` 这种混着假名的也算"有汉字"，所以要和假名分开判） */
+const hasHan = (s: string): boolean => /[\u4e00-\u9fff]/.test(s);
+
+/**
+ * 显示名的"像不像中文"分档，高的优先：
+ *   3 = 有汉字且无假名（中文/繁体）
+ *   2 = 无假名也无汉字（`69` / `4K` / `3P` 这类本来就该是拉丁的）
+ *   1 = 含假名（日文）
+ */
+const nameTier = (s: string): number => (hasKana(s) ? 1 : hasHan(s) ? 3 : 2);
+
+/**
+ * 显示名择优：中文档 → 站点优先级 → 名字更短 → 码位序（全部与数据顺序无关）。
+ *
+ * ⚠️ **中文档必须排第一位**：词表收多语言写法之后，同一个概念里同时躺着中文、日文（片假名）、
+ *    英文三份名字，而"取更短的"这条老规则在 javbus 站内会把「屁股」输给「お尻」
+ *    （同为 2 字，片假名码位更小）—— 界面于是显示日文。
+ *    这条判据只影响**显示名**，`keyOf` 的身份判定不变。
+ */
 function betterRow(a: TaxonomyRow, b: TaxonomyRow): boolean {
+    const at = nameTier(a.name);
+    const bt = nameTier(b.name);
+    if (at !== bt) return at > bt;
     if (a.pri !== b.pri) return a.pri < b.pri;
     if (a.name.length !== b.name.length) return a.name.length < b.name.length;
     return a.name < b.name;
@@ -85,10 +108,16 @@ export function buildTagTaxonomy(tsv: string): TagTaxonomy {
         names.add(row.name);
 
         const cur = bestByKey.get(row.key);
-        if (!cur || betterRow(row, cur)) {
-            bestByKey.set(row.key, row);
-            displayByKey.set(row.key, row.name);
-        }
+        if (!cur || betterRow(row, cur)) bestByKey.set(row.key, row);
+    }
+
+    /**
+     * 组内一个中文名都没有时，用**概念 key 本身**当显示名 —— key 就是 JavSP 的 `translate`
+     * 列（人工归并出来的概念名），绝大多数是中文；拿组里唯一那份日文名去显示，
+     * 只会让界面出现 `アスリート` 这种没人看得懂的标签。
+     */
+    for (const [key, best] of bestByKey) {
+        displayByKey.set(key, nameTier(best.name) < 3 && hasHan(key) ? key : best.name);
     }
 
     // 归一化名 → 候选（同一串文字在两站可能落到不同概念：42/987 例）
