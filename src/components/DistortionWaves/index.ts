@@ -1,8 +1,6 @@
 export { default as DistortionWaveOverlay } from './DistortionWaveOverlay.vue';
 export { useWaveOverlay } from './useWaveOverlay';
 export type { UseWaveOverlayOptions } from './useWaveOverlay';
-export { captureViewportSnapshot } from './capture';
-export type { ViewportSnapshotOptions } from './capture';
 export { readThemeWavePalette, readElementBackground, cssColorToRgb } from './theme';
 export {
     defaultStyle,

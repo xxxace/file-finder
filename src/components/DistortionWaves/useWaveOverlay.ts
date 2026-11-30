@@ -1,6 +1,5 @@
 import { onBeforeUnmount, onMounted, ref, watch, type Ref } from 'vue';
 import { AuroraWaiting } from './aurora';
-import { captureViewportSnapshot } from './capture';
 import {
     defaultStyle,
     duration,
@@ -18,14 +17,19 @@ import {
     type WaveType,
 } from './model';
 import { WaveRenderer, type DotBuffer } from './renderer';
-import { readElementBackground, readThemeWavePalette } from './theme';
+import { readThemeWavePalette } from './theme';
 
 export interface UseWaveOverlayOptions {
     rootEl: Ref<HTMLElement | null>;
     canvasEl: Ref<HTMLCanvasElement | null>;
     waitingCanvasEl?: Ref<HTMLCanvasElement | null>;
-    /** Optional underlying DOM container to snapshot for WebGL lens refraction & chromatic aberration. */
-    captureTarget?: Ref<HTMLElement | null>;
+    /**
+     * 透镜素材：合成器已画好的页面截图（dataURL，通常经 `ff-capture-page` 在动效层
+     * 挂载**之前**取得）。⚠️ 不再做渲染层 DOM 序列化 —— foreignObject 重栅格只成功
+     * 一部分（其余是背景色）、几百张封面二次解码还有显存尖峰，都是黑屏来源
+     * （2026-11-30 三轮实测）。null ⇒ 优雅降级为无透镜彩浪。
+     */
+    snapshot?: Ref<string | null>;
     /** Whether the async operation is still running (holds wave in breathing anticipation). */
     running: Ref<boolean>;
     type?: WaveType;
@@ -82,6 +86,8 @@ export function useWaveOverlay(opts: UseWaveOverlayOptions) {
     const waitingOpacity = ref(0);
     const elapsedSec = ref(0);
     const isSweeping = ref(false);
+    /** 中央文本面板的不透明度：完成音之后随波浪谢幕（详见 tick 里的尾声段） */
+    const contentOpacity = ref(1);
 
     let raf = 0;
     let observer: ResizeObserver | null = null;
@@ -95,6 +101,8 @@ export function useWaveOverlay(opts: UseWaveOverlayOptions) {
     let sweepStartedAt = 0;
     let lensArrivedAt = 0;
     let hasLens = false;
+    /** 完成音触发（前缘即将扫出顶部）的时刻 —— 文本面板与画布的谢幕都从这拍起算 */
+    let sweptAt = 0;
 
     let vw = 1;
     let vh = 1;
@@ -111,6 +119,18 @@ export function useWaveOverlay(opts: UseWaveOverlayOptions) {
     const front: Front = newFront();
     const spot: Spot = { x: 0, y: 0, a: 0 };
     const frameOpts = { floor: 0, gain: 0, round: true, same: true };
+
+    function applySnapshot(src: string) {
+        if (!renderer || renderer.lost || destroyed) return;
+        const img = new Image();
+        img.onload = () => {
+            if (destroyed || !renderer || renderer.lost) return;
+            renderer.setScreen(img, vw, vh, style.blur, 'content');
+            hasLens = true;
+            lensArrivedAt = performance.now();
+        };
+        img.src = src;
+    }
 
     const minMs = opts.minDurationMs ?? 2000;
     const sweptLeadMs = opts.sweptLeadMs ?? 350;
@@ -169,33 +189,6 @@ export function useWaveOverlay(opts: UseWaveOverlayOptions) {
         }
     }
 
-    async function tryCaptureLens() {
-        const target = opts.captureTarget?.value;
-        const root = opts.rootEl.value;
-        if (!target || !root || !renderer || renderer.lost || destroyed) return;
-
-        const rect = target.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) return;
-
-        const dpr = window.devicePixelRatio || 1;
-        const scale = Math.min(dpr, 1.5, Math.sqrt(MAX_PIXELS / (rect.width * rect.height)));
-        try {
-            const snap = await captureViewportSnapshot(target, {
-                width: rect.width,
-                height: rect.height,
-                scale,
-                background: readElementBackground(target),
-                skip: (el) => el.hasAttribute('data-dw-skip'),
-            });
-            if (!snap || destroyed || !renderer || renderer.lost) return;
-            renderer.setScreen(snap, vw, vh, style.blur, 'content');
-            hasLens = true;
-            lensArrivedAt = performance.now();
-        } catch {
-            // Degrade gracefully to lens-free colorful wave
-        }
-    }
-
     function finish() {
         if (done) return;
         done = true;
@@ -245,16 +238,24 @@ export function useWaveOverlay(opts: UseWaveOverlayOptions) {
 
         const veilFadeOut = smooth(launchAt, Math.max(clearAt, launchAt + 0.05), p);
         veilOpacity.value = fadeIn * (1 - veilFadeOut) * 0.62;
-        lightsOpacity.value = fadeIn;
+
+        // ⚠️ 尾声：完成音（swept）一响就开始谢幕，别等整条时间线走完 ——
+        //    rimFade/hairlineFade 的余晖还有 ~1s，而中央文本面板没有自己的退场，
+        //    会挂着"完成"呆到最后一帧才瞬间消失（2026-11-30 主人报的"延迟消失"）。
+        //    节拍：文本 250ms 先走 → 画布余晖 600ms 淡掉 → 700ms 收尾关闭。
+        const tail = swept ? smooth(0, 600, now - sweptAt) : 0;
+        lightsOpacity.value = fadeIn * (1 - tail);
+        contentOpacity.value = 1 - (swept ? smooth(0, 250, now - sweptAt) : 0);
 
         // Trigger completion sound right before the wave crest reaches the top edge
         const remainingToClearMs = (clearAt - p) * totalSec * 1000;
         if (!swept && remainingToClearMs <= sweptLeadMs) {
             swept = true;
+            sweptAt = now;
             opts.onSwept?.();
         }
 
-        if (raw >= 1) {
+        if (raw >= 1 || (swept && now - sweptAt >= 700)) {
             finish();
             return;
         }
@@ -323,7 +324,18 @@ export function useWaveOverlay(opts: UseWaveOverlayOptions) {
         }
 
         rebuildStyleAndGeometry();
-        void tryCaptureLens();
+
+        // 透镜素材：挂在 opts.snapshot 上。素材在动效层挂载**之前**就应取得
+        // （capturePage 在 glow 置位前调用，拍到的画面才是干净的网格）
+        if (opts.snapshot) {
+            watch(
+                opts.snapshot,
+                (s) => {
+                    if (s) applySnapshot(s);
+                },
+                { immediate: true },
+            );
+        }
 
         observer = new ResizeObserver(() => rebuildStyleAndGeometry());
         observer.observe(root);
@@ -349,6 +361,7 @@ export function useWaveOverlay(opts: UseWaveOverlayOptions) {
         veilOpacity,
         lightsOpacity,
         waitingOpacity,
+        contentOpacity,
         elapsedSec,
         isSweeping,
     };

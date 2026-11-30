@@ -1,7 +1,7 @@
 <template>
     <DistortionWaveOverlay
         :running="running"
-        :capture-target="captureTarget"
+        :snapshot="snapshot ?? null"
         type="vertical"
         :min-duration-ms="2000"
         :swept-lead-ms="350"
@@ -59,8 +59,8 @@ const props = defineProps<{
     done?: number;
     /** 还没扫的目录数 */
     pending?: number;
-    /** 底层网格容器，供 WebGL 透镜采样 */
-    captureTarget?: HTMLElement | null;
+    /** 透镜素材：合成器截图（dataURL），在动效层挂载前经 `ff-capture-page` 取得 */
+    snapshot?: string | null;
 }>();
 
 const emit = defineEmits<{ cancel: []; closed: []; swept: [] }>();
