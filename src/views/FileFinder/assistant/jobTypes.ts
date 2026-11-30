@@ -38,3 +38,9 @@ export interface JobSnapshot<Row = unknown> {
 /** 跑着或暂停着 —— 轮询在这两种状态都不停（暂停中用户随时会点「继续」） */
 export const isLiveJob = (job: JobSnapshot | null | undefined): boolean =>
     job?.status === 'running' || job?.status === 'paused';
+
+/*
+ * 行类型（`GrabRowLike` / `ScanTargetLike` / `ApplyRowLike`）**继续住在 `coverModel.ts`**：
+ * 那是"服务端行 → 界面行"的唯一定义处，补资料与补封面读的是服务端**同一个** `GrabRow`。
+ * 在这里另起一份 = 同一个接口两套字段名，迟早点炸（2026-11-29 差一点就这么做了）。
+ */

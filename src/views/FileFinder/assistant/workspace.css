@@ -953,6 +953,34 @@
     gap: var(--ff-sp-2);
 }
 
+/**
+ * 任务明细行：**与 `.ffw-row` 同一套视觉**（底 / 圆角 / padding / 入场动画 / hover），
+ * 只把那套补封面专用的 6 列 grid 换成自适应 flex —— 明细行的列随任务类型变
+ * （补资料没有头像列、补头像没有路径列），写死 grid 就得给每种任务各抄一份列定义。
+ *
+ * ⚠️ 不复用 `.ffw-row` 再覆盖 `grid-template-columns`：那会让两个面板的行定义纠缠，
+ *    改补封面的列宽会波及任务明细。
+ */
+.ffw-task-row {
+    display: flex;
+    align-items: center;
+    gap: var(--ff-sp-2);
+    padding: 7px 12px;
+    border-radius: var(--ff-r-ctl);
+    background: var(--ff-panel);
+    transition: background-color var(--ff-dur-hover) ease;
+    animation: ffw-enter-up var(--ff-dur-move) var(--ff-ease-move) both;
+}
+
+.ffw-task-row:hover {
+    background: var(--ff-raised);
+}
+
+/* 正被处理的那几行：左侧一条高亮竖线，**不铺底色** —— 铺了会盖掉状态色（同 .ffw-row.is-sel 的理由） */
+.ffw-task-row[data-busy='1'] {
+    box-shadow: inset 2px 0 0 var(--ff-highlight-line);
+}
+
 .ffw-row {
     display: grid;
     /* 状态列给它量够的位置：「已匹配 · JavBus」实测 103px，100px 会顶到「换图」 */

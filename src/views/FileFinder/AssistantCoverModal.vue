@@ -7,7 +7,7 @@
         content-style="padding: 0; height: 100%"
         @update:show="onModalShowChange"
     >
-        <AssistantShell title="补封面" @close="setShowModal(false)">
+        <AssistantShell :title="metaOpen ? '补全影片资料' : '补封面'" @close="setShowModal(false)">
             <template #meta>
                 <template v-if="faceMode">
                     待换 <b>{{ items.length }}</b> 部
@@ -49,14 +49,22 @@
                         <i />
                         分类目录跳过 {{ scan.skippedCategory }}
                     </template>
-                    <!-- 补全影片资料（2026-11-27 Stage 3）：**只写库、不动盘**。
-                         它是"补封面"的兄弟动作而不是其中一步 —— 所以放在元信息行里当入口，
-                         不混进"抓取 → 选图 → 写入"那条主流程。 -->
-                    <template v-if="!faceMode">
+                    <template v-if="metaOpen">
                         <i />
-                        <button type="button" class="ffw-meta-link" :disabled="enrich.running"
-                            v-tip="enrichTip" @click="startEnrich">
-                            {{ enrich.running ? `补资料 ${enrich.text}` : '补全影片资料' }}
+                        <button type="button" class="ffw-meta-link" v-tip="'回到补封面'" @click="metaOpen = false">
+                            ← 补封面
+                        </button>
+                        补资料 <b>{{ metaStatusText }}</b>
+                        · 数据源 javdb
+                    </template>
+                    <!-- 补全影片资料（2026-11-29 重构）：点进去先看**清单**，勾了才跑。
+                         它是"补封面"的兄弟动作而不是其中一步 —— 所以放在元信息行里当入口。 -->
+                    <template v-else-if="!faceMode">
+                        <i />
+                        <button type="button" class="ffw-meta-link" :disabled="busy"
+                            v-tip="'扫描已识别番号但资料不全的作品，抓站写入资料库（不改动盘上任何文件）'"
+                            @click="metaOpen = true">
+                            补全影片资料
                         </button>
                     </template>
                     <!-- 系统盘上没人引用的抽帧帧：只给一条去设置清理的入口，不在工作流里插动作 -->
@@ -71,7 +79,7 @@
 
             <template #tools>
                 <n-popover
-                    v-if="siteOptions.length"
+                    v-if="siteOptions.length && !metaOpen"
                     trigger="click"
                     placement="bottom-end"
                     :show-arrow="false"
@@ -126,6 +134,11 @@
                 </button>
             </template>
 
+            <!-- 补资料视图：清单 / 明细 / 报告（状态在 useMetadataTask，不在这里持有） -->
+            <MetadataStage v-if="metaOpen" :task="metaTask" />
+
+            <!-- 补封面视图（下面这一整块保持原样，一行没改） -->
+            <template v-if="!metaOpen">
             <SkeletonList v-if="scanLoading" variant="card" :count="8" />
 
             <div v-else-if="!items.length" class="ffw-empty">
@@ -183,9 +196,40 @@
                     </div>
                 </details>
             </template>
+            </template>
 
             <template #dock>
+                <!-- 补资料任务条：复用同一个 TaskDock（纯展示，只认 phase/ratio/status/detail） -->
                 <TaskDock
+                    v-if="metaOpen"
+                    :phase="metaDock.phase"
+                    :ratio="metaDock.ratio"
+                    :status="metaDock.status"
+                    :detail="metaDock.detail"
+                >
+                    <template #actions>
+                        <button
+                            v-if="metaTask.phase.value === 'pick'"
+                            type="button"
+                            class="ffw-btn ffw-btn--primary"
+                            :disabled="!!metaStartBlocked"
+                            v-tip="metaStartBlocked || '抓站写入资料库，不动盘上任何文件'"
+                            @click="metaTask.start()"
+                        >
+                            开始补资料 {{ metaTask.selected.value.size }} 部
+                            <n-icon :component="ArrowForwardOutline" :size="13" />
+                        </button>
+                        <template v-else-if="metaTask.live.value">
+                            <button v-if="metaTask.job.value?.status === 'running'" type="button"
+                                class="ffw-btn" @click="metaTask.pause()">暂停</button>
+                            <button v-else type="button" class="ffw-btn" @click="metaTask.resume()">继续</button>
+                            <button type="button" class="ffw-btn ffw-btn--danger" @click="askStopMeta">终止</button>
+                        </template>
+                    </template>
+                </TaskDock>
+
+                <TaskDock
+                    v-else
                     :phase="task.phase"
                     :ratio="task.ratio"
                     :status="task.status"
@@ -402,6 +446,8 @@ import { resolveDriveContext } from './assistant/driveContext';
 import { isLiveJob } from './assistant/jobTypes';
 import type { JobSnapshot } from './assistant/jobTypes';
 import { useAssistantJob } from './assistant/useAssistantJob';
+import { useMetadataTask } from './assistant/useMetadataTask';
+import MetadataStage from './assistant/MetadataStage.vue';
 import { TOOLBAR_SELECT } from './assistant/toolbarSelect';
 import { holdScanBeat } from './assistant/scanBeat';
 
@@ -460,72 +506,13 @@ const selectedSerial = ref<string | null>(null);
  */
 const scope = ref('');
 
-/**
- * 「补全影片资料」的独立小状态机。
+/*
+ * 「补全影片资料」原来的独立小状态机（`enrich` ref + 手写 `pollEnrich`）已在 2026-11-29 删除。
  *
- * ⚠️ 它**刻意不并入**封面卡片模型：那条模型的行必须带 `source`（封面字节来源），
- * 而补资料的作品一行字节都没有 —— 混进去就会在界面上变成一堆"待写入但没有图"的卡。
- * 所以只报一个进度数字，结果落在 `library.sqlite`，界面靠刷新/演员页去看。
+ * 它只报一个进度数字：读不到逐项原因、没有暂停/终止、关掉面板就找不回来。
+ * 现在整条流程由 `useMetadataTask`（状态，住在 composable）+ `MetadataStage`（主区）
+ * + 本文件的 dock 分支（任务条）承担 —— 底栏和主区分属两个插槽，状态只能住在它们共同的上一层。
  */
-const enrich = ref({ running: false, text: '' });
-let enrichTimer = 0;
-const enrichTip = '扫描已识别番号但资料不全的作品，抓站写入资料库（不改动盘上任何文件）';
-
-function stopEnrichPoll() {
-    window.clearInterval(enrichTimer);
-    enrichTimer = 0;
-}
-
-async function startEnrich() {
-    if (enrich.value.running) return;
-    const serial = selectedSerial.value;
-    if (!serial) {
-        notify('info', '补全资料', '先选一块盘');
-        return;
-    }
-    enrich.value = { running: true, text: '准备中…' };
-    try {
-        const res = await postAction(`${API_BASE}/assistant/jobs`, {
-            kind: 'metadata', serial, relPath: scope.value || '',
-        });
-        if (!res?.jobId) {
-            enrich.value = { running: false, text: '' };
-            notify('info', '补全资料', res?.message || '没有需要补的作品');
-            return;
-        }
-        pollEnrich(String(res.jobId));
-    } catch (e) {
-        enrich.value = { running: false, text: '' };
-        notify('error', '补全资料', String(e));
-    }
-}
-
-function pollEnrich(jobId: string) {
-    stopEnrichPoll();
-    enrichTimer = window.setInterval(async () => {
-        try {
-            const res = await getAction(`${API_BASE}/assistant/jobs?id=${encodeURIComponent(jobId)}`);
-            const job = res?.job as JobSnapshot | undefined;
-            if (!job) {
-                stopEnrichPoll();
-                enrich.value = { running: false, text: '' };
-                return;
-            }
-            const p = job.progress;
-            enrich.value = { running: true, text: `${p.processed}/${p.total}` };
-            if (!isLiveJob(job)) {
-                stopEnrichPoll();
-                enrich.value = { running: false, text: '' };
-                notify('success', '补全资料', job.message || `完成：命中 ${p.hits} 部`);
-                emit('refresh');
-            }
-        } catch {
-            // 轮询失败不打断：下一次再来
-        }
-    }, 800);
-}
-
-onBeforeUnmount(stopEnrichPoll);
 /** 打开面板时站的那一层。范围 chip 靠它在「当前文件夹 ⇄ 整个盘」之间来回切 */
 const openScope = ref('');
 const scan = ref<ScanResult | null>(null);
@@ -568,16 +555,103 @@ const {
     pause: pauseFrame, resume: resumeFrame, stop: stopFrame, detach: detachFrame,
 } = useAssistantJob(onFrameSettled, msg => notify('error', '操作没生效', msg));
 
-const busy = computed(() =>
-    scanLoading.value || isLiveJob(grabJob.value) || isLiveJob(applyJob.value)
-    || isLiveJob(frameJob.value) || challengeRunning.value);
-
 /** 盘在线才允许动盘（抓取/抽帧/写入）。离线时按钮置灰并说明原因 —— 扫描照旧可用 */
 const canOperate = computed(() => {
     if (!selectedSerial.value) return false;
     const d = disks.value.find(x => x.serial === selectedSerial.value);
     return !d || d.online !== false;
 });
+
+// ── 补资料：清单 → 执行 → 报告（状态住在 composable，视图分属 stage / dock 两个插槽） ──
+/** 打开后整个面板切到「补资料」形态；关回去时任务不停，底栏 pill 能把人带回来 */
+const metaOpen = ref(false);
+const metaTask = useMetadataTask({
+    getSerial: () => selectedSerial.value || '',
+    getScope: () => scope.value || '',
+    onDone: () => emit('refresh'),
+});
+watch(metaOpen, (on) => {
+    if (!on) return;
+    // 已经有任务（跑着 / 暂停 / 刚跑完）就回到它 —— 重进不该把结果冲成一张空清单
+    if (metaTask.job.value) return;
+    void metaTask.scan();
+});
+
+/** 顶栏摘要：没跑报待补数，跑着报进度，暂停要明说暂停 */
+const metaStatusText = computed(() => {
+    const j = metaTask.job.value;
+    if (!j) return `${metaTask.selected.value.size} 部`;
+    const p = j.progress;
+    if (j.status === 'paused') return `已暂停 ${p.processed}/${p.total}`;
+    return `${p.processed}/${p.total}`;
+});
+
+/**
+ * 底栏四字段的映射。
+ * `TaskDock` 是纯展示组件（它不认识 job、也不知道暂停该调哪个接口），
+ * 所以"状态 → 视觉"的翻译只写在这一处：两个任务条共用同一份皮，不共享任何 if。
+ */
+const metaDock = computed(() => {
+    const j = metaTask.job.value;
+    if (metaTask.phase.value === 'pick') {
+        const n = metaTask.selected.value.size;
+        return {
+            phase: 'idle' as const, ratio: 0,
+            status: `待补 ${metaTask.candidates.value.length} 部`,
+            // 补资料的数据源是**固定**的（javdb），所以这里只报数量，不再提"选几个"
+            detail: n ? `已选 ${n} 部 · 数据源 javdb` : '勾了才会跑',
+        };
+    }
+    if (metaTask.phase.value === 'report' || !j) {
+        return { phase: 'done' as const, ratio: 1, status: metaTask.report.value.headline, detail: '' };
+    }
+    const p = j.progress;
+    const paused = j.status === 'paused';
+    return {
+        phase: (paused ? 'pause' : 'run') as 'pause' | 'run',
+        ratio: p.total ? Math.min(1, p.processed / p.total) : 0,
+        status: `${paused ? '已暂停' : '补资料'} ${p.processed}/${p.total}`,
+        detail: `命中 ${p.hits} · 未命中 ${p.misses}${p.blocked ? ` · 被拦 ${p.blocked}` : ''}`,
+    };
+});
+
+/**
+ * 「开始补资料」为什么点不动 —— **空串才可点**，否则这句话就是按钮上的说明。
+ *
+ * ⚠️ 不要用一串 `:disabled="a || b || c"`：写成串的下场是"按钮灰着，
+ *    用户不知道卡在哪一条"（2026-11-29 主人报「选了内容仍然点不动」）。
+ * ⚠️ **不查 `canOperate`（盘在线）**：补资料只写 `library.sqlite`，移动盘一个字节都不写。
+ *    拿"动盘"的判据卡它，等于让"移动盘没插"变成"资料永远补不了" ——
+ *    而移动盘本来就常年不插着。
+ * ⚠️ 数据源也不列入阻断：空选择在后端就是"按规则顺序跑（javbus 优先）"。
+ */
+const metaStartBlocked = computed(() => {
+    if (!selectedSerial.value) return '先在上面选一块盘（离线盘也可以，补资料不动盘）';
+    if (!metaTask.selected.value.size) return '先在清单里勾至少一部';
+    return '';
+});
+
+/** 终止必须二次确认：取消了以后"已抓到的留着、没跑到的丢了"，这句话要提前说（不能让按钮制造"全撤销"的错觉） */
+async function askStopMeta() {
+    const ok = await dialog.ask({
+        title: '终止补资料？',
+        content: '已经抓到的会保留并写入资料库；还没轮到的就丢弃了，下次要重新跑。',
+        positiveText: '终止',
+        negativeText: '继续跑',
+        maskClosable: false,
+    });
+    if (ok) await metaTask.stop();
+}
+
+/**
+ * 任何任务在飞都算忙。
+ * ⚠️ 补资料**必须**算进来：它是唯一"只写库、不动盘"的任务，漏了它就会出现
+ *    「补资料还在跑，却能再点开始抓取」—— 两条链路同时打站点、抢着写库（2026-11-29）。
+ */
+const busy = computed(() =>
+    scanLoading.value || isLiveJob(grabJob.value) || isLiveJob(applyJob.value)
+    || isLiveJob(frameJob.value) || challengeRunning.value
+    || metaTask.live.value);
 
 // ── 范围：扫哪儿 ─────────────────────────────────────────────
 /** 范围尾名。整盘 → 「整个盘」；否则只显示最后一段（全路径在 title 里） */
@@ -893,13 +967,15 @@ const siteOptions = ref<{ label: string; value: string; enabled: boolean }[]>([]
 const selectedSiteIds = ref<string[]>([]);
 
 const siteSummaryText = computed(() => {
+    // 补资料时这个下拉的含义是"数据源"，补封面时是"站点" —— 同一个控件，两种叫法
+    const prefix = metaOpen.value ? '数据源' : '站点';
     const n = selectedSiteIds.value.length;
-    if (!n) return '站点：未选';
+    if (!n) return `${prefix}：未选`;
     if (n === 1) {
         const hit = siteOptions.value.find(s => s.value === selectedSiteIds.value[0]);
-        return `站点：${hit?.label || selectedSiteIds.value[0]}`;
+        return `${prefix}：${hit?.label || selectedSiteIds.value[0]}`;
     }
-    return `站点：${n} / ${siteOptions.value.length}`;
+    return `${prefix}：${n} / ${siteOptions.value.length}`;
 });
 
 const toggleSiteId = (id: string) => {
@@ -1302,18 +1378,25 @@ const setShowModal = async (v: boolean, picks?: FacePick[], presetPath?: string)
     filterMode.value = 'all';
     await Promise.all([loadDisks(), loadSites()]);
 
-    // 自动带盘：只在「补封面」（没有 picks）时做。
+    // 自动带盘：**只看有没有 presetPath**，与有没有 picks 无关。
+    // ⚠️ 旧实现把 `!picks?.length` 也写成条件（当时认为"换封面"不需要预选盘）——
+    //    结果从某部作品点「换封面」进来时盘永远是空的，而换封面比补封面**更**需要知道在哪块盘。
     // ⚠️ 不能加 `&& !selectedSerial` —— 那会让它只在本次会话第一次打开时成立，
-    //    之后从哪块盘右键都还停在上一次的盘上（对着 E 盘操作、动的却是 D 盘）。
-    if (!picks?.length && presetPath) {
+    //    之后从哪块盘进来都还停在上一次的盘上（对着 E 盘操作、动的却是 D 盘）。
+    // ⚠️ **不看 `online`**（2026-11-29 改）：原来"离线盘不预选"，结果移动盘一拔，
+    //    从任何入口进来盘都是空的，用户还得自己去下拉里翻出那块盘。
+    //    「预选哪块盘」和「允不允许写盘」是两件事 —— 后者由 `canOperate` 在动作按钮上拦。
+    if (presetPath) {
         const ctx = await resolveDriveContext({ currentPath: presetPath });
-        const online = ctx.serial && disks.value.find(d => d.serial === ctx.serial)?.online !== false;
-        if (online) {
+        if (ctx.serial) {
             selectedSerial.value = ctx.serial;
-            // 站在哪就补哪：主界面在某个子目录里点进来，范围就是那个子目录（含其子树）。
-            // 离线盘不带范围（本来也不预选盘），保持空白。
-            // `scope` 由下面的 `runScan(openScope)` 在扫描成功后提交，这里只记"打开时在哪"。
-            openScope.value = ctx.relPath;
+            /**
+             * 范围**只在盘在线时**跟随：盘离线时保持整盘。
+             * ⚠️ 曾经连着盘一起带 ⇒ 离线盘也算出 `relPath`，于是"补资料"被悄悄
+             *    收窄到某个子目录：整盘 25 部待补，界面只看到 1 部（2026-11-29 实测对不上账）。
+             *    盘离线时用户是要"把这盘的资料补齐"，不是"只补我正站着的这一格"。
+             */
+            if (ctx.online) openScope.value = ctx.relPath;
         }
     }
 
