@@ -1,0 +1,14 @@
+{
+  "repaired_rows_scanned": 3,
+  "rewritten": 0,
+  "merged": 3,
+  "backslash_rows_left": 0,
+  "total_rows": 232,
+  "maguro_hits_after": 1,
+  "hits": [
+    {
+      "rel_path_has_backslash": false,
+      "type": "work"
+    }
+  ]
+}

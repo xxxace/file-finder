@@ -1,0 +1,65 @@
+{
+  "db": "cache.sqlite (readOnly)",
+  "keyword_masked": "MAG****030",
+  "total_cover_rows": 235,
+  "hit_rows": 2,
+  "total_hits": 2,
+  "report": [
+    {
+      "serial_masked": "********",
+      "rel_path_masked": "******/*****",
+      "count_in_doc": 5,
+      "item": {
+        "dir": "******/*****/**********",
+        "dir_len": 23,
+        "name": "MAG****030",
+        "name_codepoints": "4d,41,47,55,52,4f,2d,30,33,30",
+        "name_bytes": 10,
+        "type": "work",
+        "size": 2700549016
+      },
+      "dedupKey_masked": "***************/*****/**************************",
+      "suspicious_whitespace": false
+    },
+    {
+      "serial_masked": "********",
+      "rel_path_masked": "******\\*****",
+      "count_in_doc": 5,
+      "item": {
+        "dir": "******\\*****/**********",
+        "dir_len": 23,
+        "name": "MAG****030",
+        "name_codepoints": "4d,41,47,55,52,4f,2d,30,33,30",
+        "name_bytes": 10,
+        "type": "image",
+        "size": 2700430179
+      },
+      "dedupKey_masked": "***************\\*****/***************************",
+      "suspicious_whitespace": false
+    }
+  ]
+}
+{
+  "total_rows": 235,
+  "backslash_rows": 3,
+  "rows": [
+    {
+      "serial": "********",
+      "rel_path_masked": "******\\****",
+      "mode": "cover",
+      "count": 2
+    },
+    {
+      "serial": "********",
+      "rel_path_masked": "******\\*****",
+      "mode": "cover",
+      "count": 5
+    },
+    {
+      "serial": "********",
+      "rel_path_masked": "******\\****",
+      "mode": "cover",
+      "count": 1
+    }
+  ]
+}

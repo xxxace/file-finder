@@ -1,0 +1,193 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>影片资料管线 · 方案（待验收）</title>
+<style>
+  :root{
+    --bg:#0d0f11; --card:#16181b; --card2:#1c1f23;
+    --line:rgba(255,255,255,.09); --line2:rgba(255,255,255,.16);
+    --tx:#e9eaec; --tx2:#969ba1; --tx3:#6b7075;
+    --teal:#5DCAA5; --teal-bg:rgba(93,202,165,.10);
+    --amber:#EF9F27; --amber-bg:rgba(239,159,39,.10);
+    --red:#E24B4A;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; padding:48px 24px 72px;
+    background:var(--bg); color:var(--tx);
+    font:400 14px/1.7 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:880px;margin:0 auto}
+  h1{font-size:24px;font-weight:500;margin:0 0 6px;letter-spacing:-.01em}
+  .sub{color:var(--tx2);font-size:13px;margin:0 0 40px}
+  h2{font-size:15px;font-weight:500;margin:44px 0 14px;display:flex;align-items:baseline;gap:10px}
+  h2 .no{color:var(--tx3);font-size:12px;font-variant-numeric:tabular-nums}
+  h3{font-size:13px;font-weight:500;color:var(--tx2);margin:22px 0 8px}
+  p{margin:0 0 10px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:18px 20px}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  .grid2{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}
+  .k{font-size:12px;color:var(--tx3);letter-spacing:.04em;text-transform:uppercase;margin-bottom:8px}
+  .v{font-size:14px;line-height:1.65}
+  .big{font-size:22px;font-weight:500;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+  ul{margin:8px 0 0;padding-left:18px}
+  li{margin:5px 0}
+  code{font:12px/1.5 ui-monospace,"Cascadia Mono",Consolas,monospace;background:rgba(255,255,255,.06);padding:1px 5px;border-radius:4px;color:#cfd3d8}
+  .teal{color:var(--teal)} .amber{color:var(--amber)} .muted{color:var(--tx2)} .dim{color:var(--tx3)}
+  .flag{display:inline-block;font-size:11px;padding:1px 7px;border-radius:20px;vertical-align:1px}
+  .zero{color:var(--teal);font-weight:500}
+  .flag.t{color:var(--teal);background:var(--teal-bg);border:1px solid rgba(93,202,165,.25)}
+  .flag.a{color:var(--amber);background:var(--amber-bg);border:1px solid rgba(239,159,39,.25)}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin-top:10px}
+  th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line)}
+  th{color:var(--tx3);font-weight:400;font-size:12px;letter-spacing:.03em}
+  td.num{font-variant-numeric:tabular-nums;color:var(--tx2)}
+  tr:last-child td{border-bottom:0}
+  .stage{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:0;margin-bottom:12px;overflow:hidden}
+  .stage-h{display:flex;align-items:center;gap:12px;padding:14px 20px;background:var(--card2);border-bottom:1px solid var(--line)}
+  .stage-n{width:26px;height:26px;border-radius:8px;display:grid;place-items:center;font-size:12px;font-weight:500;flex:none}
+  .stage-n.on{background:var(--teal-bg);color:var(--teal);border:1px solid rgba(93,202,165,.3)}
+  .stage-n.off{background:rgba(255,255,255,.04);color:var(--tx3);border:1px solid var(--line)}
+  .stage-t{font-size:14px;font-weight:500}
+  .stage-s{font-size:12px;color:var(--tx3);margin-left:auto}
+  .stage-b{padding:16px 20px}
+  .row{display:grid;grid-template-columns:64px 1fr;gap:14px;padding:7px 0;font-size:13px;border-bottom:1px dashed rgba(255,255,255,.05)}
+  .row:last-child{border-bottom:0}
+  .row .lab{color:var(--tx3);font-size:12px}
+  .note{border-left:2px solid var(--amber);background:var(--amber-bg);padding:12px 16px;border-radius:0 8px 8px 0;font-size:13px;margin:14px 0}
+  .note.bad{border-color:var(--red);background:rgba(226,75,74,.08)}
+  .note.ok{border-color:var(--teal);background:var(--teal-bg)}
+  .foot{margin-top:56px;padding-top:20px;border-top:1px solid var(--line);color:var(--tx3);font-size:12px}
+  @media(max-width:720px){.grid3,.grid2{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>影片资料管线 · 方案</h1>
+<p class="sub">2026-11-27 · 待你验收 · 先小批量跑，跑通再谈全量</p>
+
+<h2><span class="no">01</span>要解决的三件事</h2>
+<div class="grid3">
+  <div class="card">
+    <div class="k">补全</div>
+    <div class="v">标题 · 年份 · 系列 · 时长 · 厂牌 · 类型 · 简介<br><span class="dim">＋ 演员表</span></div>
+  </div>
+  <div class="card">
+    <div class="k">归并</div>
+    <div class="v">演员一人多名，一次归干净<br><span class="dim">之后本地匹配，不再联网</span></div>
+  </div>
+  <div class="card">
+    <div class="k">字幕</div>
+    <div class="v">回收旁挂文件<br><span class="dim">唯一要写移动盘的环节</span></div>
+  </div>
+</div>
+<p class="muted" style="margin-top:14px">共同点：全部落本地库。<strong>抓取失败不阻塞</strong>，已入库的记录永远可用。</p>
+
+<h2><span class="no">02</span>已经确定的底子（不用再争）</h2>
+<div class="card">
+  <table>
+    <tr><th style="width:120px">项目</th><th style="width:88px">状态</th><th>说明</th></tr>
+    <tr><td>作品 / 位置 / 演员表</td><td><span class="flag t">已有</span></td><td><code>works</code> <code>work_locations</code> <code>work_actors</code> <code>actors</code> <code>actor_aliases</code> <code>actor_site_refs</code> —— 在 <code>feat/vertical-workbench</code></td></tr>
+    <tr><td>类型（tag）</td><td><span class="flag a">缺</span></td><td>现在只是 <code>tags_json</code> 原始字符串数组，没有类型表</td></tr>
+    <tr><td>演员别名来源</td><td><span class="flag t">已定</span></td><td>外部谱系站，正查反查都通（你已验）</td></tr>
+    <tr><td>类型对照表</td><td><span class="flag t">已定</span></td><td>JavSP 两张 CSV：<code>genre_javdb</code> 668 行 / <code>genre_javbus</code> 727 行，<code>translate</code> 列就是规范名</td></tr>
+    <tr><td>字幕</td><td><span class="flag a">零</span></td><td>只有扩展名识别，没有回收</td></tr>
+  </table>
+</div>
+
+<h2><span class="no">03</span>第一阶段：小批量测量（先做这个，零写盘）</h2>
+<p>你说 5 个站不是每个都有用 —— 那就别猜，<strong>用 8 部片 × 6 个站量一遍</strong>。这一阶段不写任何东西，只产出一张表。</p>
+
+<h3>选片覆盖 8 种情况</h3>
+<div class="grid2">
+  <div class="card" style="padding:14px 18px"><div class="v">① 主流有码　② 无码/流出<br>③ FC2　④ 冷门老片</div></div>
+  <div class="card" style="padding:14px 18px"><div class="v">⑤ 多演员　⑥ 系列作<br>⑦ 库里已入库但缺字段　⑧ 极可能查无</div></div>
+</div>
+
+<h3>每部片 × 每站记录 6 项</h3>
+<div class="card">
+  <table>
+    <tr><th style="width:130px">站点</th><th>搜到</th><th>8 字段有几个</th><th>tag 带 id</th><th>演员带主页</th><th>字幕</th><th style="width:70px">判</th></tr>
+    <tr><td>javbus</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td></tr>
+    <tr><td>站点 2</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td></tr>
+    <tr><td>站点 3</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td></tr>
+    <tr><td>站点 4</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td></tr>
+    <tr><td>站点 5</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td></tr>
+    <tr><td>站点 6</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num">—</td></tr>
+  </table>
+</div>
+
+<div class="row" style="margin-top:14px"><div class="lab">判据</div><div>字段覆盖不足 3 项的站，砍掉。两个站覆盖重合的，留 tag 更规范的那个。</div></div>
+<div class="row"><div class="lab">产出</div><div>一张矩阵表 + 一份「留哪几个站」的结论。<strong>下一阶段的数据源就按这个定。</strong></div></div>
+<div class="row"><div class="lab">读盘</div><div class="zero">零</div></div>
+<div class="row"><div class="lab">写盘</div><div class="zero">零</div></div>
+<div class="row"><div class="lab">出网</div><div>≤ 48 次页面访问（搜索页可复用，实际约 20 次）</div></div>
+
+<h2><span class="no">04</span>后续三阶段</h2>
+
+<div class="stage">
+  <div class="stage-h"><div class="stage-n on">1</div><div class="stage-t">类型归一</div><div class="stage-s">零出网 · 零移动盘</div></div>
+  <div class="stage-b">
+    <div class="row"><div class="lab">做</div><div>导入两张 CSV → <code>tags</code> / <code>tag_aliases</code> / <code>tag_site_refs</code> / <code>work_tags</code>；合并键用 <code>translate</code>，<strong>不能用 id</strong>（两站各一套体系）。</div></div>
+    <div class="row"><div class="lab">关键</div><div>拿库里已有的 <code>tags_json</code> 原始串<strong>重跑归一化，不重抓</strong>。这是整个方案的核心假设，这一阶段就能验证它。</div></div>
+    <div class="row"><div class="lab">认亲</div><div>链接里的 tag id → 文本查别名 → 都没有就新建，原文存着，标「未归类」。</div></div>
+    <div class="row"><div class="lab">验收</div><div>随机 20 部：每个 tag 从乱码变成规范名；能报出「未归类」有多少条。</div></div>
+  </div>
+</div>
+
+<div class="stage">
+  <div class="stage-h"><div class="stage-n on">2</div><div class="stage-t">演员收敛</div><div class="stage-s">出网 = 演员数封顶 · 零移动盘</div></div>
+  <div class="stage-b">
+    <div class="row"><div class="lab">修</div><div><code>actor_aliases</code> 主键从 <code>alias_norm</code> 改成 <code>(alias_norm, actor_id)</code> —— 否则「一名多人」时第二个人的写法根本写不进去。改成复合键后，命中多行就当歧义，<strong>不自动绑</strong>，落待补。</div></div>
+    <div class="row"><div class="lab">加</div><div>谱系站适配器，跟现有的 Gfriends 头像适配器同一种形态（不引新框架）。</div></div>
+    <div class="row"><div class="lab">降</div><div>「同片对位」从主力降为兜底：只出候选，永远不自动合并（排序不一致会错绑）。</div></div>
+    <div class="row"><div class="lab">验收</div><div>演员总数下降多少；抽查 10 个人，别名数对不对。</div></div>
+  </div>
+</div>
+
+<div class="stage">
+  <div class="stage-h"><div class="stage-n off">3</div><div class="stage-t">字幕回收</div><div class="stage-s amber">唯一写移动盘</div></div>
+  <div class="stage-b">
+    <div class="row"><div class="lab">做</div><div>只做「源站有就下」：落 <code>视频基名.lang.srt</code>。已有则跳过；下载失败<strong>绝不写空文件</strong>。</div></div>
+    <div class="row"><div class="lab">不做</div><div>Whisper 从音轨生成——慢、要显卡，本期不碰。</div></div>
+    <div class="row"><div class="lab">验收</div><div>抽 5 部片，播放器能自动挂上字幕。</div></div>
+  </div>
+</div>
+
+<div class="note bad">
+  <strong>写盘清单（P3 才产生）</strong><br>
+  每命中一部片 = 1 个 sidecar 文件（几十 KB），写在<strong>视频同目录</strong>。这是整个方案唯一碰移动盘写入的地方，需要你单独点头。
+</div>
+
+<h2><span class="no">05</span>明确不做</h2>
+<ul>
+  <li>全站爬取 —— 只要「我这块盘上有的」</li>
+  <li>自己攒映射表 —— 两张现成 CSV 够用，认不出的留着</li>
+  <li>视觉去重 / 以图搜图</li>
+  <li>为归一化而重抓 —— 原始串就在库里，重算即可</li>
+</ul>
+
+<h2><span class="no">06</span>会改方案的四个未知</h2>
+<div class="card">
+  <table>
+    <tr><th style="width:34px">#</th><th style="width:210px">未知</th><th>影响</th></tr>
+    <tr><td class="num">1</td><td>谱系站要不要过盾</td><td>要过盾则复用现有 Chromium 会话；不过盾则整条链简单很多</td></tr>
+    <tr><td class="num">2</td><td>下载站有没有 tag id 链接</td><td>有 ⇒ 靠 id 认亲，语言无关；没有 ⇒ 退化到文本匹配，覆盖率下降</td></tr>
+    <tr><td class="num">3</td><td>JavSP 两张 CSV 的列名与许可</td><td>列名不符要改导入器；许可不合规就只能手抄常用类型</td></tr>
+    <tr><td class="num">4</td><td>字幕到底哪个站提供</td><td>P0 测量会一并量出来；都没有则 P3 降级为「暂缓」</td></tr>
+  </table>
+</div>
+<p class="muted" style="margin-top:12px">前三条 P0 就能摸清，不用等。</p>
+
+<div class="foot">
+  阶段顺序不可换：P0 定源 → 类型归一（零风险、立刻可见）→ 演员收敛（出网封顶）→ 字幕（唯一写盘）。<br>
+  每阶段独立验收，任何一步不满意就停在那儿，不会把后面的也废掉。
+</div>
+
+</div>
+</body>
+</html>

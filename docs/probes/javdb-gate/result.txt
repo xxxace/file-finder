@@ -1,0 +1,95 @@
+# javdb 补资料全超时 —— 落点实测（2026-11-29 23:33 首测 → 2026-11-30 00:24 定论）
+
+## 定论（00:24，主人登录后复测）
+**根因 = javdb 登录态失效。** 用同一条 `runExtract` 路径复测：登录前 `48065ms / err:timeout / items:null`，
+登录后 **`2453ms / ok:true / items:8`**。宿主登录了，一步之差全通。
+
+未登录时 javdb 把搜索请求导向 `Sign in` 页，页面没有 `.movie-list`，搜索脚本每次 `return null`，
+于是轮询到站点预算耗尽，界面只剩一句「超时：48 秒内没拿到资料」。
+
+**真正的缺陷**：抓取侧没有"落到登录页"这条判据 —— 登录页被当成"还没渲染完"，白等 48 秒。
+应补：主框架 URL 含 `/login`、标题含 `Sign in`、或出现密码框 ⇒ 立即返回 `err:'login'`，
+由上层提示「javdb 登录已失效，去登录/过验证」，而不是耗尽预算。
+
+过程与可续状态见同目录 `PROGRESS.md`。
+
+---
+
+> ⚠️ **本文件第一版结论（"出口 IP 被 Cloudflare 封"）已被推翻。**
+> 推翻原因是**探针自身缺了一个前提**：探针没调用 `setUserAgent()`，于是带着 Electron 默认 UA
+> `... Chrome/152.0.7977.130 Electron/44.4.5 Safari/537.36` 去打站点 —— 那个 `Electron/44.4.5`
+> 标记会被 Cloudflare 直接判定为自动化客户端并返回 block 页。应用代码里是设了 UA 的
+> （`siteFetch.ts` 的 `attachStealth` → `setUserAgent(CHROME_UA)`），所以探针的 403 **不能代表应用**。
+
+## 决定性对照（同一分区 `persist:assistant`、同一分钟、同一 IP）
+
+| 请求 | UA | 结果 |
+|---|---|---|
+| 首页 / 搜索页 / 登录页 | Electron 默认（含 `Electron/44.4.5`） | **403**，`Attention Required! \| Cloudflare`，`Sorry, you have been blocked` |
+| 搜索页 | 应用同款 `CHROME_UA`（无 Electron 标记） | **200**，40 条结果链接，页面正常渲染 |
+| 详情页（从搜索结果点进去） | 同上 | **200**，规则 xpath 抽到标题 60 字符，演员链接 / 封面元素都在 |
+
+⇒ **不是出口 IP 被封，不是 cookie/登录态，也不是"Firefox 特殊"。** 差异只在客户端 UA 里那个
+`Electron/x.y.z` 标记：真实浏览器（Firefox / Chrome）不会带它，所以 CF 放行。
+
+## 由此推翻的旧判断
+- ~~"Cloudflare 按 IP 封了你的出口 IP"~~ —— 同一 IP 下应用同款 UA 请求 200。
+- ~~"降并发能救"~~ —— 降并发与是否被 CF 识别无关；对本症状（见下）反而更糟。
+- ~~"403 block 页在循环里没被识别，才会等 48 秒"~~ —— 应用根本没被 403，此条无对象。
+
+## 已查明：被重定向到登录页（2026-11-30 00:13）
+
+直接调用**应用自己的 `runExtract`**（esbuild 打包 `siteFetch.ts` 后原样执行，参数与 `grab.ts` 一致），
+对 `javdbSearchUrl()` 跑一次，并打开 `captureSnapshot`：
+
+```
+ELAPSED 20393ms   ERR timeout   HTTP 200
+ISREADY_CALLS 0                     ← 规则脚本一次都没返回可判的就绪值
+SNAP: TITLE "Sign in | JavDB, Online information source for adult movies"
+      URL_HAS_SEARCH no             ← 已不在 /search
+      含 "login" YES；"movie-list" / "Attention Required" / "blocked" / "Just a moment" / "turnstile" 全 no
+```
+
+判读：
+1. **不是 Cloudflare**（无 block 文案、无挑战控件），**不是 IP 封**，**不是并发/排队**。
+2. javdb 把**未登录**的搜索请求 302 到 `/login`；登录页没有 `.movie-list` ⇒ `buildJavdbSearchScript()`
+   一直 `return null` ⇒ `isReady` 永不成立 ⇒ 轮询到 `deadline` 才收工，界面就是"48 秒内没拿到资料"。
+3. 11-27 那份 `fail-*.html` 的标题正是 `/login` —— **同一原因，当时被当成"站点改版"跳过了**。
+4. 主人用 Firefox 能看到内容，因为**那个浏览器里登着 javdb 账号**；`persist:assistant` 分区里没有登录态。
+
+## 修复方向
+- 让 `persist:assistant` 拿到登录态：用 `openVisiblePage()`（产品里的"打开看看"）打开 javdb 手动登录一次，
+  cookie 落在同一分区后补资料即通。缺的是一个明确入口，而不是让用户自己找。
+- 顺带：`index.ts` 的 `metadataSources()` 目前**写死 `[javdbRule()]`**，javbus 完全不参与补资料 ——
+  这是"只走全字段源"的落地结果，但与"javbus 也启用着"的界面印象冲突，值得单独确认。
+
+
+## 内置规则整链路冒烟（2026-11-30 00:10，关键证据）
+
+用 esbuild 把 `electron/server/assistant/sources/javdb.ts` 编译出来，在**应用真实分区 + 应用同款 UA**
+下跑它自己的 `buildJavdbSearchScript` / `buildJavdbExtractScript`：
+
+- 搜索页（`?q=&f=all&locale=en`）：`items: 8`、`rendered: true`
+- 详情页：`code / title / releaseDate / duration / director / studio` 全部有值，`tags: 6`、`actors: 2`，
+  `isJavdbComplete = true`
+
+⇒ **站方对当前会话是放行的，规则选择器也没坏。** 所以界面上的"48 秒内没拿到资料"不是被拦、不是规则过期，
+而是**本地流程在某个 await 上停住、把预算耗完**。故障点必须靠应用自己报出来，不能靠页面侧推断。
+
+为此在 `grab.ts` 加了**诊断**（不改抓取行为）：失败提示追加 `实耗 Ns｜<最后两条站点日志>`，
+一个站都没进则写"卡在预解析/排队"。`typecheck` 0 error。
+
+复跑 `peek9.cjs` 前需先生成 bundle（生成物不入库）：
+
+```
+./node_modules/.bin/esbuild electron/server/assistant/sources/javdb.ts \
+  --bundle --platform=node --format=cjs --outfile=docs/probes/javdb-gate/javdb.bundle.cjs
+```
+
+## 复跑清单
+- `peek.cjs <url>`：只读落点（默认 Electron UA，可用来复现"默认 UA 被 block"）
+- `peek4.cjs <url>`：同款 UA 对照（应用真实口径）
+- `peek5.cjs` / `peek6.cjs` / `peek7.cjs`：搜索 → 详情页抽取冒烟（不打印番号/人名）
+- `peek8.cjs`：复刻规则里的 `click img:nth-of-type(1)`，验证点击不会打断抽取
+- `peek9.cjs`：用**内置** javdb 脚本整链路冒烟（需先 esbuild 生成 bundle）
+- `peek-window.cjs <url>`：可见窗口 + 右上角诊断卡，给主人亲眼看

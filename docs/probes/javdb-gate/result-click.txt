@@ -1,0 +1,5 @@
+BEFORE {"url":"https://javdb.com/v/kKRr8V","titleLen":60,"actressLen":5}
+CLICK CLICKED
+AFTER {"url":"https://javdb.com/v/kKRr8V","titleLen":60,"actressLen":5}
+POPUPS 0
+PAGES 42

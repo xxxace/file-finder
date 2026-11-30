@@ -1,0 +1,2 @@
+DETAIL_URL OK
+SMOKE {"titleLen":60,"actressLen":5,"actressHref":"YES","navs":[{"i":0,"hasA":true,"len":0},{"i":1,"hasA":true,"len":625},{"i":2,"hasA":true,"len":625},{"i":3,"hasA":true,"len":77},{"i":4,"hasA":true,"len":55},{"i":5,"hasA":true,"len":119},{"i":6,"hasA":true,"len":96},{"i":7,"hasA":true,"len":63},{"i":8,"hasA":true,"len":41},{"i":9,"hasA":true,"len":139},{"i":10,"hasA":true,"len":117},{"i":11,"hasA":true,"len":54},{"i":12,"hasA":true,"len":32},{"i":13,"hasA":true,"len":229}]}

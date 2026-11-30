@@ -1,0 +1,10 @@
+{
+ "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/152.0.7977.130 Electron/44.4.5 Safari/537.36",
+ "brands": "ERR",
+ "full": null,
+ "webdriver": false,
+ "langs": "zh-CN,zh-Hans-CN",
+ "plugins": 5,
+ "chromeObj": "object",
+ "hasProcess": "undefined"
+}

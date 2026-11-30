@@ -1,0 +1,5 @@
+SEARCH_URL https://javdb.com/search?q=<q>&f=all&locale=en
+SEARCH_DATA {"items":8,"rendered":true}
+PICK first-hit
+EXTRACT {"code":"len:8","title":"len:60","releaseDate":"len:10","duration":"len:13","director":"len:4","studio":"len:13","publisher":"len:0","series":"len:0","tags":"arr:6","actors":"arr:2","imgCount":"number","sampleSrcs":"arr:0"}
+COMPLETE true
