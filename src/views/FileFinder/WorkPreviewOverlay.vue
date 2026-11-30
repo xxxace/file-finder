@@ -1,6 +1,7 @@
 <template>
     <!-- 放大预览浮层（自绘）：纯图片条目保持干净的居中大图；已入 `library.sqlite` 的作品可同时查看资料。 -->
     <teleport to="body">
+        <transition name="wp">
         <div v-if="show" class="wp" role="dialog" aria-modal="true" @click.self="close">
             <!-- 放大后可拖动看边缘（`useImagePan`，与详情浮层共用一份实现） -->
             <div ref="stageRef" class="wp-stage" :class="{ 'can-pan': zoom > 1.02, 'is-panning': panning }"
@@ -31,6 +32,7 @@
                 @close="close" @prev="emit('prev')" @next="emit('next')"
                 @locate-grid="emit('locate-grid')" @zoom="(d) => emit('zoom', d)" />
         </div>
+        </transition>
     </teleport>
 </template>
 
@@ -135,13 +137,14 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     padding: 16px 16px 68px;
     box-sizing: border-box;
     background: var(--ff-lightbox-scrim);
-    animation: wp-fade-in 220ms var(--ff-ease-enter);
 }
 
-@keyframes wp-fade-in {
-    from { opacity: 0; }
-    to { opacity: 1; }
-}
+/* 开合与详情浮层同一套（同一件事只有一条路径）：进场 220ms、退场 140ms 只淡出。
+   为什么不能靠 animation 做退场：`v-if` 一撤元素就没了，keyframes 没机会播 ⇒ 关闭是瞬时的。 */
+.wp-enter-active { transition: opacity 220ms var(--ff-ease-enter); }
+.wp-leave-active { transition: opacity 140ms ease-out; }
+.wp-enter-from,
+.wp-leave-to { opacity: 0; }
 
 .wp-stage {
     position: relative;   /* 离场的那张要 absolute 叠在原位 */

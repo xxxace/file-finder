@@ -2,6 +2,7 @@
     <!-- 沉浸式作品详情浮层：封面在左（尽可能大且缩略图/高清图等比例撑满舞台、零跳变），
          详情在右（克制精简），底部还原 48px 全 icon 磨砂大胶囊工具条。 -->
     <teleport to="body">
+        <transition name="wd">
         <div v-if="show" class="wd" role="dialog" aria-modal="true" @click.self="onBackdropClick"
             @wheel.prevent="onWheel">
             <!-- 氛围背景层：当前海报柔化铺底，营造影院沉浸景深 -->
@@ -46,6 +47,7 @@
                 @locate-grid="emit('locate-grid')" @zoom="(d) => emit('zoom', d)"
                 @toggle-info="toggleInfo" />
         </div>
+        </transition>
     </teleport>
 </template>
 
@@ -169,13 +171,20 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     z-index: 3900;
     overflow: hidden;
     background: var(--ff-lightbox-scrim);
-    animation: wd-fade-in 220ms var(--ff-ease-enter);
 }
 
-@keyframes wd-fade-in {
-    from { opacity: 0; }
-    to { opacity: 1; }
-}
+/**
+ * 开合：进场 220ms 淡入、退场 140ms 只淡出（退出永远比进入短）。
+ *
+ * ⚠️ 两个方向都用 `<transition>` 一套机制，**不要**再给 `.wd` 挂 `animation` 做进场：
+ *    两套并存时，220ms 内按 Esc 关掉，正在跑的 animation 会压住 leave 的 transition ⇒ 直接"啪"一下消失。
+ * ⚠️ 退场必须是 `<transition>`（元素延后 140ms 卸载），不能靠 CSS 自己淡到 0：
+ *    `v-if` 一撤元素就没了，后面的 keyframes 根本没机会播 —— 那正是"关闭是瞬时的"的成因。
+ */
+.wd-enter-active { transition: opacity 220ms var(--ff-ease-enter); }
+.wd-leave-active { transition: opacity 140ms ease-out; }
+.wd-enter-from,
+.wd-leave-to { opacity: 0; }
 
 .wd-ambient {
     position: absolute;
