@@ -1,0 +1,12 @@
+todo.txt
+ignored.txt
+results.jsonl
+failed.jsonl
+summary.csv
+javdb-cookie.txt
+.browser-profile/
+daily-count.json
+results.jsonl.tmp
+
+__pycache__/
+*.pyc

@@ -56,3 +56,6 @@ docs/probes/**/shot-*.png
 # 探针自己起的 Electron 会话目录（app.setPath('userData') 指到探针里），几十 MB 缓存。
 # 做完就删；万一被护栏拦住（trash 对目录 FAIL_CLOSED），至少别让它进版本库。
 docs/probes/**/_userdata/
+
+# 探针里用 esbuild 现生的 bundle（与根 .gitignore 同一条纪律：只挡构建产物，别挡源码 .cjs）
+docs/probes/**/*.bundle.cjs
