@@ -148,9 +148,12 @@ export function hasCapability(rule: SiteRule, cap: RuleCapability): boolean {
     return caps.includes(cap);
 }
 
+export type ActorGender = 'female' | 'male' | 'unknown';
+
 export interface ExtractedActor {
     name: string;
     link?: string;
+    gender?: ActorGender;
 }
 
 /**
@@ -533,7 +536,7 @@ export function buildActorListExtractScript(spec: ActorSearchSpec): string {
         }
         return abs(v.replace(/^\\s+|\\s+$/g,''));
       }
-      var out = { items: [], imgCount: document.images.length, sampleSrcs: [] };
+      var out = { items: [], imgCount: document.images.length, sampleSrcs: [], rendered: false };
       try {
         var list = document.querySelectorAll(SPEC.listSelector);
         for(var i=0;i<list.length && i<40;i++){
@@ -550,6 +553,7 @@ export function buildActorListExtractScript(spec: ActorSearchSpec): string {
           if(!name || !avatar) continue;
           out.items.push({ name: name, avatarUrl: avatar, link: link });
         }
+        out.rendered = out.items.length > 0 || (document.readyState === 'complete' && !!document.querySelector('.alert, .empty, footer, #footer, .movie-list'));
       } catch(e){}
       for(var k=0;k<document.images.length && out.sampleSrcs.length<8;k++){
         var src = document.images[k].getAttribute('src') || '';
@@ -564,6 +568,7 @@ export interface ActorListFields {
     items: { name: string; avatarUrl: string; link: string }[];
     imgCount: number;
     sampleSrcs: string[];
+    rendered?: boolean;
 }
 
 export function buildStepScript(step: ActionStep, query = '', transform?: QueryTransform): string {

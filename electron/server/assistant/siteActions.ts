@@ -26,7 +26,7 @@ export interface StepOutcome {
 export interface StepsResult {
     ok: boolean;
     cf: boolean;
-    err?: 'cloudflare' | 'http' | 'timeout' | 'net' | 'aborted';
+    err?: 'cloudflare' | 'http' | 'timeout' | 'login' | 'net' | 'aborted';
     steps: StepOutcome[];
     data?: unknown;
     /** `err:'net'` 时的底层原因（Chromium 描述） */
@@ -131,15 +131,17 @@ export async function runSteps<T = unknown>(
         const wafDeadline = Math.min(deadline, Date.now() + WAF_GIVE_UP_MS);
         let lastCf = false;
         let lastInteractive = false;
+        let lastLogin = false;
         let wafSince = 0;
         while (Date.now() < wafDeadline) {
             if (signal?.aborted || win.isDestroyed()) return aborted;
             const dead = deadOnNav();
             if (dead) return dead;
             try {
-                const cfInfo = (await win.webContents.executeJavaScript(CF_DETECT)) as { cf?: boolean; interactive?: boolean };
+                const cfInfo = (await win.webContents.executeJavaScript(CF_DETECT)) as { cf?: boolean; interactive?: boolean; login?: boolean };
                 lastCf = !!cfInfo?.cf;
                 lastInteractive = !!cfInfo?.interactive;
+                lastLogin = !!cfInfo?.login;
             } catch {
                 lastCf = true; // 正在跳转 → 当作"还没好"
             }
@@ -147,6 +149,13 @@ export async function runSteps<T = unknown>(
             wafSince = wafSince || Date.now();
             if (lastInteractive && Date.now() - wafSince >= WAF_INTERACTIVE_GIVE_UP_MS) break;
             await sleep(POLL_INTERVAL, signal);
+        }
+        /**
+         * 落到登录页 ⇒ 后面的 click/type 全是对着登录表单做的，抽不到任何字段。
+         * 立刻收工交给上层提示"去登录"，别把站点预算耗完（2026-11-30 javdb 就是这种行为）。
+         */
+        if (lastLogin && !lastCf) {
+            return { ok: false, cf: false, err: 'login', steps, httpStatus: httpStatus || undefined, finalUrl: win.webContents.getURL() };
         }
 
         // ② 逐步执行（支持 Auto-Wait、goto、press、导航稳定等待）

@@ -234,8 +234,16 @@ export const WAF_DETECT = `(function(){
     var domHit = interactiveDom || !!document.querySelector('#cf-challenge-running, .cf-challenge, #challenge-form, form[action*="__cf_chl"], #ddos-guard, #challenge-body-text');
     var cfOpt = !!window._cf_chl_opt;
     var urlHit = /\\/cdn-cgi\\/challenge-platform|\\/__cf_chl/.test(u);
-    return { cf: titleHit || domHit || cfOpt || urlHit, interactive: interactiveDom, url: location.href, title: document.title };
-  } catch (e) { return { cf: false, interactive: false, url: '', title: '' }; }
+    /**
+     * 登录页：站点把未登录/过期会话导向登录页 ⇒ 内容永远抽不出来。
+     * 2026-11-30 实测：javdb 未登录时搜索页标题是 "Sign in | JavDB"，列表节点不存在，
+     * 抽取脚本每轮 return null，于是白等满 48 秒预算才报超时。这条判据就是为它加的。
+     * ⚠️ 只在"抽不到"时采信（见 runExtract 调用点）—— 正常页面也有登录入口，标题才是可靠信号。
+     */
+    var loginHit = /\\/login|\\/signin|\\/sign-in/.test(u)
+      || /(^|[^a-z])(sign in|signin|log ?in|登入|登录)([^a-z]|$)/.test(t);
+    return { cf: titleHit || domHit || cfOpt || urlHit, interactive: interactiveDom, login: loginHit, url: location.href, title: document.title };
+  } catch (e) { return { cf: false, interactive: false, login: false, url: '', title: '' }; }
 })()`;
 
 /** 旧名保留给"只关心 CF"的调用点（人工过验证）。判据是同一份，不要再抄第二份 */
@@ -305,10 +313,11 @@ export interface FetchResult<T> {
      * 'cloudflare' = 被挑战拦下（该走 `passChallenge` 人工过）
      * 'http'       = 主框架返回 404/410/5xx 等明确错误状态（快失败，不重试）
      * 'timeout'    = 超时/取不到
+     * 'login'      = 落到登录页（会话失效 / 站点要求登录）⇒ 抽不出内容，应提示登录，**不要等满预算**
      * 'net'        = 主框架根本连不上（DNS / 连接被掐断 / SSL 握手失败）⇒ **不值得重试**
      * 'aborted'    = 用户取消了（**控制流**，不是失败原因）
      */
-    err?: 'cloudflare' | 'http' | 'timeout' | 'net' | 'aborted';
+    err?: 'cloudflare' | 'http' | 'timeout' | 'login' | 'net' | 'aborted';
     httpStatus?: number;
     finalUrl?: string;
     /** `err:'net'` 时的底层原因（Chromium 的描述），直接给用户看 */
@@ -385,6 +394,24 @@ export async function runExtract<T>(
     fetchWindowIds.add(wid);
     ensureRequestBlocker(win.webContents.session);
 
+    /**
+     * 站点级**固定 cookie**：有些站的界面语言只认 cookie，URL 上的 `?locale=en` 会被
+     * 已有 cookie 盖掉 —— 表现是"参数明明带了，返回的还是中文"（javdb 就是这样：
+     * 搜索与详情 URL 都带 locale=en，时长仍旧返回「150 分鍾」）。
+     * 所以加载前把 cookie 定死一次，这是 `locale=en` 唯一真正生效的地方。
+     */
+    const FIXED_COOKIES: Record<string, { name: string; value: string }[]> = {
+        'javdb.com': [{ name: 'locale', value: 'en' }],
+    };
+    try {
+        const host = new URL(url).host.replace(/^www\./, '');
+        for (const c of FIXED_COOKIES[host] ?? []) {
+            await win.webContents.session.cookies.set({ url, name: c.name, value: c.value });
+        }
+    } catch {
+        /* URL 解析失败 / 设置失败都不阻断抓取：只是语言回到站点默认 */
+    }
+
     // 取消 = 立刻销毁窗口。之后所有 webContents 调用都会抛，统一归到 'aborted'。
     const onAbort = () => {
         try {
@@ -456,9 +483,9 @@ export async function runExtract<T>(
                 };
             }
 
-            let cfInfo: { cf?: boolean; interactive?: boolean } | undefined;
+            let cfInfo: { cf?: boolean; interactive?: boolean; login?: boolean } | undefined;
             try {
-                cfInfo = (await win.webContents.executeJavaScript(WAF_DETECT)) as { cf?: boolean; interactive?: boolean };
+                cfInfo = (await win.webContents.executeJavaScript(WAF_DETECT)) as { cf?: boolean; interactive?: boolean; login?: boolean };
             } catch {
                 await sleep(POLL_INTERVAL, signal);
                 continue;
@@ -481,6 +508,20 @@ export async function runExtract<T>(
             let curUrl = url;
             try { if (!win.isDestroyed()) curUrl = win.webContents.getURL() || url; } catch { /* ignore */ }
             if (ready) return { ok: true, cf: false, data: data as T, finalUrl: curUrl };
+
+            /**
+             * 抽不到 + 页面是登录页 ⇒ **立刻收工**，别等满预算。
+             * 2026-11-30：javdb 未登录时搜索页 = `Sign in | JavDB`，脚本每轮 return null，
+             * 硬跑到 48 秒才报"超时"，主人只能猜是被封还是没登录。这里直接给 `login`。
+             * ⚠️ 只在"抽不到"之后才采信：正常页面也可能有登录入口，标题/路径才是可靠信号。
+             */
+            if (cfInfo?.login) {
+                return {
+                    ok: false, cf: false, err: 'login', httpStatus: httpStatus || undefined, finalUrl: curUrl,
+                    data: lastData,
+                    snapshot: captureSnapshot ? ((await snapshotOf(win)) ?? undefined) : undefined,
+                };
+            }
 
             // 主框架明确返回 HTTP 错误：
             // - 非 WAF 状态（如 404/410/500）：给 2 轮宽限（~1s，防止 SPA 假 404）后立刻快失败，不重试、不空等 45s

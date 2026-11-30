@@ -22,8 +22,34 @@ import type { BrowserWindow } from 'electron';
  *
  * 2026-11-14：1500 → 1200（主人裁决：「不考虑封禁风险，1000-1200 我认为已经足够了」）。
  * ⚠️ 这条只管"发起节奏"，和"同时在飞几个"是两个维度 —— 混着调会得出错的结论。
+ *
+ * 2026-11-30：新增按 host 覆写，`javdb.com` 用 3000 + ±30% 抖动。
+ * 依据：102 部跑到中途开始 `blocked cloudflare`（前 21 成、后 8 拦），是速率形态；
+ * 现成实现里 JavSP 同站并发恒 1、每片 sleep 1s，sakuramedia 的 javdb 插件甚至是 60s/请求。
+ * 我们原来 2 个窗口 × 1.2s 相当于 ~0.6s/请求，对两步导航站太密。
  */
 const HOST_GAP_MS = 1_200;
+/**
+ * `javdb.com` = **15 秒**（2026-11-30 01:15 教训）。
+ *
+ * 当晚 3000ms 间隔 + 并发 1 跑了 60 多部后，**账号被站点临时停用 24 小时**，原文：
+ * 「it was browsing far faster than a normal user, which was identified as abnormal data scraping」。
+ * 换算：约 10 秒/部 ≈ 每分钟 6 部，对单人浏览就是异常。现成实现里 sakuramedia 的 javdb 插件
+ * 干脆是 60s/请求。取 15s/请求（两步 ≈ 30s/部）作为"慢但不至于通宵"的折中，
+ * 叠加 `grab.ts` 里每部结束后的额外停顿。
+ * ⚠️ 别再为了"快点跑完"往回调 —— 账号封一次就是 24 小时，比慢十倍都亏。
+ */
+const HOST_GAP_OVERRIDE: Record<string, number> = { 'javdb.com': 15_000 };
+
+/** 该主机本次应排到的时间槽（含 ±30% 抖动，避免固定节拍本身成为一个特征） */
+function reserveSlot(host: string): number {
+    const gap = HOST_GAP_OVERRIDE[host] ?? HOST_GAP_MS;
+    const jitter = Math.round(gap * 0.3 * Math.random());
+    const now = Date.now();
+    const slot = Math.max(now, nextSlotAt.get(host) ?? 0);
+    nextSlotAt.set(host, slot + gap + jitter);
+    return slot;
+}
 
 /**
  * 每次重试前的等待（毫秒）。长度即"最多再试几次"。
@@ -79,11 +105,24 @@ const activePerHost = new Map<string, number>();
  * 只是换个地方排队：并发开到 5 而这里只放 3 个，第 4、5 个会卡在这条闸门上 ——
  * 形式上加了并发，实际吞吐一点没变（2026-11-14 自检抓到过一次）。
  */
-const MAX_ACTIVE_PER_HOST = 5;
+/**
+ * 同一主机同时在飞的上限（按 host 覆盖）。
+ *
+ * `javdb.com` = **1**（2026-11-30 定）。两次改动的来龙去脉：
+ *   - 11-28 用 5：单次导航被压到 15s，两步撞满单站预算 ⇒ 整片 `javdb:error timeout`；
+ *   - 11-29 降到 2：能跑，但 102 部跑到中途开始 `blocked cloudflare`（前 21 成、后 8 拦）；
+ *   - 11-30 降到 1：现成实现（JavSP）对两步站是同站并发恒 1，sakuramedia 的 javdb 插件
+ *     甚至 60s/请求。慢一点换"不被判成爬虫"，对补资料这种可离线跑的批处理是划算的。
+ * ⚠️ 并发与间隔是两个维度：`HOST_GAP_OVERRIDE` 那边还有 3000ms + 抖动。
+ */
+const MAX_ACTIVE_PER_HOST: Record<string, number> = { 'javdb.com': 1 };
+const DEFAULT_MAX_ACTIVE = 5;
+
+const maxActiveOf = (host: string): number => MAX_ACTIVE_PER_HOST[host] ?? DEFAULT_MAX_ACTIVE;
 const hostWaiters = new Map<string, (() => void)[]>();
 
 async function acquireHostSlot(host: string, signal?: AbortSignal): Promise<void> {
-    while ((activePerHost.get(host) ?? 0) >= MAX_ACTIVE_PER_HOST) {
+    while ((activePerHost.get(host) ?? 0) >= maxActiveOf(host)) {
         if (signal?.aborted) throw new CancelledError();
         await new Promise<void>((resolve, reject) => {
             /**
@@ -145,11 +184,9 @@ export function enqueue<T>(host: string, task: () => Promise<T>, signal?: AbortS
     const run = chain.then(async () => {
         if (signal?.aborted) throw new CancelledError();
 
-        // 同主机限速：等够间隔再发。等待期间被取消要立刻退出，别白等 1.5 秒。
-        const now = Date.now();
-        const slot = Math.max(now, nextSlotAt.get(host) ?? 0);
-        nextSlotAt.set(host, slot + HOST_GAP_MS);
-        const wait = slot - now;
+        // 同主机限速：等够间隔再发。等待期间被取消要立刻退出，别白等。
+        const slot = reserveSlot(host);
+        const wait = slot - Date.now();
         if (wait > 0) await sleep(wait, signal);
 
         if (signal?.aborted) throw new CancelledError();
@@ -173,12 +210,10 @@ export function enqueue<T>(host: string, task: () => Promise<T>, signal?: AbortS
 export async function runPaced<T>(host: string, task: () => Promise<T>, signal?: AbortSignal): Promise<T> {
     if (signal?.aborted) throw new CancelledError();
 
-    // 1. 发起节奏预约错峰（同步预占时间槽，保证并发调用时间差 >= HOST_GAP_MS）
-    const now = Date.now();
-    const slot = Math.max(now, nextSlotAt.get(host) ?? 0);
-    nextSlotAt.set(host, slot + HOST_GAP_MS);
+    // 1. 发起节奏预约错峰（同步预占时间槽，保证并发调用时间差 >= 间隔）
+    const slot = reserveSlot(host);
 
-    const wait = slot - now;
+    const wait = slot - Date.now();
     if (wait > 0) await sleep(wait, signal);
 
     if (signal?.aborted) throw new CancelledError();

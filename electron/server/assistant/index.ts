@@ -41,7 +41,7 @@ import { deriveTemplate, expandUrl } from './urlTemplate';
 import type { StepOutcome } from './siteActions';
 import { combineSignals } from './queue';
 import { runGrab } from './grab';
-import { JAVDB_SITE_ID, javdbRule } from './sources/javdb';
+import { javdbRule } from './sources/javdb';
 
 /**
  * 补资料用哪些站 —— **用户启用的站排前面，javdb 压尾**。
@@ -53,8 +53,19 @@ import { JAVDB_SITE_ID, javdbRule } from './sources/javdb';
  * ⚠️ 不要把 javdb 排前面：它慢，且 `fetchOnce` 命中即停，排前面等于让每部片都付两份成本。
  * ⚠️ 之前"只留 javdb"的做法是权宜 —— 真正的病根是 javbus 的规则文件停在 4 字段老版本。
  */
-function metadataSources(rules: SiteRule[]): SiteRule[] {
-    return [...rules.filter((r) => r.id !== JAVDB_SITE_ID), javdbRule()];
+/**
+ * 补资料的**唯一数据源**：javdb。
+ *
+ * 2026-11-29 裁决：封面与资料彻底分家 —— 补封面继续走 javbus（封面快、出图稳），
+ * 资料只认 javdb。理由是 javbus 的登记有明显小毛病（系列抽成标题、发行日偶有 0000-00-00、
+ * 时长格式不统一），而 javdb 一次给齐十项、演员还带性别。
+ *
+ * ⚠️ **不要再把别的站拼进来**：调用方的 `siteIds` 一律忽略（前端那个下拉在补资料模式下也已隐藏）。
+ *    以前是 `[...非javdb的, javdbRule()]`，"javbus 优先、javdb 兜底"—— 那让 javbus 的小毛病
+ *    一直能盖住 javdb 的正确值（命中即停）。
+ */
+function metadataSources(): SiteRule[] {
+    return [javdbRule()];
 }
 import type { GrabRow } from './grab';
 import { bumpProgress, cancelJob, createJob, finishJob, getJob, listJobs, pauseJob, reopenJob, resumeJob, snapshotJob } from './jobs';
@@ -851,11 +862,8 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             sendJson(res, { code: 200, jobId: null, total: 0, message: '没有需要补资料的作品（都已齐或认不出番号）' });
             return;
         }
-        const rules = await loadRules(dataDir);
-        const picked = body.siteIds?.length
-            ? rules.filter(r => body.siteIds!.includes(r.id)).map(r => ({ ...r, enabled: true }))
-            : rules;
-
+        // 补资料只有一个数据源（javdb，见 metadataSources 的注释）。
+        // `body.siteIds` 从此是历史参数 —— 留着是为了旧调用不报错，值一律忽略。
         const running = listJobs().find(j =>
             j.kind === 'metadata' && (j.status === 'running' || j.status === 'paused'));
         if (running) {
@@ -867,7 +875,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         }
 
         const job = createJob<GrabRow>('metadata', targets.length);
-        void runGrab(targets, metadataSources(picked), job, dataDir, {
+        void runGrab(targets, metadataSources(), job, dataDir, {
             mode: 'metadata',
             serial: body.serial,
         });

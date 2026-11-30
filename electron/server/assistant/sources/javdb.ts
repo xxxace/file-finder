@@ -21,12 +21,22 @@ import type { SiteRule } from '../rules';
 export const JAVDB_SITE_ID = 'javdb';
 export const JAVDB_ORIGIN = 'https://javdb.com';
 
+/**
+ * 站点语言固定成英文（`locale=en`）。
+ *
+ * ⚠️ 实测它**不改变作品标题**（两部片在默认与 en 下 `h2` 逐字相同，都是日文原名），
+ *    它改的是**界面文案**：字段名从「番號/演員/類別/時長」变成「ID/Actor(s)/Tags/Duration」。
+ *    所以加了这个参数，`buildJavdbExtractScript` 的键名匹配必须**中英双语都认** ——
+ *    否则演员、类型、日期全线抽空（比不加更糟）。
+ */
+const LOCALE = 'locale=en';
+
 export function javdbSearchUrl(query: string): string {
-    return `${JAVDB_ORIGIN}/search?q=${encodeURIComponent(query)}&f=all`;
+    return `${JAVDB_ORIGIN}/search?q=${encodeURIComponent(query)}&f=all&${LOCALE}`;
 }
 
 export function javdbDetailUrl(id: string): string {
-    return `${JAVDB_ORIGIN}/v/${id}`;
+    return `${JAVDB_ORIGIN}/v/${id}?${LOCALE}`;
 }
 
 /** 封面地址是确定性的：`covers/<id 前两位>/<id>.jpg`（实测命中，不发请求） */
@@ -50,7 +60,7 @@ export interface JavdbMeta {
     publisher: string;
     series: string;
     tags: string[];
-    actors: { name: string; link?: string }[];
+    actors: { name: string; link?: string; gender?: 'female' | 'male' | 'unknown' }[];
     /** 抽取层的固定键（脚本恒返回 0 / []），为了让本类型直接兼容 `ExtractedFields` */
     imgCount: number;
     sampleSrcs: string[];
@@ -97,7 +107,16 @@ export function buildJavdbSearchScript(): string {
     });
     if (out.length >= 8) break;
   }
-  return { items: out, count: out.length, rendered: !!list };
+  /**
+   * .movie-list 不存在 ⇒ 页面还在渲染（javdb 是客户端渲染，首访尤其慢）。
+   *
+   * 必须返回 null 让 runExtract 继续轮询。之前返回 {items:[],rendered:false} 是个
+   * truthy 对象，轮询当场认定"脚本执行成功"，于是把**空结果**当成"查无此片" —— 一部
+   * 明明存在的片被判 not_found（2026-11-29 实测）。
+   * 列表在、但确实没有结果（番号不存在）⇒ 返回真值，别再白等到超时。
+   */
+  if (!list) return null;
+  return { items: out, count: out.length, rendered: true };
 })()`;
 }
 
@@ -115,6 +134,19 @@ export function buildJavdbExtractScript(): string {
     if (first && !first.classList.contains('current-title')) meta.code = txt(first);
     meta.title = txt(h2.querySelector('strong.current-title'));
   }
+  /**
+   * 键名匹配：**中英双语**。
+   * 请求带了 locale=en，字段名是 ID/Released Date/Duration/Director/Maker/Publisher/
+   * Series/Tags/Actor(s)；不带时是 番號/日期/時長/導演/片商/發行/系列/類別/演員。
+   * 只认一边就会在某一种语言下把演员、类型、日期全抽空。
+   */
+  function has(key, words) {
+    var k = String(key).toLowerCase();
+    for (var w = 0; w < words.length; w++) {
+      if (k.indexOf(words[w].toLowerCase()) >= 0) return true;
+    }
+    return false;
+  }
   var blocks = document.querySelectorAll('.panel-block');
   for (var i = 0; i < blocks.length; i++) {
     var b = blocks[i];
@@ -122,15 +154,27 @@ export function buildJavdbExtractScript(): string {
     if (!kEl) continue;
     var key = txt(kEl).replace(/[:：]\\s*$/, '');
     if (!key) continue;
-    if (key.indexOf('演員') >= 0 || key.indexOf('演员') >= 0) {
+    if (has(key, ['演員', '演员', 'Actor'])) {
       var as = b.querySelectorAll('a[href^="/actors/"]');
       for (var j = 0; j < as.length; j++) {
         var nm = txt(as[j]);
-        if (nm) meta.actors.push({ name: nm, link: as[j].getAttribute('href') || '' });
+        if (!nm) continue;
+        /**
+         * 性别在链接自己的 class 上：javdb 给女演员挂 actor-female，男演员不挂任何 class。
+         * 实测 3 部片一致（女演员带 class、男演员不带）。
+         * 原来的写法读下一个兄弟节点的 ♀/♂ —— 那个位置永远是分隔逗号，所以全员 unknown。
+         * 补资料切到 javdb 之后，这会让男优混进演员墙（2026-11-29）。
+         * ⚠️ 这段在**模板字符串**里，注释中不能出现反引号。
+         */
+        var cls = as[j].classList;
+        var gender = cls.contains('actor-female') ? 'female'
+                   : cls.contains('actor-male') ? 'male'
+                   : 'male';
+        meta.actors.push({ name: nm, link: as[j].getAttribute('href') || '', gender: gender });
       }
       continue;
     }
-    if (key.indexOf('類別') >= 0 || key.indexOf('类别') >= 0 || key.indexOf('標籤') >= 0 || key.indexOf('标签') >= 0) {
+    if (has(key, ['類別', '类别', '標籤', '标签', 'Tags'])) {
       var ts = b.querySelectorAll('a');
       for (var k = 0; k < ts.length; k++) { var tg = txt(ts[k]); if (tg) meta.tags.push(tg); }
       continue;
@@ -144,12 +188,12 @@ export function buildJavdbExtractScript(): string {
       v = buf.join(' / ');
     }
     if (!v) continue;
-    if (key.indexOf('日期') >= 0) meta.releaseDate = v;
-    else if (key.indexOf('時長') >= 0 || key.indexOf('片長') >= 0) meta.duration = v;
-    else if (key.indexOf('導演') >= 0) meta.director = v;
-    else if (key.indexOf('片商') >= 0) meta.studio = v;
-    else if (key.indexOf('發行') >= 0) meta.publisher = v;
-    else if (key.indexOf('系列') >= 0) meta.series = v;
+    if (has(key, ['日期', 'Release Date', 'Released Date'])) meta.releaseDate = v;
+    else if (has(key, ['時長', '片長', '时长', 'Duration'])) meta.duration = v;
+    else if (has(key, ['導演', '导演', 'Director'])) meta.director = v;
+    else if (has(key, ['片商', 'Maker'])) meta.studio = v;
+    else if (has(key, ['發行', '发行', 'Publisher'])) meta.publisher = v;
+    else if (has(key, ['系列', 'Series'])) meta.series = v;
   }
   meta.imgCount = 0;
   meta.sampleSrcs = [];
@@ -221,7 +265,9 @@ export function javdbRule(): SiteRule {
         name: 'javdb',
         enabled: true,
         transport: 'browser',
-        detailUrl: `${JAVDB_ORIGIN}/search?q={q}&f=all`,
+        // ⚠️ 这里也必须带 locale：URL 上的参数会被同域已有 cookie 盖掉（见 LOCALE 那段），
+        //    但"没有 cookie 时"它仍是唯一生效的一处 —— 别只改上面两个函数就以为够了。
+        detailUrl: `${JAVDB_ORIGIN}/search?q={q}&f=all&${LOCALE}`,
         capabilities: ['metadata'],
         script: buildJavdbExtractScript(),
         fields: {},
@@ -230,7 +276,7 @@ export function javdbRule(): SiteRule {
 
 export interface ResolveResult {
     url?: string;
-    reason: 'ok' | 'not_found' | 'ambiguous' | 'aborted' | 'blocked' | 'error';
+    reason: 'ok' | 'not_found' | 'ambiguous' | 'aborted' | 'blocked' | 'login' | 'error';
     detail: string;
 }
 
@@ -248,6 +294,9 @@ export async function resolveJavdbDetailUrl(
     if (!res.ok) {
         if (res.err === 'aborted') return { reason: 'aborted', detail: 'aborted' };
         if (res.err === 'cloudflare') return { reason: 'blocked', detail: 'cloudflare' };
+        // 登录页不是"搜不到"：搜索页被导向登录时列表根本不存在，`res.ok` 恒 false。
+        // 不单列这一条，上层只能记成 error，界面仍旧是"所有站点都没抽到资料"（2026-11-30）。
+        if (res.err === 'login') return { reason: 'login', detail: '搜索页要求登录' };
         return { reason: 'error', detail: res.err || 'search-failed' };
     }
     const items = ((res.data as { items?: JavdbHit[] } | undefined)?.items ?? []).filter(

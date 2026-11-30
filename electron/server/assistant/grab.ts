@@ -30,7 +30,7 @@
  *  6. **只有 `cover` / `metadata` 两种模式写 `library.sqlite`**，`face-replace`（换封面）
  *     一个字都不碰资料 —— 用户换一张图不该顺手改掉他的演员表（设计 §5.2 L4）。
  */
-import { CancelledError, combineSignals, enqueueWithRetry, hostOf, runPaced } from './queue';
+import { CancelledError, combineSignals, enqueueWithRetry, hostOf, runPaced, sleep } from './queue';
 import { runExtract, SITE_BUDGET_MS, TARGET_BUDGET_MS } from './siteFetch';
 import type { FetchResult } from './siteFetch';
 import { getVerifiedCover, isUsableCoverUrl } from './coverImage';
@@ -50,6 +50,19 @@ import type { Job } from './jobs';
 import { bumpProgress, finishJob, pushRow } from './jobs';
 
 import { cardKeyOf } from './cardKey';
+
+/**
+ * 单个站点的抓取预算。
+ *
+ * javdb 给**三份**：它要两步导航（搜索页 → 详情页），每次都可能冷启动 7~15s，
+ * 两份预算会被后半步吃光。
+ *
+ * ⚠️ 这个数必须由 `cardBudgetMs` 用**同一个函数**算出来，不能两处分头写 ——
+ *    2026-11-29 就把 javdb 提到 48s 却忘了 cardBudget 仍按 1 份（45s）算，
+ *    外层 `Math.min(deadline, ...)` 当场把多给的预算截回去，改等于没改。
+ */
+const siteBudgetOf = (rule: SiteRule): number =>
+    rule.id === JAVDB_SITE_ID ? SITE_BUDGET_MS * 3 : SITE_BUDGET_MS;
 
 export type GrabStatus = 'ok' | 'no-id' | 'no-match' | 'blocked' | 'bad-cover' | 'error';
 
@@ -357,11 +370,10 @@ export async function runGrab(
      * 真打站点：按启用站点顺序 fallback 到第一个命中为止。
      * 每个站点受单站预算（`SITE_BUDGET_MS`）限制，防止第一个站卡死饿死所有备用站点。
      */
-    async function fetchOnce(id: string, deadline: number, signal: AbortSignal): Promise<MatchOutcome> {
+    async function fetchOnce(id: string, deadline: number, signal: AbortSignal, logs: string[]): Promise<MatchOutcome> {
         let blocked = false;
         let blockedSite: string | undefined;
         let blockedUrl: string | undefined;
-        const siteLogs: string[] = [];
         let badCover = false;
         let match: GrabMatch | null = null;
 
@@ -377,7 +389,10 @@ export async function runGrab(
             // ⚠️ javdb 是**两步站**（先搜索再进详情），且首次要过 Cloudflare 挑战
             //    （实测首访 11s、cookie 复用后 2~3s），按单步的 16s 算会把搜索就吃光、
             //    详情必然超时 —— 2026-11-28 第一张卡整卡失败就是这个。
-            const siteBudget = rule.id === JAVDB_SITE_ID ? SITE_BUDGET_MS * 2 : SITE_BUDGET_MS;
+            // ⚠️ javdb 给三份（见 `siteBudgetOf`）：两步导航、每次冷启动 7~15s。
+            //    2026-11-29 实测单部搜索就 7.5s；并发压上来之后两次 15s 会撞满 32s 预算，
+            //    表现成成片的 `javdb:error timeout`。
+            const siteBudget = siteBudgetOf(rule);
             const siteDeadline = Math.min(deadline, Date.now() + siteBudget);
             const siteName = rule.name || rule.id;
 
@@ -402,7 +417,9 @@ export async function runGrab(
                     );
                     if (signal.aborted || r.reason === 'aborted') throw new CancelledError();
                     if (!r.url) {
-                        if (r.reason === 'blocked') {
+                        if (r.reason === 'blocked' || r.reason === 'login') {
+                            // 登录失效与被验证拦截都归 blocked：都要人工去站点处理，
+                            // 记成普通 miss 会让界面只说"没抽到资料"，看不出该去登录。
                             blocked = true;
                             blockedSite = blockedSite || rule.id;
                             blockedUrl = blockedUrl || url;
@@ -410,7 +427,7 @@ export async function runGrab(
                         // 查无/歧义/网络错都记进站点日志，交给上层决定"下一个站"。
                         // 同时打一行到主进程输出：这条日志是排查"为什么全走了备用站"的唯一线索
                         // （`siteLogs` 只在任务结束时汇总，跑完就找不回来了）。
-                        siteLogs.push(`javdb:${r.reason} ${r.detail}`);
+                        logs.push(`javdb:${r.reason} ${r.detail}`);
                         console.warn(`[javdb] ${id} ${r.reason} ${r.detail} 用时 ${Date.now() - siteStart}ms`);
                         continue;
                     }
@@ -448,7 +465,7 @@ export async function runGrab(
                     );
             } catch (e) {
                 if (e instanceof CancelledError || signal.aborted) throw new CancelledError();
-                siteLogs.push(`${siteName}: ${e instanceof Error ? e.message : String(e)}`);
+                logs.push(`${siteName}: ${e instanceof Error ? e.message : String(e)}`);
                 continue;
             }
 
@@ -460,27 +477,37 @@ export async function runGrab(
                     blocked = true;
                     blockedSite = blockedSite || rule.id;
                     blockedUrl = blockedUrl || res.finalUrl || url;
-                    siteLogs.push(`${siteName}: 被验证拦截`);
+                    logs.push(`${siteName}: 被验证拦截`);
+                } else if (res.err === 'login') {
+                    /**
+                     * 落到登录页：不是"没抓到"，是"这个站要登录才给搜"。
+                     * 归到 blocked 让人工介入（去登录），而不是记成一条普通的 miss。
+                     * 2026-11-30：javdb 未登录时就是这样，原来表现成每卡白等 48 秒的"超时"。
+                     */
+                    blocked = true;
+                    blockedSite = blockedSite || rule.id;
+                    blockedUrl = blockedUrl || res.finalUrl || url;
+                    logs.push(`${siteName}: 需要登录（站点把请求导向登录页）`);
                 } else if (res.err === 'http') {
-                    siteLogs.push(`${siteName}: HTTP ${res.httpStatus || 404}（无此作品）`);
+                    logs.push(`${siteName}: HTTP ${res.httpStatus || 404}（无此作品）`);
                 } else if (res.err === 'net') {
-                    siteLogs.push(`${siteName}: ${res.netErr || '连接失败'}`);
+                    logs.push(`${siteName}: ${res.netErr || '连接失败'}`);
                 } else {
-                    siteLogs.push(`${siteName}: 站点超时`);
+                    logs.push(`${siteName}: 站点超时`);
                 }
                 continue;
             }
 
             const f = res.data as ExtractedFields | undefined;
             if (!f) {
-                siteLogs.push(`${siteName}: 没抽到任何字段（规则可能过期）`);
+                logs.push(`${siteName}: 没抽到任何字段（规则可能过期）`);
                 continue;
             }
 
             // ── 判据分两种：要封面就得验字节；补资料只要字段齐 ────────────────
             if (mode === 'metadata') {
                 if (!isExtractReady(f, 'metadata')) {
-                    siteLogs.push(`${siteName}: 资料不完整（只有标题或连标题都没有）`);
+                    logs.push(`${siteName}: 资料不完整（只有标题或连标题都没有）`);
                     continue;
                 }
                 match = { hitSite: rule.id, coverUrl: f.cover ?? null, metadata: f };
@@ -488,13 +515,13 @@ export async function runGrab(
             }
 
             if (!f.cover) {
-                siteLogs.push(`${siteName}: 未抽到封面（规则可能过期）`);
+                logs.push(`${siteName}: 未抽到封面（规则可能过期）`);
                 continue;
             }
             const check = await verifyCover(f.cover, signal);
             if (signal.aborted) throw new CancelledError();
             if (!check.ok) {
-                siteLogs.push(`${siteName}: 封面不可用（${check.why}）`);
+                logs.push(`${siteName}: 封面不可用（${check.why}）`);
                 badCover = true;
                 continue;
             }
@@ -506,7 +533,7 @@ export async function runGrab(
             blocked,
             blockedSite,
             blockedUrl,
-            why: siteLogs.join('；') || (mode === 'metadata' ? '所有站点都没抽到完整资料' : '所有站点都没抽到封面'),
+            why: logs.join('；') || (mode === 'metadata' ? '所有站点都没抽到完整资料' : '所有站点都没抽到封面'),
             badCover,
         };
     }
@@ -519,7 +546,7 @@ export async function runGrab(
      * 跨重试共享）。暂停归还后重领会重算 —— 刻意的：用户手动暂停十分钟再继续，
      * 不该一放行就判超时。
      */
-    function outcomeOf(id: string, deadline: number, signal: AbortSignal): Promise<MatchOutcome> {
+    function outcomeOf(id: string, deadline: number, signal: AbortSignal, logs: string[]): Promise<MatchOutcome> {
         let p = outcomeMemo.get(id);
         if (!p) {
             p = (async () => {
@@ -552,7 +579,7 @@ export async function runGrab(
                         }
                     }
                 }
-                return fetchOnce(id, deadline, signal);
+                return fetchOnce(id, deadline, signal, logs);
             })();
             /**
              * ⚠️ 被打断（暂停 / 终止 / 预算到点）的 promise **不能留在 memo 里**。
@@ -600,7 +627,13 @@ export async function runGrab(
         }
 
         let outcome: MatchOutcome;
-        const cardBudgetMs = Math.min(90_000, Math.max(TARGET_BUDGET_MS, active.length * SITE_BUDGET_MS));
+        /** 这张卡打过的站点与失败原因（预算耗尽时把最后两条带进提示 —— 否则界面只剩一句"超时"） */
+        const cardLogs: string[] = [];
+        const cardStart = Date.now();
+        const cardBudgetMs = Math.min(
+            90_000,
+            Math.max(TARGET_BUDGET_MS, active.reduce((sum, r) => sum + siteBudgetOf(r), 0)),
+        );
         const budget = new AbortController();
         const deadline = Date.now() + cardBudgetMs;
         const merged = combineSignals(job.controller.signal, budget.signal);
@@ -612,13 +645,18 @@ export async function runGrab(
             }, cardBudgetMs);
         });
         try {
-            outcome = await Promise.race([outcomeOf(id, deadline, merged.signal), timeout]);
+            outcome = await Promise.race([outcomeOf(id, deadline, merged.signal, cardLogs), timeout]);
         } catch (e) {
             const overBudget =
                 e instanceof BudgetExceeded ||
                 (e instanceof CancelledError && !job.cancelled && budget.signal.aborted);
             if (overBudget) {
-                recordFail(list, id, 'no-match', `超时：${Math.round(cardBudgetMs / 1000)} 秒内没拿到${mode === 'metadata' ? '资料' : '封面'}`);
+                const spent = Math.round((Date.now() - cardStart) / 1000);
+                const tail = cardLogs.slice(-2).join('；') || '一个站点都还没开始（卡在预解析/排队）';
+                recordFail(
+                    list, id, 'no-match',
+                    `超时：${Math.round(cardBudgetMs / 1000)} 秒内没拿到${mode === 'metadata' ? '资料' : '封面'}（实耗 ${spent}s｜${tail}）`,
+                );
                 return;
             }
             if (e instanceof CancelledError) throw e;
@@ -716,6 +754,14 @@ export async function runGrab(
             job.inflight.push(...rels);
             try {
                 await grabCard(card);
+                /**
+                 * 补资料每部之间再停一下。站点把"浏览速度远高于真人"当成抓取特征
+                 * （2026-11-30 账号因此被停 24 小时），光靠请求间隔不够 —— 一部要两次导航，
+                 * 两次之间的停顿也是"看不看得像人"的一部分。等长可被暂停打断。
+                 */
+                if (mode === 'metadata' && !job.cancelled && queued.length > 0) {
+                    await sleep(8_000, job.controller.signal).catch(() => undefined);
+                }
             } catch (e) {
                 /**
                  * ⚠️ **暂停**打断（非终止）⇒ 这张卡还没出结果，放回队首等「继续」。
@@ -737,8 +783,20 @@ export async function runGrab(
     };
 
     try {
+        /**
+         * 补资料（metadata）**串行**，补封面才用满 `GRAB_PARALLEL`。
+         *
+         * 理由：补资料只有一个源（`metadataSources()` 只给 javdb），而该 host 的并发上限是 **1**
+         * （`MAX_ACTIVE_PER_HOST`）。worker 数一旦超过可用槽位，多出来的 worker 只会**排队**，
+         * 而卡级 48 秒预算是在排队**之前**就开始计时的 ⇒ 排到队尾的那张卡还没开抓就被判超时，
+         * 界面显示"48 秒内没拿到资料（一个站点都还没开始）"。
+         * 2026-11-30 主人实测 9 张：8 成、最后 1 张正好是这个形态 —— 不是站点问题，是排队吃预算。
+         * ⚠️ 若以后要把这里的并发提上去，**必须同时**把预算起点改成"拿到 host 槽位之后"，
+         *    否则同样的症状会以"最后几张总是超时"的形式复发。
+         */
+        const parallel = mode === 'metadata' ? 1 : GRAB_PARALLEL;
         const settled = await Promise.allSettled(
-            Array.from({ length: GRAB_PARALLEL }, () => worker()),
+            Array.from({ length: parallel }, () => worker()),
         );
         const rejected = settled.find(r => r.status === 'rejected');
         if (rejected) throw (rejected as PromiseRejectedResult).reason;

@@ -49,6 +49,48 @@ export const KANJI_MAP: Record<string, string> = {
     '阳': '陽',
     '树': '樹',
     '遥': '遙',
+    // 繁体 <-> 日文新字体统一（确保 安斎らら / 安齋らら / 安斋らら 等三方一致）
+    '斋': '斎',
+    '齋': '斎',
+    '亞': '亜',
+    '繪': '絵',
+    '瀧': '滝',
+    '濱': '浜',
+    '澤': '沢',
+    '廣': '広',
+    '瀨': '瀬',
+    '實': '実',
+    '澀': '渋',
+    '關': '関',
+    '櫻': '桜',
+    '鷄': '鶏',
+    '惠': '恵',
+    '穗': '穂',
+    '眞': '真',
+    '靜': '静',
+    '龍': '竜',
+    '龙': '竜',
+    '邊': '辺',
+    '边': '辺',
+    '邉': '辺',
+    '齊': '斉',
+    '齐': '斉',
+    '國': '国',
+    '學': '学',
+    '藝': '芸',
+    '榮': '栄',
+    '氣': '気',
+    '壽': '寿',
+    '兒': '児',
+    '圓': '円',
+    '來': '来',
+    '樂': '楽',
+    '會': '会',
+    '體': '体',
+    '聲': '声',
+    '點': '点',
+    '鐵': '鉄',
+    '鹽': '塩',
 };
 
 /** 将简体中文字形转换为对应的日文/繁体汉字变体 */
@@ -66,6 +108,45 @@ export function normalizeActorName(name: string): string {
         .replace(/[\s\u3000]+/g, '')
         .replace(/[·・.,，。!！?？~～\-—–_/\\()（）]/g, '')
         .toLowerCase();
+}
+
+/**
+ * 拆解演员名里的主名、括号别名与分隔符片段，用于本地缓存宽松匹配：
+ * 例如 `示例演员A（示例演员B）` → `["示例演员A示例演员B", "示例演员A", "示例演员B"]`。
+ */
+export function actorNameTokens(name: string): string[] {
+    if (!name) return [];
+    const rawParts = new Set<string>();
+    const trimmed = name.trim();
+    if (trimmed) rawParts.add(trimmed);
+
+    const outer = trimmed.replace(/[（(\[【][^）)\]】]*[）)\]】]/g, ' ').trim();
+    if (outer) rawParts.add(outer);
+
+    for (const m of trimmed.matchAll(/[（(\[【]([^）)\]】]+)[）)\]】]/g)) {
+        const inner = m[1]?.trim();
+        if (inner) rawParts.add(inner);
+    }
+
+    for (const part of [...rawParts]) {
+        for (const sub of part.split(/[/、|,，]+/)) {
+            const s = sub.trim();
+            if (s) rawParts.add(s);
+        }
+    }
+
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const p of rawParts) {
+        for (const v of [p, toKanjiVariant(p)]) {
+            const norm = normalizeActorName(v);
+            if (norm.length >= 2 && !seen.has(norm)) {
+                seen.add(norm);
+                out.push(norm);
+            }
+        }
+    }
+    return out;
 }
 
 /**
