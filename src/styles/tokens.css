@@ -898,11 +898,15 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   color: var(--ff-text-1);
+
+  /* 滚动条宽（tokens 纪律：页头这类"滚动容器外的右缘对齐"要按它补 padding，
+     消费点：Actors 页头 + 下面的 ::-webkit-scrollbar）。
+     ⚠️ 必须写在 :root 里——裸声明在所有选择器之外会被静默丢弃，
+     var() 解析失败 ⇒ 滚动条回退浏览器默认宽（2026-12-01 踩过）。 */
+  --ff-scrollbar-w: 8px;
 }
 
-/* 滚动条（B 站是 6px 细条；这里留 8px，鼠标更好抓）。
-   ⚠️ 宽度提为 token：页头这类"滚动容器外的右缘对齐"要按它补 padding（消费点：Actors 页头）。 */
---ff-scrollbar-w: 8px;
+/* 滚动条（B 站是 6px 细条；这里留 8px，鼠标更好抓） */
 ::-webkit-scrollbar {
   width: var(--ff-scrollbar-w);
   height: var(--ff-scrollbar-w);
