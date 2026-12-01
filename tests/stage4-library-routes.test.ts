@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { initLibraryDb, closeLibraryDb } from '../electron/server/libraryDb';
+import { initCacheDb, closeCacheDb } from '../electron/server/nedb';
 import {
     assignManualActors, getActorDetail, getWorkDetail, importActorAliases,
     resolveOrCreateActor, upsertWorkAndActors,
@@ -44,12 +45,20 @@ function makeRoutes(drives: Array<{ serial: string; root: string }>) {
     };
 }
 
+/**
+ * 这两个路由现在会走 `relocateStaleWorkLocations → buildWorkIndex → loadMeta`（读 cache.sqlite），
+ * 所以临时目录里**两个库都要搭**。只搭资料库的话，第一次读缓存库就抛「缓存库尚未初始化」——
+ * 那是环境缺口，不是断言失败，会盖住后面真正的回归。
+ * 传的是临时目录 ⇒ 不碰 `~/.file-finder`；`NODE_ENV=test` 已挡住"模块加载即初始化真实库"。
+ */
 async function withTempDb(fn: () => Promise<void>): Promise<void> {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-stage4-routes-'));
     try {
         await initLibraryDb(tmpDir);
+        await initCacheDb(tmpDir);
         await fn();
     } finally {
+        await closeCacheDb();
         await closeLibraryDb();
         fs.rmSync(tmpDir, { recursive: true, force: true });
     }
