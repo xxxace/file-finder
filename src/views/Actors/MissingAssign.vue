@@ -44,7 +44,7 @@
                 </button>
                 <div v-if="!filtered.length" class="mq-empty">没有匹配的影片</div>
             </div>
-            <div class="mq-keys">↑↓ 换部 · Ctrl/Shift+点击多选 · Esc 清空</div>
+            <div class="mq-keys">↑↓ 换部 · Enter 勾/取消 · Shift+↑↓ 扩选 · Ctrl+A 全选 · Esc 清空</div>
         </aside>
 
         <section class="mq-panel">
@@ -66,7 +66,12 @@
                         </span>
                     </span>
                 </template>
-                <template v-else><span class="mq-panel-title-row">没有待分配的影片</span></template>
+                <template v-else-if="!works.length">
+                    <span class="mq-panel-title-row">没有待分配的影片</span>
+                </template>
+                <template v-else>
+                    <span class="mq-panel-title-row">在左侧选一部影片开始 · ↑↓ 也可换部</span>
+                </template>
             </header>
 
             <div v-if="current && !batch" class="mq-locs">
@@ -79,7 +84,7 @@
 
             <div class="mq-actors">
                 <div class="mq-lbl">演员{{ batch ? '（同一次绑定应用到全部已选）' : '' }} · 搜不到直接 Enter 新建</div>
-                <n-select v-model:value="picked" multiple filterable clearable remote tag :options="options"
+                <n-select v-model:value="picked" size="small" multiple filterable clearable remote tag :options="options"
                     :loading="searching" placeholder="搜演员名或别名" :render-label="renderLabel" @search="search" />
                 <div v-if="lastOp" class="mq-last">
                     <span class="mq-last-text">刚绑定 {{ lastOp.label }} → {{ lastOp.workKeys.length }} 部</span>
@@ -106,7 +111,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { h } from 'vue';
 import { NSelect } from 'naive-ui';
 import type { SelectOption } from 'naive-ui';
@@ -125,6 +130,7 @@ const notify = useNotify();
 const RENDER_STEP = 300;
 const query = ref('');
 const renderLimit = ref(RENDER_STEP);
+const listRef = ref<HTMLElement | null>(null);
 const failKeys = ref<ReadonlySet<string>>(new Set());
 const doneKeys = ref<ReadonlySet<string>>(new Set());
 const binding = ref(false);
@@ -251,13 +257,35 @@ function onKey(e: KeyboardEvent) {
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault();
-        move(e.key === 'ArrowDown' ? 1 : -1, filteredKeys.value);
+        const ordered = filteredKeys.value;
+        move(e.key === 'ArrowDown' ? 1 : -1, ordered);
+        // ↑↓ **只移不动勾**（间隔多选靠 Enter）；按住 Shift 才从锚点扩选
+        if (e.shiftKey) {
+            const idx = ordered.indexOf(currentKey.value);
+            if (idx >= 0) click(currentKey.value, idx, { ctrl: false, shift: true }, ordered);
+        }
+        void revealCurrent();
+    } else if (e.key === 'Enter') {
+        // Enter = 勾/取消当前行（toggle）：勾上走 click 的 ctrl 语义加选，已勾走 unselect 减选
+        const ordered = filteredKeys.value;
+        const idx = ordered.indexOf(currentKey.value);
+        if (idx >= 0) {
+            e.preventDefault();
+            if (selected.value.has(currentKey.value)) unselect(currentKey.value);
+            else click(currentKey.value, idx, { ctrl: true, shift: false }, ordered);
+        }
     } else if (e.key === 'Escape') {
         clear();
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a' && filteredKeys.value.length) {
         e.preventDefault();
         selectAll(filteredKeys.value);
     }
+}
+
+/** 键盘换部时把当前行滚进可视区（不滚页面，只滚列表） */
+async function revealCurrent() {
+    await nextTick();
+    listRef.value?.querySelector('.mq-row.cur')?.scrollIntoView({ block: 'nearest' });
 }
 
 onMounted(() => {
@@ -268,12 +296,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 </script>
 
 <style lang="less" scoped>
-/* 父容器 .page-body 不是 flex ⇒ 用 height:100% 撑满（flex:1 在这里无效） */
+/* 父容器 .page-body 不是 flex ⇒ 用 height:100% 撑满（flex:1 在这里无效）。
+   间距节奏两级：**外框 24（--ff-sp-6）/ 内沟槽 16（--ff-sp-4）**。
+   page-body 上 16 / 左右下 24 不对称 ⇒ 顶部补 8px（sp-2），高度同步减掉，不产生滚动。 */
 .mq {
-    height: 100%;
+    height: calc(100% - var(--ff-sp-2));
+    margin-top: var(--ff-sp-2);
     min-height: 0;
     display: flex;
-    gap: var(--ff-sp-3);
+    gap: var(--ff-sp-4);
 }
 
 .mq-side {
@@ -320,14 +351,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     display: flex;
     align-items: center;
     gap: var(--ff-sp-2);
-    padding: var(--ff-sp-2) var(--ff-sp-4);
+    /* 水平 12、底 4：框内文字起点 12+4=16 正好落在 checkbox 竖线上；与列表间隙压到 12 */
+    padding: var(--ff-sp-2) 12px var(--ff-sp-1);
 }
 
 .mq-search-input {
     flex: 1 1 auto;
     min-width: 0;
     height: 28px;
-    padding: 0 8px;
+    padding: 0 4px;
     box-sizing: border-box;
     border: 1px solid transparent;
     border-radius: var(--ff-radius-ctl);
@@ -340,6 +372,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 
     &::placeholder { color: var(--ff-text-2); }
     &:focus { border-color: var(--ff-highlight-line); }
+}
+
+/* 全选与搜索框**等高**（28 控件标准）：文字链样式在别处是矮的，唯独这里要顶天立地对齐 */
+.mq-search .mq-link {
+    height: 28px;
+    padding: 0 8px;
 }
 
 .mq-link {
@@ -582,7 +620,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     display: flex;
     flex-wrap: wrap;
     gap: 6px;
-    padding: var(--ff-sp-2) var(--ff-sp-4);
+    padding: var(--ff-sp-3) var(--ff-sp-4);
     font-size: var(--ff-fs-eyebrow);
     color: var(--ff-text-2);
 }
@@ -636,6 +674,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 
 .mq-foot {
     flex: 0 0 auto;
+    margin-top: auto;
     display: flex;
     align-items: center;
     justify-content: space-between;

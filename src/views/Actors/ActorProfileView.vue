@@ -134,10 +134,10 @@
                     </div>
 
                     <div v-else class="works-grid">
-                        <article v-for="w in actor.works" :key="w.workKey" class="work-card">
+                        <article v-for="w in actor.works.slice(0, workLimit)" :key="w.workKey" class="work-card">
                             <div class="work-cover" :class="{ clickable: Boolean(primaryLoc(w)) }"
                                 @click="jumpToView(w)">
-                                <img v-if="w.coverThumb" :src="thumbUrl(w.coverThumb)" alt="" loading="lazy" />
+                                <img v-if="w.coverThumb" :src="thumbUrl(w.coverThumb)" alt="" loading="lazy" decoding="async" />
                                 <div v-else class="cover-fallback">
                                     <n-icon :component="FilmOutline" :size="22" />
                                 </div>
@@ -191,6 +191,9 @@
                             </div>
                         </article>
                     </div>
+                    <!-- 渐进渲染哨兵：接近视口再追加下一批（useProgressiveList） -->
+                    <div v-if="actor.works.length > workLimit" ref="workSentinel" class="grid-sentinel"
+                        aria-hidden="true" />
                 </section>
             </template>
         </div>
@@ -280,6 +283,7 @@ import {
     ImageOutline, LocateOutline, PlayOutline, SparklesOutline, TrashOutline, UnlinkOutline,
 } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
+import useProgressiveList from '@/hooks/useProgressiveList';
 import { thumbUrl } from '@/utils/thumb';
 import { openInFiles } from '@/views/FileFinder/target';
 import { actorFaceUrl } from './actorFace';
@@ -306,6 +310,10 @@ const router = useRouter();
 const notify = useNotify();
 const actor = ref<ActorDetailRow | null>(null);
 const loading = ref(true);
+
+/** 作品卡渐进渲染：滚近底部再追加（DOM 总量 = 滚到过的位置） */
+const { limit: workLimit, sentinel: workSentinel } = useProgressiveList(
+    computed(() => actor.value?.works.length ?? 0));
 
 /** 大头像三态：真图 → 已跳过的内置占位图 → 首字 */
 const faceUrl = computed(() => (actor.value ? actorFaceUrl(actor.value) : null));
@@ -1164,6 +1172,9 @@ async function removeAlias(aliasNorm: string) {
     gap: var(--ff-sp-3);
 }
 
+/* 渐进渲染哨兵：1px 占位，进视口即触发追加 */
+.grid-sentinel { height: 1px; }
+
 .work-card {
     position: relative;
     overflow: hidden;
@@ -1172,6 +1183,10 @@ async function removeAlias(aliasNorm: string) {
     padding: var(--ff-sp-2);
     border-radius: var(--ff-radius-card);
     background: var(--ff-panel);
+    /* 大量卡片的渲染成本只花在可视区附近：视口外跳过布局/绘制。
+       contain-intrinsic-size 给"还没画过"的卡一个高度估计，滚动条不惊跳。 */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 160px;
     /* ⚠️ 描边**不能**再用 `inset box-shadow`：环境底（图片 + 遮罩）是子元素，
        子元素永远画在父级 inset 阴影之上 ⇒ 1px 环被盖掉，hover 高亮看着像"没生效"。
        改由 `::after` 画在最上层（见下）。这里只留外投影。 */

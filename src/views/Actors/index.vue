@@ -73,9 +73,9 @@
                     </div>
 
                     <div v-else class="actor-grid">
-                        <button v-for="a in actors" :key="a.actorId" type="button" class="actor-card" @click="openActor(a)">
+                        <button v-for="a in actors.slice(0, actorLimit)" :key="a.actorId" type="button" class="actor-card" @click="openActor(a)">
                             <div class="face">
-                                <img v-if="actorFaceUrl(a)" :src="actorFaceUrl(a)" alt="" loading="lazy" />
+                                <img v-if="actorFaceUrl(a)" :src="actorFaceUrl(a)" alt="" loading="lazy" decoding="async" />
                                 <div v-else class="face-placeholder">
                                     <span>{{ a.canonicalName.slice(0, 1) }}</span>
                                 </div>
@@ -88,6 +88,8 @@
                             </div>
                         </button>
                     </div>
+                    <!-- 渐进渲染哨兵：接近视口再追加下一批（useProgressiveList） -->
+                    <div v-if="actors.length > actorLimit" ref="wallSentinel" class="grid-sentinel" aria-hidden="true" />
                 </template>
 
                 <template v-else>
@@ -141,6 +143,7 @@ import {
     CheckmarkCircleOutline, CloseOutline, EllipsisHorizontal, PeopleOutline, SearchOutline, SparklesOutline,
 } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
+import useProgressiveList from '@/hooks/useProgressiveList';
 import ActorMergeModal from './ActorMergeModal.vue';
 import ActorProfileView from './ActorProfileView.vue';
 import AvatarFillPanel from './AvatarFillPanel.vue';
@@ -161,6 +164,9 @@ const loading = ref(true);
 const actors = ref<ActorSummaryRow[]>([]);
 const missing = ref<MissingActorWorkRow[]>([]);
 const filling = ref(false);
+
+/** 演员墙渐进渲染：滚近底部再追加（DOM 总量 = 滚到过的位置） */
+const { limit: actorLimit, sentinel: wallSentinel } = useProgressiveList(computed(() => actors.value.length));
 
 const activeId = ref('');
 /** 唯一滚动容器（页头不在里面，滚动条才不会被顶到 header 那一行去） */
@@ -653,13 +659,13 @@ onActivated(() => { void reloadAll(); openFromQuery(); });
     line-height: 1.6;
 }
 
-/* 一行**最多 6 个**（主人 2026-11-30 先定死，后续再按文件视图那套密度切换）。
-   做法：最小轨道宽 = `max(144px, (100% - 5 个 gap) / 6)` ——
-   容器宽到能塞 7 个时，轨道已被撑到 1/6，第 7 个就放不下；窗口窄了自动退回 144px。
-   （60px = 5 × 12px 的 gap，改 gap 记得同步；接密度菜单时换成 `--ff-grid-cols`。） */
+/* 一行**最多 8 个**（主人 2026-12-01 从 6 改 8；2026-11-30 的 6 档作废）。
+   做法：最小轨道宽 = `max(108px, (100% - 7 个 gap) / 8)` ——
+   容器宽到能塞 9 个时，轨道已被撑到 1/8，第 9 个就放不下；窗口窄了自动退回 108px。
+   （84px = 7 × 12px 的 gap，改 gap 记得同步；接密度菜单时换成 `--ff-grid-cols`。） */
 .actor-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(max(144px, calc((100% - 60px) / 6)), 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(max(108px, calc((100% - 84px) / 8)), 1fr));
     gap: var(--ff-sp-3);
 }
 
@@ -679,6 +685,11 @@ onActivated(() => { void reloadAll(); openFromQuery(); });
     flex-direction: column;
     gap: var(--ff-sp-2);
     transition: transform 160ms var(--ff-ease-move), box-shadow 160ms var(--ff-ease-move);
+    /* 大量卡片的渲染成本只花在可视区附近：视口外跳过布局/绘制。
+       contain-intrinsic-size 给"还没画过"的卡一个高度估计，滚动条不惊跳；
+       `auto` = 画过一次后记住真实高度，估计值只在首屏前生效。 */
+    content-visibility: auto;
+    contain-intrinsic-size: auto 240px;
 
     &:hover {
         transform: translateY(-2px);
@@ -690,6 +701,9 @@ onActivated(() => { void reloadAll(); openFromQuery(); });
         outline-offset: 2px;
     }
 }
+
+/* 渐进渲染哨兵：1px 占位，进视口即触发追加 */
+.grid-sentinel { height: 1px; }
 
 .face {
     position: relative;
