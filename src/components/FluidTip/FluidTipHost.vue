@@ -29,7 +29,7 @@
  *
  * 几何：锚点 rect 存在 fluidTip.ts；这里量自己的宽高后算落点（优先锚点下方居中，
  * 放不下翻上方，左右 clamp 进视口 12px），再 nextTick 复量一次 —— 文案变了宽度会变。
- * 动画：transform 200ms `--ff-ease-move`（一拍），透明度 150ms；snap 时位移不补间。
+ * 动画：transform 200ms `--ff-ease-move`（组件自带字面量，非全局一拍），透明度 150ms；snap 时位移不补间。
  */
 import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
 import { hideTip, tipState } from './fluidTip';

@@ -473,7 +473,9 @@
      ⚠️ 2026-11-08 第二轮：主人拿 `localhost:3000/docs/animations/inline-text-morph`
      （Torph，配置 `duration: 200` + `cubic-bezier(0.19, 1, 0.22, 1)`）说"这个节奏很舒服"。
      读源码拆出三件事，面包屑与底部状态条现在都照它做：
-       ① **一拍 200ms**：走、来、宽高变化全在同一拍里，不排队；
+       ① **一拍**：走、来、宽高变化全在同一拍里，不排队
+          （2026-11-08 照参考件定 200ms；**2026-12-01 主人收到 10ms —— 近即时**，
+          拍内分带的比例仍按下面 calc 自动跟缩）；
        ② **拍内分带**：进场的透明度只占后 50% 且延迟 25%（先落位、后显形）；
           退场的透明度只占前 45%（先消失、后收摊）；
        ③ **曲线不过冲**：参考件全程单调。原来 enter 曲线过冲 1.28，
@@ -484,12 +486,12 @@
         = 退出显得黏 —— 这是自制动效最常见的缺陷。 */
   --ff-dur-tap: 120ms;    /* 按压 / 图标态反馈 */
   --ff-dur-hover: 160ms;  /* 悬停变色（只变色，**不位移**） */
-  --ff-dur-move: 200ms;   /* **一拍**：位置迁移 / 重排 / 高度收放（FLIP） */
-  --ff-dur-enter: 300ms;  /* 面板 / 弹层整层淡入（比一拍长）。消费点：详情/预览浮层的换图交叉淡入
-                             （`WorkDetailOverlay` / `WorkPreviewOverlay` 的 `.img-swap-leave-*`，
-                             主人 2026-11-30 逐档试过 140 → 200 → 300 才定的 300） */
+  --ff-dur-move: 10ms;   /* **一拍**：位置迁移 / 重排 / 高度收放（FLIP） */
+  --ff-dur-enter: 30ms;  /* 面板 / 弹层整层淡入（比一拍长）。消费点：详情/预览浮层的换图交叉淡入
+                             （`WorkDetailOverlay` / `WorkPreviewOverlay` 的 `.img-swap-leave-*`；
+                             2026-11-30 逐档试 140→200→300 定 300，2026-12-01 主人收至 30ms） */
   /* ⚠️ 下面三条是**从拍子派生**的比例，不是独立旋钮（参考件的比例就是 45% / 50% / 25%）。
-     写 calc 而不是写死 90/100/50，是为了改 `--ff-dur-move` 时它们自动跟着走。 */
+     写 calc 而不是写死毫秒，是为了改 `--ff-dur-move` 时它们自动跟着走。 */
   --ff-dur-exit: calc(var(--ff-dur-move) * 0.45);      /* 退场带：先消失 */
   --ff-fade-in: calc(var(--ff-dur-move) * 0.5);        /* 显形窗口：后 50% */
   --ff-fade-in-delay: calc(var(--ff-dur-move) * 0.25); /* 前 25% 只落位、不显形 */
@@ -857,10 +859,16 @@
   --ff-tooltip-bg: rgba(30, 30, 32, 0.92);
   --ff-tooltip-text: var(--ff-text-1);
   --ff-tooltip-weight: 500;
-  --ff-tooltip-kbd-bg: rgba(0, 0, 0, 0.05);
-  --ff-tooltip-kbd-line: rgba(0, 0, 0, 0.12);
+  /* 键帽：深片上反过来是**受光白键**——顶部微渐变抬亮 + 白发丝轮廓环（与胶囊自身的白边同语言）
+     + 深色键裙底边。⚠️ 49ef5ca（11-27，标题只说 light mode）曾把这里覆盖成 0.05 黑：
+     深上加深，键帽彻底溶进胶囊（12-01 主人报）。修复只动暗色块，浅色白键帽方案不动。
+     ⚠️ 深色键帽**不加外投影**（同胶囊纪律：黑底上的黑影只会糊成灰雾）。 */
+  --ff-tooltip-kbd-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.17), rgba(255, 255, 255, 0.09));
+  --ff-tooltip-kbd-line: rgba(0, 0, 0, 0.35);
   --ff-tooltip-kbd-text: var(--ff-text-1);
-  --ff-tooltip-kbd-shadow: inset 0 -1px 0 var(--ff-tooltip-kbd-line);
+  --ff-tooltip-kbd-shadow:
+      inset 0 0 0 1px rgba(255, 255, 255, 0.14),
+      inset 0 -1px 0 var(--ff-tooltip-kbd-line);
   --ff-tooltip-hover: rgba(0, 0, 0, 0.05);
   --ff-tooltip-backdrop: blur(16px) saturate(140%);
   --ff-tooltip-shadow:

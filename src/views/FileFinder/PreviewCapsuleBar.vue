@@ -10,17 +10,20 @@
         <div ref="toolsRef" class="ptb-tools" @pointerleave="onToolsLeave">
             <div class="ptb-sel" :class="{ 'is-on': sel.on }" :style="selStyle" aria-hidden="true" />
 
-            <button type="button" class="ptb-cell" v-tip="'定位到网格 · Enter'" aria-label="定位到网格"
+            <!-- ⚠️ 键帽必须用对象写法 `{ text, keys }`：字符串糖整串当 text，
+                 `·` 不会被拆、键帽不渲染（11-30 dc8f406 曾写错成字符串，键帽样式丢失）。
+                 keys 全部真实绑定于 WorkDetailOverlay 的 window keydown。 -->
+            <button type="button" class="ptb-cell" v-tip="{ text: '定位到网格', keys: 'Enter' }" aria-label="定位到网格"
                 @pointerenter="onCellEnter" @click="emit('locate-grid')">
                 <n-icon :component="LocateOutline" />
             </button>
 
             <template v-if="total > 1">
-                <button type="button" class="ptb-cell" v-tip="'上一条 · ←'" aria-label="上一条"
+                <button type="button" class="ptb-cell" v-tip="{ text: '上一条', keys: '←' }" aria-label="上一条"
                     @pointerenter="onCellEnter" @click="emit('prev')">
                     <n-icon :component="ChevronBackOutline" />
                 </button>
-                <button type="button" class="ptb-cell" v-tip="'下一条 · →'" aria-label="下一条"
+                <button type="button" class="ptb-cell" v-tip="{ text: '下一条', keys: '→' }" aria-label="下一条"
                     @pointerenter="onCellEnter" @click="emit('next')">
                     <n-icon :component="ChevronForwardOutline" />
                 </button>
@@ -28,7 +31,7 @@
 
             <span class="ptb-sep" />
 
-            <button type="button" class="ptb-cell" v-tip="'缩小 · ↓'" aria-label="缩小"
+            <button type="button" class="ptb-cell" v-tip="{ text: '缩小', keys: '↓' }" aria-label="缩小"
                 @pointerenter="onCellEnter" @click="emit('zoom', -1)">
                 <n-icon :component="RemoveOutline" />
             </button>
@@ -36,7 +39,7 @@
                 @pointerenter="onCellEnter" @click="emit('zoom', 0)">
                 <n-icon :component="ContractOutline" />
             </button>
-            <button type="button" class="ptb-cell" v-tip="'放大 · ↑'" aria-label="放大"
+            <button type="button" class="ptb-cell" v-tip="{ text: '放大', keys: '↑' }" aria-label="放大"
                 @pointerenter="onCellEnter" @click="emit('zoom', 1)">
                 <n-icon :component="AddOutline" />
             </button>
@@ -44,7 +47,7 @@
             <template v-if="showInfoToggle">
                 <span class="ptb-sep" />
                 <button type="button" class="ptb-cell" :class="{ 'is-active': infoVisible }"
-                    v-tip="infoVisible ? '隐藏影片资料 · I' : '显示影片资料 · I'" aria-label="切换影片资料"
+                    v-tip="infoVisible ? { text: '隐藏影片资料', keys: 'I' } : { text: '显示影片资料', keys: 'I' }" aria-label="切换影片资料"
                     @pointerenter="onCellEnter" @click="emit('toggle-info')">
                     <n-icon :component="InformationCircleOutline" />
                 </button>
@@ -52,7 +55,7 @@
 
             <span class="ptb-sep ptb-sep-wide" />
 
-            <button type="button" class="ptb-cell" v-tip="'关闭 · Esc'" aria-label="关闭"
+            <button type="button" class="ptb-cell" v-tip="{ text: '关闭', keys: 'Esc' }" aria-label="关闭"
                 @pointerenter="onCellEnter" @click="emit('close')">
                 <n-icon :component="CloseOutline" />
             </button>
