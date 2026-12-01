@@ -23,7 +23,8 @@ import type { FileInfo } from './index';
 import {
     listActors, getActorDetail, mergeActors, importActorAliases, getWorkDetail,
     assignManualActors, listWorksMissingActors, listLocationsFor,
-    clearAllActorAvatars, removeActorAlias, setActorGender, setActorAvatarSkip, unlinkWorkActor, updateActorAvatar,
+    clearAllActorAvatars, removeActorAlias, addActorAlias, splitMergedActor, setActorGender, setActorAvatarSkip, unlinkWorkActor, updateActorAvatar,
+    listAvatarCandidates, useAvatarCandidate,
     clearWorkMeta, relocateWorkLocation,
 } from './libraryRepo';
 import type { ActorGender, WorkLocationRecord } from './libraryRepo';
@@ -247,14 +248,25 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
     }
 
     async function setManualAvatar(req: ReqLike, res: http.ServerResponse) {
-        const body = (req.body || {}) as { actorId?: string; filePath?: string; url?: string; clear?: boolean };
-        if (!body.actorId || (!body.clear && !body.filePath && !body.url)) {
-            sendJson(res, { code: 400, error: '缺少 actorId，以及 clear / filePath / url 之一' });
+        const body = (req.body || {}) as {
+            actorId?: string; filePath?: string; url?: string; sig?: string; clear?: boolean;
+        };
+        if (!body.actorId || (!body.clear && !body.filePath && !body.url && !body.sig)) {
+            sendJson(res, { code: 400, error: '缺少 actorId，以及 clear / sig / filePath / url 之一' });
             return;
         }
         if (body.clear) {
             await updateActorAvatar(body.actorId, { avatarUrl: null, avatarSig: null, avatarSource: null });
             sendJson(res, { code: 200, sig: null, avatarThumb: null });
+            return;
+        }
+        if (body.sig) {
+            const ok = await useAvatarCandidate(body.actorId, body.sig);
+            if (!ok) {
+                sendJson(res, { code: 400, error: '这张头像不在「用过的头像」里' });
+                return;
+            }
+            sendJson(res, { code: 200, sig: body.sig, avatarThumb: avatarThumbOf(body.sig) });
             return;
         }
         let sig: string | null = null;
@@ -321,6 +333,55 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
     }
 
     /**
+     * 加一个别名。`taken`（写法已被别人占用）必须回错 —— 静默成功会让人反复试同一个名字。
+     * 回到 409 而不是 200 + ok:false：`assertOk` 只管 `code`，多一条"要看 body 里的 ok"的判据迟早漏掉一处。
+     */
+    async function createActorAlias(req: ReqLike, res: http.ServerResponse) {
+        const body = (req.body || {}) as { actorId?: string; alias?: string };
+        if (!body.actorId || !(body.alias || '').trim()) {
+            sendJson(res, { code: 400, error: '缺少 actorId / alias' });
+            return;
+        }
+        const out = await addActorAlias(body.actorId, body.alias as string);
+        if (!out.ok) {
+            sendJson(res, {
+                code: 409,
+                error: out.reason === 'taken'
+                    ? `「${(body.alias || '').trim()}」已经是${out.takenBy ? `「${out.takenBy}」` : '另一位演员'}的别名 —— 想合成一个人，请用合并`
+                    : '这个写法没有有效的字符',
+            }, 409);
+            return;
+        }
+        sendJson(res, { code: 200, ok: true });
+    }
+
+    /** 这人用过的头像（合并带过来的也在里面）。界面在「更换头像」里给一排缩略图。 */
+    async function avatarCandidateList(req: ReqLike, res: http.ServerResponse) {
+        const id = req.params?.get('actorId') || '';
+        if (!id) {
+            sendJson(res, { code: 400, error: '缺少 actorId' });
+            return;
+        }
+        const list = listAvatarCandidates(id).map(c => ({ ...c, avatarThumb: avatarThumbOf(c.sig) }));
+        sendJson(res, { code: 200, candidates: list });
+    }
+
+    /** 合并的逆操作：按 `actor_merges` 的账把一个别名拆回独立演员（作品一起还回去）。 */
+    async function splitActorAlias(req: ReqLike, res: http.ServerResponse) {
+        const body = (req.body || {}) as { actorId?: string; aliasNorm?: string };
+        if (!body.actorId || !body.aliasNorm) {
+            sendJson(res, { code: 400, error: '缺少 actorId / aliasNorm' });
+            return;
+        }
+        const out = await splitMergedActor(body.actorId, body.aliasNorm);
+        if (!out) {
+            sendJson(res, { code: 404, error: '这条别名不是合并来的 —— 拆不出独立演员，可以直接移除' });
+            return;
+        }
+        sendJson(res, { code: 200, ...out });
+    }
+
+    /**
      * 清除一部作品的**资料**（不动文件）。
      * 返回各表实际删掉的行数 —— 界面据此说"清了几项"，避免"点了没反应"。
      */
@@ -380,6 +441,10 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
             return setManualAvatar(req, res);
         }],
+        ['/library/actor/avatar/candidates', (req, res) => {
+            if (req.method?.toUpperCase() !== 'GET') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
+            return avatarCandidateList(req, res);
+        }],
         ['/library/actor/avatar-skip', (req, res) => {
             if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
             return setAvatarSkip(req, res);
@@ -399,6 +464,14 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         ['/library/actor/alias/remove', (req, res) => {
             if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
             return deleteActorAlias(req, res);
+        }],
+        ['/library/actor/alias/add', (req, res) => {
+            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
+            return createActorAlias(req, res);
+        }],
+        ['/library/actor/alias/split', (req, res) => {
+            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
+            return splitActorAlias(req, res);
         }],
     ];
 }

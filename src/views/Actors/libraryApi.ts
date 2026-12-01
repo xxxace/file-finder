@@ -210,8 +210,22 @@ export async function setActorGenderApi(actorId: string, gender: ActorGender): P
     await postAction(`${API_BASE}/library/actor/gender`, { actorId, gender });
 }
 
-export async function setActorAvatarApi(actorId: string, payload: { filePath?: string; url?: string; clear?: boolean }): Promise<{ sig: string | null; avatarThumb: string | null }> {
+export async function setActorAvatarApi(actorId: string, payload: { filePath?: string; url?: string; sig?: string; clear?: boolean }): Promise<{ sig: string | null; avatarThumb: string | null }> {
     return await postAction(`${API_BASE}/library/actor/avatar`, { actorId, ...payload });
+}
+
+export interface AvatarCandidateRow {
+    sig: string;
+    source: string | null;
+    createdAt: number | null;
+    /** bin 里的缩略图键（`t-<sig>.enc`） */
+    avatarThumb: string | null;
+}
+
+/** 这人用过的头像（合并带过来的也在里面）——「更换头像」里那排缩略图 */
+export async function fetchAvatarCandidates(actorId: string): Promise<AvatarCandidateRow[]> {
+    const res = await getAction(`${API_BASE}/library/actor/avatar/candidates?actorId=${encodeURIComponent(actorId)}`);
+    return (res?.candidates ?? []) as AvatarCandidateRow[];
 }
 
 /** 标记 / 撤销「抓不到头像」：全量补不再带上她，墙上显示内置占位图 */
@@ -229,4 +243,15 @@ export async function unlinkWorkActorApi(workKey: string, actorId: string): Prom
 
 export async function removeActorAliasApi(actorId: string, aliasNorm: string): Promise<void> {
     await postAction(`${API_BASE}/library/actor/alias/remove`, { actorId, aliasNorm });
+}
+
+/** 加一个别名。写法已被别人占用时后端回 409（抛出），提示里会点名那位演员。 */
+export async function addActorAliasApi(actorId: string, alias: string): Promise<void> {
+    await postAction(`${API_BASE}/library/actor/alias/add`, { actorId, alias });
+}
+
+/** 合并的逆操作：把一条 `merge` 来源的别名拆回独立演员（账上那些作品一起还回去）。 */
+export async function splitActorAliasApi(actorId: string, aliasNorm: string): Promise<{ actorId: string; movedWorks: number }> {
+    const res = await postAction(`${API_BASE}/library/actor/alias/split`, { actorId, aliasNorm });
+    return { actorId: res?.actorId, movedWorks: res?.movedWorks ?? 0 };
 }

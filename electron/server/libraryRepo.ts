@@ -484,6 +484,8 @@ export function mergeActors(
         );
 
         let movedWorks = 0;
+        /** 真正搬过去的作品（目标名下本来就有这份关联的不算）—— 拆出时按它对账 */
+        const movedWorkKeys: string[] = [];
         for (const row of fromWorks) {
             const existing = findTargetWorkStmt.get(row.work_key, toActorId) as
                 | { source: string }
@@ -494,15 +496,24 @@ export function mergeActors(
                 }
             } else {
                 insertTargetWorkStmt.run(row.work_key, toActorId, row.role_order, row.source);
+                movedWorkKeys.push(row.work_key);
                 movedWorks++;
             }
         }
         conn.prepare('DELETE FROM work_actors WHERE actor_id = ?').run(fromActorId);
 
+        const fromAliasNorms = (
+            conn.prepare('SELECT alias_norm FROM actor_aliases WHERE actor_id = ?').all(fromActorId) as Array<{
+                alias_norm: string;
+            }>
+        ).map((r) => r.alias_norm);
+
         // 迁移已有别名
         conn.prepare('UPDATE actor_aliases SET actor_id = ? WHERE actor_id = ?').run(toActorId, fromActorId);
 
-        // 将源演员 canonical_name 记录为目标演员的 manual 别名
+        // 将源演员 canonical_name 记录为目标演员的别名。
+        // ⚠️ source 用 'merge' 而不是 'manual'：这是"能拆回去"的唯一判据 ——
+        //    手动加的别名背后没有账，拆不出任何东西来。
         let addedAliases = 0;
         const now = Date.now();
         const fromCanon = fromActor.canonical_name.trim();
@@ -511,13 +522,25 @@ export function mergeActors(
             const res = conn
                 .prepare(`
                     INSERT INTO actor_aliases (alias_norm, alias_raw, actor_id, source, created_at)
-                    VALUES (?, ?, ?, 'manual', ?)
+                    VALUES (?, ?, ?, 'merge', ?)
                     ON CONFLICT(alias_norm) DO UPDATE SET
                         actor_id = excluded.actor_id,
-                        source = 'manual'
+                        source = 'merge'
                 `)
                 .run(fromCanonNorm, fromCanon, toActorId, now);
             addedAliases += Number(res.changes ?? 0);
+
+            conn.prepare(`
+                INSERT INTO actor_merges (to_actor_id, from_name, from_alias_norm, work_keys_json, alias_norms_json, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+            `).run(
+                toActorId,
+                fromCanon,
+                fromCanonNorm,
+                JSON.stringify(movedWorkKeys),
+                JSON.stringify(fromAliasNorms),
+                now,
+            );
         }
 
         // 迁移站点引用
@@ -536,9 +559,77 @@ export function mergeActors(
             `).run(fromActor.avatar_url, fromActor.avatar_sig, fromActor.avatar_source, now, toActorId);
         }
 
+        // 合并带过来的那张脸一律留档：目标已有头像时不会被覆盖，但主人事后可能就想改用对方那张
+        if (fromActor.avatar_sig) {
+            rememberAvatarInConn(conn, toActorId, fromActor.avatar_sig, fromActor.avatar_source, now);
+        }
+
         conn.prepare('DELETE FROM actors WHERE actor_id = ?').run(fromActorId);
 
         return { movedWorks, addedAliases };
+    });
+}
+
+/**
+ * 把一次合并拆回去（合并的逆操作）。
+ *
+ * 判据是 `actor_merges` 那本账，不是猜：
+ *   - 只还**当时真的搬过去**的作品 ⇒ 合并之后才挂到目标名下的片不会被带走
+ *   - 别名按快照还回去，源名字那条从 `merge` 改回 `manual`（它现在又是某个人的本体名了）
+ * 不还的东西：站点锚点（合并时是 UPDATE OR IGNORE 迁移，没留账）、角色顺序（还回去排 0）。
+ * 这两样丢了不影响"这是两个人"这个事实，而他拆开的唯一目的就是那个。
+ */
+export function splitMergedActor(
+    toActorId: string,
+    fromAliasNorm: string,
+): Promise<{ actorId: string; movedWorks: number } | null> {
+    return withWriteTx((conn) => {
+        const row = conn
+            .prepare(`
+                SELECT merge_id, from_name, work_keys_json, alias_norms_json
+                FROM actor_merges
+                WHERE to_actor_id = ? AND from_alias_norm = ?
+                ORDER BY merge_id DESC
+                LIMIT 1
+            `)
+            .get(toActorId, fromAliasNorm) as
+            | { merge_id: number; from_name: string; work_keys_json: string; alias_norms_json: string }
+            | undefined;
+        if (!row) return null;
+
+        const now = Date.now();
+        const actorId = crypto.randomUUID();
+        conn.prepare('INSERT INTO actors (actor_id, canonical_name, gender, updated_at) VALUES (?, ?, ?, ?)').run(
+            actorId,
+            row.from_name,
+            'unknown',
+            now,
+        );
+
+        const moveAliasStmt = conn.prepare('UPDATE actor_aliases SET actor_id = ? WHERE alias_norm = ?');
+        for (const norm of JSON.parse(row.alias_norms_json) as string[]) {
+            moveAliasStmt.run(actorId, norm);
+        }
+        conn.prepare("UPDATE actor_aliases SET actor_id = ?, source = 'manual' WHERE alias_norm = ?").run(
+            actorId,
+            fromAliasNorm,
+        );
+
+        const workExists = conn.prepare('SELECT 1 AS x FROM works WHERE work_key = ?');
+        const addLink = conn.prepare(
+            "INSERT OR IGNORE INTO work_actors (work_key, actor_id, role_order, source) VALUES (?, ?, 0, 'manual')",
+        );
+        const dropLink = conn.prepare('DELETE FROM work_actors WHERE work_key = ? AND actor_id = ?');
+        let movedWorks = 0;
+        for (const key of JSON.parse(row.work_keys_json) as string[]) {
+            if (!workExists.get(key)) continue; // 作品资料后来被清掉了 ⇒ 账上这条作废
+            addLink.run(key, actorId);
+            dropLink.run(key, toActorId);
+            movedWorks++;
+        }
+
+        conn.prepare('DELETE FROM actor_merges WHERE merge_id = ?').run(row.merge_id);
+        return { actorId, movedWorks };
     });
 }
 
@@ -1017,6 +1108,42 @@ export function removeActorAlias(actorId: string, aliasNorm: string): Promise<vo
     });
 }
 
+/**
+ * 给指定演员加一个手动别名。
+ *
+ * ⚠️ 按 `actorId` 加，不按名字解析：主人是站在**某一位演员**页上操作，
+ *    用名字回查会落到另一条同名记录上（库里本来就有这种重复），静默挂错人。
+ * ⚠️ `alias_norm` 是主键 ⇒ 这个写法已经被别人占了就加不进去。**必须报出来**，
+ *    否则界面提示"已添加"、实际什么都没发生 —— 主人只会以为功能坏了。
+ */
+export function addActorAlias(
+    actorId: string,
+    aliasRaw: string,
+): Promise<{ ok: boolean; reason?: 'empty' | 'taken'; takenBy?: string }> {
+    return withWriteTx((conn) => {
+        const raw = (aliasRaw || '').trim();
+        if (!raw) return { ok: false as const, reason: 'empty' as const };
+
+        const norms = [normalizeActorName(raw), normalizeActorName(toKanjiVariant(raw))]
+            .filter((n, i, arr): n is string => Boolean(n) && arr.indexOf(n) === i);
+        if (!norms.length) return { ok: false as const, reason: 'empty' as const };
+
+        const findStmt = conn.prepare('SELECT actor_id FROM actor_aliases WHERE alias_norm = ?');
+        for (const norm of norms) {
+            const row = findStmt.get(norm) as { actor_id: string } | undefined;
+            if (!row || row.actor_id === actorId) continue; // 空着 / 已经是自己的 ⇒ 可写（INSERT OR IGNORE 幂等）
+            const owner = conn
+                .prepare('SELECT canonical_name FROM actors WHERE actor_id = ?')
+                .get(row.actor_id) as { canonical_name: string } | undefined;
+            return { ok: false as const, reason: 'taken' as const, takenBy: owner?.canonical_name ?? '' };
+        }
+
+        recordActorAliases(conn, actorId, raw, 'manual', Date.now());
+        conn.prepare('UPDATE actors SET updated_at = ? WHERE actor_id = ?').run(Date.now(), actorId);
+        return { ok: true };
+    });
+}
+
 export function setActorGender(actorId: string, gender: ActorGender): Promise<void> {
     return withWriteTx((conn) => {
         conn.prepare('UPDATE actors SET gender = ?, updated_at = ? WHERE actor_id = ?').run(
@@ -1031,28 +1158,87 @@ export function updateActorAvatar(
     actorId: string,
     opts: { avatarUrl?: string | null; avatarSig?: string | null; avatarSource?: string | null },
 ): Promise<void> {
+    return withWriteTx((conn) => writeActorAvatarInConn(conn, actorId, opts));
+}
+
+/** 记一张"这人用过的头像"。`INSERT OR IGNORE` ⇒ 重复换回来不会堆一堆同样的行。 */
+function rememberAvatarInConn(
+    conn: DatabaseSync,
+    actorId: string,
+    sig: string,
+    source: string | null,
+    now: number,
+): void {
+    if (!sig) return;
+    conn.prepare(`
+        INSERT OR IGNORE INTO actor_avatar_candidates (actor_id, sig, source, created_at)
+        VALUES (?, ?, ?, ?)
+    `).run(actorId, sig, source, now);
+}
+
+/**
+ * 头像写入的唯一实现（`updateActorAvatar` 与 `useAvatarCandidate` 共用）。
+ * ⚠️ 覆盖前先把**当前那张**记进候选：不然「移除」或「换成别的」之后，原来那张就永久丢了。
+ */
+function writeActorAvatarInConn(
+    conn: DatabaseSync,
+    actorId: string,
+    opts: { avatarUrl?: string | null; avatarSig?: string | null; avatarSource?: string | null },
+): void {
+    const now = Date.now();
+    const cur = conn.prepare('SELECT avatar_sig, avatar_source FROM actors WHERE actor_id = ?').get(actorId) as
+        | { avatar_sig: string | null; avatar_source: string | null }
+        | undefined;
+    const curSig = cur?.avatar_sig ?? null;
+    if (opts.avatarSig !== undefined && curSig && curSig !== (opts.avatarSig ?? null)) {
+        rememberAvatarInConn(conn, actorId, curSig, cur?.avatar_source ?? null, now);
+    }
+
+    // 设上真头像 ⇒ 跳过标记自动失效（单一状态：真图 > 默认占位；skip 只在无真图时有意义）
+    conn.prepare(`
+        UPDATE actors
+        SET avatar_url = CASE WHEN ? THEN ? ELSE avatar_url END,
+            avatar_sig = CASE WHEN ? THEN ? ELSE avatar_sig END,
+            avatar_source = CASE WHEN ? THEN ? ELSE avatar_source END,
+            avatar_skip = CASE WHEN ? THEN 0 ELSE avatar_skip END,
+            updated_at = ?
+        WHERE actor_id = ?
+    `).run(
+        opts.avatarUrl !== undefined ? 1 : 0,
+        opts.avatarUrl ?? null,
+        opts.avatarSig !== undefined ? 1 : 0,
+        opts.avatarSig ?? null,
+        opts.avatarSource !== undefined ? 1 : 0,
+        opts.avatarSource ?? null,
+        (opts.avatarSig !== undefined && opts.avatarSig !== null) ? 1 : 0,
+        now,
+        actorId,
+    );
+}
+
+/** 这人用过的头像（新的在前）。当前那张也在里面，界面自己按 `avatarSig` 比对。 */
+export function listAvatarCandidates(
+    actorId: string,
+): Array<{ sig: string; source: string | null; createdAt: number | null }> {
+    const conn = getLibraryDb();
+    const rows = conn
+        .prepare('SELECT sig, source, created_at FROM actor_avatar_candidates WHERE actor_id = ? ORDER BY created_at DESC')
+        .all(actorId) as Array<{ sig: string; source: string | null; created_at: number | null }>;
+    return rows.map((r) => ({ sig: r.sig, source: r.source, createdAt: r.created_at }));
+}
+
+/**
+ * 换成"用过的"某一版头像（合并后想换回原来那位的脸就走这条）。
+ * 只接受候选表里真的有的 sig —— 否则任何字符串都能被写成头像键。
+ */
+export function useAvatarCandidate(actorId: string, sig: string): Promise<boolean> {
     return withWriteTx((conn) => {
-        const now = Date.now();
-        // 设上真头像 ⇒ 跳过标记自动失效（单一状态：真图 > 默认占位；skip 只在无真图时有意义）
-        conn.prepare(`
-            UPDATE actors
-            SET avatar_url = CASE WHEN ? THEN ? ELSE avatar_url END,
-                avatar_sig = CASE WHEN ? THEN ? ELSE avatar_sig END,
-                avatar_source = CASE WHEN ? THEN ? ELSE avatar_source END,
-                avatar_skip = CASE WHEN ? THEN 0 ELSE avatar_skip END,
-                updated_at = ?
-            WHERE actor_id = ?
-        `).run(
-            opts.avatarUrl !== undefined ? 1 : 0,
-            opts.avatarUrl ?? null,
-            opts.avatarSig !== undefined ? 1 : 0,
-            opts.avatarSig ?? null,
-            opts.avatarSource !== undefined ? 1 : 0,
-            opts.avatarSource ?? null,
-            (opts.avatarSig !== undefined && opts.avatarSig !== null) ? 1 : 0,
-            now,
-            actorId,
-        );
+        const row = conn
+            .prepare('SELECT source FROM actor_avatar_candidates WHERE actor_id = ? AND sig = ?')
+            .get(actorId, sig) as { source: string | null } | undefined;
+        if (!row) return false;
+        writeActorAvatarInConn(conn, actorId, { avatarSig: sig, avatarSource: row.source ?? 'disk' });
+        return true;
     });
 }
 

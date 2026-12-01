@@ -87,6 +87,31 @@ function applyPragmasAndSchema(conn: DatabaseSync): void {
         CREATE INDEX IF NOT EXISTS idx_actor_aliases_actor_id
             ON actor_aliases (actor_id);
 
+        -- 合并的账：合并会把源记录删掉，事后想拆开只能靠这里记下"当时搬走了什么"。
+        -- 只记**真正搬过去**的作品（本来就在目标名下的不算），否则拆出会把目标自己的作品也带走。
+        CREATE TABLE IF NOT EXISTS actor_merges (
+            merge_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            to_actor_id TEXT NOT NULL,
+            from_name TEXT NOT NULL,
+            from_alias_norm TEXT NOT NULL,
+            work_keys_json TEXT NOT NULL,
+            alias_norms_json TEXT NOT NULL,
+            created_at INTEGER
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_actor_merges_to
+            ON actor_merges (to_actor_id);
+
+        -- 这个人用过的头像（含合并带过来的）。换头像 / 合并都会先把旧的那张记在这里，
+        -- 否则真图一覆盖就再也找不回来（bin 里的字节还在，sig 丢了等于线索断了）。
+        CREATE TABLE IF NOT EXISTS actor_avatar_candidates (
+            actor_id TEXT NOT NULL,
+            sig TEXT NOT NULL,
+            source TEXT,
+            created_at INTEGER,
+            PRIMARY KEY (actor_id, sig)
+        );
+
         CREATE TABLE IF NOT EXISTS actor_site_refs (
             site_id TEXT NOT NULL,
             external_key TEXT NOT NULL,

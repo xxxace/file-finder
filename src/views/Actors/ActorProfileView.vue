@@ -84,11 +84,11 @@
                             </div>
                         </div>
 
-                        <div v-if="actor.aliases.length" class="meta-group">
+                        <div v-if="actor.aliases.length || editing" class="meta-group">
                             <span class="meta-label">别名</span>
                             <div class="chips">
                                 <span v-for="a in actor.aliases" :key="a.aliasNorm" class="chip"
-                                    :title="`来源：${a.source}`">
+                                    :title="a.source === 'merge' ? '来源：合并（可拆出）' : `来源：${a.source}`">
                                     <span>{{ a.aliasRaw }}</span>
                                     <span v-if="kanaOf(a.aliasRaw)" class="chip-kana">{{ kanaOf(a.aliasRaw) }}</span>
                                     <!-- 破坏性操作收进「编辑」里：平时只读，进编辑才露出移除 -->
@@ -99,7 +99,21 @@
                                         </template>
                                         确定移除别名「{{ a.aliasRaw }}」吗？
                                     </n-popconfirm>
+                                    <!-- 合并来的别名才有账可拆：拆出会把她当时带过来的作品一起还回去。
+                                         与「移除」是两件事：移除只是不再匹配这个写法，不恢复任何人。 -->
+                                    <n-popconfirm v-if="editing && a.source === 'merge'" positive-text="拆出"
+                                        negative-text="取消" @positive-click="splitAlias(a)">
+                                        <template #trigger>
+                                            <button type="button" class="chip-act"
+                                                v-tip="'拆回独立演员，合并时并进来的作品一起还回去'">拆出</button>
+                                        </template>
+                                        把「{{ a.aliasRaw }}」拆回独立演员？合并时并进来的作品会一起还回去。
+                                    </n-popconfirm>
                                 </span>
+                                <button v-if="editing" type="button" class="chip chip-add"
+                                    v-tip="'选一位已有演员并进来，或加一个新的写法'" @click="askAlias">
+                                    ＋ 别名
+                                </button>
                             </div>
                         </div>
 
@@ -201,6 +215,19 @@
         <!-- 统一头像管理弹窗：自动匹配 / 选本地图 / 输网址 / 二次确认移除 -->
         <n-modal v-model:show="avatarModalShow" preset="card" :bordered="false" style="width: 420px" title="更换头像">
             <div class="avatar-modal-body">
+                <!-- 合并/换头像都会把旧那张留档：三个别名其实是同一个人时，脸该用哪张由他点 -->
+                <div v-if="avatarCandidates.length" class="field-row">
+                    <label class="field-lbl">用过的头像<span class="field-note">点头像就换成那张</span></label>
+                    <div class="cand-row">
+                        <button v-for="c in avatarCandidates" :key="c.sig" type="button" class="cand"
+                            :class="{ cur: c.sig === actor?.avatarSig }" :disabled="savingAvatar"
+                            :title="c.sig === actor?.avatarSig ? '当前头像' : '换成这张'" @click="useAvatar(c.sig)">
+                            <img v-if="c.avatarThumb" :src="thumbUrl(c.avatarThumb)" alt="" loading="lazy"
+                                decoding="async" />
+                        </button>
+                    </div>
+                </div>
+
                 <div class="field-row">
                     <label class="field-lbl">自动从本地缓存与站点匹配</label>
                     <button type="button" class="nav-btn" :disabled="filling" @click="triggerAutoFill">
@@ -288,9 +315,9 @@ import { thumbUrl } from '@/utils/thumb';
 import { openInFiles } from '@/views/FileFinder/target';
 import { actorFaceUrl } from './actorFace';
 import {
-    clearWorkMetaApi, fetchActor, removeActorAliasApi, setActorAvatarApi, setActorAvatarSkipApi, setActorGenderApi,
-    unlinkWorkActorApi,
-    type ActorDetailRow, type ActorWorkRow, type WorkLocationRow,
+    clearWorkMetaApi, fetchActor, fetchAvatarCandidates, removeActorAliasApi, splitActorAliasApi, setActorAvatarApi,
+    setActorAvatarSkipApi, setActorGenderApi, unlinkWorkActorApi,
+    type ActorDetailRow, type ActorWorkRow, type AvatarCandidateRow, type WorkLocationRow,
 } from './libraryApi';
 
 const props = defineProps<{
@@ -324,7 +351,7 @@ const editing = ref(false);
 
 const moreOptions = computed(() => [
     { label: editing.value ? '完成编辑' : '编辑资料', key: 'edit' },
-    { label: '合并到其他演员', key: 'merge' },
+    { label: '别名 / 合并…', key: 'merge' },
     { label: '标为男演员并移出墙外', key: 'hide' },
 ]);
 
@@ -620,10 +647,34 @@ const avatarModalShow = ref(false);
 const avatarUrlInput = ref('');
 const savingAvatar = ref(false);
 const fileInputRef = ref<HTMLInputElement | null>(null);
+/** 这人用过的头像（含合并带过来的）—— 打开弹窗时取一次 */
+const avatarCandidates = ref<AvatarCandidateRow[]>([]);
 
-function openAvatarModal() {
+async function openAvatarModal() {
     avatarUrlInput.value = '';
     avatarModalShow.value = true;
+    if (!actor.value) return;
+    try {
+        avatarCandidates.value = await fetchAvatarCandidates(actor.value.actorId);
+    } catch {
+        avatarCandidates.value = [];
+    }
+}
+
+async function useAvatar(sig: string) {
+    const cur = actor.value;
+    if (!cur || savingAvatar.value || sig === cur.avatarSig) return;
+    savingAvatar.value = true;
+    try {
+        await setActorAvatarApi(cur.actorId, { sig });
+        notify('success', '演员', '已换成这张头像');
+        await reload();
+        avatarCandidates.value = await fetchAvatarCandidates(cur.actorId);
+    } catch (err) {
+        notify('error', '演员', String(err));
+    } finally {
+        savingAvatar.value = false;
+    }
 }
 
 function triggerAutoFill() {
@@ -720,6 +771,23 @@ async function removeAlias(aliasNorm: string) {
     try {
         await removeActorAliasApi(actor.value.actorId, aliasNorm);
         notify('success', '演员', '已移除别名');
+        await reload();
+    } catch (err) {
+        notify('error', '演员', String(err));
+    }
+}
+
+/** 编辑模式里的「＋ 别名」：合并/加别名走同一个弹窗（在 index 里，全局只挂一份） */
+function askAlias() {
+    if (actor.value) emit('merge', actor.value);
+}
+
+async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
+    if (!actor.value) return;
+    try {
+        const res = await splitActorAliasApi(actor.value.actorId, a.aliasNorm);
+        notify('success', '演员',
+            res.movedWorks ? `已拆回「${a.aliasRaw}」，带回 ${res.movedWorks} 部作品` : `已拆回「${a.aliasRaw}」`);
         await reload();
     } catch (err) {
         notify('error', '演员', String(err));
@@ -1142,6 +1210,28 @@ async function removeAlias(aliasNorm: string) {
     &:hover { color: var(--ff-text-1); }
 }
 
+/* 「＋ 别名」：编辑模式才出现的动作，用同一套 chip 底，只把字退一档（它是动作、不是数据） */
+.chip-add {
+    border: 0;
+    color: var(--ff-text-2);
+    cursor: pointer;
+
+    &:hover { color: var(--ff-text-1); }
+}
+
+/* 「拆出」：比 × 多一个词，因为它是"恢复一个人"，不该像删除那样一个字带过 */
+.chip-act {
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: var(--ff-text-2);
+    font-size: var(--ff-fs-meta);
+    line-height: 1;
+    cursor: pointer;
+
+    &:hover { color: var(--ff-text-1); }
+}
+
 .works-section {
     display: flex;
     flex-direction: column;
@@ -1387,6 +1477,40 @@ async function removeAlias(aliasNorm: string) {
 .field-lbl {
     font-size: var(--ff-fs-meta);
     color: var(--ff-text-2);
+}
+
+/* 「用过的头像」：一排 40px 方图，当前那张带一圈内描边 —— 只靠位置说明不了"这张正在用" */
+.cand-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--ff-sp-2);
+}
+
+.cand {
+    width: 40px;
+    height: 40px;
+    padding: 0;
+    border: 0;
+    border-radius: var(--ff-radius-ctl);
+    overflow: hidden;
+    background: var(--ff-fill);
+    cursor: pointer;
+
+    img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+    }
+
+    &.cur { box-shadow: inset 0 0 0 1.5px var(--ff-text-1); }
+    &:hover:not(.cur) { box-shadow: inset 0 0 0 1px var(--ff-line); }
+    &:disabled { cursor: default; opacity: 0.6; }
+}
+
+.field-note {
+    margin-left: var(--ff-sp-2);
+    color: var(--ff-text-2);
+    opacity: 0.75;
 }
 
 .hidden-file { display: none; }

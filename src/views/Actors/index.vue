@@ -103,8 +103,8 @@
             </main>
         </div>
 
-        <ActorMergeModal v-model:show="mergeShow" :from-id="mergeFrom?.actorId ?? ''"
-            :from-name="mergeFrom?.canonicalName ?? ''" @merged="onMerged" />
+        <ActorAliasModal v-model:show="aliasShow" :actor-id="aliasFor?.actorId ?? ''"
+            :actor-name="aliasFor?.canonicalName ?? ''" @merged="onAliasChanged" />
         <AvatarFillPanel v-model:show="taskPanelShow" :job="activeJob" @control="onControlJob"
             @retry="onRetryFailed" @skip="onSkipActors" @open-actor="openActorById" />
     </div>
@@ -124,7 +124,7 @@ import {
 import useNotify from '@/hooks/useNotify';
 import useProgressiveList from '@/hooks/useProgressiveList';
 import FfSegment from '@/components/FfSegment/index.vue';
-import ActorMergeModal from './ActorMergeModal.vue';
+import ActorAliasModal from './ActorAliasModal.vue';
 import ActorProfileView from './ActorProfileView.vue';
 import AvatarFillPanel from './AvatarFillPanel.vue';
 import MissingAssign from './MissingAssign.vue';
@@ -159,8 +159,8 @@ const bodyRef = ref<HTMLElement | null>(null);
 /** 打开演员主页那一刻的墙滚动位置，返回时回填 */
 let wallScrollTop = 0;
 const profileRefreshTick = ref(0);
-const mergeShow = ref(false);
-const mergeFrom = ref<ActorDetailRow | null>(null);
+const aliasShow = ref(false);
+const aliasFor = ref<ActorDetailRow | null>(null);
 
 // ── 补头像任务实时进度轮询 ────────────────────────────────────────────────
 const activeJob = ref<AvatarFillJobSnapshot | null>(null);
@@ -343,18 +343,17 @@ async function closeActor() {
 }
 
 function onMerge(actor: ActorDetailRow) {
-    mergeFrom.value = actor;
-    mergeShow.value = true;
+    aliasFor.value = actor;
+    aliasShow.value = true;
 }
 
-async function onMerged(target: ActorDetailRow | null) {
+/** 弹窗关闭后统一刷新：合并要给到目标演员，只加别名则留在原地 */
+async function onAliasChanged(target: ActorDetailRow | null) {
     await reloadAll();
     if (target) {
         activeId.value = target.actorId;
-        profileRefreshTick.value += 1;
-    } else {
-        closeActor();
     }
+    profileRefreshTick.value += 1;
 }
 
 async function startFill(actorIds?: string[], includeExisting = false) {

@@ -16,11 +16,17 @@ import {
     getActorDetail,
     listWorksMissingActors,
     importActorAliases,
+    splitMergedActor,
+    listAvatarCandidates,
+    useAvatarCandidate,
+    addActorAlias,
     updateActorAvatar,
     getScrapeHit,
     saveScrapeHit,
     markScrapeTombstone,
 } from '../electron/server/libraryRepo';
+
+import { normalizeActorName } from '../electron/server/assistant/textNormalize';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -179,12 +185,12 @@ test('mergeActors transfers works with highest provenance, records manual alias,
         assert.equal(w2.actors.length, 1);
         assert.equal(w2.actors[0].actorId, actorA);
 
-        // A has ActorBeta as manual alias and /star/b1 in site_refs
+        // A has ActorBeta as an alias from the merge (source = merge：可拆回的判据)
         const detailA = getActorDetail(actorA);
         assert.ok(detailA);
         const betaAlias = detailA.aliases.find((al) => al.aliasRaw === 'ActorBeta');
         assert.ok(betaAlias);
-        assert.equal(betaAlias.source, 'manual');
+        assert.equal(betaAlias.source, 'merge');
         assert.ok(detailA.siteRefs.some((r) => r.siteId === 'javbus' && r.externalKey === '/star/b1'));
     });
 });
@@ -300,5 +306,84 @@ test('listActors, importActorAliases, and updateActorAvatar work end-to-end', as
         assert.equal(detail.avatarUrl, 'https://ex/gakki.jpg');
         assert.equal(detail.avatarSig, 'sig123');
         assert.equal(detail.avatarSource, 'manual');
+    });
+});
+
+test('合并留账、可拆回：作品与别名各回各位', async () => {
+    await withTempDb(async () => {
+        await upsertWorkAndActors({
+            workKey: 'W-A', title: 'A 的片', actors: [{ name: '甲演员' }],
+            metaSource: 'javbus', markMetaComplete: true,
+        });
+        await upsertWorkAndActors({
+            workKey: 'W-B', title: 'B 的片', actors: [{ name: '乙演员' }],
+            metaSource: 'javbus', markMetaComplete: true,
+        });
+        const a = listActors({ q: '甲演员' })[0];
+        const b = listActors({ q: '乙演员' })[0];
+
+        await mergeActors(a.actorId, b.actorId);
+
+        const merged = getActorDetail(b.actorId)!;
+        assert.equal(merged.workCount, 2, '作品应该都到目标名下');
+        const alias = merged.aliases.find((x) => x.aliasRaw === '甲演员');
+        assert.ok(alias, '源名字应成为别名');
+        assert.equal(alias!.source, 'merge', '别名来源必须是 merge —— 它是"能拆回"的唯一判据');
+
+        const out = await splitMergedActor(b.actorId, normalizeActorName('甲演员'));
+        assert.ok(out, '按账应该拆得回去');
+        assert.equal(out!.movedWorks, 1);
+
+        const back = getActorDetail(out!.actorId)!;
+        assert.equal(back.canonicalName, '甲演员');
+        assert.equal(back.workCount, 1, '账上的作品要还回去');
+        assert.equal(getActorDetail(b.actorId)!.workCount, 1, '目标只留自己的片');
+
+        assert.equal(await splitMergedActor(b.actorId, normalizeActorName('甲演员')), null, '账只销一次');
+    });
+});
+
+test('addActorAlias 不会抢走别人的写法，也不会把失败当成功', async () => {
+    await withTempDb(async () => {
+        await importActorAliases([{ canonical: '丙演员', alias: '丙丙' }]);
+        await importActorAliases([{ canonical: '丁演员', alias: '丁丁' }]);
+        const d = listActors({ q: '丁演员' })[0];
+
+        const taken = await addActorAlias(d.actorId, '丙丙');
+        assert.equal(taken.ok, false);
+        assert.equal(taken.reason, 'taken');
+        assert.equal(taken.takenBy, '丙演员');
+
+        assert.equal((await addActorAlias(d.actorId, '丁丁丁')).ok, true);
+        const detail = getActorDetail(d.actorId)!;
+        assert.ok(detail.aliases.some((x) => x.aliasRaw === '丁丁丁' && x.source === 'manual'));
+    });
+});
+
+test('头像留档：合并/换头像都记住旧的那张，且只认候选表里的 sig', async () => {
+    await withTempDb(async () => {
+        await upsertWorkAndActors({
+            workKey: 'AV-1', title: '甲', actors: [{ name: '甲演员' }],
+            metaSource: 'javbus', markMetaComplete: true,
+        });
+        await upsertWorkAndActors({
+            workKey: 'AV-2', title: '乙', actors: [{ name: '乙演员' }],
+            metaSource: 'javbus', markMetaComplete: true,
+        });
+        const a = listActors({ q: '甲演员' })[0];
+        const b = listActors({ q: '乙演员' })[0];
+        await updateActorAvatar(a.actorId, { avatarSig: 'sigA', avatarSource: 'disk' });
+        await updateActorAvatar(b.actorId, { avatarSig: 'sigB', avatarSource: 'javbus' });
+
+        await mergeActors(a.actorId, b.actorId);
+        const merged = getActorDetail(b.actorId)!;
+        assert.equal(merged.avatarSig, 'sigB', '目标已有头像 ⇒ 不被覆盖');
+        assert.ok(listAvatarCandidates(b.actorId).some((c) => c.sig === 'sigA'), '并进来的那张必须留档');
+
+        assert.equal(await useAvatarCandidate(b.actorId, 'sigA'), true);
+        assert.equal(getActorDetail(b.actorId)!.avatarSig, 'sigA');
+        assert.ok(listAvatarCandidates(b.actorId).some((c) => c.sig === 'sigB'), '被换下的那张也要留档');
+
+        assert.equal(await useAvatarCandidate(b.actorId, 'no-such-sig'), false, '陌生 sig 不许写');
     });
 });
