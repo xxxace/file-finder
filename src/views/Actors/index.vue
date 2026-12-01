@@ -25,10 +25,13 @@
                 </div>
 
                 <div class="head-acts">
-                    <button v-if="activeJob" type="button" class="job-pill" v-tip="'点击查看补头像任务详情'"
-                        @click="taskPanelShow = true">
+                    <!-- 按钮合一（2026-12-01）：主按钮自己表达任务状态，不再另立一枚胶囊。
+                         运行中/有未读结果时点击是「开抽屉」，平时才是「起任务」。 -->
+                    <button type="button" class="primary-btn" :disabled="filling"
+                        :class="{ 'is-job': showJobState }" @click="onPrimaryClick">
                         <span v-if="jobRunning" class="job-dot" />
-                        <span class="job-text">{{ jobPillText }}</span>
+                        <n-icon v-else :component="SparklesOutline" :size="14" />
+                        {{ primaryLabel }}
                     </button>
 
                     <div class="search-box">
@@ -38,11 +41,6 @@
                             <n-icon :component="CloseOutline" :size="13" />
                         </button>
                     </div>
-
-                    <button type="button" class="primary-btn" :disabled="filling || jobRunning" @click="fillAll">
-                        <n-icon :component="SparklesOutline" :size="14" />
-                        {{ jobRunning ? '补齐中…' : '补齐头像' }}
-                    </button>
 
                     <n-dropdown trigger="click" placement="bottom-end" :options="wallMenuOptions" @select="onWallMenu">
                         <button type="button" class="icon-menu-btn" v-tip="'更多操作'" aria-label="更多操作">
@@ -77,7 +75,7 @@
                     <div v-else class="actor-grid">
                         <button v-for="a in actors" :key="a.actorId" type="button" class="actor-card" @click="openActor(a)">
                             <div class="face">
-                                <img v-if="a.avatarThumb" :src="thumbUrl(a.avatarThumb)" alt="" loading="lazy" />
+                                <img v-if="actorFaceUrl(a)" :src="actorFaceUrl(a)" alt="" loading="lazy" />
                                 <div v-else class="face-placeholder">
                                     <span>{{ a.canonicalName.slice(0, 1) }}</span>
                                 </div>
@@ -101,44 +99,30 @@
                         <div class="empty-desc">每一部已入库的作品都已经关联了至少一位演员。</div>
                     </div>
 
-                    <div v-else class="work-list">
-                        <div v-for="w in missing" :key="w.workKey" class="work-row">
-                            <div class="work-main">
-                                <div class="work-title-row">
-                                    <span class="code-pill mono">{{ w.workKey }}</span>
-                                    <span class="work-title" :title="w.title || w.workKey">{{ w.title || w.workKey }}</span>
-                                </div>
-                                <div class="work-sub">
-                                    <span v-if="w.metaSource" class="src-pill">{{ w.metaSource }}</span>
-                                    <span v-for="loc in w.locations" :key="`${loc.serial}${loc.relPath}`" class="loc-chip"
-                                        :class="{ off: !loc.online }" :title="loc.path">
-                                        {{ loc.online ? loc.path : `#${loc.serial}/${loc.relPath}` }}
-                                    </span>
-                                </div>
-                            </div>
-                            <button type="button" class="assign-btn" @click="openAssign(w.workKey)">分配演员</button>
-                        </div>
-                    </div>
+                    <!-- 待分配 = 队列 + 侧栏连续分配（B'，DESIGN-ACTOR-ASSIGN-2026-12-01.md）：
+                         弹窗一来一回的摩擦换掉 —— 勾选 n 部 → 输演员 → 一次绑定。 -->
+                    <MissingAssign v-else :works="missing" @bound="reloadAll" />
                 </template>
             </main>
         </div>
 
         <ActorMergeModal v-model:show="mergeShow" :from-id="mergeFrom?.actorId ?? ''"
             :from-name="mergeFrom?.canonicalName ?? ''" @merged="onMerged" />
-        <ActorAssignModal v-model:show="assignShow" :work-key="assignKey" @saved="reloadAll" />
         <AvatarFillPanel v-model:show="taskPanelShow" :job="activeJob" @control="onControlJob"
-            @retry="onRetryFailed" />
+            @retry="onRetryFailed" @skip="onSkipActors" @open-actor="openActorById" />
 
-        <n-modal v-model:show="clearAllShow" preset="card" :bordered="false" style="width: 400px" title="清空全部演员头像">
+        <!-- 全库长任务都走这一道确认：refill 是唯一的全量重刷入口，「清空」已删（无独立价值、
+             不可逆、恢复按站点节奏要几小时 —— 2026-12-01 主人裁决：核弹按钮不配挂菜单） -->
+        <n-modal v-model:show="refillConfirmShow" preset="card" :bordered="false" style="width: 440px"
+            title="重新匹配全部头像与别名">
             <p class="confirm-desc">
-                确定要清空演员墙上所有演员的头像缓存吗？清空后可通过「补齐头像」重新匹配（本地缓存优先）。
+                将对全部演员（不含已标记跳过的）重新检索并覆盖头像与别名，走站点节奏，几百人可能要跑几个小时。
+                过程中可以随时暂停或终止。
             </p>
             <template #footer>
                 <div class="confirm-foot">
-                    <n-button size="small" @click="clearAllShow = false">取消</n-button>
-                    <n-button size="small" type="primary" :loading="clearingAll" @click="confirmClearAllAvatars">
-                        确定清空
-                    </n-button>
+                    <n-button size="small" @click="refillConfirmShow = false">取消</n-button>
+                    <n-button size="small" type="primary" @click="confirmRefillAll">确定开始</n-button>
                 </div>
             </template>
         </n-modal>
@@ -157,14 +141,14 @@ import {
     CheckmarkCircleOutline, CloseOutline, EllipsisHorizontal, PeopleOutline, SearchOutline, SparklesOutline,
 } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
-import { thumbUrl } from '@/utils/thumb';
-import ActorAssignModal from './ActorAssignModal.vue';
 import ActorMergeModal from './ActorMergeModal.vue';
 import ActorProfileView from './ActorProfileView.vue';
 import AvatarFillPanel from './AvatarFillPanel.vue';
+import MissingAssign from './MissingAssign.vue';
+import { actorFaceUrl } from './actorFace';
 import {
-    clearAllActorAvatarsApi, controlAvatarFillJob, fetchActors, fetchAvatarFillJob,
-    fetchMissingActorWorks, fillActorAvatars,
+    controlAvatarFillJob, fetchActors, fetchAvatarFillJob,
+    fetchMissingActorWorks, fillActorAvatars, setActorAvatarSkipApi,
     type ActorDetailRow, type ActorSummaryRow, type AvatarFillJobSnapshot, type MissingActorWorkRow,
 } from './libraryApi';
 
@@ -186,26 +170,39 @@ let wallScrollTop = 0;
 const profileRefreshTick = ref(0);
 const mergeShow = ref(false);
 const mergeFrom = ref<ActorDetailRow | null>(null);
-const assignShow = ref(false);
-const assignKey = ref('');
 
 // ── 补头像任务实时进度轮询 ────────────────────────────────────────────────
 const activeJob = ref<AvatarFillJobSnapshot | null>(null);
 const taskPanelShow = ref(false);
+/** 结束后的结果点过一次按钮（开过抽屉）就算「已读」，按钮回到「补齐头像」 */
+const resultSeen = ref(true);
 let jobTimer: number | undefined;
 let lastObservedHits = 0;
 
 const jobRunning = computed(() => activeJob.value?.status === 'running' || activeJob.value?.status === 'paused');
-const jobPillText = computed(() => {
+const showJobState = computed(() => jobRunning.value || (activeJob.value != null && !resultSeen.value));
+
+const primaryLabel = computed(() => {
     const j = activeJob.value;
-    if (!j) return '';
+    if (!j) return '补齐头像';
     const p = j.progress;
     if (j.status === 'running' || j.status === 'paused') {
-        const head = `${j.status === 'paused' ? '已暂停' : '补头像'} ${p.processed}/${p.total}`;
-        return p.current ? `${head} · ${p.current}` : head;
+        return `${j.status === 'paused' ? '已暂停' : '补头像'} ${p.processed}/${p.total}`;
     }
-    return `补头像结果 · 命中 ${p.hits}/${p.total}`;
+    if (!resultSeen.value) {
+        return `命中 ${p.hits} · 未命中 ${p.misses ?? 0}${p.blocked ? ` · 拦 ${p.blocked}` : ''}`;
+    }
+    return '补齐头像';
 });
+
+function onPrimaryClick() {
+    if (showJobState.value && activeJob.value) {
+        resultSeen.value = true;
+        taskPanelShow.value = true;
+        return;
+    }
+    void fillAll();
+}
 
 function stopJobPoll() {
     window.clearTimeout(jobTimer);
@@ -266,6 +263,25 @@ async function onRetryFailed(ids: string[]) {
     await startFill(ids);
 }
 
+/** 抽屉里标记「抓不到」：全量补从此不再带上她们，墙上是内置占位图 */
+async function onSkipActors(ids: string[]) {
+    if (!ids.length) return;
+    try {
+        await Promise.all(ids.map((id) => setActorAvatarSkipApi(id, true)));
+        notify('success', '演员', `已标记 ${ids.length} 位不再自动补，墙上显示默认占位图`);
+        await reloadActors();
+    } catch (e) {
+        notify('error', '演员', String(e));
+    }
+}
+
+/** 抽屉行点击 → 直接进这位演员的主页（手动给图 / 看资料都在那边） */
+function openActorById(actorId: string) {
+    if (!actorId) return;
+    wallScrollTop = bodyRef.value?.scrollTop ?? 0;
+    activeId.value = actorId;
+}
+
 function onRemovedFromWall() {
     // closeActor 自己会重拉列表，这里不要再补一次
     void closeActor();
@@ -273,28 +289,16 @@ function onRemovedFromWall() {
 
 const wallMenuOptions = [
     { label: '重新匹配全部头像与别名', key: 'refill-all' },
-    { label: '清空全部演员头像', key: 'clear-all' },
 ];
-const clearAllShow = ref(false);
-const clearingAll = ref(false);
+const refillConfirmShow = ref(false);
 
 function onWallMenu(key: string) {
-    if (key === 'refill-all') void startFill(undefined, true);
-    else if (key === 'clear-all') clearAllShow.value = true;
+    if (key === 'refill-all') refillConfirmShow.value = true;
 }
 
-async function confirmClearAllAvatars() {
-    clearingAll.value = true;
-    try {
-        const res = await clearAllActorAvatarsApi();
-        clearAllShow.value = false;
-        notify('success', '演员', `已清空 ${res.cleared} 位演员头像`);
-        await reloadAll();
-    } catch (e) {
-        notify('error', '演员', String(e));
-    } finally {
-        clearingAll.value = false;
-    }
+function confirmRefillAll() {
+    refillConfirmShow.value = false;
+    void startFill(undefined, true);
 }
 
 onBeforeUnmount(() => {
@@ -366,15 +370,11 @@ async function onMerged(target: ActorDetailRow | null) {
     }
 }
 
-function openAssign(workKey: string) {
-    assignKey.value = workKey;
-    assignShow.value = true;
-}
-
 async function startFill(actorIds?: string[], includeExisting = false) {
     filling.value = true;
     lastObservedHits = 0;
     pollFails = 0;
+    resultSeen.value = false;
     try {
         const res = await fillActorAvatars(actorIds, includeExisting);
         if (res.jobId) {
@@ -513,37 +513,23 @@ onActivated(() => { void reloadAll(); openFromQuery(); });
     gap: var(--ff-sp-2);
 }
 
-.job-pill {
-    border: 0;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    max-width: 240px;
-    height: 28px;
-    padding: 0 10px;
-    border-radius: 999px;
-    background: var(--ff-highlight-weak);
-    color: var(--ff-text-1);
-    font-size: var(--ff-fs-eyebrow);
-    cursor: pointer;
-    transition: background-color 140ms var(--ff-ease-move);
-
-    &:hover { background: var(--ff-ctl-hover); }
-}
-
 .job-dot {
     width: 6px;
     height: 6px;
     border-radius: 50%;
     flex: 0 0 6px;
-    background: var(--ff-highlight);
+    background: var(--ff-on-action);
     animation: actor-pulse 1.2s ease-in-out infinite;
 }
 
-.job-text {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
+/* 按钮合一后的「任务态」：与普通主按钮区分开 —— 中性玻璃面，不抢「起任务」的戏 */
+.primary-btn.is-job {
+    background: var(--ff-raised);
+    color: var(--ff-text-1);
+    box-shadow: inset 0 0 0 1px var(--ff-line);
+
+    &:hover:not(:disabled) { background: var(--ff-ctl-hover); }
+    &:active:not(:disabled) { background: var(--ff-ctl-hover); }
 }
 
 .search-box {
@@ -791,108 +777,6 @@ onActivated(() => { void reloadAll(); openFromQuery(); });
     50% { opacity: 0.95; }
 }
 
-.work-list {
-    display: flex;
-    flex-direction: column;
-    gap: var(--ff-sp-2);
-}
-
-.work-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--ff-sp-3);
-    padding: var(--ff-sp-3) var(--ff-sp-4);
-    border-radius: var(--ff-radius-card);
-    background: var(--ff-panel);
-    box-shadow: inset 0 0 0 1px var(--ff-card-outline);
-}
-
-.work-main {
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
-.work-title-row {
-    display: flex;
-    align-items: center;
-    gap: var(--ff-sp-2);
-    min-width: 0;
-}
-
-/* 待分配行的三枚小片：都是"小面积块压在实心面板上" ⇒ 用 `--ff-tag-bg`
-   （`--ff-raised` 在深色下只比面板亮 5 级，片子和行底糊成一片 —— 主人 2026-11-30 报过同一类）。 */
-.code-pill {
-    flex: 0 0 auto;
-    padding: 2px 7px;
-    border-radius: var(--ff-radius-pill, 6px);
-    background: var(--ff-tag-bg);
-    border: 1px solid var(--ff-line);
-    color: var(--ff-text-1);
-    font-size: var(--ff-fs-eyebrow);
-    font-weight: 500;
-}
-
-.work-title {
-    font-size: var(--ff-fs-body);
-    font-weight: 500;
-    color: var(--ff-text-1);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.work-sub {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-    font-size: var(--ff-fs-meta);
-    color: var(--ff-text-2);
-}
-
-.src-pill {
-    padding: 1px 6px;
-    border-radius: var(--ff-radius-pill, 6px);
-    background: var(--ff-tag-bg);
-    font-size: var(--ff-fs-eyebrow);
-    text-transform: uppercase;
-}
-
-.loc-chip {
-    max-width: 380px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    padding: 1px 7px;
-    border-radius: var(--ff-radius-pill, 6px);
-    background: var(--ff-tag-bg);
-    font-size: var(--ff-fs-eyebrow);
-
-    &.off { opacity: 0.7; }
-}
-
-.assign-btn {
-    flex: 0 0 auto;
-    height: 28px;
-    padding: 0 12px;
-    border: 1px solid var(--ff-line);
-    border-radius: var(--ff-radius-ctl);
-    background: var(--ff-panel);
-    color: var(--ff-text-1);
-    font-size: var(--ff-fs-meta);
-    font-weight: 500;
-    cursor: pointer;
-    transition: border-color 140ms var(--ff-ease-move), background-color 140ms var(--ff-ease-move);
-
-    &:hover {
-        border-color: var(--ff-highlight-line);
-        background: var(--ff-highlight-weak);
-    }
-}
-
-.mono { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; }
 
 .icon-menu-btn {
     width: 30px;

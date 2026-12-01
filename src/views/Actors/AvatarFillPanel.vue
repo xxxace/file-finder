@@ -39,7 +39,11 @@
                 >
                     <template #row="{ row, kind }">
                         <div class="at-row">
-                            <div class="at-row__main">
+                            <!-- 点名字进主页：手动给图 / 看资料都在那边，抽屉不塞弹窗 -->
+                            <div class="at-row__main" role="button" tabindex="0"
+                                :title="`${row.name || row.actorId} · 打开演员主页`"
+                                @click="emit('open-actor', row.actorId)"
+                                @keydown.enter="emit('open-actor', row.actorId)">
                                 <div class="at-row__name">{{ row.name || row.actorId }}</div>
                                 <div class="at-row__msg" :title="row.message">{{ row.message }}</div>
                             </div>
@@ -49,6 +53,12 @@
                                 过验证
                             </button>
                             <span v-else class="at-badge">{{ kind === 'blocked' ? '被验证拦' : '未命中' }}</span>
+                            <!-- 没成的那批都能就地标记跳过：下一轮全量补不再带上她 -->
+                            <button v-if="kind !== 'ok'" type="button" class="ffw-btn at-skip"
+                                v-tip="'标记抓不到：全量补不再带上她，墙上显示默认占位图'"
+                                @click="emit('skip', [row.actorId])">
+                                跳过
+                            </button>
                         </div>
                     </template>
                 </TaskPanel>
@@ -58,7 +68,12 @@
                     <button type="button" class="ffw-btn ffw-btn--primary" @click="emit('retry', failedIds)">
                         重试失败的 {{ failedIds.length }} 个
                     </button>
-                    <span class="panel-retry__hint">过完验证再点它，会接着跑这些没拿到的</span>
+                    <button type="button" class="ffw-btn"
+                        v-tip="'这批再也抓不到的，标记后全量补不再带上她们，可随时在主页恢复'"
+                        @click="emit('skip', failedIds)">
+                        标记 {{ failedIds.length }} 位不再补
+                    </button>
+                    <span class="panel-retry__hint">过完验证再点重试，会接着跑这些没拿到的</span>
                 </div>
             </div>
         </n-drawer-content>
@@ -84,6 +99,10 @@ const emit = defineEmits<{
     control: ['pause' | 'resume' | 'cancel'];
     /** 只重试没拿到的那些（不是再跑一遍整批） */
     retry: [string[]];
+    /** 标记「抓不到」：全量补排除 + 墙上换内置占位图 */
+    skip: [string[]];
+    /** 点行进这位演员的主页 */
+    'open-actor': [string];
 }>();
 
 const notify = useNotify();
@@ -204,6 +223,17 @@ async function openChallenge(url: string) {
 .at-row__main {
     flex: 1 1 auto;
     min-width: 0;
+    cursor: pointer;
+}
+
+.at-row__main:hover .at-row__name {
+    color: var(--ff-highlight);
+}
+
+.at-skip {
+    flex: none;
+    height: 24px;
+    padding: 0 9px;
 }
 
 .at-row__name {

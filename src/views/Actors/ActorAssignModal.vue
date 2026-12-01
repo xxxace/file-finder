@@ -1,5 +1,6 @@
 <template>
-    <!-- 手动分配演员：预览资料卡与「待分配」清单共用同一个组件（一处实现，两处入口）。
+    <!-- 手动分配演员弹窗。⚠️ 当前**无入口**（待分配已改走 MissingAssign 连续队列）；
+         保留给「预览资料卡」将来接入，别按死代码删。
          ⚠️ 不在这里做"搜索远程联想"之外的任何业务判断；保存后由父层重新拉数据。 -->
     <n-modal :show="show" preset="card" :bordered="false" class="assign-card"
         :title="`分配演员 · ${workKey}`" @update:show="onShow">
@@ -93,7 +94,7 @@ async function save() {
     if (!props.workKey) return;
     saving.value = true;
     try {
-        const rows = await assignWorkActors(props.workKey, pickedIds.value, parsedNames.value);
+        const { actors: rows } = await assignWorkActors(props.workKey, pickedIds.value, parsedNames.value);
         notify('success', '演员', `已绑定 ${rows.length} 位`);
         emit('saved', rows);
         close();

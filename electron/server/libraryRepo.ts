@@ -75,6 +75,8 @@ export interface ActorSummary {
     avatarUrl: string | null;
     avatarSig: string | null;
     avatarSource: string | null;
+    /** 用户标记「抓不到，别再自动补」；前端据此显示内置占位图并在全量补中排除 */
+    avatarSkip: boolean;
     updatedAt: number | null;
     workCount: number;
 }
@@ -743,7 +745,7 @@ export function listActors(opts?: { q?: string; includeMale?: boolean; minWorks?
     const havingClause = (opts?.minWorks ?? 0) > 0 ? `HAVING COUNT(wa.work_key) >= ${Number(opts!.minWorks)}` : '';
 
     const baseSelect = `
-        SELECT a.actor_id, a.canonical_name, a.gender, a.avatar_url, a.avatar_sig, a.avatar_source, a.updated_at,
+        SELECT a.actor_id, a.canonical_name, a.gender, a.avatar_url, a.avatar_sig, a.avatar_source, a.avatar_skip, a.updated_at,
                COUNT(wa.work_key) AS work_count
         FROM actors a
         LEFT JOIN work_actors wa ON wa.actor_id = a.actor_id
@@ -756,6 +758,7 @@ export function listActors(opts?: { q?: string; includeMale?: boolean; minWorks?
         avatar_url: string | null;
         avatar_sig: string | null;
         avatar_source: string | null;
+        avatar_skip: number | null;
         updated_at: number | null;
         work_count: number;
     }>;
@@ -800,6 +803,7 @@ export function listActors(opts?: { q?: string; includeMale?: boolean; minWorks?
         avatarUrl: r.avatar_url,
         avatarSig: r.avatar_sig,
         avatarSource: r.avatar_source,
+        avatarSkip: Number(r.avatar_skip) === 1,
         updatedAt: r.updated_at,
         workCount: Number(r.work_count ?? 0),
     }));
@@ -809,7 +813,7 @@ export function getActorDetail(actorId: string): ActorDetail | null {
     const conn = getLibraryDb();
     const actor = conn
         .prepare(`
-            SELECT actor_id, canonical_name, gender, avatar_url, avatar_sig, avatar_source, bio_json, updated_at
+            SELECT actor_id, canonical_name, gender, avatar_url, avatar_sig, avatar_source, avatar_skip, bio_json, updated_at
             FROM actors
             WHERE actor_id = ?
         `)
@@ -821,6 +825,7 @@ export function getActorDetail(actorId: string): ActorDetail | null {
               avatar_url: string | null;
               avatar_sig: string | null;
               avatar_source: string | null;
+              avatar_skip: number | null;
               bio_json: string | null;
               updated_at: number | null;
           }
@@ -864,6 +869,7 @@ export function getActorDetail(actorId: string): ActorDetail | null {
         avatarUrl: actor.avatar_url,
         avatarSig: actor.avatar_sig,
         avatarSource: actor.avatar_source,
+        avatarSkip: Number(actor.avatar_skip) === 1,
         bioJson: actor.bio_json,
         updatedAt: actor.updated_at,
         workCount: works.length,
@@ -1027,11 +1033,13 @@ export function updateActorAvatar(
 ): Promise<void> {
     return withWriteTx((conn) => {
         const now = Date.now();
+        // 设上真头像 ⇒ 跳过标记自动失效（单一状态：真图 > 默认占位；skip 只在无真图时有意义）
         conn.prepare(`
             UPDATE actors
             SET avatar_url = CASE WHEN ? THEN ? ELSE avatar_url END,
                 avatar_sig = CASE WHEN ? THEN ? ELSE avatar_sig END,
                 avatar_source = CASE WHEN ? THEN ? ELSE avatar_source END,
+                avatar_skip = CASE WHEN ? THEN 0 ELSE avatar_skip END,
                 updated_at = ?
             WHERE actor_id = ?
         `).run(
@@ -1041,9 +1049,18 @@ export function updateActorAvatar(
             opts.avatarSig ?? null,
             opts.avatarSource !== undefined ? 1 : 0,
             opts.avatarSource ?? null,
+            (opts.avatarSig !== undefined && opts.avatarSig !== null) ? 1 : 0,
             now,
             actorId,
         );
+    });
+}
+
+/** 标记 / 撤销「抓不到头像，别再自动补」 */
+export function setActorAvatarSkip(actorId: string, skip: boolean): Promise<void> {
+    return withWriteTx((conn) => {
+        conn.prepare('UPDATE actors SET avatar_skip = ?, updated_at = ? WHERE actor_id = ?')
+            .run(skip ? 1 : 0, Date.now(), actorId);
     });
 }
 

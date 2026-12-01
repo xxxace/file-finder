@@ -46,7 +46,7 @@
                     </div>
 
                     <div class="hero-avatar">
-                        <img v-if="actor.avatarThumb" :src="thumbUrl(actor.avatarThumb)" alt="" />
+                        <img v-if="faceUrl" :src="faceUrl" alt="" />
                         <span v-else class="hero-initial">{{ actor.canonicalName.slice(0, 1) }}</span>
                     </div>
 
@@ -59,7 +59,11 @@
                                 <span class="zodiac-glyph" aria-hidden="true">{{ zodiac.glyph }}</span>
                                 <span>{{ zodiac.name }}</span>
                             </span>
-                            <span v-if="!actor.avatarThumb" class="pill pill-muted">暂无头像</span>
+                            <!-- 已标记「抓不到」：常驻可点，恢复入口就在她原来的位置 -->
+                            <span v-if="actor.avatarSkip" class="pill pill-muted pill-click" role="button" tabindex="0"
+                                v-tip="'恢复后她重新进入自动补头像队列'"
+                                @click="unskipAutoFill">已跳过自动补 · 点击恢复</span>
+                            <span v-else-if="!actor.avatarThumb" class="pill pill-muted">暂无头像</span>
                         </div>
 
                         <!-- 读音行：站点给的「かな / Romaji」，同一个人的另外两种写法 -->
@@ -278,8 +282,10 @@ import {
 import useNotify from '@/hooks/useNotify';
 import { thumbUrl } from '@/utils/thumb';
 import { openInFiles } from '@/views/FileFinder/target';
+import { actorFaceUrl } from './actorFace';
 import {
-    clearWorkMetaApi, fetchActor, removeActorAliasApi, setActorAvatarApi, setActorGenderApi, unlinkWorkActorApi,
+    clearWorkMetaApi, fetchActor, removeActorAliasApi, setActorAvatarApi, setActorAvatarSkipApi, setActorGenderApi,
+    unlinkWorkActorApi,
     type ActorDetailRow, type ActorWorkRow, type WorkLocationRow,
 } from './libraryApi';
 
@@ -300,6 +306,9 @@ const router = useRouter();
 const notify = useNotify();
 const actor = ref<ActorDetailRow | null>(null);
 const loading = ref(true);
+
+/** 大头像三态：真图 → 已跳过的内置占位图 → 首字 */
+const faceUrl = computed(() => (actor.value ? actorFaceUrl(actor.value) : null));
 
 /** 编辑模式：默认只读 —— 移除别名 / 拆出 / 删除这些破坏性动作藏在里面。
  *  判据（2026-11-30 主人要求）：进这个页面是**看人**，不是来改数据的。 */
@@ -660,6 +669,18 @@ async function confirmMarkMale() {
     }
 }
 
+/** 撤销「抓不到」标记：她重新回到自动补队列 */
+async function unskipAutoFill() {
+    if (!actor.value) return;
+    try {
+        await setActorAvatarSkipApi(actor.value.actorId, false);
+        notify('success', '演员', '已恢复自动补头像');
+        await reload();
+    } catch (err) {
+        notify('error', '演员', String(err));
+    }
+}
+
 async function clearAvatar() {
     if (!actor.value) return;
     savingAvatar.value = true;
@@ -949,6 +970,15 @@ async function removeAlias(aliasNorm: string) {
 }
 
 .pill-muted { color: var(--ff-text-2); }
+
+/* 「已跳过自动补」pill 是可点的恢复入口：hover 提示可交互 */
+.pill-click {
+    cursor: pointer;
+    transition: color 140ms var(--ff-ease-move);
+
+    &:hover { color: var(--ff-text-1); }
+    &:focus-visible { outline: 2px solid var(--ff-highlight); outline-offset: 2px; }
+}
 
 /* 星座：符号本身就是"点睛"，所以不再给 12 种颜色（一屏 12 色 = 没有主次）。
    底沿用 hero 上的玻璃发丝片，与作品数 pill 同一档材质。 */

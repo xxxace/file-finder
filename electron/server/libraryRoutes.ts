@@ -23,7 +23,7 @@ import type { FileInfo } from './index';
 import {
     listActors, getActorDetail, mergeActors, importActorAliases, getWorkDetail,
     assignManualActors, listWorksMissingActors, listLocationsFor,
-    clearAllActorAvatars, removeActorAlias, setActorGender, unlinkWorkActor, updateActorAvatar,
+    clearAllActorAvatars, removeActorAlias, setActorGender, setActorAvatarSkip, unlinkWorkActor, updateActorAvatar,
     clearWorkMeta, relocateWorkLocation,
 } from './libraryRepo';
 import type { ActorGender, WorkLocationRecord } from './libraryRepo';
@@ -163,7 +163,8 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         const ids = Array.isArray(body.actorIds) && body.actorIds.length
             ? body.actorIds
             : listActors({ minWorks: body.onlyWithWorks ? 1 : 0 })
-                .filter(a => body.includeExisting || !a.avatarSig)
+                // skip = 用户判定「抓不到，别再自动动她」：全量补与全量重刷都不带上；显式单人操作不受限
+                .filter(a => !a.avatarSkip && (body.includeExisting || !a.avatarSig))
                 .map(a => a.actorId);
         if (!ids.length) {
             sendJson(res, { code: 200, jobId: null, total: 0, message: '没有需要补头像的演员' });
@@ -213,10 +214,13 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         const roots = await readRoots();
         const rows = listWorksMissingActors();
         const locations = listLocationsFor(rows.map(r => r.workKey));
+        // 封面走 cache.sqlite + bin.sqlite **零读盘**解析；与演员作品页同一套实现（resolveWorkMediaFromCache）
+        const media = await resolveWorkMediaFromCache(rows.map(r => r.workKey), locations, roots);
         sendJson(res, {
             code: 200,
             works: rows.map(r => ({
                 ...r,
+                coverThumb: media.get(r.workKey)?.coverThumb ?? null,
                 locations: (locations.get(r.workKey) ?? []).map(l => ({ ...l, ...locationPath(l, roots) })),
             })),
         });
@@ -278,6 +282,17 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             await updateActorAvatar(body.actorId, { avatarUrl: body.url, avatarSig: sig, avatarSource: 'manual' });
         }
         sendJson(res, { code: 200, sig, avatarThumb: avatarThumbOf(sig) });
+    }
+
+    /** 标记 / 撤销「抓不到头像」：全量补不再带上她，前端显示内置占位图 */
+    async function setAvatarSkip(req: ReqLike, res: http.ServerResponse) {
+        const body = (req.body || {}) as { actorId?: string; skip?: boolean };
+        if (!body.actorId || typeof body.skip !== 'boolean') {
+            sendJson(res, { code: 400, error: '缺少 actorId / skip' });
+            return;
+        }
+        await setActorAvatarSkip(body.actorId, body.skip);
+        sendJson(res, { code: 200, ok: true });
     }
 
     async function clearAllAvatars(_req: ReqLike, res: http.ServerResponse) {
@@ -364,6 +379,10 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         ['/library/actor/avatar', (req, res) => {
             if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
             return setManualAvatar(req, res);
+        }],
+        ['/library/actor/avatar-skip', (req, res) => {
+            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
+            return setAvatarSkip(req, res);
         }],
         ['/library/actors/avatars/clear', (req, res) => {
             if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);

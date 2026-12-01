@@ -25,6 +25,8 @@ export interface ActorSummaryRow {
     avatarUrl: string | null;
     avatarSig: string | null;
     avatarSource: string | null;
+    /** 用户标记「抓不到，别再自动补」：全量补排除 + 显示内置占位图 */
+    avatarSkip?: boolean;
     updatedAt: number | null;
     workCount: number;
     /** bin 里的缩略图键（`t-<sig>.enc`）；离线也有图。null = 还没头像 */
@@ -80,6 +82,8 @@ export interface MissingActorWorkRow {
     title: string | null;
     metaSource: string | null;
     createdAt: number | null;
+    /** bin 缩略图键；null = 缓存没封面。服务端零读盘解析（cache/bin sqlite） */
+    coverThumb: string | null;
     locations: WorkLocationRow[];
 }
 
@@ -109,9 +113,13 @@ export async function assignWorkActors(
     workKey: string,
     actorIds: string[],
     newActorNames: string[],
-): Promise<WorkActorRow[]> {
+): Promise<{ actorIds: string[]; actors: WorkActorRow[] }> {
     const res = await postAction(`${API_BASE}/library/work/actors`, { workKey, actorIds, newActorNames });
-    return (res?.work?.actors ?? []) as WorkActorRow[];
+    return {
+        // actorIds = 本次实际绑定的 id（含新建解析出来的）——批量撤销按它循环 unlink
+        actorIds: (res?.actorIds ?? []) as string[],
+        actors: (res?.work?.actors ?? []) as WorkActorRow[],
+    };
 }
 
 /** 按番号（或盘内位置）取作品资料；没入库返回 null（不是错误） */
@@ -204,6 +212,11 @@ export async function setActorGenderApi(actorId: string, gender: ActorGender): P
 
 export async function setActorAvatarApi(actorId: string, payload: { filePath?: string; url?: string; clear?: boolean }): Promise<{ sig: string | null; avatarThumb: string | null }> {
     return await postAction(`${API_BASE}/library/actor/avatar`, { actorId, ...payload });
+}
+
+/** 标记 / 撤销「抓不到头像」：全量补不再带上她，墙上显示内置占位图 */
+export async function setActorAvatarSkipApi(actorId: string, skip: boolean): Promise<void> {
+    await postAction(`${API_BASE}/library/actor/avatar-skip`, { actorId, skip });
 }
 
 export async function clearAllActorAvatarsApi(): Promise<{ cleared: number }> {

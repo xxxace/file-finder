@@ -158,6 +158,10 @@ function applyPragmasAndSchema(conn: DatabaseSync): void {
     if (!cols.some((c) => c.name === 'gender')) {
         conn.exec("ALTER TABLE actors ADD COLUMN gender TEXT NOT NULL DEFAULT 'unknown'");
     }
+    // 抓不到头像的演员由用户标记跳过：全量补不再带上她，前端显示内置占位图（2026-12-01）
+    if (!cols.some((c) => c.name === 'avatar_skip')) {
+        conn.exec('ALTER TABLE actors ADD COLUMN avatar_skip INTEGER NOT NULL DEFAULT 0');
+    }
 }
 
 function openSqliteConnection(filePath: string): DatabaseSync {
