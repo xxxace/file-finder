@@ -281,7 +281,7 @@
     background: var(--ff-action-pressed);
 }
 
-/* ════ 动效：一拍 200ms，拍内分带，退场比进场短 ════ */
+/* ════ 动效：一拍（--ff-dur-move），拍内分带，退场比进场短 ════ */
 
 .ffo-confirm-enter-active .ffo-mask,
 .ffo-confirm-leave-active .ffo-mask {

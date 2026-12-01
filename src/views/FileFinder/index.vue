@@ -852,7 +852,7 @@ const pinLeaving = (el: Element) => {
     /* ⚠️ 2026-11-08：槽有了 1px 边框之后，两个 rect 的**原点不是同一个**——
        绝对定位的坐标系是**padding box**（边框之内），而 `getBoundingClientRect()`
        给的是 border box（边框之外）⇒ 不减这一下，幽灵会整体偏 1px 右 + 1px 下，
-       在一段 200ms 的淡出里就是"刚离开就抖了一下"。 */
+       在一段淡出里就是"刚离开就抖了一下"。 */
     const bs = getComputedStyle(zone);
     const bx = parseFloat(bs.borderLeftWidth) || 0;
     const by = parseFloat(bs.borderTopWidth) || 0;

@@ -307,9 +307,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
  * 只让**离场**那张做动画：它 absolute 叠在新图**上面**，淡出 + **同时虚化**；进场那张不动、直接完整显示。
  *
  * 三个数各有依据：
- * - **300ms**（= `--ff-dur-enter`，主人 2026-11-30 要求 140 → 200 → 300 逐档试）：越长"对焦"的感觉越慢、
- *   越像电影，但糊的那层停留也越久 —— 觉得"先糊后清"明显就往回调
- *   （`var(--ff-dur-move)` = 200 / `calc(var(--ff-dur-move) * 0.7)` = 140）。
+ * - **时长 = `--ff-dur-enter`**（2026-11-30 逐档试 140→200→300 定 300；2026-12-01 主人收至 30ms）：
+ *   越长"对焦"的感觉越慢、越像电影，但糊的那层停留也越久 —— 觉得"先糊后清"明显就往回调
  * - **`--ff-ease-exit`**：前 1/3 时间就消失一半，尾巴缓 —— 起步不闪、收尾不拖。
  *   （`--ff-ease-move` 是给位置迁移的，前 20ms 掉一半，用在这里会像闪一下。）
  * - **虚化到 10px**：这是最关键的一条。纯 opacity 时有几十毫秒能同时看见"清晰图的一条边 +
@@ -317,7 +316,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
  *   看到的就是"画面在对焦"，而不是"两张图叠在一起"。
  * ⚠️ 两张都做 opacity 会叠出"发暗"的谷（两张各半透明叠在深底上）—— 那正是最丑的一帧。
  * ⚠️ 进场不闪白的前提：`src` 只在图加载完之后才换（`usePreview` 先拉进缓存再换），所以新图即刻可画。
- * GPU：离场层只在这 140ms 内存在，`will-change` 也只挂在这个类上，不留常驻层。
+ * GPU：离场层只在这段交叉淡入里存在，`will-change` 也只挂在这个类上，不留常驻层。
  */
 .img-swap-leave-active {
     position: absolute;

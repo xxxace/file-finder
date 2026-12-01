@@ -119,7 +119,7 @@
     position: relative;
 
     /* 定位蒙层的透明度过渡写在基类：压暗（.is-locating）与恢复（撤 class）两个方向都要动。
-       进出不对称——压暗 .12s（立刻抓注意力）、恢复 .2s 一拍（视线 softly 放回全屏）；
+       进出不对称——压暗 0.12s（立刻抓注意力）、恢复 0.18s（视线 softly 放回全屏）；
        transform 用过冲曲线（--ff-ease-enter）：cursor 卡 1.012↔1.02 的抬升带一点 Q 弹，
        与预览进场同一族手感。 */
     transition: opacity 0.12s ease, transform 0.18s var(--ff-ease-enter);
