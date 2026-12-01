@@ -16,13 +16,12 @@
                 </div>
 
                 <div class="head-acts">
-                    <!-- 按钮合一（2026-12-01）：主按钮自己表达任务状态，不再另立一枚胶囊。
-                         运行中/有未读结果时点击是「开抽屉」，平时才是「起任务」。 -->
-                    <button type="button" class="primary-btn" :disabled="filling"
-                        :class="{ 'is-job': showJobState }" @click="onPrimaryClick">
+                    <!-- 2026-12-01 主人裁决：补头像入口收进 ⋯ 菜单（见 wallMenuOptions），
+                         头部只留「任务进行中/有未读结果」的胶囊；「重新匹配全部」不再暴露。 -->
+                    <button v-if="showJobState" type="button" class="job-pill"
+                        v-tip="'点击查看补头像任务详情'" @click="onJobPillClick">
                         <span v-if="jobRunning" class="job-dot" />
-                        <n-icon v-else :component="SparklesOutline" :size="14" />
-                        {{ primaryLabel }}
+                        <span class="job-text">{{ jobText }}</span>
                     </button>
 
                     <div class="search-box">
@@ -108,22 +107,6 @@
             :from-name="mergeFrom?.canonicalName ?? ''" @merged="onMerged" />
         <AvatarFillPanel v-model:show="taskPanelShow" :job="activeJob" @control="onControlJob"
             @retry="onRetryFailed" @skip="onSkipActors" @open-actor="openActorById" />
-
-        <!-- 全库长任务都走这一道确认：refill 是唯一的全量重刷入口，「清空」已删（无独立价值、
-             不可逆、恢复按站点节奏要几小时 —— 2026-12-01 主人裁决：核弹按钮不配挂菜单） -->
-        <n-modal v-model:show="refillConfirmShow" preset="card" :bordered="false" style="width: 440px"
-            title="重新匹配全部头像与别名">
-            <p class="confirm-desc">
-                将对全部演员（不含已标记跳过的）重新检索并覆盖头像与别名，走站点节奏，几百人可能要跑几个小时。
-                过程中可以随时暂停或终止。
-            </p>
-            <template #footer>
-                <div class="confirm-foot">
-                    <n-button size="small" @click="refillConfirmShow = false">取消</n-button>
-                    <n-button size="small" type="primary" @click="confirmRefillAll">确定开始</n-button>
-                </div>
-            </template>
-        </n-modal>
     </div>
 </template>
 
@@ -134,9 +117,9 @@
  */
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
-import { NButton, NDropdown, NIcon, NModal } from 'naive-ui';
+import { NDropdown, NIcon } from 'naive-ui';
 import {
-    CheckmarkCircleOutline, CloseOutline, EllipsisHorizontal, PeopleOutline, SearchOutline, SparklesOutline,
+    CheckmarkCircleOutline, CloseOutline, EllipsisHorizontal, PeopleOutline, SearchOutline,
 } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
 import useProgressiveList from '@/hooks/useProgressiveList';
@@ -190,26 +173,21 @@ let lastObservedHits = 0;
 const jobRunning = computed(() => activeJob.value?.status === 'running' || activeJob.value?.status === 'paused');
 const showJobState = computed(() => jobRunning.value || (activeJob.value != null && !resultSeen.value));
 
-const primaryLabel = computed(() => {
+/** 任务胶囊文案：进行中报进度，结束未读报结果（点开抽屉即算已读） */
+const jobText = computed(() => {
     const j = activeJob.value;
-    if (!j) return '补齐头像';
+    if (!j) return '';
     const p = j.progress;
     if (j.status === 'running' || j.status === 'paused') {
-        return `${j.status === 'paused' ? '已暂停' : '补头像'} ${p.processed}/${p.total}`;
+        const head = `${j.status === 'paused' ? '已暂停' : '补头像'} ${p.processed}/${p.total}`;
+        return p.current ? `${head} · ${p.current}` : head;
     }
-    if (!resultSeen.value) {
-        return `命中 ${p.hits} · 未命中 ${p.misses ?? 0}${p.blocked ? ` · 拦 ${p.blocked}` : ''}`;
-    }
-    return '补齐头像';
+    return `补头像结果 · 命中 ${p.hits}/${p.total}`;
 });
 
-function onPrimaryClick() {
-    if (showJobState.value && activeJob.value) {
-        resultSeen.value = true;
-        taskPanelShow.value = true;
-        return;
-    }
-    void fillAll();
+function onJobPillClick() {
+    resultSeen.value = true;
+    taskPanelShow.value = true;
 }
 
 function stopJobPoll() {
@@ -295,18 +273,19 @@ function onRemovedFromWall() {
     void closeActor();
 }
 
-const wallMenuOptions = [
-    { label: '重新匹配全部头像与别名', key: 'refill-all' },
-];
-const refillConfirmShow = ref(false);
+/** 补头像入口收进 ⋯ 菜单（2026-12-01 主人裁决：头部不放常驻大按钮）；
+    「重新匹配全部头像与别名」不再暴露给用户——它是几小时级的全量重刷核弹。
+    ⚠️ libraryApi 的 includeExisting 能力保留（服务端接口不动），只是 UI 无入口。 */
+const wallMenuOptions = computed(() => [
+    {
+        label: jobRunning.value ? '补头像进行中…' : '补齐头像',
+        key: 'fill-all',
+        disabled: Boolean(filling.value || jobRunning.value),
+    },
+]);
 
 function onWallMenu(key: string) {
-    if (key === 'refill-all') refillConfirmShow.value = true;
-}
-
-function confirmRefillAll() {
-    refillConfirmShow.value = false;
-    void startFill(undefined, true);
+    if (key === 'fill-all') void fillAll();
 }
 
 onBeforeUnmount(() => {
@@ -477,18 +456,8 @@ onActivated(() => { void reloadAll(); openFromQuery(); });
     height: 6px;
     border-radius: 50%;
     flex: 0 0 6px;
-    background: var(--ff-on-action);
+    background: var(--ff-highlight);
     animation: actor-pulse 1.2s ease-in-out infinite;
-}
-
-/* 按钮合一后的「任务态」：与普通主按钮区分开 —— 中性玻璃面，不抢「起任务」的戏 */
-.primary-btn.is-job {
-    background: var(--ff-raised);
-    color: var(--ff-text-1);
-    box-shadow: inset 0 0 0 1px var(--ff-line);
-
-    &:hover:not(:disabled) { background: var(--ff-ctl-hover); }
-    &:active:not(:disabled) { background: var(--ff-ctl-hover); }
 }
 
 .search-box {
@@ -546,24 +515,30 @@ onActivated(() => { void reloadAll(); openFromQuery(); });
     }
 }
 
-.primary-btn {
+/* 任务胶囊：进行中/有未读结果才出现（补头像入口已收进 ⋯ 菜单）。
+   底用 --ff-highlight-weak（高亮弱底是"有活动任务"的既有语义），hover 抬一档。 */
+.job-pill {
+    border: 0;
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    height: 30px;
-    padding: 0 12px;
-    border: 0;
-    border-radius: var(--ff-radius-ctl);
-    background: var(--ff-action);
-    color: var(--ff-on-action);
-    font-size: var(--ff-fs-meta);
-    font-weight: 500;
+    max-width: 240px;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 999px;
+    background: var(--ff-highlight-weak);
+    color: var(--ff-text-1);
+    font-size: var(--ff-fs-eyebrow);
     cursor: pointer;
-    transition: background-color 140ms var(--ff-ease-move), opacity 140ms var(--ff-ease-move);
+    transition: background-color 140ms var(--ff-ease-move);
 
-    &:hover:not(:disabled) { background: var(--ff-action-hover); }
-    &:active:not(:disabled) { background: var(--ff-action-pressed); }
-    &:disabled { opacity: 0.55; cursor: not-allowed; }
+    &:hover { background: var(--ff-ctl-hover); }
+}
+
+.job-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 /* 唯一滚动容器（页头不在里面 ⇒ 滚动条只在内容区，不会顶到页头那一行） */
@@ -765,18 +740,5 @@ onActivated(() => { void reloadAll(); openFromQuery(); });
     transition: background-color 140ms var(--ff-ease-move);
 
     &:hover { background: var(--ff-ctl-hover); }
-}
-
-.confirm-desc {
-    margin: 0;
-    font-size: var(--ff-fs-body);
-    line-height: 1.6;
-    color: var(--ff-text-2);
-}
-
-.confirm-foot {
-    display: flex;
-    justify-content: flex-end;
-    gap: var(--ff-sp-2);
 }
 </style>
