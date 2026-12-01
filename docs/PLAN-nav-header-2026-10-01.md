@@ -491,10 +491,10 @@ const crumbFold = computed(() => foldCrumbList(crumbs.value))   // 覆盖阶段 
 
 | 提交 | 内容 |
 |---|---|
-| `aed80ed` docs | 两篇方案 + 本计划 + 记忆整理 |
-| `68d189c` feat(utils) | 四个纯函数 + 探针 |
-| `f1f2390` feat(header) | chip 有界化 + 离线标签共享实现 |
-| `bc45048` feat(nav) | 状态模型 + 绝对链 + 折叠 + 返回/跳转 + S-1 防护 + 收尾 |
+| `7ab8e65` docs | 两篇方案 + 本计划 + 记忆整理 |
+| `6e31d9b` feat(utils) | 四个纯函数 + 探针 |
+| `cc95387` feat(header) | chip 有界化 + 离线标签共享实现 |
+| `8822ffc` feat(nav) | 状态模型 + 绝对链 + 折叠 + 返回/跳转 + S-1 防护 + 收尾 |
 
 ### 11.1 与计划的偏差（都写出来，别藏）
 

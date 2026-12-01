@@ -77,7 +77,7 @@
 
 ## 三、脱敏提交前检查清单（原 §三.7 细节）
 
-**仓库**：`github.com/xxxace/file-finder`，标准由 `fff69a0` 立。
+**仓库**：`github.com/xxxace/file-finder`，标准由 `447c6cd` 立。
 
 **入库文本不许出现**：真实番号 / 演员名 / 作品名 / 真机目录名 / 盘序列号 / 用户名。
 **占位风格**：`TST-xxx`、`示例演员A…H`、`示例作品标题`、`D:/sample/videos/…`。

@@ -392,10 +392,10 @@ git commit -m "docs(nav): 双向导航目视结论与记忆落档"
 
 ## 执行 ledger（2026-11-10 · native 执行）
 
-**Task 1** 完成（`870a433`）：`useNavStack.ts` 134 行 + 探针 17 条。
-**Task 2** 完成（`845569c`）：14 处读栈顶替换、`rememberCurrentScreen` 删除、`goStep` 合并、顶栏两颗、清空进 ⋯。`typecheck` 0 error、`grep history.value` 0 命中。
-**Task 3** 完成（`2a8d893`）：`useGridCursor` 的 `altKey` 守卫 + `onKeyup` 的 Alt 分支。
-**Review 后修复**（`50f1959`）：`shown` 守卫 + 探针 ⑨（反证 `300 !== 200`），顺带 5 处过期注释。
+**Task 1** 完成（`5f1f98c`）：`useNavStack.ts` 134 行 + 探针 17 条。
+**Task 2** 完成（`f8ee9c9`）：14 处读栈顶替换、`rememberCurrentScreen` 删除、`goStep` 合并、顶栏两颗、清空进 ⋯。`typecheck` 0 error、`grep history.value` 0 命中。
+**Task 3** 完成（`980330e`）：`useGridCursor` 的 `altKey` 守卫 + `onKeyup` 的 Alt 分支。
+**Review 后修复**（`3e948d9`）：`shown` 守卫 + 探针 ⑨（反证 `300 !== 200`），顺带 5 处过期注释。
 **Task 4 部分完成**：探针 19/19、typecheck 0 error、`grep` 0 命中；**真机目视待业主**。
 
 **Rulings**

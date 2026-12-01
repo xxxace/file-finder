@@ -45,7 +45,7 @@ identified as abnormal data scraping」。现约 15s/请求 + 每部再停 8s + 
 库 116 部八字段齐（javbus 106 + javdb 10）。下一步：类型归一 → 详情浮层 → 筛选条。**javbus 规则曾是 4 字段老版本（PRESET 已 10 字段）**、`a.genre` 与 `.movie-information` 双失效 —— 别再把"抓不全"当站的问题。
 
 ### ⚠️ 11-30 分支收口：**只剩 master**
-`feat/vertical-workbench` 与 `feat/site-action-v2` 已合进 master（`2392466`，双亲合并），两条分支已删、本地只有 master。合并要点：`grab.ts` 主路径接的是 `prepareRun + runFlows`（卡口生效），javdb 两步解析保留并覆盖计划起点；`prepareRun.extractScript` **必须**走 `buildRuleScript`（否则 javdb 的 `rule.script` 被字段选择器顶掉、字段全空）。验证：typecheck 0 / 单测 83 / 卡口探针 16。⚠️ origin/master 落后 40 个提交（未推送）。
+`feat/vertical-workbench` 与 `feat/site-action-v2` 已合进 master（`941df00`，双亲合并），两条分支已删、本地只有 master。合并要点：`grab.ts` 主路径接的是 `prepareRun + runFlows`（卡口生效），javdb 两步解析保留并覆盖计划起点；`prepareRun.extractScript` **必须**走 `buildRuleScript`（否则 javdb 的 `rule.script` 被字段选择器顶掉、字段全空）。验证：typecheck 0 / 单测 83 / 卡口探针 16。⚠️ origin/master 落后 40 个提交（未推送）。
 
 ### ⚠️ 11-27 产品转向（已拍，最高优先）
 - **界面中心 = 库 + 待补清单**；规则编辑器沉「高级设置 → 数据源」（gates 保、flows 只留数据结构、接管窗保）
@@ -55,8 +55,8 @@ identified as abnormal data scraping」。现约 15s/请求 + 每部再停 8s + 
 - 转库**不解决**"站点改版要改脚本"；只让抓取失败不再致命。`library.sqlite` 在 `~/.file-finder/`（C 盘）⇒ 零新增读盘
 - 参照拆解 `docs/ANALYSIS-REFERENCE-PRODUCTS-2026-11-27.md` · 讨论交接 `docs/HANDOFF-2026-11-27.md`
 
-### ⚠️ 11-27 站内动作 v2（已合入 master，`2392466`）
-P0–P3 落地（`6ba0645`/`e880f1b`/`13b9312`），typecheck 0、探针 16/16；**P0 已真机验，P2/P3 未验**（合并后仍未真机验过撞墙自动/人工过闸）。
+### ⚠️ 11-27 站内动作 v2（已合入 master，`941df00`）
+P0–P3 落地（`e7749da`/`809e697`/`2401a21`），typecheck 0、探针 16/16；**P0 已真机验，P2/P3 未验**（合并后仍未真机验过撞墙自动/人工过闸）。
 
 ### 其余（按时间倒序，细节见 docs）
 - **11-10 扫描三入口**：刷新（当前层真读＝↻/F5）· 更新读取（原补全）· 重新读取（原重读）。信号＝目录自己 mtime；**当前层永远逐条比对**（mtime 探不到「copy 覆盖同名」）；深层才近似，没变的层靠 `probeLayers.dirs` 带回子目录名单。⚠️ `getDisks` 默认读启动缓存 ⇒ 拔插后静默盲读；`missing` 与 `offline` 分开。`DESIGN-SCAN-MODES-2026-11-10.md`
