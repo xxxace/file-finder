@@ -10,3 +10,7 @@ __pycache__/
 unmatched.csv
 *.bak
 *.before-refresh
+人工裁决表-*.xlsx
+.人工裁决表-*.ref/
+*.log
+unmatched.csv.before-*

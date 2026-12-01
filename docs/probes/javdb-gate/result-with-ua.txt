@@ -1,5 +1,5 @@
-NAV 200 https://javdb.com/search?q=test
-FINAL https://javdb.com/search?q=test
-TITLE JavDB, Online information source for adult movies
-MARK HAS_RESULT_LINKS|PASSWORD_FORM
-HEAD Official App Follow tags, built-in magnet search, smoother streaming Get the App × Movie Actor Series Maker Director ID 清單 ... Search Popular: LUXU LT
+NAV 403 https://javdb.com/search?q=FC2&f=all&locale=en
+FINAL https://javdb.com/search?q=FC2&f=all&locale=en
+TITLE 
+MARK -
+HEAD Unrecognized

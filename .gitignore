@@ -59,3 +59,6 @@ docs/probes/**/_userdata/
 
 # 探针里用 esbuild 现生的 bundle（与根 .gitignore 同一条纪律：只挡构建产物，别挡源码 .cjs）
 docs/probes/**/*.bundle.cjs
+
+# sheetagent 素材（含真实演员名，永不入库）
+.sheet-materials/
