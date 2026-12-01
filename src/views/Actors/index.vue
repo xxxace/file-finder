@@ -42,49 +42,52 @@
             </header>
 
             <main ref="bodyRef" class="page-body">
-                <template v-if="tab === 'actors'">
-                    <div v-if="loading && !actors.length" class="actor-grid" aria-busy="true">
-                        <div v-for="i in 12" :key="i" class="actor-card sk-card">
-                            <div class="face sk" />
-                            <div class="card-foot">
-                                <span class="sk sk-name" />
-                                <span class="sk sk-badge" />
-                            </div>
-                        </div>
-                    </div>
-
-                    <div v-else-if="!actors.length" class="empty-card">
-                        <div class="empty-ico">
-                            <n-icon :component="PeopleOutline" :size="28" />
-                        </div>
-                        <div class="empty-title">{{ query ? '没有匹配的演员' : '还没有入库演员' }}</div>
-                        <div class="empty-desc">
-                            {{ query ? '试试换个关键词，或者清空搜索查看全部演员。' : '在文件页运行「补封面」或「补全影片资料」后，演员会自动聚合到这里。' }}
-                        </div>
-                    </div>
-
-                    <div v-else class="actor-grid">
-                        <button v-for="a in actors.slice(0, actorLimit)" :key="a.actorId" type="button" class="actor-card" @click="openActor(a)">
-                            <div class="face">
-                                <img v-if="actorFaceUrl(a)" :src="actorFaceUrl(a)" alt="" loading="lazy" decoding="async" />
-                                <div v-else class="face-placeholder">
-                                    <span>{{ a.canonicalName.slice(0, 1) }}</span>
+                <!-- Segment 换页过渡（主人 2026-12-01 裁决：不上整页过渡）：进侧 30ms 极短淡入
+                     （--ff-dur-enter 现有档位，零新增），出侧无 leave 样式 = 0ms 即删——
+                     只抹硬切锐边，不添等待。三个互斥分支共用一个 Transition（同一时刻只有一个在渲染）。 -->
+                <Transition name="seg-pane">
+                    <div v-if="tab === 'actors'" key="actors">
+                        <div v-if="loading && !actors.length" class="actor-grid" aria-busy="true">
+                            <div v-for="i in 12" :key="i" class="actor-card sk-card">
+                                <div class="face sk" />
+                                <div class="card-foot">
+                                    <span class="sk sk-name" />
+                                    <span class="sk sk-badge" />
                                 </div>
                             </div>
-                            <!-- 名字 + 「多少部」都在照片**下面**：原来是叠在头像右下角的一枚角标，
-                                 压在脸上既挡人、又跟名字重复（主人 2026-11-30 要求移下来）。 -->
-                            <div class="card-foot">
-                                <span class="name" :title="a.canonicalName">{{ a.canonicalName }}</span>
-                                <span class="work-badge">{{ a.workCount }} 部</span>
-                            </div>
-                        </button>
-                    </div>
-                    <!-- 渐进渲染哨兵：接近视口再追加下一批（useProgressiveList） -->
-                    <div v-if="actors.length > actorLimit" ref="wallSentinel" class="grid-sentinel" aria-hidden="true" />
-                </template>
+                        </div>
 
-                <template v-else>
-                    <div v-if="!missing.length" class="empty-card">
+                        <div v-else-if="!actors.length" class="empty-card">
+                            <div class="empty-ico">
+                                <n-icon :component="PeopleOutline" :size="28" />
+                            </div>
+                            <div class="empty-title">{{ query ? '没有匹配的演员' : '还没有入库演员' }}</div>
+                            <div class="empty-desc">
+                                {{ query ? '试试换个关键词，或者清空搜索查看全部演员。' : '在文件页运行「补封面」或「补全影片资料」后，演员会自动聚合到这里。' }}
+                            </div>
+                        </div>
+
+                        <div v-else class="actor-grid">
+                            <button v-for="a in actors.slice(0, actorLimit)" :key="a.actorId" type="button" class="actor-card" @click="openActor(a)">
+                                <div class="face">
+                                    <img v-if="actorFaceUrl(a)" :src="actorFaceUrl(a)" alt="" loading="lazy" decoding="async" />
+                                    <div v-else class="face-placeholder">
+                                        <span>{{ a.canonicalName.slice(0, 1) }}</span>
+                                    </div>
+                                </div>
+                                <!-- 名字 + 「多少部」都在照片**下面**：原来是叠在头像右下角的一枚角标，
+                                     压在脸上既挡人、又跟名字重复（主人 2026-11-30 要求移下来）。 -->
+                                <div class="card-foot">
+                                    <span class="name" :title="a.canonicalName">{{ a.canonicalName }}</span>
+                                    <span class="work-badge">{{ a.workCount }} 部</span>
+                                </div>
+                            </button>
+                        </div>
+                        <!-- 渐进渲染哨兵：接近视口再追加下一批（useProgressiveList） -->
+                        <div v-if="actors.length > actorLimit" ref="wallSentinel" class="grid-sentinel" aria-hidden="true" />
+                    </div>
+
+                    <div v-else-if="!missing.length" key="missing-empty" class="empty-card">
                         <div class="empty-ico">
                             <n-icon :component="CheckmarkCircleOutline" :size="28" />
                         </div>
@@ -93,9 +96,11 @@
                     </div>
 
                     <!-- 待分配 = 队列 + 侧栏连续分配（B'，DESIGN-ACTOR-ASSIGN-2026-12-01.md）：
-                         弹窗一来一回的摩擦换掉 —— 勾选 n 部 → 输演员 → 一次绑定。 -->
-                    <MissingAssign v-else :works="missing" @bound="reloadAll" />
-                </template>
+                         弹窗一来一回的摩擦换掉 —— 勾选 n 部 → 输演员 → 一次绑定。
+                         ⚠️ 必须是 Transition 的直接子节点：外面包一层 div 会断掉 .mq 的
+                         height:100%（父级变成 auto 高度，分栏被压塌）。 -->
+                    <MissingAssign v-else key="missing" :works="missing" @bound="reloadAll" />
+                </Transition>
             </main>
         </div>
 
@@ -568,6 +573,11 @@ onActivated(() => { void reloadAll(); openFromQuery(); });
     overflow-y: auto;
     padding: var(--ff-sp-4) var(--ff-sp-6) var(--ff-sp-6);
 }
+
+/* Segment 换页：只给进侧 30ms 淡入（--ff-dur-enter 现有档位），出侧不写 leave
+   样式 ⇒ Vue 检测不到过渡 = 0ms 即删，两树从不同屏（主人裁决不上整页过渡） */
+.seg-pane-enter-active { transition: opacity var(--ff-dur-enter) linear; }
+.seg-pane-enter-from { opacity: 0; }
 
 .empty-card {
     max-width: 440px;
