@@ -420,6 +420,8 @@ onActivated(() => { void reloadAll(); openFromQuery(); });
    后续要把两处整改成一套时，改的是"里面装什么"，骨架不用再动。
    ⚠️ 不画底边线（跟着文件视图 2026-11-08 的裁决）：chrome 底比画布亮一档，明度差已经把
    页头和列表分开了，再补一条线只是多一个要同步维护的值。 */
+/* 右侧补滚动条宽：page-body 的滚动条吃掉内容区 8px，页头不补就对不齐网格右缘；
+   page-body 同时 scrollbar-gutter: stable（不滚动时也预留）⇒ 两态边缘都稳定 */
 .page-head {
     flex: 0 0 auto;
     height: var(--ff-header-h);
@@ -428,7 +430,7 @@ onActivated(() => { void reloadAll(); openFromQuery(); });
     align-items: center;
     justify-content: space-between;
     gap: var(--ff-sp-4);
-    padding: 0 var(--ff-sp-6);
+    padding: 0 calc(var(--ff-sp-6) + var(--ff-scrollbar-w)) 0 var(--ff-sp-6);
     background: var(--ff-chrome-bg);
 }
 
@@ -541,11 +543,14 @@ onActivated(() => { void reloadAll(); openFromQuery(); });
     white-space: nowrap;
 }
 
-/* 唯一滚动容器（页头不在里面 ⇒ 滚动条只在内容区，不会顶到页头那一行） */
+/* 唯一滚动容器（页头不在里面 ⇒ 滚动条只在内容区，不会顶到页头那一行）。
+   scrollbar-gutter: stable：不滚动也预留滚动条位 ⇒ 网格右缘在两态间不横跳，
+   页头的 +scrollbar-w 补偿才恒成立 */
 .page-body {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
+    scrollbar-gutter: stable;
     padding: var(--ff-sp-4) var(--ff-sp-6) var(--ff-sp-6);
 }
 

@@ -900,10 +900,12 @@ body {
   color: var(--ff-text-1);
 }
 
-/* 滚动条（B 站是 6px 细条；这里留 8px，鼠标更好抓） */
+/* 滚动条（B 站是 6px 细条；这里留 8px，鼠标更好抓）。
+   ⚠️ 宽度提为 token：页头这类"滚动容器外的右缘对齐"要按它补 padding（消费点：Actors 页头）。 */
+--ff-scrollbar-w: 8px;
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: var(--ff-scrollbar-w);
+  height: var(--ff-scrollbar-w);
 }
 
 ::-webkit-scrollbar-track {
