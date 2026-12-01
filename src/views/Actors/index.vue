@@ -12,16 +12,7 @@
             <header class="page-head">
                 <div class="head-left">
                     <h1>演员</h1>
-                    <div class="stat-pills">
-                        <button type="button" class="stat-pill" :class="{ active: tab === 'actors' }" @click="tab = 'actors'">
-                            <span>全部演员</span>
-                            <b>{{ actors.length }}</b>
-                        </button>
-                        <button type="button" class="stat-pill" :class="{ active: tab === 'missing' }" @click="tab = 'missing'">
-                            <span>待分配</span>
-                            <b>{{ missing.length }}</b>
-                        </button>
-                    </div>
+                    <FfSegment v-model="tab" :options="segOptions" />
                 </div>
 
                 <div class="head-acts">
@@ -144,6 +135,7 @@ import {
 } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
 import useProgressiveList from '@/hooks/useProgressiveList';
+import FfSegment from '@/components/FfSegment/index.vue';
 import ActorMergeModal from './ActorMergeModal.vue';
 import ActorProfileView from './ActorProfileView.vue';
 import AvatarFillPanel from './AvatarFillPanel.vue';
@@ -159,6 +151,11 @@ const notify = useNotify();
 const route = useRoute();
 const router = useRouter();
 const tab = ref<'actors' | 'missing'>('actors');
+/** 分段控件两枚（FfSegment 徽标数字实时跟随） */
+const segOptions = computed(() => [
+    { label: '全部演员', value: 'actors', badge: actors.value.length },
+    { label: '待分配', value: 'missing', badge: missing.value.length },
+]);
 const query = ref('');
 const loading = ref(true);
 const actors = ref<ActorSummaryRow[]>([]);
@@ -461,55 +458,6 @@ onActivated(() => { void reloadAll(); openFromQuery(); });
         font-size: 16px;
         font-weight: 600;
         color: var(--ff-text-1);
-    }
-}
-
-/* 形态是主人定的：**槽 + 选中段**（segmented control）。这里只解决颜色与材质，不碰形态。
-   ⚠️ 当天走过的弯路，别绕回去：
-      ① 选中段写 `--ff-panel` → 深色下面板 #1f1f1f 比槽 #242424 还暗，读作"凹进去的洞"；
-      ② 给悬停加了底色（#313131）→ 离选中段只差 9 级，一指就像选中；
-      ③ 把形态换成了下划线 tab → 越权，被打回。
-      ④ 槽是"凸"的（比页面亮），选中段只能比它更亮 ⇒ 只剩一档灰，永远拉不开（"底色不够明显"）。
-   ⇒ 定稿：**槽凹 + 段凸**。槽压暗（内阴影），选中段是玻璃片（半透渐变 + 顶高光 + 软落影）。 */
-.stat-pills {
-    display: inline-flex;
-    align-items: center;
-    padding: 3px;
-    border-radius: var(--ff-radius-ctl);
-    background: var(--ff-seg-track-bg);
-    box-shadow: var(--ff-seg-track-inset);
-    gap: 2px;
-}
-
-.stat-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 26px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: var(--ff-radius-pill, 6px);
-    background: transparent;
-    color: var(--ff-text-2);
-    font-size: var(--ff-fs-meta);
-    cursor: pointer;
-    transition: color 140ms var(--ff-ease-move);
-
-    b {
-        font-weight: 500;
-        font-variant-numeric: tabular-nums;
-        /* 数字跟名字同色：一枚里出现两种颜色才叫"花"（缓存页同一条裁决） */
-        color: inherit;
-    }
-
-    /* 悬停只提字色：底面一给色，它就离选中段只差几级，主次立刻糊掉 */
-    &:hover { color: var(--ff-text-1); }
-
-    /* 主次全在这一组：玻璃片浮在凹槽上（渐变 + 顶高光 + 落影），字色提到 text-1 */
-    &.active {
-        background: var(--ff-seg-thumb-bg);
-        color: var(--ff-text-1);
-        box-shadow: var(--ff-seg-thumb-shadow);
     }
 }
 
