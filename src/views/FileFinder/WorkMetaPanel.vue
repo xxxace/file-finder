@@ -11,12 +11,9 @@
             <div class="sk sk-line sk-short" />
         </div>
 
-        <div v-else-if="!work" class="mp-empty-state">
-            <div class="mp-empty-title">暂无入库资料</div>
-            <div class="mp-empty-desc">尚未写入资料库，可通过「补全影片资料」抓取信息。</div>
-        </div>
-
-        <template v-else>
+        <!-- 没有资料时**什么都不画**：浮层那边会把资料栏整条收起（判据在 `showInfo`）。
+             这里不再有"暂无入库资料"的空态 —— 卡片根本不出场，比用一句话解释更干净。 -->
+        <template v-else-if="work">
             <header class="mp-head">
                 <h2 class="mp-title" :title="work.title || work.workKey">{{ work.title || work.workKey }}</h2>
                 <div class="mp-sub">
@@ -49,11 +46,14 @@
 
             <p v-if="work.summary" class="mp-summary" :title="work.summary">{{ work.summary }}</p>
 
-            <section class="mp-block">
+            <!-- 与「类型」「位置」同一判据：没有内容就整块不出现。
+                 原来这一块永远在、没有演员时写一句「暂无演员」—— 和空态卡片是同一类噪音
+                 （2026-12-02 主人："用户知道的"）。 -->
+            <section v-if="work.actors.length" class="mp-block">
                 <div class="block-head">
                     <h3>演员</h3>
                 </div>
-                <div v-if="work.actors.length" class="actor-chips">
+                <div class="actor-chips">
                     <button v-for="a in work.actors" :key="a.actorId" type="button" class="chip"
                         :title="`查看 ${a.canonicalName}`" @click="emit('open-actor', a.actorId)">
                         <img v-if="a.avatarThumb" :src="thumbUrl(a.avatarThumb)" alt="" />
@@ -69,7 +69,6 @@
                         <n-icon v-else :component="MaleOutline" :size="12" class="gender-ico is-male" />
                     </button>
                 </div>
-                <div v-else class="mp-empty">暂无演员</div>
             </section>
 
             <section v-if="work.tags.length" class="mp-block">
@@ -157,23 +156,6 @@ async function openLocation(loc: WorkLocationRow) {
 .sk-sub { width: 52%; height: 14px; margin-bottom: var(--ff-sp-2); }
 .sk-line { width: 100%; height: 14px; }
 .sk-short { width: 64%; }
-
-.mp-empty-state {
-    padding: var(--ff-sp-4) 0;
-}
-
-.mp-empty-title {
-    font-size: var(--ff-fs-body);
-    font-weight: 500;
-    color: var(--ff-text-1);
-    margin-bottom: 4px;
-}
-
-.mp-empty-desc {
-    font-size: var(--ff-fs-meta);
-    color: var(--ff-text-2);
-    line-height: 1.5;
-}
 
 .mp-head {
     display: flex;
@@ -362,11 +344,6 @@ async function openLocation(loc: WorkLocationRow) {
     font-size: var(--ff-fs-eyebrow);
     font-weight: 500;
     color: var(--ff-text-1);
-}
-
-.mp-empty {
-    font-size: var(--ff-fs-meta);
-    color: var(--ff-text-2);
 }
 
 .loc-list {

@@ -96,8 +96,6 @@ const emit = defineEmits<{
 }>();
 
 const infoVisible = ref(true);
-/** 用户手动点过那个按钮没有 —— 点过之后就以他的意思为准，不再自动收 */
-const infoUserSet = ref(false);
 /**
  * 「这一层曾经有资料栏」的粘性标记。
  *
@@ -110,18 +108,22 @@ watch(() => props.work, (w) => { if (w) everShown.value = true; });
 watch(() => props.loading, (l) => { if (!l && !props.work) everShown.value = false; });
 
 /**
+ * 这张有没有东西可看（与用户的开关无关）。
+ * 换片期间仍然算"有"（上一条有资料、新的还在查）⇒ 原地等，别收起再展开。
+ */
+const hasInfo = computed(() => !!props.work || (props.loading === true && everShown.value));
+
+/**
  * 资料栏要不要占位。
  *
- * 判据：**有资料就一定显示**；没有资料时只在两种情况下显示：
- * ① 用户自己点开过（那时是空态）；② 正在换片、而上一条有资料（原地等，别收）。
- * 这样纯图片目录翻页时完全不出资料栏，而作品之间翻页是"内容原地换"。
+ * 判据只有一条：**有资料才占**。没入库就直接收起 —— 不给"暂无入库资料"那张卡
+ * （2026-12-02 主人："没有资料的不需要有张卡片，用户知道的"）。
+ * 于是空态分支在 `WorkMetaPanel` 里已经是死代码，一并删掉。
  *
  * ⚠️ 连翻优先于以上全部（包括用户的 `i`）：那几百毫秒里没人看资料栏，
- *    收起来只是为了少干活 —— 停稳后恢复到他本来设定（`infoUserSet` / `infoVisible` 不变）。
+ *    收起来只是为了少干活 —— 停稳后恢复到他本来设定（`infoVisible` 不变）。
  */
-const showInfo = computed(() => !props.bursting
-    && infoVisible.value
-    && (infoUserSet.value || !!props.work || (props.loading && everShown.value)));
+const showInfo = computed(() => !props.bursting && infoVisible.value && hasInfo.value);
 
 // ── 资料卡：贴合内容 + 高度过渡（实现见 `useSheetHeight`） ──────────────
 const { inner: sheetInner, height: sheetHeight, anim: sheetAnim } = useSheetHeight(
@@ -132,8 +134,13 @@ const { inner: sheetInner, height: sheetHeight, anim: sheetAnim } = useSheetHeig
 /** 内容版本键：换片即换 DOM ⇒ 新内容淡入；骨架与空态各算一版 */
 const bodyKey = computed(() => props.work?.workKey ?? (props.loading ? '@loading' : '@empty'));
 
+/**
+ * 收起 / 展开资料栏。**没东西可看时不动**：
+ * 否则在"没入库"的那张上按一下会把开关翻成关，翻到下一部有资料的片时卡就不出来了 ——
+ * 而且从界面上看不出是为什么。
+ */
 const toggleInfo = () => {
-    infoUserSet.value = true;
+    if (!hasInfo.value) return;
     infoVisible.value = !infoVisible.value;
 };
 
@@ -194,7 +201,7 @@ const onKeydown = (e: KeyboardEvent) => {
     if (e.key === 'ArrowRight') { stop(); navByKey(1); return; }
     if (e.key === 'ArrowUp') { stop(); emit('zoom', 1); return; }
     if (e.key === 'ArrowDown') { stop(); emit('zoom', -1); return; }
-    if (e.key === 'i' || e.key === 'I') { stop(); infoVisible.value = !infoVisible.value; }
+    if (e.key === 'i' || e.key === 'I') { stop(); toggleInfo(); }
 };
 
 window.addEventListener('keydown', onKeydown, true);
@@ -388,7 +395,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
  * 只让**离场**那张做动画：它 absolute 叠在新图**上面**，淡出 + **同时虚化**；进场那张不动、直接完整显示。
  *
  * 三个数各有依据：
- * - **时长 = `--ff-dur-enter`**（2026-11-30 逐档试 140→200→300 定 300；2026-12-01 主人收至 30ms）：
+ * - **时长 = `--ff-dur-enter`**（**不要在这里写死数字**：2026-11-30 定 300ms → 12-01 收至 30ms
+ *   → 12-02 主人调到 100ms，同一天改了两次。要调就调那个 token，两层一起变）：
  *   越长"对焦"的感觉越慢、越像电影，但糊的那层停留也越久 —— 觉得"先糊后清"明显就往回调
  * - **`--ff-ease-exit`**：前 1/3 时间就消失一半，尾巴缓 —— 起步不闪、收尾不拖。
  *   （`--ff-ease-move` 是给位置迁移的，前 20ms 掉一半，用在这里会像闪一下。）
