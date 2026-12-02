@@ -24,13 +24,16 @@ import {
     listActors, getActorDetail, mergeActors, importActorAliases, getWorkDetail,
     assignManualActors, listWorksMissingActors, listLocationsFor,
     clearAllActorAvatars, removeActorAlias, addActorAlias, splitMergedActor, setActorGender, setActorAvatarSkip, unlinkWorkActor, updateActorAvatar,
+    setActorWallHidden,
     listAvatarCandidates, useAvatarCandidate,
     clearWorkMeta, relocateWorkLocation,
 } from './libraryRepo';
 import type { ActorGender, WorkLocationRecord } from './libraryRepo';
 import { getLibraryDb } from './libraryDb';
 import { cacheAvatarBin, fetchAvatarToBin, startAvatarFillJob } from './assistant/actorMatch';
+import { parseTitle } from './assistant/match';
 import { relOfPath } from './assistant/textNormalize';
+import { isWorkEntry } from './folderClassify';
 
 type ReqLike = http.IncomingMessage & { params?: URLSearchParams; body?: any };
 type SendJson = (res: http.ServerResponse, body: unknown, status?: number) => void;
@@ -89,7 +92,9 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
     async function actors(req: ReqLike, res: http.ServerResponse) {
         const q = req.params?.get('q') || '';
         const onlyWithWorks = req.params?.get('onlyWithWorks') === '1';
-        const rows = listActors({ q, minWorks: onlyWithWorks ? 1 : 0 });
+        // scope=hidden ⇒ 「已移出」清单（男演员 + 主人手动移出的）；判据只有 libraryRepo 一份
+        const scope = req.params?.get('scope') === 'hidden' ? 'hidden' : 'wall';
+        const rows = listActors({ q, minWorks: onlyWithWorks ? 1 : 0, scope });
         sendJson(res, {
             code: 200,
             actors: rows.map(a => ({ ...a, avatarThumb: avatarThumbOf(a.avatarSig) })),
@@ -158,13 +163,19 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
     /**
      * 批量补头像：本模块**不联网**，只把演员名单交给助手起任务
      * （与「补封面」共用同一套 job/进度/暂停语义）。
+     *
+     * 名单判据（2026-12-02）：**当前页签看到的那份，不多不少** —— `scope` 由前端给
+     * （wall / hidden），名单仍在这里生成，前端不下发 id（否则搜索过滤后的子集会被当成全部）。
+     * 不再按"有没有作品"截断：墙上/已移出都已经显示 0 部演员了，留着这个条件就是"补不全"的暗坑。
      */
     async function fillAvatars(req: ReqLike, res: http.ServerResponse) {
-        const body = (req.body || {}) as { actorIds?: string[]; includeExisting?: boolean; onlyWithWorks?: boolean };
+        const body = (req.body || {}) as {
+            actorIds?: string[]; includeExisting?: boolean; scope?: 'wall' | 'hidden';
+        };
         const ids = Array.isArray(body.actorIds) && body.actorIds.length
             ? body.actorIds
-            : listActors({ minWorks: body.onlyWithWorks ? 1 : 0 })
-                // skip = 用户判定「抓不到，别再自动动她」：全量补与全量重刷都不带上；显式单人操作不受限
+            : listActors({ scope: body.scope === 'hidden' ? 'hidden' : 'wall' })
+                // skip = 用户判定「抓不到，别再自动动她」：批量补不带上；显式单人操作不受限
                 .filter(a => !a.avatarSkip && (body.includeExisting || !a.avatarSig))
                 .map(a => a.actorId);
         if (!ids.length) {
@@ -185,8 +196,21 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         const getRoots = () => (rootsPromise ??= readRoots());
 
         let workKey = key;
-        if (!workKey && diskPath) workKey = await findWorkKeyByDiskPath(diskPath, getRoots);
-        if (!workKey && serial && relPath) workKey = findWorkKeyByLocation(serial, relPath);
+        /**
+         * 只有"位置表认出来的"（或调用方直接给 key 的）才允许触发读时自愈。
+         * 按番号兜底命中只读不写：它说明"**别处**有这部片"，拿它去重定位会删掉别盘的真实记录。
+         */
+        let allowRelocate = Boolean(key);
+        if (!workKey && diskPath) {
+            const found = await findWorkKeyByDiskPath(diskPath, getRoots);
+            workKey = found.workKey;
+            allowRelocate = found.fromTable;
+        }
+        if (!workKey && serial && relPath) {
+            const found = findWorkKeyUnderSerial(serial, relPath);
+            workKey = found.workKey;
+            allowRelocate = found.fromTable;
+        }
         if (!workKey) {
             sendJson(res, { code: 400, error: '缺少 key，或 path / serial + relPath 定位不到作品' });
             return;
@@ -199,7 +223,8 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         }
         const roots = await getRoots();
         // 预览资料卡同一条自愈路径：位置失效时按身份唯一重定位（见 relocateStaleWorkLocations）
-        await relocateStaleWorkLocations([workKey], new Map([[workKey, detail.locations]]));
+        // ⚠️ 兜底命中不走这里（allowRelocate = false）—— 只读，不写库
+        if (allowRelocate) await relocateStaleWorkLocations([workKey], new Map([[workKey, detail.locations]]));
         detail.locations = listLocationsFor([workKey]).get(workKey) ?? detail.locations;
         sendJson(res, {
             code: 200,
@@ -245,6 +270,25 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         }
         await setActorGender(body.actorId, body.gender);
         sendJson(res, { code: 200, ok: true });
+    }
+
+    /**
+     * 移出 / 恢复到演员墙。
+     * `gender` 可选：界面上「标为男/女演员并移出墙外」是**一个**动作，两个事实一起落库。
+     * 恢复时不需要传性别 —— 当初按男演员移出的那条，由 repo 一并撤掉标记（见 setActorWallHidden）。
+     */
+    async function updateWallHidden(req: ReqLike, res: http.ServerResponse) {
+        const body = (req.body || {}) as { actorId?: string; hidden?: boolean; gender?: ActorGender };
+        if (!body.actorId || typeof body.hidden !== 'boolean') {
+            sendJson(res, { code: 400, error: '缺少 actorId 或 hidden' });
+            return;
+        }
+        if (body.gender && body.gender !== 'female' && body.gender !== 'male' && body.gender !== 'unknown') {
+            sendJson(res, { code: 400, error: '非法 gender' });
+            return;
+        }
+        await setActorWallHidden(body.actorId, body.hidden, body.gender);
+        sendJson(res, { code: 200, ok: true, onWall: !body.hidden });
     }
 
     async function setManualAvatar(req: ReqLike, res: http.ServerResponse) {
@@ -437,6 +481,10 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
             return updateGender(req, res);
         }],
+        ['/library/actor/wall-hidden', (req, res) => {
+            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
+            return updateWallHidden(req, res);
+        }],
         ['/library/actor/avatar', (req, res) => {
             if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
             return setManualAvatar(req, res);
@@ -500,6 +548,60 @@ function findWorkKeyByLocation(serial: string, relPath: string): string {
     }
 }
 
+/** 路径最后一段（忽略尾分隔符） */
+function baseNameOf(p: string): string {
+    const t = p.replace(/\/+$/, '');
+    const i = t.lastIndexOf('/');
+    return i === -1 ? t : t.slice(i + 1);
+}
+
+/**
+ * `work_locations` 没登记这个位置时，用这一层的名字当番号回 `works` 查。
+ *
+ * ⚠️ 位置表是**懒登记**的（只有扫过 / 写盘经过那块盘才有行），而 `works.work_key`
+ *    就是归一化番号、天然跨盘唯一。同一部片存在三块盘时只有收过资料的那块有位置行
+ *    ⇒ 只翻位置表会把另外两块判成"没资料"（2026-12-02 实测：三盘同番号，位置只有 1 行）。
+ * ⚠️ 必须**先有 works 行**才认：目录名长得像番号（`APRIL-2024`、`MP4-1080`）时，
+ *    只有库里真有这条才可能同源；否则一律维持"查不到"，不改原行为。
+ * ⚠️ `parseTitle` 是唯一判据（与扫描/抓取同一个 L2 识别器），这里不另写一套正则。
+ */
+function findWorkKeyByIdentity(levelName: string): string {
+    const id = parseTitle(levelName).id;
+    if (!id) return '';
+    try {
+        const row = getLibraryDb()
+            .prepare('SELECT 1 AS x FROM works WHERE work_key = ?')
+            .get(id) as { x: number } | undefined;
+        return row ? id : '';
+    } catch {
+        return '';
+    }
+}
+
+/**
+ * `serial + 路径` → 作品。**逐级 + 身份兜底只有这一份实现**：
+ * `?serial&relPath` 入口和 `?path=` 里的每个候选层都走它，避免两条路一宽一窄。
+ *
+ * ⚠️ 必须逐级（自己 → 父 → 祖父）：用户点的常常是作品目录里的那张封面图。
+ * ⚠️ `fromTable` 必须带出去：**按番号兜底命中的是只读结果**，绝不能让它触发
+ *    `relocateStaleWorkLocations` —— 那条路会删掉别盘的真实位置记录（2026-12-02 自查到的副作用）。
+ */
+interface WorkLookup { workKey: string; fromTable: boolean }
+const NOT_FOUND: WorkLookup = { workKey: '', fromTable: false };
+
+function findWorkKeyUnderSerial(serial: string, pathLike: string): WorkLookup {
+    const s = serial.toUpperCase();
+    const rel = relOfPath(pathLike);
+    if (!rel) return NOT_FOUND;
+    for (const cand of withParents(rel)) {
+        const hit = findWorkKeyByLocation(s, cand);
+        if (hit) return { workKey: hit, fromTable: true };
+        const byId = findWorkKeyByIdentity(baseNameOf(cand));
+        if (byId) return { workKey: byId, fromTable: false };
+    }
+    return NOT_FOUND;
+}
+
 /**
  * 完整位置 → 作品。盘符换 serial 这一步只有服务端做得了（盘表在主进程），
  * 所以渲染层直接传 `?path=` 原样路径，别自己猜 serial。
@@ -511,21 +613,17 @@ function findWorkKeyByLocation(serial: string, relPath: string): string {
 async function findWorkKeyByDiskPath(
     diskPath: string,
     readRoots: () => Promise<Map<string, string>>,
-): Promise<string> {
+): Promise<WorkLookup> {
     const p = diskPath.replace(/\\/g, '/').trim();
-    if (!p) return '';
+    if (!p) return NOT_FOUND;
 
     // 锚点自带 serial，逐级试就等价于对 rest 逐级试
     if (p.startsWith('#')) {
         const cut = p.indexOf('/', 1);
         const serial = (cut === -1 ? p.slice(1) : p.slice(1, cut)).toUpperCase();
-        if (!serial) return '';
+        if (!serial) return NOT_FOUND;
         const rest = cut === -1 ? '' : p.slice(cut + 1);
-        for (const cand of withParents(rest)) {
-            const hit = findWorkKeyByLocation(serial, cand);
-            if (hit) return hit;
-        }
-        return '';
+        return findWorkKeyUnderSerial(serial, rest);
     }
 
     const roots = await readRoots();
@@ -535,8 +633,9 @@ async function findWorkKeyByDiskPath(
             const prefix = rootPrefix(root);
             if (!prefix) continue;
             if (cand.toLowerCase().startsWith(prefix.toLowerCase())) {
-                const hit = findWorkKeyByLocation(serial.toUpperCase(), cand.slice(prefix.length));
-                if (hit) return hit;
+                // 这一层落在本盘上 ⇒ 交给同一个解析器（位置表 → 番号兜底）
+                const hit = findWorkKeyUnderSerial(serial, cand.slice(prefix.length));
+                if (hit.workKey) return hit;
             }
         }
         // ② 兜底：既没有盘符也没有 `#`（有出口下发的是盘内相对路径）⇒ 直接按 rel_path 找。
@@ -549,12 +648,15 @@ async function findWorkKeyByDiskPath(
             const rows = getLibraryDb()
                 .prepare('SELECT work_key FROM work_locations WHERE rel_path = ?')
                 .all(rel) as Array<{ work_key: string }>;
-            if (rows.length === 1) return rows[0].work_key;
+            if (rows.length === 1) return { workKey: rows[0].work_key, fromTable: true };
+            // 这里也同样补一次身份兜底：相对路径没有盘符，就不存在"撞别的盘"的问题
+            const byId = findWorkKeyByIdentity(baseNameOf(rel));
+            if (byId) return { workKey: byId, fromTable: false };
         } catch {
             // ignore
         }
     }
-    return '';
+    return NOT_FOUND;
 }
 
 /** 盘根补分隔符并统一斜杠（`H:\\` / `H:` → `H:/`） */
@@ -671,7 +773,12 @@ async function buildWorkIndex(): Promise<Map<string, WorkCacheHit[]>> {
         try { doc = (await findCache(m.serial, m.relPath, m.mode)) ?? null; } catch { continue; }
         const items = (doc && Array.isArray(doc.data) ? doc.data : []) as FileInfo[];
         for (const it of items) {
-            if (it.type !== 'work') continue;
+            /**
+             * ⚠️ 判据必须与消费侧（`locResolves` / `resolveWorkMediaFromCache`）同源：
+             *    旧缓存里的作品卡是 `type:'image' + files`（`isWorkEntry` 已把这条收进来）。
+             *    只认 `type:'work'` 会让这些作品**进不了索引** ⇒ 位置失效时永远纠不回来。
+             */
+            if (!isWorkEntry(it)) continue;
             const key = it.name.toLowerCase();
             const list = idx.get(key) ?? [];
             list.push({ serial: m.serial, dir: it.dir || `${m.relPath}/${it.name}`, sig: it.sig, files: it.files });
@@ -702,7 +809,7 @@ async function locResolves(loc: WorkLocationRecord): Promise<boolean> {
     });
 }
 
-/** 对账入口：解析不出内容的作品，按身份找唯一新位置并写回；找不到或命中多个一律不动 */
+/** 对账入口：解析不出内容的作品，按身份找新位置并写回（同盘唯一优先，其次全局唯一；都不成立就不动） */
 async function relocateStaleWorkLocations(
     keys: string[],
     locations: Map<string, WorkLocationRecord[]>,
@@ -725,8 +832,17 @@ async function relocateStaleWorkLocations(
         for (const h of idx.get(key.toLowerCase()) ?? []) {
             uniq.set(`${h.serial}\0${h.dir.toLowerCase()}`, h);
         }
-        if (uniq.size !== 1) continue;
-        const hit = uniq.values().next().value as WorkCacheHit;
+        /**
+         * 同一部片在几块盘各存一份时（本机常见），"全局唯一"永远不成立 ⇒ 自愈等于没有。
+         * 判据改成两级：**同一块盘**上的唯一候选（盘内改名/挪目录，最常见的失配）优先，
+         * 其次才是全局唯一；两者都不成立就仍然不动 —— 位置是缓存值，宁可旧、不可错。
+         */
+        const sameSerial = [...uniq.values()]
+            .filter(h => from.some(f => f.serial.toUpperCase() === h.serial.toUpperCase()));
+        const hit: WorkCacheHit | null = sameSerial.length === 1
+            ? sameSerial[0]
+            : (uniq.size === 1 ? (uniq.values().next().value ?? null) : null);
+        if (!hit) continue;
         try {
             await relocateWorkLocation(key, from, { serial: hit.serial, relPath: hit.dir });
         } catch (e) {

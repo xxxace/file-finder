@@ -59,6 +59,7 @@ identified as abnormal data scraping」。现约 15s/请求 + 每部再停 8s + 
 P0–P3 落地（`e7749da`/`809e697`/`2401a21`），typecheck 0、探针 16/16；**P0 已真机验，P2/P3 未验**（合并后仍未真机验过撞墙自动/人工过闸）。
 
 ### 其余（按时间倒序，细节见 docs）
+- **12-02 演员墙移出/恢复双向**：判据只一份 `ON_WALL_SQL`（`gender!='male' AND wall_hidden=0`），已移出 = 它的 `NOT()`；`onWall` 由服务端算，前端禁止自拼。恢复男演员会一并退回 gender='unknown'（否则白点）。第三页签「已移出」+ 女/男过滤。`DESIGN-ACTOR-WALL-HIDE-2026-12-02.md`
 - **11-10 扫描三入口**：刷新（当前层真读＝↻/F5）· 更新读取（原补全）· 重新读取（原重读）。信号＝目录自己 mtime；**当前层永远逐条比对**（mtime 探不到「copy 覆盖同名」）；深层才近似，没变的层靠 `probeLayers.dirs` 带回子目录名单。⚠️ `getDisks` 默认读启动缓存 ⇒ 拔插后静默盲读；`missing` 与 `offline` 分开。`DESIGN-SCAN-MODES-2026-11-10.md`
 - **11-10 抽帧当封面**（`feat/cover-frame`）：`FrameRow extends GrabRow` 同走 `/assistant/apply`；卡键唯一真相源 `assistant/cardKey.ts`；阶梯 `assistant/frameMath.ts`；帧缓存 `~/.file-finder/frames/<serial>/<key16>_..{nonce}.jpg`（**nonce 必变**）。⚠️ 盘点必须 `maxDocs:Infinity`（默认 3000 截断会误删）；`kind:'cover'` ⇒ `ORPHAN_MIN_AGE=24h` 挡。`DESIGN-COVER-FRAME-2026-11-10.md`
 - **11-10 双向导航**（已并 master）：数组+游标 `useNavStack.ts`，`goStep(±1)`。⚠️ 模板不解包 `nav.canBack` ⇒ 只读顶层 ref；⚠️ 快照要 `shown` 守卫。`DESIGN-NAV-FORWARD-2026-11-10.md`

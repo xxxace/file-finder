@@ -77,6 +77,11 @@ export interface ActorSummary {
     avatarSource: string | null;
     /** 用户标记「抓不到，别再自动补」；前端据此显示内置占位图并在全量补中排除 */
     avatarSkip: boolean;
+    /**
+     * 是否显示在演员墙上。**服务端算好**（`isOnWall`），前端不许再自己拼一遍判据 ——
+     * 否则「男演员也算移出」这条规则就有了第二份实现。
+     */
+    onWall: boolean;
     updatedAt: number | null;
     workCount: number;
 }
@@ -829,14 +834,43 @@ export function listLocationsFor(workKeys: string[]): Map<string, WorkLocationRe
     return out;
 }
 
-export function listActors(opts?: { q?: string; includeMale?: boolean; minWorks?: number }): ActorSummary[] {
+/**
+ * 「在墙上」的唯一判据。
+ *
+ * 墙上与已移出是**同一判据的两面**：`listActors` 的 hidden 作用域一律写成它的 `NOT (...)`，
+ * 不另抄一条 —— 抄两遍迟早有一边忘改，那就会出现"移出了却找不到恢复入口"。
+ * `gender`/`wall_hidden` 都是 NOT NULL ⇒ 取反不会掉进 NULL 三值逻辑。
+ */
+const ON_WALL_SQL = "a.gender != 'male' AND a.wall_hidden = 0";
+
+/** JS 侧的同一判据（与 `ON_WALL_SQL` 逐字对应，改一处必须改两处）。 */
+function isOnWall(gender: string | null, wallHidden: number | null): boolean {
+    return normalizeGender(gender) !== 'male' && Number(wallHidden) !== 1;
+}
+
+/**
+ * 排序：**主人手动移出的排在抓来的男演员前面** ——
+ * 他要恢复的几乎总是自己点掉的那些，不该在一屏男配角里找。
+ * 墙上全员 wall_hidden=0 ⇒ 这一项对墙的排序没有任何影响。
+ */
+const ORDER_BY = 'a.wall_hidden DESC, work_count DESC, a.canonical_name ASC';
+
+export function listActors(opts?: {
+    q?: string;
+    includeMale?: boolean;
+    minWorks?: number;
+    /** wall = 墙上（默认）；hidden = 已移出（抓来的男演员 + 主人手动移出的） */
+    scope?: 'wall' | 'hidden';
+}): ActorSummary[] {
     const conn = getLibraryDb();
     const q = opts?.q?.trim() ?? '';
-    const genderFilter = opts?.includeMale ? '' : "a.gender != 'male'";
+    const wallClause = opts?.includeMale ? 'a.wall_hidden = 0' : ON_WALL_SQL;
+    const genderFilter = opts?.scope === 'hidden' ? `NOT (${ON_WALL_SQL})` : wallClause;
     const havingClause = (opts?.minWorks ?? 0) > 0 ? `HAVING COUNT(wa.work_key) >= ${Number(opts!.minWorks)}` : '';
 
     const baseSelect = `
-        SELECT a.actor_id, a.canonical_name, a.gender, a.avatar_url, a.avatar_sig, a.avatar_source, a.avatar_skip, a.updated_at,
+        SELECT a.actor_id, a.canonical_name, a.gender, a.avatar_url, a.avatar_sig, a.avatar_source,
+               a.avatar_skip, a.wall_hidden, a.updated_at,
                COUNT(wa.work_key) AS work_count
         FROM actors a
         LEFT JOIN work_actors wa ON wa.actor_id = a.actor_id
@@ -850,6 +884,7 @@ export function listActors(opts?: { q?: string; includeMale?: boolean; minWorks?
         avatar_sig: string | null;
         avatar_source: string | null;
         avatar_skip: number | null;
+        wall_hidden: number | null;
         updated_at: number | null;
         work_count: number;
     }>;
@@ -871,7 +906,7 @@ export function listActors(opts?: { q?: string; includeMale?: boolean; minWorks?
                 )
                 GROUP BY a.actor_id
                 ${havingClause}
-                ORDER BY work_count DESC, a.canonical_name ASC
+                ORDER BY ${ORDER_BY}
             `)
             .all(likeRaw, likeRaw, likeNorm) as typeof rows;
     } else {
@@ -882,7 +917,7 @@ export function listActors(opts?: { q?: string; includeMale?: boolean; minWorks?
                 ${whereClause}
                 GROUP BY a.actor_id
                 ${havingClause}
-                ORDER BY work_count DESC, a.canonical_name ASC
+                ORDER BY ${ORDER_BY}
             `)
             .all() as typeof rows;
     }
@@ -895,6 +930,7 @@ export function listActors(opts?: { q?: string; includeMale?: boolean; minWorks?
         avatarSig: r.avatar_sig,
         avatarSource: r.avatar_source,
         avatarSkip: Number(r.avatar_skip) === 1,
+        onWall: isOnWall(r.gender, r.wall_hidden),
         updatedAt: r.updated_at,
         workCount: Number(r.work_count ?? 0),
     }));
@@ -904,7 +940,7 @@ export function getActorDetail(actorId: string): ActorDetail | null {
     const conn = getLibraryDb();
     const actor = conn
         .prepare(`
-            SELECT actor_id, canonical_name, gender, avatar_url, avatar_sig, avatar_source, avatar_skip, bio_json, updated_at
+            SELECT actor_id, canonical_name, gender, avatar_url, avatar_sig, avatar_source, avatar_skip, wall_hidden, bio_json, updated_at
             FROM actors
             WHERE actor_id = ?
         `)
@@ -917,6 +953,7 @@ export function getActorDetail(actorId: string): ActorDetail | null {
               avatar_sig: string | null;
               avatar_source: string | null;
               avatar_skip: number | null;
+              wall_hidden: number | null;
               bio_json: string | null;
               updated_at: number | null;
           }
@@ -961,6 +998,7 @@ export function getActorDetail(actorId: string): ActorDetail | null {
         avatarSig: actor.avatar_sig,
         avatarSource: actor.avatar_source,
         avatarSkip: Number(actor.avatar_skip) === 1,
+        onWall: isOnWall(actor.gender, actor.wall_hidden),
         bioJson: actor.bio_json,
         updatedAt: actor.updated_at,
         workCount: works.length,
@@ -1151,6 +1189,30 @@ export function setActorGender(actorId: string, gender: ActorGender): Promise<vo
             Date.now(),
             actorId,
         );
+    });
+}
+
+/**
+ * 移出 / 恢复到演员墙 —— **一个意图，一次写事务**。
+ *
+ * - `hidden=true` 可同时带 `gender`：主人点的是「标为男/女演员并移出墙外」，
+ *   那是同一句话里的两个事实（判断 + 偏好）。拆成两次请求会出现"标完了却没移出"的半截状态。
+ * - `hidden=false` 且这条当初是按**男演员**移出的（`gender='male'`），把性别一并退回 `'unknown'`：
+ *   墙上的判据是"非男性"，不撤销这枚标记，恢复点了也是白点（`isOnWall`）。
+ *   退回未定而不是改成女：那是在替主人断言她的性别。
+ */
+export function setActorWallHidden(actorId: string, hidden: boolean, gender?: ActorGender): Promise<void> {
+    return withWriteTx((conn) => {
+        conn.prepare('UPDATE actors SET wall_hidden = ?, updated_at = ? WHERE actor_id = ?').run(
+            hidden ? 1 : 0,
+            Date.now(),
+            actorId,
+        );
+        if (gender) {
+            conn.prepare('UPDATE actors SET gender = ? WHERE actor_id = ?').run(normalizeGender(gender), actorId);
+        } else if (!hidden) {
+            conn.prepare("UPDATE actors SET gender = 'unknown' WHERE actor_id = ? AND gender = 'male'").run(actorId);
+        }
     });
 }
 

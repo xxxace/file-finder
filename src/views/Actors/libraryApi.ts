@@ -27,6 +27,11 @@ export interface ActorSummaryRow {
     avatarSource: string | null;
     /** 用户标记「抓不到，别再自动补」：全量补排除 + 显示内置占位图 */
     avatarSkip?: boolean;
+    /**
+     * 是否在演员墙上 —— **服务端算好的**（男演员 / 手动移出 都算不在墙上）。
+     * 前端不要再自己拼 `gender === 'male'`，判据只有服务端一份。
+     */
+    onWall?: boolean;
     updatedAt: number | null;
     workCount: number;
     /** bin 里的缩略图键（`t-<sig>.enc`）；离线也有图。null = 还没头像 */
@@ -90,6 +95,17 @@ export interface MissingActorWorkRow {
 export async function fetchActors(q = '', onlyWithWorks = false): Promise<ActorSummaryRow[]> {
     const qs = new URLSearchParams({ q });
     if (onlyWithWorks) qs.set('onlyWithWorks', '1');
+    const res = await getAction(`${API_BASE}/library/actors?${qs.toString()}`);
+    return (res?.actors ?? []) as ActorSummaryRow[];
+}
+
+/**
+ * 「已移出」清单 = 抓来的男演员 + 主人手动移出的（含女演员）。
+ * 与墙上那份**互斥且互补**：判据只在服务端写一次（listActors 的 scope）。
+ * 这里不要 works 门槛 —— 0 部作品的也得能看见、能恢复。
+ */
+export async function fetchHiddenActors(q = ''): Promise<ActorSummaryRow[]> {
+    const qs = new URLSearchParams({ q, scope: 'hidden' });
     const res = await getAction(`${API_BASE}/library/actors?${qs.toString()}`);
     return (res?.actors ?? []) as ActorSummaryRow[];
 }
@@ -167,14 +183,20 @@ export interface AvatarFillJobSnapshot {
     };
 }
 
+/**
+ * 批量补头像。
+ * - 传 `actorIds` = 只补这几位（显式单人 / 重试失败）。
+ * - 不传 = 补**当前页签**那份名单里没头像的（`scope`），由服务端生成，前端不猜。
+ */
 export async function fillActorAvatars(
     actorIds?: string[],
     includeExisting = false,
+    scope?: 'wall' | 'hidden',
 ): Promise<{ jobId: string | null; total: number; message?: string }> {
     return await postAction(`${API_BASE}/library/actors/avatars/fill`, {
         actorIds,
         includeExisting,
-        onlyWithWorks: true,
+        scope,
     });
 }
 
@@ -208,6 +230,19 @@ export async function startAvatarChallenge(url: string): Promise<void> {
 
 export async function setActorGenderApi(actorId: string, gender: ActorGender): Promise<void> {
     await postAction(`${API_BASE}/library/actor/gender`, { actorId, gender });
+}
+
+/**
+ * 移出 / 恢复到演员墙。
+ * 移出时可带 `gender`：界面上的「标为男/女演员并移出墙外」是一个动作，落库也是一次事务。
+ * 恢复不用带 gender —— 当初按男演员移出的那条，服务端会一并撤掉标记。
+ */
+export async function setActorWallHiddenApi(
+    actorId: string,
+    hidden: boolean,
+    gender?: ActorGender,
+): Promise<void> {
+    await postAction(`${API_BASE}/library/actor/wall-hidden`, { actorId, hidden, gender });
 }
 
 export async function setActorAvatarApi(actorId: string, payload: { filePath?: string; url?: string; sig?: string; clear?: boolean }): Promise<{ sig: string | null; avatarThumb: string | null }> {

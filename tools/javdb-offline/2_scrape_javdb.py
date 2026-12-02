@@ -405,14 +405,33 @@ def main() -> None:
             q_hint = f" (搜索词: {query})" if query != wk else ""
             print(f"[{idx}/{total} {pct:5.1f}% | ETA {fmt_eta(eta)} | 成功:{ok_cnt} 查无:{miss_cnt} 错:{err_cnt}] {wk}{q_hint}")
 
+            # 候选搜索词：原词 + 去前导 0 变体（2026-12-02 主人实测：站点常把
+            # TST-0xx 收录为 TST-xx，带 0 搜不到、去 0 才搜得到）
+            alt_query = re.sub(r"-0+(\d)", r"-\1", query)
+            candidates = [query] + ([alt_query] if alt_query != query else [])
+
             for attempt in range(2):
                 try:
-                    search_html, used_origin = fetch_with_fallback(
-                        session, origins, f"search?q={quote(query)}&f=all&locale=en", args.proxy
-                    )
-                    hits = parse_search_hits(search_html)
-                    # 严格精确匹配，绝不拿 hits[0] 兜底错配
-                    target = next((h for h in hits if norm_code(h["code"]) == norm_code(query)), None)
+                    target = None
+                    used_origin = origins[0]
+                    for ci, cq in enumerate(candidates):
+                        search_html, used_origin = fetch_with_fallback(
+                            session, origins, f"search?q={quote(cq)}&f=all&locale=en", args.proxy
+                        )
+                        hits = parse_search_hits(search_html)
+                        # 严格精确匹配，绝不拿 hits[0] 兜底错配。
+                        # 去 0 变体放宽一位：站点收录码可能保留原 0（TST-015），
+                        # 归一时把「字母前缀后的前导 0」抹掉再比（TST060==TST60）。
+                        def loose(s: str) -> str:
+                            return re.sub(r"^([A-Z]+)0+", r"\1", norm_code(s))
+                        if ci == 0:
+                            target = next((h for h in hits if norm_code(h["code"]) == norm_code(cq)), None)
+                        else:
+                            target = next((h for h in hits if loose(h["code"]) == loose(cq)), None)
+                        if target:
+                            break
+                        if ci < len(candidates) - 1:
+                            time.sleep(random.uniform(5.0, 12.0))  # 两个候选之间也像人在翻页
                     if not target:
                         with args.failed.open("a", encoding="utf-8") as ff:
                             ff.write(json.dumps({"work_key": wk, "query": query, "reason": "not_found"}, ensure_ascii=False) + "\n")

@@ -264,15 +264,15 @@
             </div>
         </n-modal>
 
-        <!-- 移出演员墙二次确认防呆弹窗 -->
+        <!-- 移出演员墙二次确认防呆弹窗（男女共用一份：同一句话只差一个字，别写两个弹窗） -->
         <n-modal v-model:show="hideConfirmShow" preset="card" :bordered="false" style="width: 400px" title="移出演员墙">
             <p class="confirm-desc">
-                确定将「<b>{{ actor?.canonicalName }}</b>」标为男演员并移出演员墙吗？影片详情里的出演信息仍会保留。
+                确定将「<b>{{ actor?.canonicalName }}</b>」标为{{ hideGender === 'male' ? '男' : '女' }}演员并移出演员墙吗？影片详情里的出演信息仍会保留。
             </p>
             <template #footer>
                 <div class="confirm-foot">
                     <n-button size="small" @click="hideConfirmShow = false">取消</n-button>
-                    <n-button size="small" type="primary" @click="confirmMarkMale">确定移出</n-button>
+                    <n-button size="small" type="primary" @click="confirmHide">确定移出</n-button>
                 </div>
             </template>
         </n-modal>
@@ -305,6 +305,7 @@ import { computed, onActivated, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ipcRenderer } from 'electron';
 import { NButton, NDropdown, NIcon, NInput, NModal, NPopconfirm } from 'naive-ui';
+import type { DropdownOption } from 'naive-ui';
 import {
     ArrowBackOutline, EllipsisHorizontal, FilmOutline, FolderOpenOutline,
     ImageOutline, LocateOutline, PlayOutline, SparklesOutline, TrashOutline, UnlinkOutline,
@@ -316,7 +317,7 @@ import { openInFiles } from '@/views/FileFinder/target';
 import { actorFaceUrl } from './actorFace';
 import {
     clearWorkMetaApi, fetchActor, fetchAvatarCandidates, removeActorAliasApi, splitActorAliasApi, setActorAvatarApi,
-    setActorAvatarSkipApi, setActorGenderApi, unlinkWorkActorApi,
+    setActorAvatarSkipApi, setActorWallHiddenApi, unlinkWorkActorApi,
     type ActorDetailRow, type ActorWorkRow, type AvatarCandidateRow, type WorkLocationRow,
 } from './libraryApi';
 
@@ -349,18 +350,37 @@ const faceUrl = computed(() => (actor.value ? actorFaceUrl(actor.value) : null))
  *  判据（2026-11-30 主人要求）：进这个页面是**看人**，不是来改数据的。 */
 const editing = ref(false);
 
-const moreOptions = computed(() => [
-    { label: editing.value ? '完成编辑' : '编辑资料', key: 'edit' },
-    { label: '别名 / 合并…', key: 'merge' },
-    { label: '标为男演员并移出墙外', key: 'hide' },
-]);
+const moreOptions = computed<DropdownOption[]>(() => {
+    const base: DropdownOption[] = [
+        { label: editing.value ? '完成编辑' : '编辑资料', key: 'edit' },
+        { label: '别名 / 合并…', key: 'merge' },
+    ];
+    // 已在墙外：只给「恢复」—— 再摆两条"移出"是死路，点多少次都不会有变化
+    if (actor.value && actor.value.onWall === false) {
+        return [...base, { type: 'divider', key: 'd-sep' }, { label: '恢复到演员墙', key: 'restore' }];
+    }
+    // 两条只差一个字，中间必须有分隔：误点一次就是把人在墙上弄丢了
+    return [
+        ...base,
+        { type: 'divider', key: 'd-sep' },
+        { label: '标为男演员并移出墙外', key: 'hide-male' },
+        { label: '标为女演员并移出墙外', key: 'hide-female' },
+    ];
+});
 
 const hideConfirmShow = ref(false);
+/** 本次要标成什么性别 —— 确认弹窗与落库只差这一个字，不另开一套 */
+const hideGender = ref<'male' | 'female'>('male');
+
 function onMoreSelect(key: string) {
     if (!actor.value) return;
     if (key === 'edit') editing.value = !editing.value;
     else if (key === 'merge') emit('merge', actor.value);
-    else if (key === 'hide') hideConfirmShow.value = true;
+    else if (key === 'restore') void restoreFromWall();
+    else if (key === 'hide-male' || key === 'hide-female') {
+        hideGender.value = key === 'hide-male' ? 'male' : 'female';
+        hideConfirmShow.value = true;
+    }
 }
 
 // ── 删除影片资料（只清库里的资料，不动文件与封面缓存）──────────────────────
@@ -716,13 +736,31 @@ async function saveAvatarUrl() {
     }
 }
 
-async function confirmMarkMale() {
-    if (!actor.value) return;
+async function confirmHide() {
+    const a = actor.value;
+    if (!a) return;
     hideConfirmShow.value = false;
     try {
-        await setActorGenderApi(actor.value.actorId, 'male');
-        notify('success', '演员', `已将「${actor.value.canonicalName}」移出演员墙`);
+        await setActorWallHiddenApi(a.actorId, true, hideGender.value);
+        notify('success', '演员', `已将「${a.canonicalName}」移出演员墙，可在「已移出」里恢复`);
         emit('removed-from-wall');
+    } catch (err) {
+        notify('error', '演员', String(err));
+    }
+}
+
+/**
+ * 恢复到演员墙：可逆、非破坏 ⇒ 不弹确认，也**不关页面** ——
+ * 就地看到菜单从「恢复」变回两条移出，比"人突然消失回到墙"更像一次成功的开关。
+ * 墙上的清单与计数会在返回时由父页重取（closeActor → reloadAll）。
+ */
+async function restoreFromWall() {
+    const a = actor.value;
+    if (!a) return;
+    try {
+        await setActorWallHiddenApi(a.actorId, false);
+        await reload();
+        notify('success', '演员', `已将「${a.canonicalName}」恢复到演员墙`);
     } catch (err) {
         notify('error', '演员', String(err));
     }

@@ -73,6 +73,7 @@ function applyPragmasAndSchema(conn: DatabaseSync): void {
             avatar_sig TEXT,
             avatar_source TEXT,
             bio_json TEXT,
+            wall_hidden INTEGER NOT NULL DEFAULT 0,
             updated_at INTEGER
         );
 
@@ -186,6 +187,14 @@ function applyPragmasAndSchema(conn: DatabaseSync): void {
     // 抓不到头像的演员由用户标记跳过：全量补不再带上她，前端显示内置占位图（2026-12-01）
     if (!cols.some((c) => c.name === 'avatar_skip')) {
         conn.exec('ALTER TABLE actors ADD COLUMN avatar_skip INTEGER NOT NULL DEFAULT 0');
+    }
+    /**
+     * 手动移出演员墙（2026-12-02）。
+     * ⚠️ 必须与 `gender` 分开：`gender` 是**事实**（站点给的男女，抓取会写），
+     *    这一列是**偏好**（主人不想看到她）。合成一列就等于伪造事实。
+     */
+    if (!cols.some((c) => c.name === 'wall_hidden')) {
+        conn.exec('ALTER TABLE actors ADD COLUMN wall_hidden INTEGER NOT NULL DEFAULT 0');
     }
 }
 
