@@ -514,13 +514,13 @@
              封面是里的一项，点它/点"看大图"仍然进下面那层放大预览（大图能力原样保留）。 -->
         <WorkDetailOverlay :show="detailOpen" :suspended="previewOpen" :src="previewSrc"
             :name="previewFile?.name ?? ''" :index="previewIndex" :total="previewTotal" :zoom="zoomScale"
-            :work="previewWork" :loading="detailLoading"
+            :work="previewWork" :loading="detailLoading" :bursting="bursting"
             @close="closeDetail" @prev="stepPreview(-1)" @next="stepPreview(1)" @locate-grid="closeDetail"
             @zoom="onPreviewZoom" @open-actor="jumpToActor" @refresh-work="loadPreviewWork" />
         <!-- 放大预览：自绘浮层（2026-11-27 Stage 4）。纯图片保持原样；已入库作品多一栏资料。 -->
         <WorkPreviewOverlay :show="previewOpen" :src="previewSrc" :name="previewFile?.name ?? ''"
             :index="previewIndex" :total="previewTotal" :zoom="zoomScale" :work="previewWork"
-            :loading="detailLoading"
+            :loading="detailLoading" :bursting="bursting"
             @close="closePreview" @prev="stepPreview(-1)" @next="stepPreview(1)" @locate-grid="locateInGrid"
             @zoom="onPreviewZoom" @open-actor="jumpToActor" @refresh-work="loadPreviewWork" />
         <!-- 清单 / 缓存 / 站点规则 2026-10-21 起是**独立页**（左轨切换），不再挂在这里。
@@ -2568,16 +2568,22 @@ const revealAndFlash = (key: string) => {
 const onPreviewClick = async (item: WiredFileInfo) => {
     if (performance.now() < navClickLockedUntil) return;
     if (picking.value) return;
+    // 点卡时手上就有路径，直接查；查的这段时间若又来了别的查询（连翻停稳补查），以最新的为准
+    const seq = ++workSeq;
     const work = await loadWorkFor(item);
-    // 无论查到没查到，这条路径都刚查过了 ⇒ 让下面的 watcher 别再发第二次
-    loadedWorkPath = pathOf(item);
-    /**
-     * ⚠️ 查到 `null` 也要**写回**：`previewWork` 是资料栏的唯一真相。
-     *    留着上一部作品的值，再加上 `loadedWorkPath` 已记成新路径（watcher 会提前 return），
-     *    就会出现"点一部没资料的片、显示上一部的详情"（2026-11-29 串台 bug）。
-     */
-    previewWork.value = work ?? null;
-    detailLoading.value = false;
+    if (seq === workSeq) {
+        /**
+         * ⚠️ 查到 `null` 也要**写回**：`previewWork` 是资料栏的唯一真相。
+         *    留着上一部作品的值，再加上 `loadedWorkPath` 已记成新路径（watcher 会提前 return），
+         *    就会出现"点一部没资料的片、显示上一部的详情"（2026-11-29 串台 bug）。
+         */
+        previewWork.value = work ?? null;
+        detailLoading.value = false;
+        // 这条路径刚查过了 ⇒ 让下面的 watcher 别再发第二次
+        loadedWorkPath = pathOf(item);
+        burstWorkDirty = false;
+    }
+    // 序号过期（期间有更新的查询）：一个字都不记，交给 watcher 重新查一次，别把错资料当成查过了
     // 条目不在可翻页序列里（没有图）时才退回看图，别让点击落空
     if (!openDetail(item)) openPreview(item);
 };
@@ -2593,7 +2599,7 @@ const {
     openPreview, closePreview, locateInGrid, goStep: stepPreview,
     openDetail, closeDetail,
     previewKey, previewFile, previewIndex, previewOpen, detailOpen, total: previewTotalRef,
-    currentSrc, zoomScale, zoomIn, zoomOut, resetZoom, dispose: disposePreview,
+    bursting, currentSrc, zoomScale, zoomIn, zoomOut, resetZoom, dispose: disposePreview,
 } = previewApi;
 
 /** 图上那张（模板要 src 字符串，不是 ref） */
@@ -2639,6 +2645,20 @@ const detailLoading = ref(false);
  */
 let loadedWorkPath = '';
 
+/**
+ * 资料查询的**请求序号**。只有最新一次能写 `previewWork` / 清 `detailLoading`。
+ *
+ * 为什么必须有：连翻时旧请求可能晚到 —— 它会覆盖刚查好的新资料（显示上一部作品，串台），
+ * 并把 `detailLoading` 提前置 false，于是资料卡收到"没在查 + 没有资料" ⇒ **闪一下"暂无入库资料"**。
+ * 位置（`loadedWorkPath`）无法当这个守卫：它按"最新请求"更新，晚到的旧响应照样能写。
+ */
+let workSeq = 0;
+/**
+ * 连翻期间被跳过的资料查询。停稳后补一次 —— 见 `usePreview` 的 `bursting`。
+ * `true` 表示"手上这张还没查过"，不是"有请求在飞"。
+ */
+let burstWorkDirty = false;
+
 /** 按位置查资料。查不到不是错误：调用方据此降级为"直接看图" */
 async function loadWorkFor(item: WiredFileInfo | undefined): Promise<WorkDetailRow | null> {
     const fullPath = pathOf(item);
@@ -2652,26 +2672,57 @@ async function loadWorkFor(item: WiredFileInfo | undefined): Promise<WorkDetailR
 
 async function loadPreviewWork() {
     const fullPath = previewPath.value;
+    const seq = ++workSeq;
+    // 换片先置空（2026-11-29 裁决）：查的这几十毫秒里宁可显示骨架，也不显示上一部作品的资料
     previewWork.value = null;
     loadedWorkPath = fullPath;
-    if (!fullPath) return;
+    if (!fullPath) {
+        detailLoading.value = false;
+        return;
+    }
     detailLoading.value = true;
     try {
-        previewWork.value = await fetchWorkByPath(fullPath);
+        const work = await fetchWorkByPath(fullPath);
+        if (seq === workSeq) previewWork.value = work ?? null;
     } catch {
         // 查不到资料不是错误：预览照样看图，只是没有资料栏
-        previewWork.value = null;
+        if (seq === workSeq) previewWork.value = null;
     } finally {
-        detailLoading.value = false;
+        if (seq === workSeq) detailLoading.value = false;
     }
+}
+
+/**
+ * 「该给手上这张查资料了」的**唯一出口**：打开、翻页、停稳后补查全走它。
+ * 连翻期间不查（只记 dirty），停稳时由 `watch(bursting)` 补这一次。
+ */
+function ensureWorkLoaded() {
+    if (!previewOpen.value && !detailOpen.value) return;
+    if (previewPath.value && previewPath.value === loadedWorkPath) {
+        burstWorkDirty = false;
+        return;
+    }
+    burstWorkDirty = false;
+    void loadPreviewWork();
 }
 
 // 换一条就换一份资料（打开、翻页、换屏都覆盖：previewKey 是唯一真相）
 watch(previewKey, () => {
     if (!previewOpen.value && !detailOpen.value) return;
-    // 单击点卡那条路已经先查过了（`loadedWorkPath` 就是它查的那一格），别再查一遍
-    if (previewPath.value && previewPath.value === loadedWorkPath) return;
-    void loadPreviewWork();
+    if (bursting.value) {
+        // 连翻中：不查、不渲染，只记一笔；停稳后一次补齐
+        burstWorkDirty = true;
+        return;
+    }
+    ensureWorkLoaded();
+});
+
+/** 停稳（`bursting` 落回 false）时把连翻期间跳过的查询补上，只补一次 */
+watch(bursting, (b) => {
+    if (b) return;
+    const dirty = burstWorkDirty;
+    burstWorkDirty = false;
+    if (dirty) ensureWorkLoaded();
 });
 
 /** 演员 chip：先关预览与详情（释放键盘守卫），再跳「演员」页并打开这位演员 */

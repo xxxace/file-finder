@@ -156,6 +156,49 @@ export function usePreview(deps: {
     const zoomOut = () => setZoom(zoomScale.value / 1.25);
     const resetZoom = () => { zoomScale.value = 1; };
 
+    // ── 连翻判定 ────────────────────────────────────────────────────────────
+    /**
+     * 「正在连翻」。判据只有一处：`goStep` 是翻页的唯一出口（方向键 / 工具条 / 上一条下一条全走它）。
+     *
+     * 为什么需要它：连翻时每一步都会发一次资料查询（sqlite + 缓存目录文档 + 头像图 + 整块重绘），
+     * 而这几百毫秒里根本没人读资料栏。跳过去，停稳后补一次就够 —— 消费方见
+     * `index.vue` 的 `burstWorkDirty`。
+     *
+     * ⚠️ **两拍才算**（第 3 步起进入）：手点两下工具条不该把整张资料卡收掉。
+     * ⚠️ `BURST_GAP_MS` 必须**大于**浮层的 `KEY_MIN_MS`(100)：按住时连发被节流成 100ms 一步，
+     *    取小于 100 就永远判不进连翻。
+     * ⚠️ 静默 `BURST_QUIET_MS` 必须够长，让"停稳"与"又按了一下"分得开；
+     *    它也是资料卡收起→展开两段动画之间唯一的等待。
+     */
+    const BURST_GAP_MS = 180;
+    const BURST_QUIET_MS = 240;
+    const bursting = ref(false);
+    let lastStepAt = 0;
+    let burstChain = 0;
+    let settleTimer: number | undefined;
+
+    const resetBurst = () => {
+        window.clearTimeout(settleTimer);
+        settleTimer = undefined;
+        lastStepAt = 0;
+        burstChain = 0;
+        bursting.value = false;
+    };
+
+    const noteStep = () => {
+        const now = performance.now();
+        burstChain = now - lastStepAt < BURST_GAP_MS ? burstChain + 1 : 0;
+        lastStepAt = now;
+        if (burstChain >= 2) bursting.value = true;
+        window.clearTimeout(settleTimer);
+        settleTimer = window.setTimeout(() => {
+            settleTimer = undefined;
+            lastStepAt = 0;
+            burstChain = 0;
+            bursting.value = false;
+        }, BURST_QUIET_MS);
+    };
+
     // ── 开关 ────────────────────────────────────────────────────────────────
     /**
      * 关预览。**只翻开关，不清 `previewKey`** —— 淡出那 140ms 里还要按它把图算出来。
@@ -163,6 +206,7 @@ export function usePreview(deps: {
     const closePreview = () => {
         previewOpenState.value = false;
         cancelSharpTimer();
+        resetBurst();
         revealCursor();
     };
 
@@ -171,6 +215,7 @@ export function usePreview(deps: {
     /** 关详情（点遮罩 / Esc / 定位）。与大图浮层互不牵连：它只关自己那一面 */
     const closeDetail = () => {
         detailOpenState.value = false;
+        resetBurst();
         revealCursor();
     };
 
@@ -181,6 +226,7 @@ export function usePreview(deps: {
     const openDetail = (item: WiredFileInfo): boolean => {
         const e = previewEntries.value.find(x => x.key === keyOf(item));
         if (!e) return false;
+        resetBurst();
         previewKey.value = e.key;
         syncCursor(e.key);
         detailOpenState.value = true;
@@ -191,6 +237,7 @@ export function usePreview(deps: {
         if (picking.value) return;
         const e = previewEntries.value.find(x => x.key === keyOf(item));
         if (!e) return;
+        resetBurst();
         previewKey.value = e.key;
         syncCursor(e.key);
         previewOpenState.value = true;
@@ -218,6 +265,8 @@ export function usePreview(deps: {
         previewKey.value = e.key;
         syncCursor(e.key);
         resetZoom();
+        // 唯一打点处：连翻判定只认这一步的节奏（见上方 `BURST_*`）
+        noteStep();
     };
 
     watch(previewKey, scheduleSharpUpgrade);
@@ -227,6 +276,9 @@ export function usePreview(deps: {
 
     const dispose = () => {
         cancelSharpTimer();
+        // 只掐计时器，不复位状态：复位会触发 `watch(bursting)`，让页面在卸载后再补查一次
+        window.clearTimeout(settleTimer);
+        settleTimer = undefined;
         // 顺手掐掉在飞的那张：`data:,` 是中止 <img> 加载的标准写法（空串会被解析成页面地址）
         sharpLoader.onload = null;
         sharpLoader.src = 'data:,';
@@ -238,7 +290,7 @@ export function usePreview(deps: {
         openDetail, closeDetail,
         // 状态
         previewKey, previewFile, previewIndex, previewOpen, previewEntries, total, canStep,
-        detailOpen,
+        detailOpen, bursting,
         currentSrc, zoomScale, setZoom, zoomIn, zoomOut, resetZoom,
         dispose,
     };

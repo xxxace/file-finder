@@ -3,18 +3,21 @@
          详情在右（克制精简），底部还原 48px 全 icon 磨砂大胶囊工具条。 -->
     <teleport to="body">
         <transition name="wd">
-        <div v-if="show" class="wd" role="dialog" aria-modal="true" @click.self="onBackdropClick"
-            @wheel.prevent="onWheel">
-            <!-- 氛围背景层：当前海报柔化铺底，营造影院沉浸景深 -->
-            <div class="wd-ambient" aria-hidden="true">
-                <img v-if="src" :key="src" class="wd-ambient-img" :src="src" alt="" />
-                <div class="wd-ambient-scrim" />
-            </div>
+        <div v-if="show" class="wd" role="dialog" aria-modal="true"
+            :class="{ 'with-info': showInfo, 'is-bursting': bursting }"
+            @click.self="onBackdropClick" @wheel.prevent="onWheel">
+            <!-- 背景**只有一层遮罩**（2026-12-02 主人："氛围色去掉"）。
+                 原来还有一层整窗 `blur(56px)` 的海报柔化铺底，换片时会整屏重建，
+                 既是风扇的大头也是"背景闪"的来源 —— 去掉之后画面只剩封面与资料卡两个实体。 -->
 
             <!-- 主体：左大画幅封面 + 右侧详情栏 -->
             <div class="wd-layout" @click.self="onBackdropClick">
-                <!-- 放大后可拖动看边缘（`useImagePan`，与放大大图共用一份实现） -->
-                <div ref="stageRef" class="wd-stage" :class="{ 'can-pan': zoom > 1.02, 'is-panning': panning }"
+                <!-- 放大后可拖动看边缘（`useImagePan`，与放大大图共用一份实现）。
+                     `is-sized` = 已知图片比例 ⇒ 舞台收成图片大小，卡片才贴得上来
+                     （否则舞台吃掉整行，卡片被推到右边缘，中间空出一大块）。 -->
+                <div ref="stageRef" class="wd-stage"
+                    :class="{ 'can-pan': zoom > 1.02, 'is-panning': panning, 'is-sized': posterAr > 0 }"
+                    :style="posterAr ? { aspectRatio: String(posterAr) } : undefined"
                     @click.self="onBackdropClick" @dblclick.prevent="emit('zoom', 0)"
                     @pointerdown="onPointerDown" @pointermove="onPointerMove"
                     @pointerup="onPointerUp" @pointercancel="onPointerUp">
@@ -25,17 +28,25 @@
                     <transition name="img-swap">
                         <img v-if="src" :key="src" ref="imgRef" class="wd-poster" :src="src" :alt="name" draggable="false"
                             :style="{ transform: `translate(${tx}px, ${ty}px) scale(${zoom})` }"
-                            @click="onPosterClick" />
+                            @load="onPosterLoad" @click="onPosterClick" />
                     </transition>
                 </div>
 
                 <!-- 资料栏：**不用 v-if、用宽度过渡**（原因见样式里那段注释）。
                      换片时它一直挂着，内容就地换；真没资料了才整条收起。
                      `@click.self`：槽的上下空白（资料卡垂直居中留出来的）也算舞台外，点了照样退出。 -->
-                <div class="wd-info-slot" :class="{ on: showInfo }" @click.self="onBackdropClick">
-                    <aside class="wd-info-sheet" @click.stop @wheel.stop>
-                        <WorkMetaPanel :work="work" :loading="loading"
-                            @open-actor="(id) => emit('open-actor', id)" @refresh-work="emit('refresh-work')" />
+                <div class="wd-info-slot" :class="{ on: showInfo, 'no-anim': bursting }" @click.self="onBackdropClick">
+                    <aside class="wd-info-sheet" :class="{ 'is-anim': sheetAnim }"
+                        :style="sheetHeight ? { height: `${sheetHeight}px` } : undefined"
+                        @click.stop @wheel.stop>
+                        <div ref="sheetInner" class="wd-info-inner">
+                            <!-- `:key` 换片即重建 ⇒ 新内容淡入（`.wd-info-body` 的动画）。
+                                 高度变化交给外层（`useSheetHeight` 量内层），两者一起看才像"换了一页" -->
+                            <div :key="bodyKey" class="wd-info-body">
+                                <WorkMetaPanel :work="work" :loading="loading"
+                                    @open-actor="(id) => emit('open-actor', id)" @refresh-work="emit('refresh-work')" />
+                            </div>
+                        </div>
                     </aside>
                 </div>
             </div>
@@ -57,6 +68,8 @@ import type { WorkDetailRow } from '@/views/Actors/libraryApi';
 import PreviewCapsuleBar from './PreviewCapsuleBar.vue';
 import WorkMetaPanel from './WorkMetaPanel.vue';
 import { useImagePan } from './useImagePan';
+import { usePosterAspect } from './usePosterAspect';
+import { useSheetHeight } from './useSheetHeight';
 
 const props = defineProps<{
     show: boolean;
@@ -68,6 +81,8 @@ const props = defineProps<{
     zoom: number;
     work: WorkDetailRow | null;
     loading: boolean;
+    /** 正在连翻（`usePreview` 的 `bursting`）：资料栏瞬时收起，停稳后带过渡弹回 */
+    bursting?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -100,9 +115,22 @@ watch(() => props.loading, (l) => { if (!l && !props.work) everShown.value = fal
  * 判据：**有资料就一定显示**；没有资料时只在两种情况下显示：
  * ① 用户自己点开过（那时是空态）；② 正在换片、而上一条有资料（原地等，别收）。
  * 这样纯图片目录翻页时完全不出资料栏，而作品之间翻页是"内容原地换"。
+ *
+ * ⚠️ 连翻优先于以上全部（包括用户的 `i`）：那几百毫秒里没人看资料栏，
+ *    收起来只是为了少干活 —— 停稳后恢复到他本来设定（`infoUserSet` / `infoVisible` 不变）。
  */
-const showInfo = computed(() => infoVisible.value
+const showInfo = computed(() => !props.bursting
+    && infoVisible.value
     && (infoUserSet.value || !!props.work || (props.loading && everShown.value)));
+
+// ── 资料卡：贴合内容 + 高度过渡（实现见 `useSheetHeight`） ──────────────
+const { inner: sheetInner, height: sheetHeight, anim: sheetAnim } = useSheetHeight(
+    // 换片先置空、渲染骨架的那几十毫秒里**冻住高度**，别让卡片"缩下去再长回来"
+    () => props.loading && !props.work,
+);
+
+/** 内容版本键：换片即换 DOM ⇒ 新内容淡入；骨架与空态各算一版 */
+const bodyKey = computed(() => props.work?.workKey ?? (props.loading ? '@loading' : '@empty'));
 
 const toggleInfo = () => {
     infoUserSet.value = true;
@@ -116,6 +144,15 @@ const stageRef = ref<HTMLElement | null>(null);
 const imgRef = ref<HTMLImageElement | null>(null);
 const { tx, ty, panning, reset: resetPan, noteWheel, hitContent, onPointerDown, onPointerMove, onPointerUp } =
     useImagePan({ zoom: () => props.zoom, stage: stageRef, img: imgRef });
+
+/**
+ * 海报宽高比 —— 让舞台**收成图片本身的大小**（实现与放大浮层共用 `usePosterAspect`）。
+ *
+ * 不收的话：舞台吃掉整行、图片 contain 居中、两边留黑边，卡片被推到最右，
+ * 封面与资料卡之间空出几百像素 ⇒ 三者不成一组（2026-12-02 主人："三者协调性"）。
+ * 收到图片大小之后，`justify-content: center` 把"封面 + 间距 + 卡片"当成一组居中。
+ */
+const { aspect: posterAr, onLoad: onPosterLoad } = usePosterAspect(imgRef);
 
 /** 换图就把平移归零：上一张拖到角落，新的一张必须回中心 */
 watch(() => props.src, resetPan);
@@ -186,41 +223,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
 .wd-enter-from,
 .wd-leave-to { opacity: 0; }
 
-.wd-ambient {
-    position: absolute;
-    inset: 0;
-    pointer-events: none;
-    overflow: hidden;
-}
-
-.wd-ambient-img {
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
-    filter: blur(56px) saturate(1.25);
-    transform: scale(1.14);
-    opacity: 0.36;
-}
-
-.wd-ambient-scrim {
-    position: absolute;
-    inset: 0;
-    background: var(--ff-lightbox-scrim);
-    opacity: 0.6;
-}
-
 .wd-layout {
     position: relative;
     z-index: 1;
     width: 100%;
     height: 100%;
-    padding: 16px 20px 68px;
+    padding: 16px 16px 68px;
     box-sizing: border-box;
     display: flex;
     align-items: stretch;
-    /* 间距由资料栏槽的 padding-left 给，不在这里写 gap：槽收起时要连间距一起消失 */
+    /* 封面 + 间距 + 资料卡作为**一组**居中（封面已收成图片大小，见 `.wd-stage.is-sized`）。
+       间距由资料栏槽的 padding-left 给，不在这里写 gap：槽收起时要连间距一起消失 */
+    justify-content: center;
 }
 
 .wd-stage {
@@ -250,6 +264,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     user-select: none;
 }
 
+/* 已知图片比例后：舞台收成图片大小（`aspect-ratio` 决定宽高，见下面的收缩规则）。
+   ⚠️ 不这么做的话舞台吃掉整行，图片居中留黑边，卡片被顶到最右，中间空出几百像素。 */
+.wd-stage.is-sized {
+    /* `flex: 0 1 auto` 而不是 `0 0 auto`：横图时高度吃满会算出超宽的宽度，
+       必须允许收缩，否则「舞台 + 卡片」整组溢出、卡片被裁掉（已用 Electron 实测：
+       竖图 606×816 居中，横图收到 1192 宽，两种情况卡片都紧贴 16px）。 */
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    max-height: 100%;
+}
+
 /* 拖动中必须掐掉过渡：140ms 的追赶在跟手拖动里就是"拖影/发飘"。
    ⚠️ 全路径写，不用 `.is-panning &` 嵌套（Less 化后代选择器在本项目踩过静默失效） */
 .wd-stage.is-panning .wd-poster {
@@ -270,6 +296,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
 .wd-info-slot {
     flex: 0 0 auto;
     display: flex;
+    /* 卡片**贴着内容**、竖直居中（不要拉满：拉满会把资料少的片变成一根空玻璃柱子） */
     align-items: center;
     width: 0;
     padding-left: 0;
@@ -282,14 +309,36 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     }
 }
 
+/**
+ * 连翻中收起：**不加过渡**。
+ *
+ * 槽是 flex 兄弟，宽度一变，舞台就每帧重排；海报是 `width/height: 100% + contain`
+ * ⇒ 每帧改尺寸、可能每帧重新栅格化。正在连翻时跑这个动画，等于为了"收起"再叠一份
+ * 每帧成本 —— 而收起本身零收益（省资源的是不查、不渲染）。
+ * 弹回那边保留 220ms：那时已经停稳，一次动画换"卡片推回来"的观感，值得。
+ *
+ * ⚠️ `no-anim` 与 `on` 在同一拍切换：收起瞬时，弹回时过渡从这一刻的 0 开始跑。
+ */
+.wd-info-slot.no-anim,
+.wd-info-slot.no-anim .wd-info-sheet {
+    transition: none;
+}
+
 .wd-info-sheet {
     flex: 0 0 auto;
     /* 贴右缘：槽变宽时露出来的是它的左侧 ⇒ 视觉上是"从右边推进来" */
     margin-left: auto;
     width: 360px;
+    /* 高度由 `useSheetHeight` 量出来写进 style（贴合内容）；这里只兜上限与滚动 */
     max-height: 100%;
     overflow-y: auto;
-    padding: var(--ff-sp-4);
+    /* **滚动条一律不显示**，但照样能滚。
+       高度是 200ms 过渡的，动画那十几帧里内容时而比框高、时而比框矮，`overflow-y: auto`
+       就会一帧有、一帧无地闪 —— 而且它一出现，内容区还要窄 8px、整块文字重排。
+       不是"滚动条难看"，是它每帧进出一次。`offsetHeight` 只取整数，真实内容带小数时
+       差 0.4px 也会被判成溢出，所以不能指望"内容不超高"。 */
+    scrollbar-width: none;
+    padding: 0;
     box-sizing: border-box;
     border-radius: var(--ff-radius-card);
     background: var(--ff-tip-bg);
@@ -300,6 +349,38 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     transition: transform 220ms var(--ff-ease-enter);
 
     .wd-info-slot.on & { transform: none; }
+
+    /* 全局 `::-webkit-scrollbar` 是 8px，这里归零（`scrollbar-width` 之外的双保险） */
+    &::-webkit-scrollbar {
+        width: 0;
+        height: 0;
+    }
+}
+
+/* 高度过渡：只在量到第一版之后才开（否则打开时会从 0 长高，和"从右边推进来"打架）。
+   200ms / `--ff-ease-enter` 与槽的 220ms 同族，看起来是同一件事。 */
+.wd-info-sheet.is-anim {
+    transition: transform 220ms var(--ff-ease-enter), height 200ms var(--ff-ease-enter);
+}
+
+/* 内边距放在内层：外层量的是内层的 `offsetHeight`，外层再带 padding 就要补算 */
+.wd-info-inner {
+    padding: var(--ff-sp-4);
+}
+
+/* 换片：新内容淡入 160ms，配合外层的高度过渡 ⇒ 看到的是"换了一页"，不是"文字闪了一下" */
+.wd-info-body {
+    animation: wd-body-in 160ms var(--ff-ease-enter) both;
+}
+
+@keyframes wd-body-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .wd-info-sheet.is-anim { transition: transform 220ms var(--ff-ease-enter); }
+    .wd-info-body { animation: none; }
 }
 
 /**
@@ -337,5 +418,25 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
 /* 减少动效：直接切，不留任何过渡 */
 @media (prefers-reduced-motion: reduce) {
     .img-swap-leave-active { transition: none; }
+}
+
+/**
+ * 底部栏跟着资料卡开合平移 —— 三者共用一条中轴。
+ *
+ * 栏本身是"整屏居中"的（`PreviewCapsuleBar` 的 `left: 50%`），卡片一开，
+ * 封面中心就左移了 (卡片宽 + 间距) / 2，栏如果不跟着移就会落在封面与卡片的缝上。
+ * 位移量与槽的 220ms 同拍，看起来是"整块布局在呼吸"，不是两个东西各动各的。
+ * ⚠️ 连翻时槽是瞬时收起的（`.no-anim`），栏也必须瞬时，否则一个瞬间一个滑，露馅。
+ */
+.wd .ptb-bar {
+    transition: transform 220ms var(--ff-ease-enter);
+}
+
+.wd.with-info .ptb-bar {
+    transform: translateX(calc(-50% - (360px + var(--ff-sp-4)) / 2));
+}
+
+.wd.is-bursting .ptb-bar {
+    transition: none;
 }
 </style>

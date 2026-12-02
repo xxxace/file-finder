@@ -149,18 +149,14 @@ async function openLocation(loc: WorkLocationRow) {
 .sk {
     border-radius: 4px;
     background: var(--ff-raised);
-    animation: mp-pulse 1.4s ease-in-out infinite;
+    /* 不做脉冲动画：这块骨相常驻在 `backdrop-filter` 玻璃里，透明度动画会带着整片玻璃
+       每帧重采样。它现在只在"本次会话第一次打开"出现几十毫秒，静态即可（2026-12-02）。 */
 }
 
 .sk-title { width: 92%; height: 20px; }
 .sk-sub { width: 52%; height: 14px; margin-bottom: var(--ff-sp-2); }
 .sk-line { width: 100%; height: 14px; }
 .sk-short { width: 64%; }
-
-@keyframes mp-pulse {
-    0%, 100% { opacity: 0.5; }
-    50% { opacity: 0.9; }
-}
 
 .mp-empty-state {
     padding: var(--ff-sp-4) 0;

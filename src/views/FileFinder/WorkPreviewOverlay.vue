@@ -2,9 +2,12 @@
     <!-- 放大预览浮层（自绘）：纯图片条目保持干净的居中大图；已入 `library.sqlite` 的作品可同时查看资料。 -->
     <teleport to="body">
         <transition name="wp">
-        <div v-if="show" class="wp" role="dialog" aria-modal="true" @click.self="close">
+        <div v-if="show" class="wp" role="dialog" aria-modal="true"
+            :class="{ 'with-info': showMeta, 'is-bursting': bursting }" @click.self="close">
             <!-- 放大后可拖动看边缘（`useImagePan`，与详情浮层共用一份实现） -->
-            <div ref="stageRef" class="wp-stage" :class="{ 'can-pan': zoom > 1.02, 'is-panning': panning }"
+            <div ref="stageRef" class="wp-stage"
+                :class="{ 'can-pan': zoom > 1.02, 'is-panning': panning, 'is-sized': posterAr > 0 }"
+                :style="posterAr ? { aspectRatio: String(posterAr) } : undefined"
                 @click.self="onStageClick" @wheel.prevent="onWheel" @dblclick.prevent
                 @pointerdown="onPointerDown" @pointermove="onPointerMove"
                 @pointerup="onPointerUp" @pointercancel="onPointerUp">
@@ -13,18 +16,24 @@
                      图是内容，点它是"看"，不是"退出"；退出只认舞台空白 / 工具条 / Esc -->
                 <transition name="img-swap">
                     <img :key="src" ref="imgRef" class="wp-img" :src="src" :alt="name" draggable="false"
-                        :style="{ transform: `translate(${tx}px, ${ty}px) scale(${zoom})` }" />
+                        :style="{ transform: `translate(${tx}px, ${ty}px) scale(${zoom})` }"
+                        @load="onPosterLoad" />
                 </transition>
             </div>
 
             <!-- `@click.self`：槽的上下空白（资料卡垂直居中留出来的）也算外面，点了照样退出。
                  这里用 `close` 而不是 `onStageClick`：跟 `.wp` 的外圈 padding 同一性质（都是遮罩空白），
                  而且槽里没有拖动手势 ⇒ 不存在"放大后误关"的顾虑 -->
-            <div class="wp-meta-slot" :class="{ on: showMeta }" @click.self="close">
-                <aside class="wp-meta" @click.stop>
+            <div class="wp-meta-slot" :class="{ on: showMeta, 'no-anim': bursting }" @click.self="close">
+                <aside class="wp-meta" :class="{ 'is-anim': sheetAnim }"
+                    :style="sheetHeight ? { height: `${sheetHeight}px` } : undefined" @click.stop>
                     <!-- `loading` 必须传：换片期间 work 是空的，不传就会把"暂无入库资料"闪一下 -->
-                    <WorkMetaPanel :work="work" :loading="loading"
-                        @open-actor="openActor" @refresh-work="emit('refresh-work')" />
+                    <div ref="sheetInner" class="wp-meta-inner">
+                        <div :key="bodyKey" class="wp-meta-body">
+                            <WorkMetaPanel :work="work" :loading="loading"
+                                @open-actor="openActor" @refresh-work="emit('refresh-work')" />
+                        </div>
+                    </div>
                 </aside>
             </div>
 
@@ -42,6 +51,8 @@ import type { WorkDetailRow } from '@/views/Actors/libraryApi';
 import PreviewCapsuleBar from './PreviewCapsuleBar.vue';
 import WorkMetaPanel from './WorkMetaPanel.vue';
 import { useImagePan } from './useImagePan';
+import { usePosterAspect } from './usePosterAspect';
+import { useSheetHeight } from './useSheetHeight';
 
 const props = defineProps<{
     show: boolean;
@@ -52,17 +63,33 @@ const props = defineProps<{
     zoom: number;
     work: WorkDetailRow | null;
     loading?: boolean;
+    /** 正在连翻（`usePreview` 的 `bursting`）：资料卡瞬时收起，停稳后带过渡弹出 */
+    bursting?: boolean;
 }>();
 
 /**
  * 资料栏是否占位 —— 与详情浮层同一套判据（见 `WorkDetailOverlay.vue`）：
  * 有资料就占；换片期间（上一条有资料、新的一条还没查回来）继续占着，别收起再展开；
  * 真查不到才收。槽的宽度过渡负责"出现/收起"的动画，这里只决定状态。
+ *
+ * ⚠️ 连翻时**必须一起收掉内容**（不是只把槽宽打到 0）：`<aside>` 常驻、`WorkMetaPanel`
+ *    照渲染，光收槽一点资源都不省。真正省的是 `index.vue` 那边不查、这里不换内容。
  */
 const everShown = ref(false);
 watch(() => props.work, (w) => { if (w) everShown.value = true; });
 watch(() => props.loading, (l) => { if (!l && !props.work) everShown.value = false; });
-const showMeta = computed(() => !!props.work || (props.loading && everShown.value));
+const showMeta = computed(() => !props.bursting
+    && (!!props.work || (props.loading === true && everShown.value)));
+
+// ── 资料卡：贴合内容 + 高度过渡（与详情浮层同一份实现） ────────────────
+const { inner: sheetInner, height: sheetHeight, anim: sheetAnim } = useSheetHeight(
+    // 骨架期间冻住高度，别让卡片"缩下去再长回来"
+    () => props.loading === true && !props.work,
+);
+
+/** 内容版本键：换片即换 DOM ⇒ 新内容淡入；骨架与空态各算一版 */
+const bodyKey = computed(() => props.work?.workKey ?? (props.loading ? '@loading' : '@empty'));
+
 
 const emit = defineEmits<{
     close: [];
@@ -81,6 +108,12 @@ const stageRef = ref<HTMLElement | null>(null);
 const imgRef = ref<HTMLImageElement | null>(null);
 const { tx, ty, panning, reset: resetPan, noteWheel, onPointerDown, onPointerMove, onPointerUp } =
     useImagePan({ zoom: () => props.zoom, stage: stageRef, img: imgRef });
+
+/**
+ * 海报宽高比 —— 舞台收成图片大小，让"图 + 间距 + 卡片"成为一组（与详情浮层共用一份实现）。
+ * 放大层本来 `max-width/height` 就贴合图像，但舞台仍吃满整行 ⇒ 卡片被推到最右。
+ */
+const { aspect: posterAr, onLoad: onPosterLoad } = usePosterAspect(imgRef);
 
 /** 换图就把平移归零：上一张拖到右下角，新的一张必须回中心，否则一打开就是半张脸 */
 watch(() => props.src, resetPan);
@@ -133,6 +166,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     inset: 0;
     z-index: 4000;
     display: flex;
+    /* 图 + 间距 + 资料卡作为一组居中（图已收成自身大小，见 `.wp-stage.is-sized`） */
+    justify-content: center;
     /* 间距交给资料栏槽的 padding-left —— 收起时要连间距一起收回（见 `.wp-meta-slot`） */
     padding: 16px 16px 68px;
     box-sizing: border-box;
@@ -170,6 +205,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     transform-origin: center center;
     transition: transform 140ms var(--ff-ease-move);
     user-select: none;
+}
+
+/* 已知比例后舞台收成图片大小：卡片才贴得上来，中间不会空出一大块 */
+.wp-stage.is-sized {
+    /* `flex: 0 1 auto` 而不是 `0 0 auto`：横图时高度吃满会算出超宽的宽度，
+       必须允许收缩，否则「舞台 + 卡片」整组溢出、卡片被裁掉（已用 Electron 实测：
+       竖图 606×816 居中，横图收到 1192 宽，两种情况卡片都紧贴 16px）。 */
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
+    max-height: 100%;
 }
 
 /* 拖动中必须掐掉过渡：140ms 的追赶在跟手拖动里就是"拖影/发飘"。
@@ -210,6 +256,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
 .wp-meta-slot {
     flex: 0 0 auto;
     display: flex;
+    /* 卡片贴着内容、竖直居中（不拉满：拉满会把资料少的片变成一根空玻璃柱子） */
     align-items: center;
     width: 0;
     padding-left: 0;
@@ -217,19 +264,38 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     transition: width 220ms var(--ff-ease-enter), padding-left 220ms var(--ff-ease-enter);
 
     &.on {
-        width: 340px;
+        width: 360px;
         padding-left: var(--ff-sp-4);
     }
+}
+
+/**
+ * 连翻中收起：**不加过渡**。
+ *
+ * 槽是 flex 兄弟，宽度一变，舞台就每帧重排；舞台里的图是 `max-width/height: 100%`
+ * ⇒ 每帧改尺寸、可能每帧重新栅格化。正在连翻时跑这个动画，等于为了"收起"再叠一份
+ * 每帧成本 —— 而收起本身是零收益的（省资源的是不查、不渲染）。
+ * 展开那边保留 220ms：那时已经停稳，一次动画换"卡片推出来"的观感，值得。
+ *
+ * ⚠️ `no-anim` 与 `on` 在同一拍切换：收起是瞬时的，弹出时过渡从这一刻的 0 开始跑。
+ */
+.wp-meta-slot.no-anim,
+.wp-meta-slot.no-anim .wp-meta {
+    transition: none;
 }
 
 .wp-meta {
     flex: 0 0 auto;
     /* 贴右缘：槽变宽时露出的是左侧 ⇒ 视觉上从右边推进来 */
     margin-left: auto;
-    width: 340px;
+    width: 360px;
+    /* 高度由 `useSheetHeight` 量出来写进 style（贴合内容）；这里只兜上限与滚动 */
     max-height: 100%;
     overflow-y: auto;
-    padding: var(--ff-sp-4);
+    /* 滚动条不显示、但照样能滚：高度过渡那十几帧里"溢出/不溢出"每帧切换，
+       条会跟着一闪一闪，而且一出现内容区就窄 8px、整块文字重排（详见详情浮层同一段） */
+    scrollbar-width: none;
+    padding: 0;
     box-sizing: border-box;
     border-radius: var(--ff-radius-card);
     /* 与详情浮层的侧栏**同一块玻璃**：同一个东西（`WorkMetaPanel`）只有一份实现，
@@ -243,5 +309,50 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     transition: transform 220ms var(--ff-ease-enter);
 
     .wp-meta-slot.on & { transform: none; }
+
+    /* 全局 `::-webkit-scrollbar` 是 8px，这里归零（`scrollbar-width` 之外的双保险） */
+    &::-webkit-scrollbar {
+        width: 0;
+        height: 0;
+    }
+}
+
+/* 高度过渡：量到第一版之后才开（否则打开时从 0 长高，与"推进来"打架） */
+.wp-meta.is-anim {
+    transition: transform 220ms var(--ff-ease-enter), height 200ms var(--ff-ease-enter);
+}
+
+.wp-meta-inner { padding: var(--ff-sp-4); }
+
+/* 换片：新内容淡入 160ms，配合高度过渡 ⇒ 像"换了一页"，不是"文字闪一下" */
+.wp-meta-body {
+    animation: wp-body-in 160ms var(--ff-ease-enter) both;
+}
+
+@keyframes wp-body-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .wp-meta.is-anim { transition: transform 220ms var(--ff-ease-enter); }
+    .wp-meta-body { animation: none; }
+}
+
+/**
+ * 底部栏跟着资料卡开合平移 —— 封面、卡片、栏共用一条中轴（与详情浮层同一套）。
+ * 栏是整屏居中的，卡片一开，封面中心左移 (卡片宽 + 间距) / 2，栏不跟就会落在两者的缝上。
+ * ⚠️ 连翻时槽瞬时收起 ⇒ 栏也必须瞬时。
+ */
+.wp .ptb-bar {
+    transition: transform 220ms var(--ff-ease-enter);
+}
+
+.wp.with-info .ptb-bar {
+    transform: translateX(calc(-50% - (360px + var(--ff-sp-4)) / 2));
+}
+
+.wp.is-bursting .ptb-bar {
+    transition: none;
 }
 </style>
