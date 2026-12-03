@@ -3,10 +3,7 @@
     <teleport to="body">
         <transition name="wp">
         <div v-if="show" class="wp" role="dialog" aria-modal="true"
-            :class="{
-                'with-info': showMeta, 'is-bursting': bursting,
-                'is-slide-next': slideActive && slideDir === 1, 'is-slide-prev': slideActive && slideDir === -1,
-            }" @click.self="close">
+            :class="{ 'with-info': showMeta, 'is-bursting': bursting }" @click.self="close">
             <!-- 高速氛围：只在**外围安全边带**出光，中心恒透明（见 `PreviewSpeedAura`） -->
             <PreviewSpeedAura :active="show" :chain="burstChain" :dir="burstDir"
                 :seq="stepSeq" :bursting="!!bursting" />
@@ -135,30 +132,6 @@ const { aspect: posterAr, onLoad: onPosterLoad } = usePosterAspect(imgRef);
 watch(() => props.src, resetPan);
 /** 关闭时归零，重开是干净的中心位 */
 watch(() => props.show, (v) => { if (!v) resetPan(); });
-
-/**
- * ── 方向惯性位移（试看用；把 `ENABLE_STEP_SLIDE` 改 false 即一键撤掉整段效果）──
- * 判据与详情浮层同一份：只认 `stepSeq` 递增，且额外比中"当时那张 `src`" ⇒
- * 同一条目的高清图升级绝不滑。位移走 `translate` 独立属性，不抢行内 `transform`。
- */
-const ENABLE_STEP_SLIDE = true;
-const slideDir = ref<0 | -1 | 1>(0);
-const slideSrc = ref('');
-let slideTimer: number | undefined;
-
-const slideActive = computed(() => ENABLE_STEP_SLIDE && slideDir.value !== 0 && props.src === slideSrc.value);
-
-watch(() => props.stepSeq, () => {
-    if (!ENABLE_STEP_SLIDE) return;
-    // 慢速单步完全安静：只有预热（chain 1）或连翻中才位移
-    if ((props.burstChain ?? 0) < 1 && !props.bursting) return;
-    window.clearTimeout(slideTimer);
-    slideDir.value = props.burstDir ?? 1;
-    slideSrc.value = props.src;
-    slideTimer = window.setTimeout(() => { slideDir.value = 0; slideSrc.value = ''; }, 320);
-});
-
-onBeforeUnmount(() => window.clearTimeout(slideTimer));
 
 function onStageClick() {
     if (props.zoom > 1.02) return;
@@ -290,55 +263,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     .img-swap-leave-active { transition: none; }
 }
 
-/**
- * 方向惯性位移（试看用，见脚本里的 `ENABLE_STEP_SLIDE`）：与详情浮层同一套
- * —— 进场 `±14px → 0` 且**不碰 opacity**，离场在上方淡出 + 虚化 + 反向退。
- * ⚠️ 用 `translate` 独立属性，不覆盖行内 `transform: translate() scale()`。
- */
-.wp.is-slide-next .wp-img,
-.wp.is-slide-prev .wp-img {
-    animation-duration: 180ms;
-    animation-timing-function: var(--ff-ease-move);
-    animation-fill-mode: both;
-}
 
-.wp.is-slide-next .wp-img { animation-name: wp-step-next-in; }
-.wp.is-slide-prev .wp-img { animation-name: wp-step-prev-in; }
-
-.wp.is-slide-next .img-swap-leave-active {
-    animation: wp-step-next-out 160ms var(--ff-ease-exit) both;
-}
-
-.wp.is-slide-prev .img-swap-leave-active {
-    animation: wp-step-prev-out 160ms var(--ff-ease-exit) both;
-}
-
-@keyframes wp-step-next-in {
-    from { translate: 14px 0; }
-    to { translate: 0 0; }
-}
-
-@keyframes wp-step-prev-in {
-    from { translate: -14px 0; }
-    to { translate: 0 0; }
-}
-
-@keyframes wp-step-next-out {
-    from { translate: 0 0; }
-    to { translate: -14px 0; }
-}
-
-@keyframes wp-step-prev-out {
-    from { translate: 0 0; }
-    to { translate: 14px 0; }
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .wp.is-slide-next .wp-img,
-    .wp.is-slide-prev .wp-img,
-    .wp.is-slide-next .img-swap-leave-active,
-    .wp.is-slide-prev .img-swap-leave-active { animation: none; }
-}
 
 /* 资料栏的槽：只动画宽度（0 ↔ 340+16）。理由与详情浮层同一份，见 `WorkDetailOverlay.vue` ——
    `<transition>` + `v-if` 会让"翻页"和"收起"都变成整块重进重出，且收起瞬间舞台跳宽。

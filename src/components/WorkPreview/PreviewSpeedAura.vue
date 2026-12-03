@@ -1,14 +1,14 @@
 <template>
-    <!-- 连翻高速氛围：贴着视口四周流动的液态水波带（纯 WebGL 2，零截图、零模糊 FBO）。
-         压在最顶层（z-index 30），但只画外圈 14~38px ⇒ 中间封面一个像素都不碰。 -->
+    <!-- 连翻高速氛围：暗房破风空间场（纯 WebGL 2，零截图、零模糊 FBO）。
+         压在最顶层但只画外圈 ⇒ 中间封面清晰干净，四周向后高速掠过。 -->
     <canvas ref="canvasRef" class="ps-aura" aria-hidden="true" />
 </template>
 
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useTheme } from '@/hooks/useTheme';
-import { rimLumps } from '@/components/DistortionWaves/model';
-import { readThemeWavePalette } from '@/components/DistortionWaves/theme';
+import { cssColorToRgb } from '@/components/DistortionWaves/theme';
+import type { RGB } from '@/components/DistortionWaves/model';
 import { createAuraGl, type AuraGl } from './speedAuraGl';
 
 const props = withDefaults(defineProps<{
@@ -17,37 +17,31 @@ const props = withDefaults(defineProps<{
     /** 连击链长：0 静止 / 1 预热 / >= 2 巡航 */
     chain?: number;
     dir?: -1 | 1;
-    /** 每次翻页递增（与 `useBurstStep` 同源）—— 只用来"这一下再给点速度" */
+    /** 每次翻页递增（与 `useBurstStep` 同源） */
     seq?: number;
     bursting?: boolean;
 }>(), { chain: 0, dir: 1, seq: 0, bursting: false });
 
-/** 预热（第 2 步）能量：极细发丝微亮 + 轻轻流动，别抢戏 */
-const WARM_ENERGY = 0.25;
+/** 预热（第 2 步）：刚踩下油门，破风刚起来 */
+const WARM_ENERGY = 0.24;
 /** 巡航起点（第 3 步起），随链长继续爬升 */
-const CRUISE_ENERGY = 0.7;
-const RISE_RATE = 4.2;
-/** 停手 240ms 后约 290ms 内归零 */
-const FALL_RATE = 3.5;
+const CRUISE_ENERGY = 0.78;
+const RISE_RATE = 4.4;
+/** 停手后 ~280ms 归零 */
+const FALL_RATE = 3.6;
 const IDLE = 0.002;
-/** 边缘基础带宽（CSS px）：波峰外扩上限由 shader 的 MAX_W=38 兜住 */
-const BASE_W = 15;
-/** 贴边光尘数量（沿四周切线方向稀疏飞掠） */
-const MOTES = 44;
-const MOTE_MIN = 4;
-const MOTE_MAX = 36;
+/** 柱壳粒子数 */
+const FLAKES = 72;
+/** 尾迹长度（透视空间里的 z 差）：越快拉得越长 */
+const TRAIL_MIN = 0.015;
+const TRAIL_MAX = 0.15;
 
-interface Mote {
-    /** 0 上 / 1 下 / 2 左 / 3 右 */
-    edge: number;
-    /** 沿该边 0..1 的位置 */
-    u: number;
-    /** 离边距离（4~36px） */
-    lane: number;
-    speed: number;
-    size: number;
-    phase: number;
-    twinkle: number;
+interface Flake {
+    ang: number;
+    r: number;
+    z: number;
+    /** 闪烁相位 / 亮度扰动 */
+    seed: number;
 }
 
 const canvasRef = ref<HTMLCanvasElement | null>(null);
@@ -56,85 +50,127 @@ const { theme, isDark } = useTheme();
 let aura: AuraGl | null = null;
 let raf = 0;
 let lastTs = 0;
-/** 行进相位：CPU 累加而不是 time×方向 —— 突然反向时图案不会瞬移 */
-let phase = 0;
-/** 慢时钟：LUMPS 游走 / 光尘呼吸用它，别跟着波峰一起飙（否则碎成频闪） */
-let slow = 0;
+/** 推进量：只增不减 ⇒ 速度只可能越来越快，不会因为能量抖动而倒退 */
+let travel = 0;
 let energy = 0;
+let dirSmooth = 1;
 let reduced = false;
 
 const size = { w: 1, h: 1 };
-const lumps = new Float32Array(21);
-const dots = new Float32Array(MOTES * 3);
-let palette = readPalette(true);
+let core: RGB = [255, 255, 255];
+let haze: RGB = [236, 244, 255];
+const trailBuf = new Float32Array(FLAKES * 6 * 5);
 
-const motes: Mote[] = Array.from({ length: MOTES }, (_, i) => {
-    const r = (k: number) => ((i * k) % 1 + 1) % 1;
-    return {
-        edge: i % 4,
-        u: r(0.6180339887),
-        lane: MOTE_MIN + r(0.37) * (MOTE_MAX - MOTE_MIN),
-        speed: 0.1 + r(0.71) * 0.26,
-        size: 1 + r(0.53) * 1.2,
-        phase: i * 1.7,
-        twinkle: 3 + r(0.29) * 6,
-    };
-});
+const flakes: Flake[] = Array.from({ length: FLAKES }, (_, i) => ({
+    ang: ((i * 2.399963) % (Math.PI * 2)),
+    r: 0.32 + ((i * 0.6180339887) % 1) * 0.83,
+    z: 0.06 + ((i * 0.7548776662) % 1) * 0.94,
+    seed: (i * 0.37) % 1,
+}));
+
+const mix = (a: RGB, b: RGB, t: number): RGB => [
+    a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t,
+];
 
 /**
- * 主题调色：复用波纹组件同一份 token 读取（`--ff-glow-1/2/3`）。
- * 浅色主题下 glow 明度偏低，而预览底层恒为极暗的 `--ff-lightbox-scrim`
- * ⇒ 往白里提一档，保证两种主题下彩浪都通透。
+ * 配色：冷银白为主，雾与尾迹只掺 15~22% 品牌冰蓝。
+ * ⚠️ 必须先 `getPropertyValue` 把 token 解析成具体色值 —— canvas 的 `fillStyle` 不认 `var()`，
+ *    直接把 `var(--ff-…)` 塞进去会静默变成黑色（`cssColorToRgb` 只能解析真实颜色字符串）。
+ * 两层底色都是极暗的 `--ff-lightbox-scrim` ⇒ 深浅主题下都是同一套通透冷调。
  */
-function readPalette(dark: boolean) {
-    const p = readThemeWavePalette(['--ff-glow-1', '--ff-glow-2', '--ff-glow-3']);
-    if (dark) return p;
-    const lift = (c: [number, number, number]): [number, number, number] =>
-        [c[0] + (255 - c[0]) * 0.22, c[1] + (255 - c[1]) * 0.22, c[2] + (255 - c[2]) * 0.22];
-    return { colors: p.colors.map(lift), ahead: lift(p.ahead), behind: lift(p.behind) };
+function readColors() {
+    const cs = getComputedStyle(document.documentElement);
+    const readVar = (name: string) => cs.getPropertyValue(name).trim();
+    core = cssColorToRgb(readVar('--ff-on-highlight'));      // 缺省回落 [255,255,255]
+    const brand = cssColorToRgb(readVar('--ff-highlight'));
+    haze = mix(core, brand, isDark.value ? 0.18 : 0.22);
 }
 
 function targetEnergy(): number {
     if (!props.active || props.chain <= 0) return 0;
     if (props.chain === 1) return WARM_ENERGY;
-    return Math.min(1, CRUISE_ENERGY + 0.06 * (props.chain - 2));
+    return Math.min(1, CRUISE_ENERGY + 0.05 * (props.chain - 2));
 }
 
-/** 贴边光尘：沿边框切线方向、随翻页反向飞掠，中心一个都不会有 */
-function packMotes(dt: number) {
-    let count = 0;
-    const { w, h } = size;
-    const kick = 1 + 2.2 * energy;
-    for (const m of motes) {
-        m.u -= props.dir * m.speed * kick * dt;   // 与波峰同向
-        m.u -= Math.floor(m.u);
-        const breathe = 0.55 + 0.45 * Math.sin(slow * 2.4 + m.phase * m.twinkle);
-        const a = energy * breathe * 0.85;
-        if (a <= 0.02) continue;
-        if (m.edge === 0) { dots[count * 3] = m.u * w; dots[count * 3 + 1] = m.lane; }
-        else if (m.edge === 1) { dots[count * 3] = m.u * w; dots[count * 3 + 1] = h - m.lane; }
-        else if (m.edge === 2) { dots[count * 3] = m.lane; dots[count * 3 + 1] = m.u * h; }
-        else { dots[count * 3] = w - m.lane; dots[count * 3 + 1] = m.u * h; }
-        dots[count * 3 + 2] = Math.floor(m.size * 10) + Math.min(a, 0.999);
-        count++;
+/** 透视投影：z 越小越近 ⇒ 偏移越大（冲出屏幕） */
+function project(f: Flake, z: number, out: { x: number; y: number }) {
+    const minDim = Math.min(size.w, size.h);
+    const k = (0.42 * minDim) / Math.max(z, 0.02);
+    const aspect = size.w / Math.max(size.h, 1);
+    out.x = size.w / 2 + Math.cos(f.ang) * f.r * k * aspect;
+    out.y = size.h / 2 + Math.sin(f.ang) * f.r * k;
+}
+
+const head = { x: 0, y: 0 };
+const tail = { x: 0, y: 0 };
+
+/** 推进 + 投影成细长四边形；中心安全区内自动淡出，绝不在封面上划线 */
+function buildTrails(dt: number) {
+    const minDim = Math.min(size.w, size.h);
+    const speed = 0.35 + 2.4 * energy;
+    const trailLen = TRAIL_MIN + (TRAIL_MAX - TRAIL_MIN) * energy;
+    const halfW = 0.85 + 0.6 * energy;
+    let verts = 0;
+
+    for (const f of flakes) {
+        f.z -= speed * dt;
+        if (f.z <= 0.04) {
+            f.z = 1;
+            f.ang = (f.ang + 2.399963 + f.seed * 3.1) % (Math.PI * 2);
+            f.r = 0.32 + ((f.seed + f.z * 0.37) % 1) * 0.83;
+        }
+
+        project(f, f.z, head);
+        project(f, Math.min(1, f.z + trailLen), tail);
+
+        // 中心裁剪必须和 shader 的椭圆遮罩同一条曲线（0.34 / 0.50）；头尾都算 ——
+        // 尾端在**内侧**（更远的 z 投影更靠消失点），只算头会让尾巴尖扎进封面
+        const mn = (x: number, y: number) => Math.hypot(
+            (x - size.w / 2) / (0.34 * minDim), (y - size.h / 2) / (0.50 * minDim));
+        const focal = Math.min(
+            Math.min(Math.max((mn(head.x, head.y) - 0.82) / 0.5, 0), 1),
+            Math.min(Math.max((mn(tail.x, tail.y) - 0.82) / 0.5, 0), 1),
+        );
+        const dist = Math.hypot(head.x - size.w / 2, head.y - size.h / 2);
+        const spawn = Math.min(Math.max((1 - f.z) / 0.12, 0), 1);
+        const edge = 0.55 + 0.45 * Math.min(dist / (minDim * 0.5), 1);
+        // 0.72：头部最亮也不到纯白饱和，避免把线条画成"电焊"
+        const a = energy * focal * spawn * edge * (0.55 + 0.45 * f.seed) * 0.72;
+        if (a <= 0.01) continue;
+
+        const vx = tail.x - head.x;
+        const vy = tail.y - head.y;
+        const len = Math.hypot(vx, vy);
+        if (len < 0.5) continue;
+        const nx = (-vy / len) * halfW;
+        const ny = (vx / len) * halfW;
+
+        const o = verts * 5;
+        const put = (i: number, x: number, y: number, u: number, v: number) => {
+            const b = o + i * 5;
+            trailBuf[b] = x; trailBuf[b + 1] = y; trailBuf[b + 2] = u; trailBuf[b + 3] = v; trailBuf[b + 4] = a;
+        };
+        put(0, head.x + nx, head.y + ny, 0, -1);
+        put(1, head.x - nx, head.y - ny, 0, 1);
+        put(2, tail.x + nx, tail.y + ny, 1, -1);
+        put(3, head.x - nx, head.y - ny, 0, 1);
+        put(4, tail.x - nx, tail.y - ny, 1, 1);
+        put(5, tail.x + nx, tail.y + ny, 1, -1);
+        verts += 6;
     }
-    return count;
+    return verts;
 }
 
 function render(dt: number) {
     if (!aura) return;
-    // 7 组 LUMPS：能量越高，边缘厚薄的游走越快（"拍岸"的有机起伏）
-    lumps.set(rimLumps(slow * 0.9, size.w, size.h, 0, 0.15 + 0.5 * energy));
-    const count = reduced ? 0 : packMotes(dt);
+    const verts = reduced ? 0 : buildTrails(dt);
     aura.render({
         width: size.w, height: size.h,
-        phase, energy,
-        wind: props.dir,
-        baseW: BASE_W,
+        energy, travel,
+        dir: dirSmooth,
         staticMode: reduced,
-        palette, lumps,
-        dots, dotCount: count,
-        dotSize: 2.1,
+        core, haze,
+        trail: trailBuf, trailVerts: verts,
     });
 }
 
@@ -145,11 +181,8 @@ function frame(ts: number) {
 
     const diff = targetEnergy() - energy;
     energy += Math.sign(diff) * Math.min(Math.abs(diff), (diff > 0 ? RISE_RATE : FALL_RATE) * dt);
-    // 波峰速度随能量抬升（e=1 时约 4~5 次/秒掠过）；相位只往前推 ⇒ 反向是"减速再倒流"，不会闪
-    if (!reduced) {
-        phase += props.dir * (2.0 + 26.0 * energy) * dt;
-        slow += (0.35 + 0.65 * energy) * dt;
-    }
+    dirSmooth += (props.dir - dirSmooth) * Math.min(1, dt / 0.12);
+    if (!reduced) travel += (0.35 + 2.1 * energy) * dt;
 
     render(dt);
     if (energy > IDLE) raf = requestAnimationFrame(frame);
@@ -187,20 +220,15 @@ onMounted(() => {
     aura = createAuraGl(el);   // 不支持 WebGL 2 ⇒ null，画布留空（功能不受影响）
     if (!aura) return;
     reduced = mq?.matches === true;
-    palette = readPalette(isDark.value);
+    readColors();
     resize();
     ro = new ResizeObserver(() => resize());
     ro.observe(el);
 });
 
-/**
- * 翻页打点：不发射任何环，只把速度"再顶一下"（能量由链长决定，见 `targetEnergy`）。
- * `flush: 'post'`：等属性落定再读 `dir`，避免这一下打到上一张的方向上。
- */
+/** 翻页打点只是一个"继续跑"的信号：能量由链长决定，推进量按能量积分（不跳变） */
 watch(() => props.seq, () => {
-    if (!props.active || reduced || !aura) return;
-    if (props.chain < 1 && !props.bursting) return;
-    phase += props.dir * 0.8;
+    if (!props.active || !aura) return;
     ensureLoop();
 }, { flush: 'post' });
 
@@ -208,7 +236,7 @@ watch(() => [props.active, props.chain, props.bursting, props.dir], () => ensure
 
 watch(theme, async () => {
     await nextTick();
-    palette = readPalette(isDark.value);
+    readColors();
     ensureLoop();
 });
 
