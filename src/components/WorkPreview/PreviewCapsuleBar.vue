@@ -123,7 +123,8 @@ function onToolsLeave() {
     position: absolute;
     left: 50%;
     bottom: 12px;
-    z-index: 20;
+    /* 必须高于氛围层 `.ps-aura`（30）：否则连翻时折射光会盖在按钮上 */
+    z-index: 32;
     transform: translateX(-50%);
     box-sizing: border-box;
     max-width: min(92vw, 980px);

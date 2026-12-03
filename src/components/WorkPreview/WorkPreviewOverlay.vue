@@ -3,10 +3,10 @@
     <teleport to="body">
         <transition name="wp">
         <div v-if="show" class="wp" role="dialog" aria-modal="true"
-            :class="{ 'with-info': showMeta, 'is-bursting': bursting }" @click.self="close">
-            <!-- 高速氛围：只在**外围安全边带**出光，中心恒透明（见 `PreviewSpeedAura`） -->
+            :class="{ 'with-info': showMeta, 'is-bursting': bursting, 'is-burst-peak': (burstChain ?? 0) >= 3 }" @click.self="close">
+            <!-- 高速氛围：置顶径向纵深穿越场，中心保持清晰可辨（见 `PreviewSpeedAura`） -->
             <PreviewSpeedAura :active="show" :chain="burstChain" :dir="burstDir"
-                :seq="stepSeq" :bursting="!!bursting" />
+                :seq="stepSeq" :poster-src="src" />
             <!-- 放大后可拖动看边缘（`useImagePan`，与详情浮层共用一份实现） -->
             <div ref="stageRef" class="wp-stage"
                 :class="{ 'can-pan': zoom > 1.02, 'is-panning': panning, 'is-sized': posterAr > 0 }"
@@ -16,7 +16,12 @@
                 @pointerup="onPointerUp" @pointercancel="onPointerUp">
                 <!-- 换图不硬切：旧图留在上面淡出（同详情浮层，理由见那里的 `.img-swap-*`）
                      ⚠️ 图上**不挂** `@click.self`（11-30 主人："点封面也触发取消，不对"）：
-                     图是内容，点它是"看"，不是"退出"；退出只认舞台空白 / 工具条 / Esc -->
+                     图是内容，点它是"看"，不是"退出"；退出只认舞台空白 / 工具条 / Esc
+                     ⚠️ `:key` 必须是 `src`（**不是**条目 key）：同一元素换 `src` 时浏览器会先清帧，
+                     换的那一帧没有图可画、又没有任何旧图盖着 ⇒ 裸闪。换成"新元素入场 + 旧图
+                     淡出兜底"就不会露空 —— 前提是新元素挂上时位图已解好，见 `useSharpLoader`
+                     的 `decode()`。
+                     ⚠️ **不要加 `decoding="async"`**：它允许浏览器跳过还没解好的图直接绘制。 -->
                 <transition name="img-swap">
                     <img :key="src" ref="imgRef" class="wp-img" :src="src" :alt="name" draggable="false"
                         :style="{ transform: `translate(${tx}px, ${ty}px) scale(${zoom})` }"
@@ -70,7 +75,7 @@ const props = defineProps<{
     loading?: boolean;
     /** 正在连翻（`usePreview` 的 `bursting`）：资料卡瞬时收起，停稳后带过渡弹出 */
     bursting?: boolean;
-    /** 连击链长 / 方向 / 步进序号：氛围与位移用（与详情浮层同一份来源） */
+    /** 连击链长 / 方向 / 步进序号：供 `PreviewSpeedAura` 驱动（与详情浮层同一份来源） */
     burstChain?: number;
     burstDir?: -1 | 1;
     stepSeq?: number;
@@ -104,8 +109,8 @@ const bodyKey = computed(() => props.work?.workKey ?? (props.loading ? '@loading
 
 const emit = defineEmits<{
     close: [];
-    prev: [];
-    next: [];
+    prev: [repeat?: boolean];
+    next: [repeat?: boolean];
     'locate-grid': [];
     zoom: [number];
     'open-actor': [string];
@@ -150,12 +155,12 @@ function openActor(actorId: string) {
 
 const KEY_MIN_MS = 100;
 let lastKeyNav = 0;
-const navByKey = (delta: -1 | 1) => {
+const navByKey = (delta: -1 | 1, repeat = false) => {
     const now = performance.now();
     if (now - lastKeyNav < KEY_MIN_MS) return;
     lastKeyNav = now;
-    if (delta < 0) emit('prev');
-    else emit('next');
+    if (delta < 0) emit('prev', repeat);
+    else emit('next', repeat);
 };
 
 const onKeydown = (e: KeyboardEvent) => {
@@ -163,8 +168,8 @@ const onKeydown = (e: KeyboardEvent) => {
     const stop = () => { e.preventDefault(); e.stopPropagation(); };
     if (e.key === 'Escape') { stop(); close(); return; }
     if (e.key === 'Enter') { stop(); emit('locate-grid'); return; }
-    if (e.key === 'ArrowLeft') { stop(); navByKey(-1); return; }
-    if (e.key === 'ArrowRight') { stop(); navByKey(1); return; }
+    if (e.key === 'ArrowLeft') { stop(); navByKey(-1, e.repeat); return; }
+    if (e.key === 'ArrowRight') { stop(); navByKey(1, e.repeat); return; }
     if (e.key === 'ArrowUp') { stop(); emit('zoom', 1); return; }
     if (e.key === 'ArrowDown') { stop(); emit('zoom', -1); }
 };
@@ -183,8 +188,15 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     justify-content: center;
     /* 间距交给资料栏槽的 padding-left —— 收起时要连间距一起收回（见 `.wp-meta-slot`） */
     padding: 16px 16px 68px;
+    transition: padding-bottom 260ms var(--ff-ease-enter);
     box-sizing: border-box;
     background: var(--ff-lightbox-scrim);
+}
+
+/* 连翻时底部操作栏先收起，释放底部 52px 给封面顺势放大 */
+.wp.is-bursting {
+    padding-bottom: 16px;
+    transition: padding-bottom 200ms var(--ff-ease-enter) 40ms;
 }
 
 /* 开合与详情浮层同一套（同一件事只有一条路径）：进场 220ms、退场 140ms 只淡出。
@@ -259,6 +271,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     filter: blur(10px);
 }
 
+/* 连翻期间关闭离场模糊层并缩短淡出，避免合成器每 100ms 分配离屏高斯模糊 */
+/* 仅在连翻进入第三阶段（chain >= 3）时才降级掉离场模糊，兼顾前两阶段柔和过渡与极限连翻性能 */
+.wp.is-burst-peak .img-swap-leave-active {
+    will-change: opacity;
+    transition: opacity 60ms ease-out;
+}
+
+.wp.is-burst-peak .img-swap-leave-to {
+    filter: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
     .img-swap-leave-active { transition: none; }
 }
@@ -276,7 +299,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     width: 0;
     padding-left: 0;
     overflow: hidden;
-    transition: width 220ms var(--ff-ease-enter), padding-left 220ms var(--ff-ease-enter);
+    transition:
+        width 260ms var(--ff-ease-enter),
+        padding-left 260ms var(--ff-ease-enter);
 
     &.on {
         width: 360px;
@@ -285,18 +310,28 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
 }
 
 /**
- * 连翻中收起：**不加过渡**。
+ * 连翻中收起：**与操作栏错拍**（栏 0ms 先缩出，卡片 70ms 后带微蓄力曲率弹性收出）。
  *
  * 槽是 flex 兄弟，宽度一变，舞台就每帧重排；舞台里的图是 `max-width/height: 100%`
- * ⇒ 每帧改尺寸、可能每帧重新栅格化。正在连翻时跑这个动画，等于为了"收起"再叠一份
- * 每帧成本 —— 而收起本身是零收益的（省资源的是不查、不渲染）。
- * 展开那边保留 220ms：那时已经停稳，一次动画换"卡片推出来"的观感，值得。
+ * ⇒ 每帧改尺寸、可能每帧重新栅格化。所以这里只给 180ms（不是展开的 260ms）——
+ * 连翻里这段动画的收益是"别硬切"，成本必须压在最短窗口内。
+ * 展开那边保留 260ms：那时已经停稳，一次动画换"卡片推出来"的观感，值得。
  *
- * ⚠️ `no-anim` 与 `on` 在同一拍切换：收起是瞬时的，弹出时过渡从这一刻的 0 开始跑。
+ * ⚠️ `no-anim` 与 `on` 在同一拍切换：收起是 70ms 后才开始跑，弹出时过渡从这一刻的 0 起算。
  */
-.wp-meta-slot.no-anim,
+/* 连翻收起：操作栏先收（0ms），资料卡紧随其后带微蓄力曲率弹性收出（70ms） */
+.wp-meta-slot.no-anim {
+    transition:
+        width 180ms var(--ff-ease-exit) 70ms,
+        padding-left 180ms var(--ff-ease-exit) 70ms;
+}
+
 .wp-meta-slot.no-anim .wp-meta {
-    transition: none;
+    transform: translateX(40px) scale(0.92);
+    opacity: 0;
+    transition:
+        transform 180ms var(--ff-ease-anticipate) 70ms,
+        opacity 150ms var(--ff-ease-exit) 70ms;
 }
 
 .wp-meta {
@@ -320,10 +355,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     backdrop-filter: var(--ff-tip-backdrop);
     box-shadow: var(--ff-tip-shadow);
     color: var(--ff-text-1);
-    transform: translateX(14px);
-    transition: transform 220ms var(--ff-ease-enter);
+    transform: translateX(40px) scale(0.92);
+    opacity: 0;
+    transition:
+        transform 300ms var(--ff-ease-spring),
+        opacity 200ms var(--ff-ease-enter);
 
-    .wp-meta-slot.on & { transform: none; }
+    .wp-meta-slot.on & {
+        transform: translateX(0) scale(1);
+        opacity: 1;
+    }
 
     /* 全局 `::-webkit-scrollbar` 是 8px，这里归零（`scrollbar-width` 之外的双保险） */
     &::-webkit-scrollbar {
@@ -334,7 +375,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
 
 /* 高度过渡：量到第一版之后才开（否则打开时从 0 长高，与"推进来"打架） */
 .wp-meta.is-anim {
-    transition: transform 220ms var(--ff-ease-enter), height 200ms var(--ff-ease-enter);
+    transition:
+        transform 300ms var(--ff-ease-spring),
+        opacity 200ms var(--ff-ease-enter),
+        height 200ms var(--ff-ease-enter);
 }
 
 .wp-meta-inner { padding: var(--ff-sp-4); }
@@ -357,17 +401,41 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
 /**
  * 底部栏跟着资料卡开合平移 —— 封面、卡片、栏共用一条中轴（与详情浮层同一套）。
  * 栏是整屏居中的，卡片一开，封面中心左移 (卡片宽 + 间距) / 2，栏不跟就会落在两者的缝上。
- * ⚠️ 连翻时槽瞬时收起 ⇒ 栏也必须瞬时。
+ * 位移量与槽的 260ms 同拍，看起来是"整块布局在呼吸"，不是两个东西各动各的。
+ * ⚠️ 连翻时槽是 70ms 延迟 + 180ms 收起，栏必须**先**收（0ms），否则一个先一个后，露馅。
  */
 .wp .ptb-bar {
-    transition: transform 220ms var(--ff-ease-enter);
+    translate: 0 0;
+    scale: 1;
+    opacity: 1;
+    transition:
+        transform 260ms var(--ff-ease-enter),
+        translate 300ms var(--ff-ease-spring) 95ms,
+        scale 300ms var(--ff-ease-spring) 95ms,
+        opacity 200ms var(--ff-ease-enter) 95ms;
 }
 
 .wp.with-info .ptb-bar {
     transform: translateX(calc(-50% - (360px + var(--ff-sp-4)) / 2));
 }
 
+/* 连翻期间操作栏先于资料卡（0ms）带微蓄力曲率向下缩出，停手后再在资料卡弹出之后（95ms）由下向上 Q 弹冒出 */
 .wp.is-bursting .ptb-bar {
-    transition: none;
+    translate: 0 76px;
+    scale: 0.9;
+    opacity: 0;
+    pointer-events: none;
+    transition:
+        transform 180ms var(--ff-ease-exit) 70ms,
+        translate 170ms var(--ff-ease-anticipate),
+        scale 170ms var(--ff-ease-anticipate),
+        opacity 140ms var(--ff-ease-exit);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .wp .ptb-bar,
+    .wp.is-bursting .ptb-bar,
+    .wp,
+    .wp.is-bursting { transition: none; }
 }
 </style>

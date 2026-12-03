@@ -19,7 +19,7 @@ export function useBurstStep() {
     const burstChain = ref(0);
     /** 最近一次步进的方向（+1 = 下一条，-1 = 上一条），氛围组件据此做迎风非对称 */
     const burstDir = ref<-1 | 1>(1);
-    /** 每次 `noteStep` 递增。氛围/位移只认它 —— 高清图升级也会换 `src`，不能混为一谈 */
+    /** 每次 `noteStep` 递增。氛围只认它 —— 高清图升级也会换 `src`，不能混为一谈 */
     const stepSeq = ref(0);
 
     let lastStepAt = 0;
@@ -37,9 +37,13 @@ export function useBurstStep() {
         bursting.value = false;
     }
 
-    function noteStep(dir: -1 | 1 = 1) {
+    function noteStep(dir: -1 | 1 = 1, holding = false) {
         const now = performance.now();
-        burstChain.value = now - lastStepAt < BURST_GAP_MS ? burstChain.value + 1 : 0;
+        const gap = now - lastStepAt;
+        // 点按严格卡 180ms 连击阈值（正常节奏点按绝不误触）；
+        // 长按触发系统重复事件（e.repeat）时允许跨过 ~500ms 首次重复延迟，确保每次长按都稳稳秒起。
+        const inChain = gap < BURST_GAP_MS || (holding && gap < 700);
+        burstChain.value = inChain ? burstChain.value + 1 : 0;
         lastStepAt = now;
         burstDir.value = dir;
         stepSeq.value += 1;

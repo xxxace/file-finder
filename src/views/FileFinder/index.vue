@@ -517,7 +517,7 @@
             :work="previewWork" :loading="detailLoading" :bursting="bursting"
             :burst-chain="burstChain" :burst-dir="burstDir" :step-seq="stepSeq"
             :keys-paused="keysPaused"
-            @close="closeDetail" @prev="stepPreview(-1)" @next="stepPreview(1)" @locate-grid="closeDetail"
+            @close="closeDetail" @prev="stepPreview(-1, $event)" @next="stepPreview(1, $event)" @locate-grid="closeDetail"
             @zoom="onPreviewZoom" @open-actor="jumpToActor" @refresh-work="loadPreviewWork"
             @edit-actors="openActorEditor" @edit-meta="metaEditor = true" />
         <!-- 放大预览：自绘浮层（2026-11-27 Stage 4）。纯图片保持原样；已入库作品多一栏资料。 -->
@@ -526,7 +526,7 @@
             :loading="detailLoading" :bursting="bursting"
             :burst-chain="burstChain" :burst-dir="burstDir" :step-seq="stepSeq"
             :keys-paused="keysPaused"
-            @close="closePreview" @prev="stepPreview(-1)" @next="stepPreview(1)" @locate-grid="locateInGrid"
+            @close="closePreview" @prev="stepPreview(-1, $event)" @next="stepPreview(1, $event)" @locate-grid="locateInGrid"
             @zoom="onPreviewZoom" @open-actor="jumpToActor" @refresh-work="loadPreviewWork"
             @edit-actors="openActorEditor" @edit-meta="metaEditor = true" />
         <!-- 清单 / 缓存 / 站点规则 2026-10-21 起是**独立页**（左轨切换），不再挂在这里。

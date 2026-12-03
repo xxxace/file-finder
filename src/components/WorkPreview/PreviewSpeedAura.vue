@@ -1,14 +1,15 @@
 <template>
-    <!-- 连翻高速氛围：暗房破风空间场（纯 WebGL 2，零截图、零模糊 FBO）。
-         压在最顶层但只画外圈 ⇒ 中间封面清晰干净，四周向后高速掠过。 -->
+    <!-- 连翻高速氛围：置顶（z-index 30）径向纵深穿越场。
+         通过 DistortionWaves 同源三级模糊金字塔与 5 光谱径向色散拉丝，把封面外缘与四周暗箱化作
+         向消失点汇聚的超光速流场，中心主体始终保持清晰可辨，停手即丝滑收敛。 -->
     <canvas ref="canvasRef" class="ps-aura" aria-hidden="true" />
 </template>
 
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useTheme } from '@/hooks/useTheme';
-import { cssColorToRgb } from '@/components/DistortionWaves/theme';
-import type { RGB } from '@/components/DistortionWaves/model';
+import type { Palette, RGB } from '@/components/DistortionWaves/model';
+import { cssColorToRgb, readThemeWavePalette } from '@/components/DistortionWaves/theme';
 import { createAuraGl, type AuraGl } from './speedAuraGl';
 
 const props = withDefaults(defineProps<{
@@ -19,30 +20,15 @@ const props = withDefaults(defineProps<{
     dir?: -1 | 1;
     /** 每次翻页递增（与 `useBurstStep` 同源） */
     seq?: number;
-    bursting?: boolean;
-}>(), { chain: 0, dir: 1, seq: 0, bursting: false });
+    /** 当前预览封面地址：供离屏纹理做径向曲率色散取样，不干扰 DOM 原图缓存 */
+    posterSrc?: string;
+}>(), { chain: 0, dir: 1, seq: 0, posterSrc: '' });
 
-/** 预热（第 2 步）：刚踩下油门，破风刚起来 */
-const WARM_ENERGY = 0.24;
-/** 巡航起点（第 3 步起），随链长继续爬升 */
-const CRUISE_ENERGY = 0.78;
-const RISE_RATE = 4.4;
-/** 停手后 ~280ms 归零 */
+const WARM_ENERGY = 0.36;
+const CRUISE_ENERGY = 0.86;
+const RISE_RATE = 7.5;
 const FALL_RATE = 3.6;
 const IDLE = 0.002;
-/** 柱壳粒子数 */
-const FLAKES = 72;
-/** 尾迹长度（透视空间里的 z 差）：越快拉得越长 */
-const TRAIL_MIN = 0.015;
-const TRAIL_MAX = 0.15;
-
-interface Flake {
-    ang: number;
-    r: number;
-    z: number;
-    /** 闪烁相位 / 亮度扰动 */
-    seed: number;
-}
 
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 const { theme, isDark } = useTheme();
@@ -50,40 +36,137 @@ const { theme, isDark } = useTheme();
 let aura: AuraGl | null = null;
 let raf = 0;
 let lastTs = 0;
-/** 推进量：只增不减 ⇒ 速度只可能越来越快，不会因为能量抖动而倒退 */
 let travel = 0;
 let energy = 0;
 let dirSmooth = 1;
 let reduced = false;
 
 const size = { w: 1, h: 1 };
-let core: RGB = [255, 255, 255];
-let haze: RGB = [236, 244, 255];
-const trailBuf = new Float32Array(FLAKES * 6 * 5);
+const posterRect: [number, number, number, number] = [0.25, 0.05, 0.5, 0.85];
+let scrim: RGB = [6, 7, 9];
+let palette: Palette = readThemeWavePalette(['--ff-glow-1', '--ff-glow-2', '--ff-glow-3']);
 
-const flakes: Flake[] = Array.from({ length: FLAKES }, (_, i) => ({
-    ang: ((i * 2.399963) % (Math.PI * 2)),
-    r: 0.32 + ((i * 0.6180339887) % 1) * 0.83,
-    z: 0.06 + ((i * 0.7548776662) % 1) * 0.94,
-    seed: (i * 0.37) % 1,
-}));
+/** 独立离屏 Image，带 crossOrigin='anonymous' 以安全上传 WebGL 纹理，不污染主界面 img 缓存 */
+const texImg = new Image();
+texImg.crossOrigin = 'anonymous';
+texImg.decoding = 'async';
+let loadedSrc = '';
+let texSeq = 0;
+let rectDirty = true;
 
-const mix = (a: RGB, b: RGB, t: number): RGB => [
-    a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t,
-];
-
-/**
- * 配色：冷银白为主，雾与尾迹只掺 15~22% 品牌冰蓝。
- * ⚠️ 必须先 `getPropertyValue` 把 token 解析成具体色值 —— canvas 的 `fillStyle` 不认 `var()`，
- *    直接把 `var(--ff-…)` 塞进去会静默变成黑色（`cssColorToRgb` 只能解析真实颜色字符串）。
- * 两层底色都是极暗的 `--ff-lightbox-scrim` ⇒ 深浅主题下都是同一套通透冷调。
- */
-function readColors() {
+function readThemeColors() {
     const cs = getComputedStyle(document.documentElement);
-    const readVar = (name: string) => cs.getPropertyValue(name).trim();
-    core = cssColorToRgb(readVar('--ff-on-highlight'));      // 缺省回落 [255,255,255]
-    const brand = cssColorToRgb(readVar('--ff-highlight'));
-    haze = mix(core, brand, isDark.value ? 0.18 : 0.22);
+    scrim = cssColorToRgb(cs.getPropertyValue('--ff-lightbox-scrim').trim(), [6, 7, 9]);
+    const p = readThemeWavePalette(['--ff-glow-1', '--ff-glow-2', '--ff-glow-3']);
+    if (isDark.value) {
+        palette = p;
+        return;
+    }
+    const lift = (c: RGB): RGB => [
+        Math.round(c[0] + (255 - c[0]) * 0.22),
+        Math.round(c[1] + (255 - c[1]) * 0.22),
+        Math.round(c[2] + (255 - c[2]) * 0.22),
+    ];
+    palette = { colors: p.colors.map(lift), ahead: lift(p.ahead), behind: lift(p.behind) };
+}
+
+const MAX_TEX_DIM = 512;
+
+function uploadTexImg(src: string, seq: number) {
+    if (!aura) return;
+    const nw = texImg.naturalWidth;
+    const nh = texImg.naturalHeight;
+    if (nw <= 0 || nh <= 0) return;
+    if (typeof createImageBitmap === 'function' && (nw > MAX_TEX_DIM || nh > MAX_TEX_DIM)) {
+        const scale = MAX_TEX_DIM / Math.max(nw, nh);
+        const resizeWidth = Math.max(1, Math.round(nw * scale));
+        const resizeHeight = Math.max(1, Math.round(nh * scale));
+        // 后台线程完成降采样，避免 2K/4K 大图同步缩放与纹理上传卡住主线程
+        createImageBitmap(texImg, { resizeWidth, resizeHeight, resizeQuality: 'low' })
+            .then((bmp) => {
+                if (seq !== texSeq || !aura) {
+                    bmp.close();
+                    return;
+                }
+                loadedSrc = src;
+                aura.setPoster(bmp);
+                bmp.close();
+                rectDirty = true;
+            })
+            .catch(() => {
+                if (seq !== texSeq || !aura) return;
+                loadedSrc = src;
+                aura.setPoster(texImg);
+                rectDirty = true;
+            });
+        return;
+    }
+    loadedSrc = src;
+    aura.setPoster(texImg);
+    rectDirty = true;
+}
+
+function syncPosterTexture(src: string) {
+    if (!aura) return;
+    if (!src || !props.active) {
+        loadedSrc = '';
+        aura.setPoster(null);
+        return;
+    }
+    if (src === loadedSrc && texImg.complete && texImg.naturalWidth > 0) return;
+    const seq = ++texSeq;
+    texImg.onload = () => {
+        if (seq !== texSeq || !aura) return;
+        uploadTexImg(src, seq);
+    };
+    texImg.onerror = () => {
+        if (seq !== texSeq || !aura) return;
+        loadedSrc = '';
+        aura.setPoster(null);
+    };
+    texImg.src = src;
+    if (texImg.complete && texImg.naturalWidth > 0) {
+        texImg.onload = null;
+        texImg.onerror = null;
+        uploadTexImg(src, seq);
+    }
+}
+
+/** 精确测量当前封面实际绘制区域（含 object-fit: contain 黑边与放大拖动变换），对齐像素级折射 */
+function refreshPosterRect() {
+    const el = canvasRef.value;
+    const root = el?.parentElement;
+    if (!el || !root || size.w <= 1 || size.h <= 1) return;
+    const img = root.querySelector<HTMLImageElement>(
+        '.wd-poster:not(.img-swap-leave-active), .wp-img:not(.img-swap-leave-active)',
+    );
+    if (!img) return;
+    const cr = el.getBoundingClientRect();
+    const ir = img.getBoundingClientRect();
+    if (ir.width < 4 || ir.height < 4) return;
+
+    let drawW = ir.width;
+    let drawH = ir.height;
+    let drawL = ir.left - cr.left;
+    let drawT = ir.top - cr.top;
+    const nw = img.naturalWidth || texImg.naturalWidth;
+    const nh = img.naturalHeight || texImg.naturalHeight;
+    if (nw > 0 && nh > 0) {
+        const boxAr = ir.width / ir.height;
+        const imgAr = nw / nh;
+        if (imgAr > boxAr) {
+            drawH = ir.width / imgAr;
+            drawT += (ir.height - drawH) * 0.5;
+        } else {
+            drawW = ir.height * imgAr;
+            drawL += (ir.width - drawW) * 0.5;
+        }
+    }
+
+    posterRect[0] = drawL / size.w;
+    posterRect[1] = drawT / size.h;
+    posterRect[2] = drawW / size.w;
+    posterRect[3] = drawH / size.h;
 }
 
 function targetEnergy(): number {
@@ -92,106 +175,40 @@ function targetEnergy(): number {
     return Math.min(1, CRUISE_ENERGY + 0.05 * (props.chain - 2));
 }
 
-/** 透视投影：z 越小越近 ⇒ 偏移越大（冲出屏幕） */
-function project(f: Flake, z: number, out: { x: number; y: number }) {
-    const minDim = Math.min(size.w, size.h);
-    const k = (0.42 * minDim) / Math.max(z, 0.02);
-    const aspect = size.w / Math.max(size.h, 1);
-    out.x = size.w / 2 + Math.cos(f.ang) * f.r * k * aspect;
-    out.y = size.h / 2 + Math.sin(f.ang) * f.r * k;
-}
-
-const head = { x: 0, y: 0 };
-const tail = { x: 0, y: 0 };
-
-/** 推进 + 投影成细长四边形；中心安全区内自动淡出，绝不在封面上划线 */
-function buildTrails(dt: number) {
-    const minDim = Math.min(size.w, size.h);
-    const speed = 0.35 + 2.4 * energy;
-    const trailLen = TRAIL_MIN + (TRAIL_MAX - TRAIL_MIN) * energy;
-    const halfW = 0.85 + 0.6 * energy;
-    let verts = 0;
-
-    for (const f of flakes) {
-        f.z -= speed * dt;
-        if (f.z <= 0.04) {
-            f.z = 1;
-            f.ang = (f.ang + 2.399963 + f.seed * 3.1) % (Math.PI * 2);
-            f.r = 0.32 + ((f.seed + f.z * 0.37) % 1) * 0.83;
-        }
-
-        project(f, f.z, head);
-        project(f, Math.min(1, f.z + trailLen), tail);
-
-        // 中心裁剪必须和 shader 的椭圆遮罩同一条曲线（0.34 / 0.50）；头尾都算 ——
-        // 尾端在**内侧**（更远的 z 投影更靠消失点），只算头会让尾巴尖扎进封面
-        const mn = (x: number, y: number) => Math.hypot(
-            (x - size.w / 2) / (0.34 * minDim), (y - size.h / 2) / (0.50 * minDim));
-        const focal = Math.min(
-            Math.min(Math.max((mn(head.x, head.y) - 0.82) / 0.5, 0), 1),
-            Math.min(Math.max((mn(tail.x, tail.y) - 0.82) / 0.5, 0), 1),
-        );
-        const dist = Math.hypot(head.x - size.w / 2, head.y - size.h / 2);
-        const spawn = Math.min(Math.max((1 - f.z) / 0.12, 0), 1);
-        const edge = 0.55 + 0.45 * Math.min(dist / (minDim * 0.5), 1);
-        // 0.72：头部最亮也不到纯白饱和，避免把线条画成"电焊"
-        const a = energy * focal * spawn * edge * (0.55 + 0.45 * f.seed) * 0.72;
-        if (a <= 0.01) continue;
-
-        const vx = tail.x - head.x;
-        const vy = tail.y - head.y;
-        const len = Math.hypot(vx, vy);
-        if (len < 0.5) continue;
-        const nx = (-vy / len) * halfW;
-        const ny = (vx / len) * halfW;
-
-        const o = verts * 5;
-        const put = (i: number, x: number, y: number, u: number, v: number) => {
-            const b = o + i * 5;
-            trailBuf[b] = x; trailBuf[b + 1] = y; trailBuf[b + 2] = u; trailBuf[b + 3] = v; trailBuf[b + 4] = a;
-        };
-        put(0, head.x + nx, head.y + ny, 0, -1);
-        put(1, head.x - nx, head.y - ny, 0, 1);
-        put(2, tail.x + nx, tail.y + ny, 1, -1);
-        put(3, head.x - nx, head.y - ny, 0, 1);
-        put(4, tail.x - nx, tail.y - ny, 1, 1);
-        put(5, tail.x + nx, tail.y + ny, 1, -1);
-        verts += 6;
-    }
-    return verts;
-}
-
-function render(dt: number) {
-    if (!aura) return;
-    const verts = reduced ? 0 : buildTrails(dt);
-    aura.render({
-        width: size.w, height: size.h,
-        energy, travel,
-        dir: dirSmooth,
-        staticMode: reduced,
-        core, haze,
-        trail: trailBuf, trailVerts: verts,
-    });
-}
-
 function frame(ts: number) {
     raf = 0;
-    const dt = Math.min((ts - lastTs) / 1000, 0.05);
+    if (!aura) return;
+    // ts 来自 vsync 时间轴，可能略早于上一帧时间戳；钳位 >= 0 防止负 dt 掐死动画循环
+    const dt = lastTs > 0 ? Math.max(0, Math.min((ts - lastTs) / 1000, 0.05)) : 1 / 60;
     lastTs = ts;
 
-    const diff = targetEnergy() - energy;
-    energy += Math.sign(diff) * Math.min(Math.abs(diff), (diff > 0 ? RISE_RATE : FALL_RATE) * dt);
+    const target = targetEnergy();
+    const diff = target - energy;
+    energy = Math.max(0, energy + Math.sign(diff) * Math.min(Math.abs(diff), (diff > 0 ? RISE_RATE : FALL_RATE) * dt));
     dirSmooth += (props.dir - dirSmooth) * Math.min(1, dt / 0.12);
-    if (!reduced) travel += (0.35 + 2.1 * energy) * dt;
+    if (!reduced) travel += (0.28 + 0.95 * energy) * dt;
 
-    render(dt);
-    if (energy > IDLE) raf = requestAnimationFrame(frame);
-    else { energy = 0; aura?.clear(); }
+    if (rectDirty) {
+        rectDirty = false;
+        refreshPosterRect();
+    }
+
+    aura.render({
+        width: size.w, height: size.h,
+        energy, travel, dir: dirSmooth,
+        staticMode: reduced,
+        posterRect,
+        scrim,
+        palette,
+    });
+
+    if (energy > IDLE || target > IDLE) raf = requestAnimationFrame(frame);
+    else { energy = 0; aura.clear(); }
 }
 
 function ensureLoop() {
     if (raf || !aura) return;
-    lastTs = performance.now();
+    lastTs = 0;
     raf = requestAnimationFrame(frame);
 }
 
@@ -204,6 +221,8 @@ function resize() {
     size.w = w;
     size.h = h;
     aura.resize(w, h);
+    rectDirty = false;
+    refreshPosterRect();
     if (energy > IDLE) ensureLoop();
     else aura.clear();
 }
@@ -217,26 +236,40 @@ let ro: ResizeObserver | null = null;
 onMounted(() => {
     const el = canvasRef.value;
     if (!el) return;
-    aura = createAuraGl(el);   // 不支持 WebGL 2 ⇒ null，画布留空（功能不受影响）
+    aura = createAuraGl(el);
     if (!aura) return;
     reduced = mq?.matches === true;
-    readColors();
+    readThemeColors();
+    syncPosterTexture(props.posterSrc);
     resize();
     ro = new ResizeObserver(() => resize());
     ro.observe(el);
 });
 
-/** 翻页打点只是一个"继续跑"的信号：能量由链长决定，推进量按能量积分（不跳变） */
+watch(() => props.posterSrc, (s) => {
+    rectDirty = true;
+    // 静止停稳后高清图升级无需重拉纹理；只有正在播放或待机准备起势时才同步
+    if (energy <= IDLE && props.chain <= 0) return;
+    syncPosterTexture(s);
+});
+
 watch(() => props.seq, () => {
     if (!props.active || !aura) return;
+    rectDirty = true;
     ensureLoop();
 }, { flush: 'post' });
 
-watch(() => [props.active, props.chain, props.bursting, props.dir], () => ensureLoop());
+watch(() => [props.active, props.chain, props.dir], () => {
+    if (props.active && props.posterSrc && props.posterSrc !== loadedSrc) {
+        syncPosterTexture(props.posterSrc);
+    }
+    rectDirty = true;
+    ensureLoop();
+});
 
 watch(theme, async () => {
     await nextTick();
-    readColors();
+    readThemeColors();
     ensureLoop();
 });
 
@@ -246,6 +279,10 @@ onBeforeUnmount(() => {
     ro?.disconnect();
     ro = null;
     mq?.removeEventListener('change', onMotionPref);
+    texSeq += 1;
+    texImg.onload = null;
+    texImg.onerror = null;
+    texImg.src = 'data:,';
     aura?.dispose();
     aura = null;
 });
@@ -255,7 +292,6 @@ onBeforeUnmount(() => {
 .ps-aura {
     position: absolute;
     inset: 0;
-    /* 压在 .wd-layout(1) / 资料栏 / 胶囊条(20) 之上，且让所有点击与拖动穿透 */
     z-index: 30;
     width: 100%;
     height: 100%;

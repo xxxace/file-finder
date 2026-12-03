@@ -342,8 +342,8 @@
             :show-locate="Boolean(previewItem && primaryLoc(previewItem))"
             locate-tip="在文件视图中定位"
             @close="closeWorkDetail"
-            @prev="stepPreview(-1)"
-            @next="stepPreview(1)"
+            @prev="stepPreview(-1, $event)"
+            @next="stepPreview(1, $event)"
             @locate-grid="locateFromPreview"
             @zoom="stepZoom"
             @open-actor="openActorFromPreview"
@@ -502,10 +502,10 @@ function closeWorkDetail() {
     burstWorkDirty = false;
 }
 
-function stepPreview(delta: -1 | 1) {
+function stepPreview(delta: -1 | 1, holding = false) {
     const list = filteredWorks.value;
     if (list.length <= 1 || previewIndex.value < 0) return;
-    noteStep(delta);
+    noteStep(delta, holding);
     const next = list[(previewIndex.value + delta + list.length) % list.length];
     previewKey.value = next.workKey;
     resetZoom();
