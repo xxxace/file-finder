@@ -4,8 +4,12 @@
     <teleport to="body">
         <transition name="wd">
         <div v-if="show" class="wd" role="dialog" aria-modal="true"
-            :class="{ 'with-info': showInfo, 'is-bursting': bursting }"
+            :class="{ 'with-info': showInfo, 'is-bursting': bursting, 'is-burst-peak': (burstChain ?? 0) >= 3 }"
             @click.self="onBackdropClick" @wheel.prevent="onWheel">
+            <!-- 高速氛围：置顶径向纵深穿越场，中心保持清晰可辨（见 `PreviewSpeedAura`）。
+                 `!suspended`：放大浮层盖上来时本层必须停渲染，否则两份 WebGL 同时在跑。 -->
+            <PreviewSpeedAura :active="show && !suspended" :chain="burstChain" :dir="burstDir"
+                :seq="stepSeq" :poster-src="src" />
             <!-- 背景**只有一层遮罩**（2026-12-02 主人："氛围色去掉"）。
                  原来还有一层整窗 `blur(56px)` 的海报柔化铺底，换片时会整屏重建，
                  既是风扇的大头也是"背景闪"的来源 —— 去掉之后画面只剩封面与资料卡两个实体。 -->
@@ -24,9 +28,14 @@
                     <!-- 换图（缩略图→清晰版 / 翻页）不硬切：旧图留在**上面**淡出，见 `.img-swap-*` -->
                     <!-- ⚠️ 点封面**不退出**（11-30 主人："点封面渲染的区域也触发取消，不对"）。
                          但 `.wd-poster` 的盒子铺满舞台、竖图两侧黑边也在它身上 ⇒ 交给 `hitContent` 分：
-                         落在画面里 = 看（不做事），落在黑边上 = 空白（退出） -->
+                         落在画面里 = 看（不做事），落在黑边上 = 空白（退出）
+                         ⚠️ `:key` 必须是 `src`（**不是**条目 key）：同一元素换 `src` 时浏览器会先清帧，
+                         换的那一帧没有图可画、又没有任何旧图盖着 ⇒ 裸闪。换成"新元素入场 + 旧图
+                         淡出兜底"就不会露空 —— 前提是新元素挂上时位图已解好，见 `useSharpLoader`
+                         的 `decode()`。 -->
                     <transition name="img-swap">
-                        <img v-if="src" :key="src" ref="imgRef" class="wd-poster" :src="src" :alt="name" draggable="false"
+                        <img v-if="src" :key="src" ref="imgRef" class="wd-poster" :src="src" :alt="name"
+                            draggable="false"
                             :style="{ transform: `translate(${tx}px, ${ty}px) scale(${zoom})` }"
                             @load="onPosterLoad" @click="onPosterClick" />
                     </transition>
@@ -68,6 +77,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { WorkDetailRow } from '@/views/Actors/libraryApi';
 import PreviewCapsuleBar from './PreviewCapsuleBar.vue';
+import PreviewSpeedAura from './PreviewSpeedAura.vue';
 import WorkMetaPanel from './WorkMetaPanel.vue';
 import { useImagePan } from './useImagePan';
 import { usePosterAspect } from './usePosterAspect';
@@ -85,8 +95,12 @@ const props = withDefaults(defineProps<{
     loading: boolean;
     showLocate?: boolean;
     locateTip?: string;
-    /** 正在连翻（`usePreview` 的 `bursting`）：资料栏瞬时收起，停稳后带过渡弹回 */
+    /** 正在连翻（`usePreview` 的 `bursting`）：资料栏错拍收起，停稳后带过渡弹回 */
     bursting?: boolean;
+    /** 连击链长 / 方向 / 步进序号：供 `PreviewSpeedAura` 驱动（`useBurstStep` 同源） */
+    burstChain?: number;
+    burstDir?: -1 | 1;
+    stepSeq?: number;
     /**
      * 本层之上还开着弹窗（演员编辑）⇒ 键盘**让位**。
      * ⚠️ 这一条的 `keydown` 挂在 window 的**捕获**阶段（要在 naive 之前吃掉 Esc/←/→），
@@ -97,12 +111,15 @@ const props = withDefaults(defineProps<{
     suspended: false,
     showLocate: true,
     locateTip: '定位到网格',
+    burstChain: 0,
+    burstDir: 1,
+    stepSeq: 0,
 });
 
 const emit = defineEmits<{
     close: [];
-    prev: [];
-    next: [];
+    prev: [repeat?: boolean];
+    next: [repeat?: boolean];
     'locate-grid': [];
     zoom: [number];
     'open-actor': [string];
@@ -200,12 +217,12 @@ function onWheel(e: WheelEvent) {
 
 const KEY_MIN_MS = 100;
 let lastKeyNav = 0;
-const navByKey = (delta: -1 | 1) => {
+const navByKey = (delta: -1 | 1, repeat = false) => {
     const now = performance.now();
     if (now - lastKeyNav < KEY_MIN_MS) return;
     lastKeyNav = now;
-    if (delta < 0) emit('prev');
-    else emit('next');
+    if (delta < 0) emit('prev', repeat);
+    else emit('next', repeat);
 };
 
 const onKeydown = (e: KeyboardEvent) => {
@@ -213,8 +230,8 @@ const onKeydown = (e: KeyboardEvent) => {
     const stop = () => { e.preventDefault(); e.stopPropagation(); };
     if (e.key === 'Escape') { stop(); close(); return; }
     if (e.key === 'Enter') { if (props.showLocate) { stop(); emit('locate-grid'); } return; }
-    if (e.key === 'ArrowLeft') { stop(); navByKey(-1); return; }
-    if (e.key === 'ArrowRight') { stop(); navByKey(1); return; }
+    if (e.key === 'ArrowLeft') { stop(); navByKey(-1, e.repeat); return; }
+    if (e.key === 'ArrowRight') { stop(); navByKey(1, e.repeat); return; }
     if (e.key === 'ArrowUp') { stop(); emit('zoom', 1); return; }
     if (e.key === 'ArrowDown') { stop(); emit('zoom', -1); return; }
     if (e.key === 'i' || e.key === 'I') { stop(); toggleInfo(); }
@@ -252,12 +269,19 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     width: 100%;
     height: 100%;
     padding: 16px 16px 68px;
+    transition: padding-bottom 260ms var(--ff-ease-enter);
     box-sizing: border-box;
     display: flex;
     align-items: stretch;
     /* 封面 + 间距 + 资料卡作为**一组**居中（封面已收成图片大小，见 `.wd-stage.is-sized`）。
        间距由资料栏槽的 padding-left 给，不在这里写 gap：槽收起时要连间距一起消失 */
     justify-content: center;
+}
+
+/* 连翻时底部操作栏先收起，释放底部 52px 给封面顺势放大 */
+.wd.is-bursting .wd-layout {
+    padding-bottom: 16px;
+    transition: padding-bottom 200ms var(--ff-ease-enter) 40ms;
 }
 
 .wd-stage {
@@ -324,7 +348,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     width: 0;
     padding-left: 0;
     overflow: hidden;
-    transition: width 220ms var(--ff-ease-enter), padding-left 220ms var(--ff-ease-enter);
+    transition:
+        width 260ms var(--ff-ease-enter),
+        padding-left 260ms var(--ff-ease-enter);
 
     &.on {
         width: 360px;
@@ -333,18 +359,28 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
 }
 
 /**
- * 连翻中收起：**不加过渡**。
+ * 连翻中收起：**与操作栏错拍**（栏 0ms 先缩出，卡片 70ms 后带微蓄力曲率弹性收出）。
  *
  * 槽是 flex 兄弟，宽度一变，舞台就每帧重排；海报是 `width/height: 100% + contain`
- * ⇒ 每帧改尺寸、可能每帧重新栅格化。正在连翻时跑这个动画，等于为了"收起"再叠一份
- * 每帧成本 —— 而收起本身零收益（省资源的是不查、不渲染）。
- * 弹回那边保留 220ms：那时已经停稳，一次动画换"卡片推回来"的观感，值得。
+ * ⇒ 每帧改尺寸、可能每帧重新栅格化。所以这里只给 180ms（不是展开的 260ms）——
+ * 连翻里这段动画的收益是"别硬切"，成本必须压在最短窗口内。
+ * 弹回那边保留 260ms：那时已经停稳，一次动画换"卡片推回"的观感，值得。
  *
- * ⚠️ `no-anim` 与 `on` 在同一拍切换：收起瞬时，弹回时过渡从这一刻的 0 开始跑。
+ * ⚠️ `no-anim` 与 `on` 在同一拍切换：收起从这一刻开始跑，弹出时的过渡也从这一刻的 0 起算。
  */
-.wd-info-slot.no-anim,
+/* 连翻收起：操作栏先收（0ms），资料卡紧随其后带微蓄力曲率弹性收出（70ms） */
+.wd-info-slot.no-anim {
+    transition:
+        width 180ms var(--ff-ease-exit) 70ms,
+        padding-left 180ms var(--ff-ease-exit) 70ms;
+}
+
 .wd-info-slot.no-anim .wd-info-sheet {
-    transition: none;
+    transform: translateX(40px) scale(0.92);
+    opacity: 0;
+    transition:
+        transform 180ms var(--ff-ease-anticipate) 70ms,
+        opacity 150ms var(--ff-ease-exit) 70ms;
 }
 
 .wd-info-sheet {
@@ -368,10 +404,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     backdrop-filter: var(--ff-tip-backdrop);
     box-shadow: var(--ff-tip-shadow);
     color: var(--ff-text-1);
-    transform: translateX(14px);
-    transition: transform 220ms var(--ff-ease-enter);
+    transform: translateX(40px) scale(0.92);
+    opacity: 0;
+    transition:
+        transform 300ms var(--ff-ease-spring),
+        opacity 200ms var(--ff-ease-enter);
 
-    .wd-info-slot.on & { transform: none; }
+    .wd-info-slot.on & {
+        transform: translateX(0) scale(1);
+        opacity: 1;
+    }
 
     /* 全局 `::-webkit-scrollbar` 是 8px，这里归零（`scrollbar-width` 之外的双保险） */
     &::-webkit-scrollbar {
@@ -381,9 +423,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
 }
 
 /* 高度过渡：只在量到第一版之后才开（否则打开时会从 0 长高，和"从右边推进来"打架）。
-   200ms / `--ff-ease-enter` 与槽的 220ms 同族，看起来是同一件事。 */
+   200ms / `--ff-ease-enter` 与槽的 260ms 同族，看起来是同一件事。 */
 .wd-info-sheet.is-anim {
-    transition: transform 220ms var(--ff-ease-enter), height 200ms var(--ff-ease-enter);
+    transition:
+        transform 300ms var(--ff-ease-spring),
+        opacity 200ms var(--ff-ease-enter),
+        height 200ms var(--ff-ease-enter);
 }
 
 /* 内边距放在内层：外层量的是内层的 `offsetHeight`，外层再带 padding 就要补算 */
@@ -420,7 +465,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
  *   半透明糊图的同一条边"，人眼对**同一条边出现两次**极敏感。离场层边淡边糊，它的细节先没了，
  *   看到的就是"画面在对焦"，而不是"两张图叠在一起"。
  * ⚠️ 两张都做 opacity 会叠出"发暗"的谷（两张各半透明叠在深底上）—— 那正是最丑的一帧。
- * ⚠️ 进场不闪白的前提：`src` 只在图加载完之后才换（`usePreview` 先拉进缓存再换），所以新图即刻可画。
+ * ⚠️ 进场不闪白的前提是**新图挂上时位图已可画**：`useSharpLoader` 在置位前先 `decode()`。
+ *    只等 `onload`（字节到齐）是不够的 —— 那正是"缩略图换高清闪一下"的根因。
  * GPU：离场层只在这段交叉淡入里存在，`will-change` 也只挂在这个类上，不留常驻层。
  */
 .img-swap-leave-active {
@@ -439,6 +485,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     filter: blur(10px);
 }
 
+/* 连翻期间关闭离场模糊层并缩短淡出，避免合成器每 100ms 分配离屏高斯模糊 */
+/* 仅在连翻进入第三阶段（chain >= 3）时才降级掉离场模糊，兼顾前两阶段柔和过渡与极限连翻性能 */
+.wd.is-burst-peak .img-swap-leave-active {
+    will-change: opacity;
+    transition: opacity 60ms ease-out;
+}
+
+.wd.is-burst-peak .img-swap-leave-to {
+    filter: none;
+}
+
 /* 减少动效：直接切，不留任何过渡 */
 @media (prefers-reduced-motion: reduce) {
     .img-swap-leave-active { transition: none; }
@@ -449,18 +506,41 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
  *
  * 栏本身是"整屏居中"的（`PreviewCapsuleBar` 的 `left: 50%`），卡片一开，
  * 封面中心就左移了 (卡片宽 + 间距) / 2，栏如果不跟着移就会落在封面与卡片的缝上。
- * 位移量与槽的 220ms 同拍，看起来是"整块布局在呼吸"，不是两个东西各动各的。
- * ⚠️ 连翻时槽是瞬时收起的（`.no-anim`），栏也必须瞬时，否则一个瞬间一个滑，露馅。
+ * 位移量与槽的 260ms 同拍，看起来是"整块布局在呼吸"，不是两个东西各动各的。
+ * ⚠️ 连翻时槽是 70ms 延迟 + 180ms 收起，栏必须**先**收（0ms），否则一个先一个后，露馅。
  */
 .wd .ptb-bar {
-    transition: transform 220ms var(--ff-ease-enter);
+    translate: 0 0;
+    scale: 1;
+    opacity: 1;
+    transition:
+        transform 260ms var(--ff-ease-enter),
+        translate 300ms var(--ff-ease-spring) 95ms,
+        scale 300ms var(--ff-ease-spring) 95ms,
+        opacity 200ms var(--ff-ease-enter) 95ms;
 }
 
 .wd.with-info .ptb-bar {
     transform: translateX(calc(-50% - (360px + var(--ff-sp-4)) / 2));
 }
 
+/* 连翻期间操作栏先于资料卡（0ms）带微蓄力曲率向下缩出，停手后再在资料卡弹出之后（95ms）由下向上 Q 弹冒出 */
 .wd.is-bursting .ptb-bar {
-    transition: none;
+    translate: 0 76px;
+    scale: 0.9;
+    opacity: 0;
+    pointer-events: none;
+    transition:
+        transform 180ms var(--ff-ease-exit) 70ms,
+        translate 170ms var(--ff-ease-anticipate),
+        scale 170ms var(--ff-ease-anticipate),
+        opacity 140ms var(--ff-ease-exit);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .wd .ptb-bar,
+    .wd.is-bursting .ptb-bar,
+    .wd-layout,
+    .wd.is-bursting .wd-layout { transition: none; }
 }
 </style>

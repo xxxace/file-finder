@@ -506,6 +506,9 @@
      密集网格里过冲过大会晃眼。要更 Q 就单点改这一行。 */
   --ff-ease-enter: cubic-bezier(0.34, 1.28, 0.42, 1);
   --ff-ease-exit: cubic-bezier(0.32, 0.72, 0, 1);
+  /* 预览浮层 Q 弹曲线：大过冲弹性回弹 + 收起前微蓄力弧线 */
+  --ff-ease-spring: cubic-bezier(0.34, 1.48, 0.45, 1);
+  --ff-ease-anticipate: cubic-bezier(0.52, -0.32, 0.64, 1);
   /* 与参考件逐字相同。数值上和原来的 `0.16, 1, 0.3, 1` 几乎等价（都是 expo-out），
      统一过来只为以后不再为"哪条更顺"争。 */
   --ff-ease-move: cubic-bezier(0.19, 1, 0.22, 1);

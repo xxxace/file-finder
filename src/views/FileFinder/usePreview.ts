@@ -31,6 +31,7 @@ import {
     SHARP_DELAY_BUILD_MS, SHARP_DELAY_READY_MS, useSharpLoader,
 } from '@/components/WorkPreview/useSharpLoader';
 import { useBurstStep } from '@/components/WorkPreview/useBurstStep';
+import { useImagePreload } from '@/components/WorkPreview/useImagePreload';
 import { useZoomScale } from '@/components/WorkPreview/useZoomScale';
 
 type RefLike<T> = { value: T };
@@ -107,7 +108,35 @@ export function usePreview(deps: {
     const { zoomScale, setZoom, zoomIn, zoomOut, resetZoom } = useZoomScale();
 
     // ── 连翻判定 ────────────────────────────────────────────────────────────
-    const { bursting, noteStep, resetBurst, clearTimer: clearBurstTimer } = useBurstStep();
+    const {
+        bursting, burstChain, burstDir, stepSeq,
+        noteStep, resetBurst, clearTimer: clearBurstTimer,
+    } = useBurstStep();
+    const { warm: warmPreload, clear: clearPreload } = useImagePreload();
+    let cursorDirty = false;
+
+    function warmNeighbors(centerIdx: number, dir: -1 | 1) {
+        const list = previewEntries.value;
+        const n = list.length;
+        if (n <= 1) return;
+        const urls: string[] = [];
+        for (const offset of [dir, dir * 2, dir * 3, -dir]) {
+            const idx = ((centerIdx + offset) % n + n) % n;
+            const entry = list[idx];
+            if (entry) urls.push(displaySrcOf(entry.file));
+        }
+        warmPreload(urls);
+    }
+
+    function flushCursorSync() {
+        if (!cursorDirty) return;
+        cursorDirty = false;
+        if (previewKey.value) syncCursor(previewKey.value);
+    }
+
+    watch(bursting, (b) => {
+        if (!b) flushCursorSync();
+    });
 
     // ── 开关 ────────────────────────────────────────────────────────────────
     /**
@@ -117,6 +146,7 @@ export function usePreview(deps: {
         previewOpenState.value = false;
         cancelSharpTimer();
         resetBurst();
+        flushCursorSync();
         revealCursor();
     };
 
@@ -126,6 +156,7 @@ export function usePreview(deps: {
     const closeDetail = () => {
         detailOpenState.value = false;
         resetBurst();
+        flushCursorSync();
         revealCursor();
     };
 
@@ -134,22 +165,28 @@ export function usePreview(deps: {
      * 返回是否真的打开了（条目不在序列里时为 false，调用方据此决定降级到大图）。
      */
     const openDetail = (item: WiredFileInfo): boolean => {
-        const e = previewEntries.value.find(x => x.key === keyOf(item));
+        const idx = previewEntries.value.findIndex(x => x.key === keyOf(item));
+        const e = previewEntries.value[idx];
         if (!e) return false;
         resetBurst();
+        cursorDirty = false;
         previewKey.value = e.key;
         syncCursor(e.key);
+        warmNeighbors(idx, 1);
         detailOpenState.value = true;
         return true;
     };
 
     const openPreview = (item: WiredFileInfo) => {
         if (picking.value) return;
-        const e = previewEntries.value.find(x => x.key === keyOf(item));
+        const idx = previewEntries.value.findIndex(x => x.key === keyOf(item));
+        const e = previewEntries.value[idx];
         if (!e) return;
         resetBurst();
+        cursorDirty = false;
         previewKey.value = e.key;
         syncCursor(e.key);
+        warmNeighbors(idx, 1);
         previewOpenState.value = true;
         resetZoom();
         // 同一条重开也要重新排升级：`watch(previewKey)` 只在 key 变化时跑
@@ -163,7 +200,7 @@ export function usePreview(deps: {
      * 工具条点按是人的手速、一次都不该丢 —— 两件事放在同一处必然有一头吃亏
      * （放在这里时，快速连点两下"下一条"会静默丢掉第二下）。
      */
-    const goStep = (delta: number) => {
+    const goStep = (delta: number, holding = false) => {
         // 两个展示面都能翻：详情在翻，大图也在翻（叠着时翻的是同一条序列）
         if (!previewOpen.value && !detailOpen.value) return;
         const n = total.value;
@@ -173,10 +210,18 @@ export function usePreview(deps: {
         const e = previewEntries.value[next];
         if (!e) return;
         previewKey.value = e.key;
-        syncCursor(e.key);
         resetZoom();
+        const dir: -1 | 1 = delta < 0 ? -1 : 1;
         // 唯一打点处：连翻判定只认这一步的节奏（见上方 `BURST_*`）
-        noteStep();
+        noteStep(dir, holding);
+        // 连翻进行中暂停同步底层网格选中态，等停手再一次性对齐，避免主线程抢帧率
+        if (bursting.value || burstChain.value >= 1) {
+            cursorDirty = true;
+        } else {
+            cursorDirty = false;
+            syncCursor(e.key);
+        }
+        warmNeighbors(next, dir);
     };
 
     watch(previewKey, scheduleSharpUpgrade);
@@ -188,6 +233,7 @@ export function usePreview(deps: {
         // 只掐计时器，不复位状态：复位会触发 `watch(bursting)`，让页面在卸载后再补查一次
         clearBurstTimer();
         disposeSharp();
+        clearPreload();
     };
 
     return {
@@ -196,7 +242,7 @@ export function usePreview(deps: {
         openDetail, closeDetail,
         // 状态
         previewKey, previewFile, previewIndex, previewOpen, previewEntries, total, canStep,
-        detailOpen, bursting,
+        detailOpen, bursting, burstChain, burstDir, stepSeq,
         currentSrc, zoomScale, setZoom, zoomIn, zoomOut, resetZoom,
         dispose,
     };

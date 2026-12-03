@@ -337,12 +337,13 @@
             :work="previewWork"
             :loading="detailLoading"
             :bursting="bursting"
+            :burst-chain="burstChain" :burst-dir="burstDir" :step-seq="stepSeq"
             :keys-paused="keysPaused"
             :show-locate="Boolean(previewItem && primaryLoc(previewItem))"
             locate-tip="在文件视图中定位"
             @close="closeWorkDetail"
-            @prev="stepPreview(-1)"
-            @next="stepPreview(1)"
+            @prev="stepPreview(-1, $event)"
+            @next="stepPreview(1, $event)"
             @locate-grid="locateFromPreview"
             @zoom="stepZoom"
             @open-actor="openActorFromPreview"
@@ -436,7 +437,7 @@ const previewItem = computed<ActorWorkRow | null>(() =>
 const previewVisible = computed(() => previewOpen.value && previewIndex.value >= 0);
 
 const { zoomScale, resetZoom, stepZoom } = useZoomScale();
-const { bursting, noteStep, resetBurst } = useBurstStep();
+const { bursting, burstChain, burstDir, stepSeq, noteStep, resetBurst } = useBurstStep();
 let burstWorkDirty = false;
 const {
     sharpKey,
@@ -501,10 +502,10 @@ function closeWorkDetail() {
     burstWorkDirty = false;
 }
 
-function stepPreview(delta: -1 | 1) {
+function stepPreview(delta: -1 | 1, holding = false) {
     const list = filteredWorks.value;
     if (list.length <= 1 || previewIndex.value < 0) return;
-    noteStep();
+    noteStep(delta, holding);
     const next = list[(previewIndex.value + delta + list.length) % list.length];
     previewKey.value = next.workKey;
     resetZoom();
