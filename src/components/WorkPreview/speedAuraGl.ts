@@ -29,7 +29,7 @@ export interface AuraGl {
     setPoster: (img: HTMLImageElement | ImageBitmap | null) => void;
     render: (f: AuraFrame) => void;
     clear: () => void;
-    resize: (cssWidth: number, cssHeight: number) => number;
+    resize: (cssWidth: number, cssHeight: number) => void;
     dispose: () => void;
 }
 
@@ -324,7 +324,6 @@ export function createAuraGl(canvas: HTMLCanvasElement): AuraGl | null {
                 canvas.width = pw;
                 canvas.height = ph;
             }
-            return scale;
         },
         dispose() {
             ctx.deleteTexture(posterTex);

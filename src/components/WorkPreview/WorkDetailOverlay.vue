@@ -95,7 +95,7 @@ const props = withDefaults(defineProps<{
     loading: boolean;
     showLocate?: boolean;
     locateTip?: string;
-    /** 正在连翻（`usePreview` 的 `bursting`）：资料栏瞬时收起，停稳后带过渡弹回 */
+    /** 正在连翻（`usePreview` 的 `bursting`）：资料栏错拍收起，停稳后带过渡弹回 */
     bursting?: boolean;
     /** 连击链长 / 方向 / 步进序号：供 `PreviewSpeedAura` 驱动（`useBurstStep` 同源） */
     burstChain?: number;

@@ -73,7 +73,7 @@ const props = defineProps<{
     zoom: number;
     work: WorkDetailRow | null;
     loading?: boolean;
-    /** 正在连翻（`usePreview` 的 `bursting`）：资料卡瞬时收起，停稳后带过渡弹出 */
+    /** 正在连翻（`usePreview` 的 `bursting`）：资料卡错拍收起，停稳后带过渡弹出 */
     bursting?: boolean;
     /** 连击链长 / 方向 / 步进序号：供 `PreviewSpeedAura` 驱动（与详情浮层同一份来源） */
     burstChain?: number;
@@ -286,9 +286,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     .img-swap-leave-active { transition: none; }
 }
 
-
-
-/* 资料栏的槽：只动画宽度（0 ↔ 340+16）。理由与详情浮层同一份，见 `WorkDetailOverlay.vue` ——
+/* 资料栏的槽：只动画宽度（0 ↔ 360+16）。理由与详情浮层同一份，见 `WorkDetailOverlay.vue` ——
    `<transition>` + `v-if` 会让"翻页"和"收起"都变成整块重进重出，且收起瞬间舞台跳宽。
    ⚠️ 槽上不加 opacity 过渡：opacity < 1 会造出新的 backdrop root，玻璃会先"变实心"再变玻璃。 */
 .wp-meta-slot {
