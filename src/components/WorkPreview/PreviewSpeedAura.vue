@@ -1,17 +1,18 @@
 <template>
-    <!-- 预览浮层四周的高速氛围（纯 WebGL 2，无截图、无离屏模糊）。
-         只画**外围安全边带**，中心 ~77% 一个像素都不画 ⇒ 绝不压暗正在看的封面。 -->
+    <!-- 连翻高速氛围：从封面背后向外炸开的水波环（纯 WebGL 2，零截图、零模糊 FBO）。
+         画布在内容层之下（z-index 0），中间封面另有矩形保护 ⇒ 图本身绝不被染色。 -->
     <canvas ref="canvasRef" class="ps-aura" aria-hidden="true" />
 </template>
 
 <script setup lang="ts">
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useTheme } from '@/hooks/useTheme';
-import { rimLumps } from '@/components/DistortionWaves/model';
-import { readThemeWavePalette } from '@/components/DistortionWaves/theme';
-import { createAuraGl, type AuraGl } from './speedAuraGl';
-
-type RGB = [number, number, number];
+import {
+    newFront, particleAt, rimLumps, waveFront,
+    type Front, type Particle, type Palette, type Rect, type Spot, type WaveStyle,
+} from '@/components/DistortionWaves/model';
+import { createAuraGl, type AuraGl, type AuraRingFrame } from './speedAuraGl';
+import { buildBurstStyle, measureCover, sourceRect } from './speedAuraStyle';
 
 const props = withDefaults(defineProps<{
     /** 由宿主传 `show && !suspended`：下层被盖住时必须停渲染 */
@@ -19,22 +20,30 @@ const props = withDefaults(defineProps<{
     /** 连击链长：0 静止 / 1 预热 / >= 2 巡航 */
     chain?: number;
     dir?: -1 | 1;
-    /** 每次翻页递增（与 `useBurstStep` 同源），只用来"打一个脉冲" */
+    /** 每次翻页递增（与 `useBurstStep` 同源）—— 一次递进 = 从封面背后炸开一道波 */
     seq?: number;
     bursting?: boolean;
 }>(), { chain: 0, dir: 1, seq: 0, bursting: false });
 
-/** 预热能量（第 2 步）：看得见"在提速"，但不至于像正式连翻 */
+/** 预热（第 2 步）的能量：一道柔和、中速的波，别抢戏 */
 const WARM_ENERGY = 0.3;
-/** 巡航起点（第 3 步），之后随链长继续爬升，封顶 1 */
+/** 巡航起点（第 3 步起），随链长继续爬升 */
 const CRUISE_ENERGY = 0.74;
-/** 升 / 降速率（1/s）：1 → 0 约 290ms，与资料卡弹回衔接 */
 const RISE_RATE = 4.2;
 const FALL_RATE = 3.5;
-/** 归零阈值：低于它直接停帧（静止态零空闲功耗） */
 const IDLE = 0.002;
-/** 单步脉冲衰减时长（秒） */
-const KICK_DECAY = 0.26;
+/** 同时存在的波环上限（多了会互相盖住，也白烧 GPU） */
+const MAX_RINGS = 3;
+
+interface Ring {
+    front: Front;
+    src: Rect;
+    t0: number;
+    dur: number;
+    gain: number;
+    swell: number;
+    lumps: Float32Array;
+}
 
 const canvasRef = ref<HTMLCanvasElement | null>(null);
 const { theme, isDark } = useTheme();
@@ -42,67 +51,111 @@ const { theme, isDark } = useTheme();
 let aura: AuraGl | null = null;
 let raf = 0;
 let lastTs = 0;
-let pxScale = 1;
-/** 自己累计的动画时钟（秒）：停帧再启动不会"跳一下"，也不受 `performance.now()` 起点影响 */
 let clock = 0;
 
 let energy = 0;
-let kick = 0;
 let dirSmooth = 1;
 let reduced = false;
+let lastBeat = -1;
 
-const lumpBuf = new Float32Array(21);
-const colA = new Float32Array(3);
-const colB = new Float32Array(3);
-const colC = new Float32Array(3);
+const boot = buildBurstStyle(true);
+let style: WaveStyle = boot.style;
+let palette: Palette = boot.palette;
+let totalSec = boot.totalSec;
+let particles: Particle[] = boot.particles;
+let rings: Ring[] = [];
 
-/** `rimLumps` 用 1×1 归一化盒子调用 ⇒ 它的输出落在 0..perimeter，除以周长即得边坐标 */
-const LUMP_CR = 0.12;
-const LUMP_PERIMETER = 4 * (1 - 2 * LUMP_CR + 0.5 * Math.PI * LUMP_CR);
+const size = { w: 1, h: 1 };
+/** 中央保护矩形（中心 x/y + 半宽/半高）；半宽为 0 = 没量到封面，不保护 */
+let guard: [number, number, number, number] = [0, 0, 0, 0];
+const spot: Spot = { x: 0, y: 0, a: 0 };
+const staticFront = newFront();
+let dotBuf = new Float32Array(0);
 
-const mixWhite = (c: RGB, t: number): RGB => [
-    c[0] + (255 - c[0]) * t, c[1] + (255 - c[1]) * t, c[2] + (255 - c[2]) * t,
-];
-
-/**
- * 主题调色：复用波纹组件同一份 token 读取（`--ff-glow-1/2/3`）。
- * 浅色主题下 glow 明度偏低，而预览底层恒为极暗的 `--ff-lightbox-scrim`
- * ⇒ 往白里提一档，两种主题下流光都通透（不是"深色亮、浅色糊"）。
- */
-function refreshPalette() {
-    const pal = readThemeWavePalette(['--ff-glow-1', '--ff-glow-2', '--ff-glow-3']);
-    const lift = isDark.value ? 0.06 : 0.22;
-    colA.set(mixWhite(pal.colors[0], lift).map(v => v / 255));
-    colB.set(mixWhite(pal.colors[2], lift).map(v => v / 255));
-    colC.set(mixWhite(pal.colors[4], lift).map(v => v / 255));
+/** 重建"长相"（主题切换 / 初次挂载）：调色板换新身份 ⇒ GL 那边会重算 Oklab */
+function buildStyle() {
+    const built = buildBurstStyle(isDark.value);
+    style = built.style;
+    palette = built.palette;
+    totalSec = built.totalSec;
+    particles = built.particles;
+    const need = particles.length * 3 * MAX_RINGS;
+    if (dotBuf.length < need) dotBuf = new Float32Array(need);
 }
 
-/** 目标能量：只认链长（曲线在 `frame()` 里做） */
+function refreshGuard() {
+    guard = canvasRef.value ? measureCover(canvasRef.value) : [0, 0, 0, 0];
+}
+
+/** 从封面背后发一道波。`warm` = 预热那道（更弱、更慢） */
+function emit(warm: boolean) {
+    if (!aura) return;
+    const base = sourceRect(guard, size.w, size.h);
+    const bias = props.dir * 0.035 * Math.min(size.w, size.h);   // 波源圆心迎风偏移
+    rings.push({
+        front: newFront(),
+        src: { x: base.x + bias, y: base.y, w: base.w, h: base.h },
+        t0: clock,
+        dur: totalSec * (warm ? 1.6 : 1),
+        gain: warm ? 0.42 : Math.min(1, 0.62 + 0.45 * energy),
+        swell: 10 + 26 * energy,
+        lumps: new Float32Array(21),
+    });
+    if (rings.length > MAX_RINGS) rings.shift();
+}
+
 function targetEnergy(): number {
     if (!props.active || props.chain <= 0) return 0;
     if (props.chain === 1) return WARM_ENERGY;
     return Math.min(1, CRUISE_ENERGY + 0.055 * (props.chain - 2));
 }
 
-/** 每帧更新 7 组 lump（游走 + 呼吸）：能量越高，边缘水波的幅频越大 */
-function stepLumps() {
-    const pulse = 0.15 + 0.55 * energy;
-    const raw = rimLumps(clock * 0.22, 1, 1, LUMP_CR, pulse);
-    for (let i = 0; i < 7; i++) {
-        const centre = raw[i * 3] / LUMP_PERIMETER;
-        lumpBuf[i * 3] = centre - Math.floor(centre);
-        lumpBuf[i * 3 + 1] = Math.min(Math.max((raw[i * 3 + 1] / LUMP_PERIMETER) * 3, 0.03), 0.5);
-        lumpBuf[i * 3 + 2] = Math.min(Math.max(raw[i * 3 + 2] * 0.35, 0), 1.2);
-    }
+/** 减少动效：一个半径极大的合成波前 —— 只让边缘光环 + 发丝亮起来，不跑波 */
+function staticRing(): AuraRingFrame {
+    staticFront.ox = size.w / 2;
+    staticFront.oy = size.h / 2;
+    staticFront.radius = 1e6;
+    staticFront.squash = 1;
+    staticFront.swell = 0;
+    staticFront.glow = 0;
+    staticFront.rim = 0.6 * energy;
+    staticFront.ring = true;
+    staticFront.launched = true;
+    staticFront.time = 0;
+    const l = rimLumps(0, size.w, size.h, style.cornerRadius, style.rimPulse);
+    return { front: staticFront, gain: 1, lumps: Float32Array.from(l) };
 }
 
-function paint() {
+function render() {
     if (!aura) return;
-    stepLumps();
-    aura.paint({
-        time: reduced ? 0.7 : clock,
-        energy, kick, dir: dirSmooth, reduced, px: pxScale,
-        colA, colB, colC, lumps: lumpBuf,
+    const list: AuraRingFrame[] = [];
+    let count = 0;
+
+    if (reduced) {
+        if (energy > IDLE) list.push(staticRing());
+    } else {
+        for (const r of rings) {
+            style.swell = r.swell;
+            waveFront(Math.min((clock - r.t0) / r.dur, 1), r.src, size.w, size.h, style, null, r.front);
+            r.lumps.set(rimLumps(r.front.time, size.w, size.h, style.cornerRadius, style.rimPulse));
+            // 停手泄压：能量掉到 0 时波也一起熄，不留"没主的光"
+            list.push({ front: r.front, gain: r.gain * Math.min(1, energy / 0.25), lumps: r.lumps });
+            for (let i = 0; i < particles.length && count < dotBuf.length / 3; i++) {
+                particleAt(particles[i], r.front, r.src, style, spot);
+                if (spot.a <= 0.002) continue;
+                dotBuf[count * 3] = spot.x;
+                dotBuf[count * 3 + 1] = spot.y;
+                dotBuf[count * 3 + 2] = Math.floor(particles[i].size * 10) + Math.min(spot.a, 0.999);
+                count++;
+            }
+        }
+    }
+
+    aura.render({
+        width: size.w, height: size.h, guard,
+        wind: dirSmooth, staticMode: reduced,
+        rings: list, dots: dotBuf, dotCount: count,
+        style, palette,
     });
 }
 
@@ -111,22 +164,23 @@ function frame(ts: number) {
     const dt = Math.min((ts - lastTs) / 1000, 0.05);
     lastTs = ts;
 
-    const target = targetEnergy();
-    const diff = target - energy;
-    const stepv = (diff > 0 ? RISE_RATE : FALL_RATE) * dt;
-    energy += Math.sign(diff) * Math.min(Math.abs(diff), stepv);
-    kick = Math.max(0, kick - dt / KICK_DECAY);
-    // 突然反向时不闪：方向本身也做一次低通（迎风侧与光尘流向一起过渡）
+    const diff = targetEnergy() - energy;
+    energy += Math.sign(diff) * Math.min(Math.abs(diff), (diff > 0 ? RISE_RATE : FALL_RATE) * dt);
     dirSmooth += (props.dir - dirSmooth) * Math.min(1, dt / 0.085);
     clock += dt;
 
-    paint();
-    if (energy > IDLE || kick > 0.004) {
-        raf = requestAnimationFrame(frame);
-    } else {
-        energy = 0;
-        aura?.clear();
+    // 巡航节拍：能量够高时持续从中心往外发波（越猛越密）。`active` 一落就不再发新波
+    if (!reduced && props.active && energy > 0.32 && clock - lastBeat > 0.46 - 0.2 * energy) {
+        lastBeat = clock;
+        emit(false);
     }
+    rings = rings.filter(r => clock - r.t0 < r.dur);
+    // 能量归零 ⇒ 环立刻收走：否则 rAF 会为了"增益已经是 0 的空环"再空转一整秒
+    if (energy <= IDLE) rings.length = 0;
+
+    render();
+    if (energy > IDLE || rings.length) raf = requestAnimationFrame(frame);
+    else { energy = 0; aura?.clear(); }
 }
 
 function ensureLoop() {
@@ -141,14 +195,18 @@ function resize() {
     const w = el.clientWidth;
     const h = el.clientHeight;
     if (w <= 0 || h <= 0) return;
-    pxScale = aura.resize(w, h);
-    if (energy > IDLE) paint();
+    size.w = w;
+    size.h = h;
+    aura.resize(w, h);
+    refreshGuard();
+    if (energy > IDLE) ensureLoop();
     else aura.clear();
 }
 
 const mq = typeof window !== 'undefined' ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
 const onMotionPref = () => {
     reduced = mq?.matches === true;
+    if (reduced) rings.length = 0;   // 切到减少动效：在飞的波立刻收走，只剩静态边缘微光
     ensureLoop();
 };
 mq?.addEventListener('change', onMotionPref);
@@ -162,22 +220,19 @@ onMounted(() => {
     if (!aura) return;
     reduced = mq?.matches === true;
     dirSmooth = props.dir;
-    refreshPalette();
+    buildStyle();
     resize();
     ro = new ResizeObserver(() => resize());
     ro.observe(el);
-    ensureLoop();
 });
 
-/**
- * 步进脉冲：只在预热/连翻中打（慢速单步必须完全安静）。
- * `flush: 'post'`：等属性都落定再打，避免这一下打到上一张的节奏上。
- */
+/** 每次翻页打一道波：预热那一下更柔和，连翻里则交给巡航节拍继续发 */
 watch(() => props.seq, () => {
-    if (!props.active) return;
+    if (!props.active || !aura) return;
     if (props.chain < 1 && !props.bursting) return;
-    kick = 1;
-    dirSmooth = props.dir;
+    refreshGuard();
+    emit(props.chain === 1 && !props.bursting);
+    lastBeat = clock;
     ensureLoop();
 }, { flush: 'post' });
 
@@ -185,7 +240,7 @@ watch(() => [props.active, props.chain, props.bursting, props.dir], () => ensure
 
 watch(theme, async () => {
     await nextTick();
-    refreshPalette();
+    buildStyle();
     ensureLoop();
 });
 
