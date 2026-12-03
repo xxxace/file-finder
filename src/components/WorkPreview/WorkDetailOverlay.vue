@@ -4,8 +4,15 @@
     <teleport to="body">
         <transition name="wd">
         <div v-if="show" class="wd" role="dialog" aria-modal="true"
-            :class="{ 'with-info': showInfo, 'is-bursting': bursting }"
+            :class="{
+                'with-info': showInfo, 'is-bursting': bursting,
+                'is-slide-next': slideActive && slideDir === 1, 'is-slide-prev': slideActive && slideDir === -1,
+            }"
             @click.self="onBackdropClick" @wheel.prevent="onWheel">
+            <!-- 高速氛围：只在**外围安全边带**出光，中心恒透明（见 `PreviewSpeedAura`）。
+                 `!suspended`：放大浮层盖上来时本层必须停渲染，否则两份 WebGL 同时在跑。 -->
+            <PreviewSpeedAura :active="show && !suspended" :chain="burstChain" :dir="burstDir"
+                :seq="stepSeq" :bursting="!!bursting" />
             <!-- 背景**只有一层遮罩**（2026-12-02 主人："氛围色去掉"）。
                  原来还有一层整窗 `blur(56px)` 的海报柔化铺底，换片时会整屏重建，
                  既是风扇的大头也是"背景闪"的来源 —— 去掉之后画面只剩封面与资料卡两个实体。 -->
@@ -68,6 +75,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { WorkDetailRow } from '@/views/Actors/libraryApi';
 import PreviewCapsuleBar from './PreviewCapsuleBar.vue';
+import PreviewSpeedAura from './PreviewSpeedAura.vue';
 import WorkMetaPanel from './WorkMetaPanel.vue';
 import { useImagePan } from './useImagePan';
 import { usePosterAspect } from './usePosterAspect';
@@ -87,6 +95,10 @@ const props = withDefaults(defineProps<{
     locateTip?: string;
     /** 正在连翻（`usePreview` 的 `bursting`）：资料栏瞬时收起，停稳后带过渡弹回 */
     bursting?: boolean;
+    /** 连击链长 / 方向 / 步进序号：氛围与位移用（`useBurstStep` 同一个来源） */
+    burstChain?: number;
+    burstDir?: -1 | 1;
+    stepSeq?: number;
     /**
      * 本层之上还开着弹窗（演员编辑）⇒ 键盘**让位**。
      * ⚠️ 这一条的 `keydown` 挂在 window 的**捕获**阶段（要在 naive 之前吃掉 Esc/←/→），
@@ -97,6 +109,9 @@ const props = withDefaults(defineProps<{
     suspended: false,
     showLocate: true,
     locateTip: '定位到网格',
+    burstChain: 0,
+    burstDir: 1,
+    stepSeq: 0,
 });
 
 const emit = defineEmits<{
@@ -181,6 +196,34 @@ const { aspect: posterAr, onLoad: onPosterLoad } = usePosterAspect(imgRef);
 watch(() => props.src, resetPan);
 /** 关闭时归零，重开是干净的中心位 */
 watch(() => props.show, (v) => { if (!v) resetPan(); });
+
+/**
+ * ── 方向惯性位移（试看用；把 `ENABLE_STEP_SLIDE` 改 false 即一键撤掉整段效果）──
+ *
+ * 判据只有 `stepSeq` 递增 —— 同一条目「缩略图 → 高清图」也会换 `src`，
+ * 那一次**绝不能**滑（红线：翻页滑切、升级原地淡入）。
+ * 所以位移还额外绑定"当时那张 `src`"：`slideActive` 一比不中就不出 class ⇒ 天然免疫。
+ * 位移用 `translate` 独立变换属性，不覆盖行内的 `transform: translate() scale()`，
+ * 这 170ms 里缩放/拖动照常。
+ */
+const ENABLE_STEP_SLIDE = true;
+const slideDir = ref<0 | -1 | 1>(0);
+const slideSrc = ref('');
+let slideTimer: number | undefined;
+
+const slideActive = computed(() => ENABLE_STEP_SLIDE && slideDir.value !== 0 && props.src === slideSrc.value);
+
+watch(() => props.stepSeq, () => {
+    if (!ENABLE_STEP_SLIDE) return;
+    // 慢速单步完全安静：只有预热（chain 1）或连翻中才位移
+    if (props.burstChain < 1 && !props.bursting) return;
+    window.clearTimeout(slideTimer);
+    slideDir.value = props.burstDir;
+    slideSrc.value = props.src;
+    slideTimer = window.setTimeout(() => { slideDir.value = 0; slideSrc.value = ''; }, 320);
+});
+
+onBeforeUnmount(() => window.clearTimeout(slideTimer));
 
 function onBackdropClick() {
     if (props.zoom > 1.02) return;
@@ -442,6 +485,60 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
 /* 减少动效：直接切，不留任何过渡 */
 @media (prefers-reduced-motion: reduce) {
     .img-swap-leave-active { transition: none; }
+}
+
+/**
+ * 方向惯性位移（试看用，见脚本里的 `ENABLE_STEP_SLIDE`）：
+ * 进场图 `±14px → 0`，离场图在**上方**淡出 + 虚化 + 往反方向退。
+ *
+ * ⚠️ 进场图**不做 opacity**：两张半透明叠在暗底上会发暗闪（理由见上面 `.img-swap-*` 那段）。
+ * ⚠️ 用 `translate` 这个**独立**变换属性，不用 `transform`：后者会覆盖行内的
+ *    `translate() scale()` ⇒ 这 170ms 里缩放/拖动会失灵。
+ * ⚠️ 离场那条必须写在 `is-slide-*` 之后（同权重，靠顺序覆盖掉进场的 animation）。
+ */
+.wd.is-slide-next .wd-poster,
+.wd.is-slide-prev .wd-poster {
+    animation-duration: 180ms;
+    animation-timing-function: var(--ff-ease-move);
+    animation-fill-mode: both;
+}
+
+.wd.is-slide-next .wd-poster { animation-name: wd-step-next-in; }
+.wd.is-slide-prev .wd-poster { animation-name: wd-step-prev-in; }
+
+.wd.is-slide-next .img-swap-leave-active {
+    animation: wd-step-next-out 160ms var(--ff-ease-exit) both;
+}
+
+.wd.is-slide-prev .img-swap-leave-active {
+    animation: wd-step-prev-out 160ms var(--ff-ease-exit) both;
+}
+
+@keyframes wd-step-next-in {
+    from { translate: 14px 0; }
+    to { translate: 0 0; }
+}
+
+@keyframes wd-step-prev-in {
+    from { translate: -14px 0; }
+    to { translate: 0 0; }
+}
+
+@keyframes wd-step-next-out {
+    from { translate: 0 0; }
+    to { translate: -14px 0; }
+}
+
+@keyframes wd-step-prev-out {
+    from { translate: 0 0; }
+    to { translate: 14px 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .wd.is-slide-next .wd-poster,
+    .wd.is-slide-prev .wd-poster,
+    .wd.is-slide-next .img-swap-leave-active,
+    .wd.is-slide-prev .img-swap-leave-active { animation: none; }
 }
 
 /**

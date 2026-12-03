@@ -515,6 +515,7 @@
         <WorkDetailOverlay :show="detailOpen" :suspended="previewOpen" :src="previewSrc"
             :name="previewFile?.name ?? ''" :index="previewIndex" :total="previewTotal" :zoom="zoomScale"
             :work="previewWork" :loading="detailLoading" :bursting="bursting"
+            :burst-chain="burstChain" :burst-dir="burstDir" :step-seq="stepSeq"
             :keys-paused="keysPaused"
             @close="closeDetail" @prev="stepPreview(-1)" @next="stepPreview(1)" @locate-grid="closeDetail"
             @zoom="onPreviewZoom" @open-actor="jumpToActor" @refresh-work="loadPreviewWork"
@@ -523,6 +524,7 @@
         <WorkPreviewOverlay :show="previewOpen" :src="previewSrc" :name="previewFile?.name ?? ''"
             :index="previewIndex" :total="previewTotal" :zoom="zoomScale" :work="previewWork"
             :loading="detailLoading" :bursting="bursting"
+            :burst-chain="burstChain" :burst-dir="burstDir" :step-seq="stepSeq"
             :keys-paused="keysPaused"
             @close="closePreview" @prev="stepPreview(-1)" @next="stepPreview(1)" @locate-grid="locateInGrid"
             @zoom="onPreviewZoom" @open-actor="jumpToActor" @refresh-work="loadPreviewWork"
@@ -2600,7 +2602,7 @@ const {
     openPreview, closePreview, locateInGrid, goStep: stepPreview,
     openDetail, closeDetail,
     previewKey, previewFile, previewIndex, previewOpen, detailOpen, total: previewTotalRef,
-    bursting, currentSrc, zoomScale, zoomIn, zoomOut, resetZoom, dispose: disposePreview,
+    bursting, burstChain, burstDir, stepSeq, currentSrc, zoomScale, zoomIn, zoomOut, resetZoom, dispose: disposePreview,
 } = previewApi;
 
 /** 图上那张（模板要 src 字符串，不是 ref） */

@@ -107,7 +107,10 @@ export function usePreview(deps: {
     const { zoomScale, setZoom, zoomIn, zoomOut, resetZoom } = useZoomScale();
 
     // ── 连翻判定 ────────────────────────────────────────────────────────────
-    const { bursting, noteStep, resetBurst, clearTimer: clearBurstTimer } = useBurstStep();
+    const {
+        bursting, burstChain, burstDir, stepSeq,
+        noteStep, resetBurst, clearTimer: clearBurstTimer,
+    } = useBurstStep();
 
     // ── 开关 ────────────────────────────────────────────────────────────────
     /**
@@ -176,7 +179,7 @@ export function usePreview(deps: {
         syncCursor(e.key);
         resetZoom();
         // 唯一打点处：连翻判定只认这一步的节奏（见上方 `BURST_*`）
-        noteStep();
+        noteStep(delta < 0 ? -1 : 1);
     };
 
     watch(previewKey, scheduleSharpUpgrade);
@@ -196,7 +199,7 @@ export function usePreview(deps: {
         openDetail, closeDetail,
         // 状态
         previewKey, previewFile, previewIndex, previewOpen, previewEntries, total, canStep,
-        detailOpen, bursting,
+        detailOpen, bursting, burstChain, burstDir, stepSeq,
         currentSrc, zoomScale, setZoom, zoomIn, zoomOut, resetZoom,
         dispose,
     };
