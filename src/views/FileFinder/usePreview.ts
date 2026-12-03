@@ -27,6 +27,9 @@
  */
 import { computed, ref, watch } from 'vue';
 import type { WiredFileInfo } from '../../../electron/server/index';
+import {
+    SHARP_DELAY_BUILD_MS, SHARP_DELAY_READY_MS, useSharpLoader,
+} from '@/components/WorkPreview/useSharpLoader';
 import { useZoomScale } from '@/components/WorkPreview/useZoomScale';
 
 type RefLike<T> = { value: T };
@@ -52,32 +55,12 @@ export function usePreview(deps: {
 
     /** 正在看哪一条。空串 = 没在看。**唯一真相** */
     const previewKey = ref('');
-    /** 已经升级成清晰版的那一条 */
-    const sharpKey = ref('');
-    /**
-     * 「停住就升级」的待办计时器。声明在 `closePreview` 之前（顺序即依赖）：
-     * 关闭时要掐它，而关闭是运行时事件。
-     */
-    let sharpTimer: number | undefined;
-
-    const cancelSharpTimer = () => {
-        window.clearTimeout(sharpTimer);
-        sharpTimer = undefined;
-    };
-
-    /**
-     * 升级延迟分两档（2026-11-30）。
-     *
-     * - **清晰版已在本地 bin 里**（`previewReady`，文件在 C 盘 `~/.file-finder/bin`）：
-     *   取它只是本地一次小文件读取 + 解码，**不碰移动盘** ⇒ 120ms 就去拿。
-     *   原先不分情况固定 300ms，等于每次都让用户先看 1/4 秒的糊图再跳清晰。
-     *   为什么不是 0 / 60：浮层把连发按键锁在 100ms 一次（`KEY_MIN_MS`），
-     *   延迟必须 **> 100** 才能让"长按方向键连翻"一张都不白发 —— 效率优先。
-     * - **要现场生成**（`/preview?...&p=` 会去读移动盘上的源文件）：保持 300ms。
-     *   连翻时绝大多数会被下一次翻页掐掉 —— 这是「减少移动盘读写」的闸，**不许调小**。
-     */
-    const SHARP_DELAY_READY_MS = 120;
-    const SHARP_DELAY_BUILD_MS = 300;
+    const {
+        sharpKey,
+        schedule: scheduleSharp,
+        cancel: cancelSharpTimer,
+        dispose: disposeSharp,
+    } = useSharpLoader(() => previewKey.value);
 
     /** 预览序列：与网格同序、且**有图可显示**的条目（没有图的不进序列） */
     const previewEntries = computed(() =>
@@ -104,38 +87,11 @@ export function usePreview(deps: {
     const detailOpen = computed(() => detailOpenState.value && previewIndex.value >= 0);
 
     // ── 图片地址 ────────────────────────────────────────────────────────────
-    /**
-     * 升级用的大图加载器 —— **复用同一个 `Image`**。
-     *
-     * 为什么不能每次 `new Image()`：换 `src` 时浏览器会**中止**这个元素上一次的请求，
-     * 所以复用之后"快速连翻"最多只有一张在飞；新建的话每张各飞各的，
-     * 弃掉的那些白下载 + 白解码（2048 的位图一张十几 MB）。
-     */
-    const sharpLoader = new Image();
-    // 解码放后台线程：2048 的位图解码 20~40ms，同步做会卡掉翻页那一拍
-    sharpLoader.decoding = 'async';
-    let sharpSeq = 0;
-
     const scheduleSharpUpgrade = () => {
-        cancelSharpTimer();
-        sharpKey.value = '';
         const file = previewFile.value;
-        if (!file) return;
-        const big = previewUrlOf(file);
-        if (!big) return;
-        const k = previewKey.value;
-        // 两档延迟的依据见 `SHARP_DELAY_*`：已缓存的 120（本地、不碰移动盘），要生成的 300（读移动盘）
-        const delay = file.previewReady ? SHARP_DELAY_READY_MS : SHARP_DELAY_BUILD_MS;
-        sharpTimer = window.setTimeout(() => {
-            const seq = ++sharpSeq;
-            sharpLoader.onload = () => {
-                // 换过条目、或又发过新请求 ⇒ 这张作废（守卫保持原样）
-                if (seq !== sharpSeq || previewKey.value !== k) return;
-                sharpKey.value = k;
-            };
-            // 同一元素换 src ⇒ 上一次请求自动中止，任何时刻最多一张在飞
-            sharpLoader.src = big;
-        }, delay);
+        const big = file ? previewUrlOf(file) : '';
+        const delay = file?.previewReady ? SHARP_DELAY_READY_MS : SHARP_DELAY_BUILD_MS;
+        scheduleSharp(previewKey.value, big, delay);
     };
 
     /** 当前该显示的大图地址（没有清晰版就回落缩略图） */
@@ -268,13 +224,10 @@ export function usePreview(deps: {
     watch(() => previewKey.value, resetZoom);
 
     const dispose = () => {
-        cancelSharpTimer();
         // 只掐计时器，不复位状态：复位会触发 `watch(bursting)`，让页面在卸载后再补查一次
         window.clearTimeout(settleTimer);
         settleTimer = undefined;
-        // 顺手掐掉在飞的那张：`data:,` 是中止 <img> 加载的标准写法（空串会被解析成页面地址）
-        sharpLoader.onload = null;
-        sharpLoader.src = 'data:,';
+        disposeSharp();
     };
 
     return {

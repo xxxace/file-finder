@@ -377,6 +377,7 @@ import { openInFiles } from '@/views/FileFinder/target';
 import WorkDetailOverlay from '@/components/WorkPreview/WorkDetailOverlay.vue';
 import WorkEditModals from '@/components/WorkPreview/WorkEditModals.vue';
 import { useWorkDetailSession } from '@/components/WorkPreview/useWorkDetailSession';
+import { useSharpLoader } from '@/components/WorkPreview/useSharpLoader';
 import { useZoomScale } from '@/components/WorkPreview/useZoomScale';
 import { actorFaceUrl } from './actorFace';
 import ActorEditModal from './ActorEditModal.vue';
@@ -433,19 +434,15 @@ const previewItem = computed<ActorWorkRow | null>(() =>
 const previewVisible = computed(() => previewOpen.value && previewIndex.value >= 0);
 
 const { zoomScale, resetZoom, stepZoom } = useZoomScale();
-const sharpKey = ref('');
-let sharpSeq = 0;
+const {
+    sharpKey,
+    schedule: scheduleSharp,
+    cancel: cancelSharp,
+    reset: resetSharp,
+} = useSharpLoader(() => previewKey.value);
 
 function scheduleSharpUpgrade(item: ActorWorkRow) {
-    sharpKey.value = '';
-    const mySeq = ++sharpSeq;
-    const url = previewUrl(item.coverPreview ?? undefined);
-    if (!url) return;
-    const img = new Image();
-    img.onload = () => {
-        if (mySeq === sharpSeq && previewKey.value === item.workKey) sharpKey.value = item.workKey;
-    };
-    img.src = url;
+    scheduleSharp(item.workKey, previewUrl(item.coverPreview ?? undefined));
 }
 
 const previewSrc = computed(() => {
@@ -483,6 +480,7 @@ function openWorkDetail(w: ActorWorkRow) {
 
 function closeWorkDetail() {
     previewOpen.value = false;
+    cancelSharp();
 }
 
 function stepPreview(delta: -1 | 1) {
@@ -590,6 +588,7 @@ async function reload() {
         workQuery.value = '';
         previewOpen.value = false;
         previewKey.value = '';
+        resetSharp();
         clearWorkDetail();
     }
     loading.value = true;
