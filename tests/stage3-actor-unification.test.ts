@@ -197,7 +197,7 @@ test('buildGroups：没有字节来源的行一律跳过（status 不是 ok 或 
     assert.equal(buildGroups([row({ source: undefined })]).length, 0);
 });
 
-test('写盘分组带 workKey 时才会记 work_locations（换封面/抽帧行不带）', () => {
+test('写盘分组带 workKey 才会补资料（换封面/抽帧行不带）', () => {
     const [withKey] = buildGroups([row({ kind: 'dir', writeRel: 'A/TST-004/TST-004.jpg', query: 'TST-004', workKey: 'TST-004' })]);
     const [noKey] = buildGroups([row({ kind: 'cover', writeRel: 'A/TST-005.jpg', query: 'TST-005' })]);
     assert.equal(withKey.workKey, 'TST-004');

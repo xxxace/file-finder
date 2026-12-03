@@ -44,7 +44,8 @@
                                  高度变化交给外层（`useSheetHeight` 量内层），两者一起看才像"换了一页" -->
                             <div :key="bodyKey" class="wd-info-body">
                                 <WorkMetaPanel :work="work" :loading="loading"
-                                    @open-actor="(id) => emit('open-actor', id)" @refresh-work="emit('refresh-work')" />
+                                    @open-actor="(id) => emit('open-actor', id)" @refresh-work="emit('refresh-work')"
+                                    @edit-actors="emit('edit-actors')" @edit-meta="emit('edit-meta')" />
                             </div>
                         </div>
                     </aside>
@@ -83,6 +84,12 @@ const props = defineProps<{
     loading: boolean;
     /** 正在连翻（`usePreview` 的 `bursting`）：资料栏瞬时收起，停稳后带过渡弹回 */
     bursting?: boolean;
+    /**
+     * 本层之上还开着弹窗（演员编辑）⇒ 键盘**让位**。
+     * ⚠️ 这一条的 `keydown` 挂在 window 的**捕获**阶段（要在 naive 之前吃掉 Esc/←/→），
+     *    所以 `@keydown.stop` 那种冒泡拦截对它无效 —— 不显式暂停，弹窗里打一个字就会翻页。
+     */
+    keysPaused?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -93,6 +100,8 @@ const emit = defineEmits<{
     zoom: [number];
     'open-actor': [string];
     'refresh-work': [];
+    'edit-actors': [];
+    'edit-meta': [];
 }>();
 
 const infoVisible = ref(true);
@@ -193,7 +202,7 @@ const navByKey = (delta: -1 | 1) => {
 };
 
 const onKeydown = (e: KeyboardEvent) => {
-    if (!props.show || props.suspended) return;
+    if (!props.show || props.suspended || props.keysPaused) return;
     const stop = () => { e.preventDefault(); e.stopPropagation(); };
     if (e.key === 'Escape') { stop(); close(); return; }
     if (e.key === 'Enter') { stop(); emit('locate-grid'); return; }

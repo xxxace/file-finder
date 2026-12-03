@@ -10,6 +10,11 @@
             <div v-if="actor" class="nav-acts">
                 <!-- 编辑模式必须有常驻标识：否则用户不知道"为什么突然多了两个红按钮" -->
                 <span v-if="editing" class="edit-badge">编辑中</span>
+                <!-- 编辑资料放顶栏常驻（保留唯一明显入口，不再在 ⋯ 菜单里重复）。 -->
+                <button type="button" class="nav-btn" @click="profileEditor = true">
+                    <n-icon :component="CreateOutline" :size="14" />
+                    <span>编辑资料</span>
+                </button>
                 <button type="button" class="nav-btn" :disabled="filling" @click="openAvatarModal">
                     <n-icon :component="ImageOutline" :size="14" />
                     <span>{{ filling ? '正在匹配头像…' : '更换头像' }}</span>
@@ -52,6 +57,8 @@
 
                     <div class="hero-info">
                         <div class="hero-title-row">
+                            <!-- 改名在「编辑资料…」弹窗里（与新建同一张表单，2026-12-02 主人：
+                                 "不要把同一个功能拆成两个"） -->
                             <h1>{{ actor.canonicalName }}</h1>
                             <span class="pill">{{ actor.workCount }} 部作品</span>
                             <span v-if="zodiac" class="zodiac" :class="`is-${zodiac.el}`"
@@ -161,8 +168,9 @@
                             <div class="work-info">
                                 <div class="work-code-row">
                                     <span class="code-text mono">{{ w.workKey }}</span>
+                                    <!-- 提示同样用盘别名（有录的话）：serial 是一串没人认得的数字 -->
                                     <span v-if="!hasOnlineLoc(w)" class="off-pill"
-                                        v-tip="primaryLoc(w)?.path || '所在磁盘当前未连接'">离线</span>
+                                        v-tip="primaryLoc(w) ? `#${primaryLoc(w)!.label || primaryLoc(w)!.serial}/${primaryLoc(w)!.relPath}` : '所在磁盘当前未连接'">离线</span>
                                 </div>
 
                                 <h3 class="work-title" :title="w.title || w.workKey">{{ w.title || w.workKey }}</h3>
@@ -297,24 +305,29 @@
                 </div>
             </template>
         </n-modal>
+
+        <!-- 演员资料编辑（与演员页的 ＋ 是**同一张表单**）：保存后主页重取，主名变了再让父层刷墙 -->
+        <ActorEditModal v-model:show="profileEditor" :actor="actor" @saved="onProfileSaved" />
     </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onActivated, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { ipcRenderer } from 'electron';
+import { ipcRenderer, webUtils } from 'electron';
 import { NButton, NDropdown, NIcon, NInput, NModal, NPopconfirm } from 'naive-ui';
 import type { DropdownOption } from 'naive-ui';
 import {
-    ArrowBackOutline, EllipsisHorizontal, FilmOutline, FolderOpenOutline,
+    ArrowBackOutline, CreateOutline, EllipsisHorizontal, FilmOutline, FolderOpenOutline,
     ImageOutline, LocateOutline, PlayOutline, SparklesOutline, TrashOutline, UnlinkOutline,
 } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
 import useProgressiveList from '@/hooks/useProgressiveList';
 import { thumbUrl } from '@/utils/thumb';
+import { normalizeActorName } from '@/utils/actorName';
 import { openInFiles } from '@/views/FileFinder/target';
 import { actorFaceUrl } from './actorFace';
+import ActorEditModal from './ActorEditModal.vue';
 import {
     clearWorkMetaApi, fetchActor, fetchAvatarCandidates, removeActorAliasApi, splitActorAliasApi, setActorAvatarApi,
     setActorAvatarSkipApi, setActorWallHiddenApi, unlinkWorkActorApi,
@@ -330,6 +343,8 @@ const props = defineProps<{
 const emit = defineEmits<{
     back: [];
     merge: [ActorDetailRow];
+    /** 改过主名：父层要重取墙上那份（名字变了） */
+    renamed: [];
     'fill-avatar': [string];
     'removed-from-wall': [];
 }>();
@@ -350,9 +365,11 @@ const faceUrl = computed(() => (actor.value ? actorFaceUrl(actor.value) : null))
  *  判据（2026-11-30 主人要求）：进这个页面是**看人**，不是来改数据的。 */
 const editing = ref(false);
 
+/** 资料编辑弹窗（编辑当前这位；新建走演员页头部的 ＋） */
+const profileEditor = ref(false);
 const moreOptions = computed<DropdownOption[]>(() => {
     const base: DropdownOption[] = [
-        { label: editing.value ? '完成编辑' : '编辑资料', key: 'edit' },
+        { label: editing.value ? '完成整理' : '整理作品与别名', key: 'edit' },
         { label: '别名 / 合并…', key: 'merge' },
     ];
     // 已在墙外：只给「恢复」—— 再摆两条"移出"是死路，点多少次都不会有变化
@@ -374,7 +391,10 @@ const hideGender = ref<'male' | 'female'>('male');
 
 function onMoreSelect(key: string) {
     if (!actor.value) return;
-    if (key === 'edit') editing.value = !editing.value;
+    if (key === 'edit') {
+        // 「整理」= 编辑模式：别名移除 / 拆出 / 删资料这些破坏性动作藏在这里
+        editing.value = !editing.value;
+    }
     else if (key === 'merge') emit('merge', actor.value);
     else if (key === 'restore') void restoreFromWall();
     else if (key === 'hide-male' || key === 'hide-female') {
@@ -429,6 +449,12 @@ async function reload() {
     }
 }
 
+
+/** 资料保存完：主页重取；主名可能变了 ⇒ 父层把墙上那份也刷了（`@renamed` → refreshAll） */
+async function onProfileSaved() {
+    await reload();
+    emit('renamed');
+}
 watch(() => [props.actorId, props.refreshTick] as const, () => {
     void reload();
 }, { immediate: true });
@@ -452,10 +478,9 @@ onActivated(() => {
  *  ⚠️ 只读渲染，缺项返回空串 ⇒ 外层过滤掉那一格，绝不打 "—" 占位（满屏横线更像坏数据）。 */
 interface SpecCell { label: string; value: string; sub?: string; title?: string; row: number; slot: number; span?: number; }
 
-/** 与后端 normalizeActorName 同一口径：去空白与标点后小写，别名与读音才对得上 */
-function normKey(v: string): string {
-    return v.replace(/[\s\u3000]+/g, '').replace(/[·・.,，。!！?？~～\-—–_/\\()（）]/g, '').toLowerCase();
-}
+/** 与后端 normalizeActorName 同一口径：去空白与标点后小写，别名与读音才对得上。
+ *  实现只有一份（`@/utils/actorName`）—— 搜索那边也认这个口径，各写一份必然漂。 */
+const normKey = normalizeActorName;
 type Element = 'fire' | 'earth' | 'air' | 'water';
 interface Zodiac { name: string; glyph: string; el: Element; }
 
@@ -704,11 +729,13 @@ function triggerAutoFill() {
 }
 
 async function onPickLocalFile(e: Event) {
-    const file = (e.target as HTMLInputElement).files?.[0] as (File & { path?: string }) | undefined;
-    if (!file?.path || !actor.value) return;
+    const file = (e.target as HTMLInputElement).files?.[0];
+    // Electron 32+ 移除了 File.path；只有 webUtils 能拿到系统对话框选中文件的真实路径
+    const filePath = file ? webUtils.getPathForFile(file) : '';
+    if (!filePath || !actor.value) return;
     savingAvatar.value = true;
     try {
-        await setActorAvatarApi(actor.value.actorId, { filePath: file.path });
+        await setActorAvatarApi(actor.value.actorId, { filePath });
         notify('success', '演员', '头像已更新');
         avatarModalShow.value = false;
         await reload();

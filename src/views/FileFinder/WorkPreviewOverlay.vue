@@ -31,7 +31,8 @@
                     <div ref="sheetInner" class="wp-meta-inner">
                         <div :key="bodyKey" class="wp-meta-body">
                             <WorkMetaPanel :work="work" :loading="loading"
-                                @open-actor="openActor" @refresh-work="emit('refresh-work')" />
+                                @open-actor="openActor" @refresh-work="emit('refresh-work')"
+                                @edit-actors="emit('edit-actors')" @edit-meta="emit('edit-meta')" />
                         </div>
                     </div>
                 </aside>
@@ -65,6 +66,8 @@ const props = defineProps<{
     loading?: boolean;
     /** 正在连翻（`usePreview` 的 `bursting`）：资料卡瞬时收起，停稳后带过渡弹出 */
     bursting?: boolean;
+    /** 本层之上还开着弹窗（演员/资料编辑）⇒ 捕获阶段键盘让位 */
+    keysPaused?: boolean;
 }>();
 
 /**
@@ -99,6 +102,8 @@ const emit = defineEmits<{
     zoom: [number];
     'open-actor': [string];
     'refresh-work': [];
+    'edit-actors': [];
+    'edit-meta': [];
 }>();
 
 const close = () => emit('close');
@@ -146,7 +151,7 @@ const navByKey = (delta: -1 | 1) => {
 };
 
 const onKeydown = (e: KeyboardEvent) => {
-    if (!props.show) return;
+    if (!props.show || props.keysPaused) return;
     const stop = () => { e.preventDefault(); e.stopPropagation(); };
     if (e.key === 'Escape') { stop(); close(); return; }
     if (e.key === 'Enter') { stop(); emit('locate-grid'); return; }

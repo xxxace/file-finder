@@ -12,7 +12,8 @@ export interface WorkLocationRow {
     serial: string;
     relPath: string;
     kind: string;
-    lastSeenAt: number | null;
+    /** 盘别名（主人手录的）；离线时用它替代 serial 显示，没录过就是 null */
+    label?: string | null;
     /** 在线盘的真实路径 / 离线盘的只读锚点 `#<serial>/...`（服务端算好，前端不再推） */
     path: string;
     online: boolean;
@@ -34,6 +35,11 @@ export interface ActorSummaryRow {
     onWall?: boolean;
     updatedAt: number | null;
     workCount: number;
+    /**
+     * 别名原文。**随列表下发**是为了让搜索在本地做（拼音 + 别名 + 主名一条判据）；
+     * 不传关键词给服务端 —— 那一趟 SQL 里没有拼音，`ssy` 搜不到「三上悠亚」。
+     */
+    aliasRaw?: string[];
     /** bin 里的缩略图键（`t-<sig>.enc`）；离线也有图。null = 还没头像 */
     avatarThumb: string | null;
 }
@@ -78,6 +84,8 @@ export interface WorkDetailRow {
     summary: string | null;
     metaSource: string | null;
     metaUpdatedAt: number | null;
+    /** 主人手改过、因而不被重抓覆盖的字段名（`title` / `director` / `studio` / `series` / `summary` / `tags`） */
+    manualFields?: string[];
     locations: WorkLocationRow[];
     actors: WorkActorRow[];
 }
@@ -92,10 +100,13 @@ export interface MissingActorWorkRow {
     locations: WorkLocationRow[];
 }
 
-export async function fetchActors(q = '', onlyWithWorks = false): Promise<ActorSummaryRow[]> {
-    const qs = new URLSearchParams({ q });
-    if (onlyWithWorks) qs.set('onlyWithWorks', '1');
-    const res = await getAction(`${API_BASE}/library/actors?${qs.toString()}`);
+/**
+ * 演员墙全量（0 部作品的也在里面 —— 恢复一位 0 部演员时，两个清单必须都能看见她）。
+ *
+ * **不带关键词**：搜索在渲染层做（`actorSearch.ts`），一次拿全、之后逐键本地过滤。
+ */
+export async function fetchActors(): Promise<ActorSummaryRow[]> {
+    const res = await getAction(`${API_BASE}/library/actors`);
     return (res?.actors ?? []) as ActorSummaryRow[];
 }
 
@@ -104,9 +115,8 @@ export async function fetchActors(q = '', onlyWithWorks = false): Promise<ActorS
  * 与墙上那份**互斥且互补**：判据只在服务端写一次（listActors 的 scope）。
  * 这里不要 works 门槛 —— 0 部作品的也得能看见、能恢复。
  */
-export async function fetchHiddenActors(q = ''): Promise<ActorSummaryRow[]> {
-    const qs = new URLSearchParams({ q, scope: 'hidden' });
-    const res = await getAction(`${API_BASE}/library/actors?${qs.toString()}`);
+export async function fetchHiddenActors(): Promise<ActorSummaryRow[]> {
+    const res = await getAction(`${API_BASE}/library/actors?scope=hidden`);
     return (res?.actors ?? []) as ActorSummaryRow[];
 }
 
@@ -289,4 +299,74 @@ export async function addActorAliasApi(actorId: string, alias: string): Promise<
 export async function splitActorAliasApi(actorId: string, aliasNorm: string): Promise<{ actorId: string; movedWorks: number }> {
     const res = await postAction(`${API_BASE}/library/actor/alias/split`, { actorId, aliasNorm });
     return { actorId: res?.actorId, movedWorks: res?.movedWorks ?? 0 };
+}
+
+/** 可手改的作品字段（与服务端 `MANUAL_WORK_FIELDS` 同一份白名单） */
+export type WorkMetaField = 'title' | 'releaseDate' | 'duration' | 'director' | 'studio' | 'series' | 'summary' | 'tags';
+
+/**
+ * 手改作品资料：只传改过的字段，其余不动。
+ * `unlock` 只解除"重抓不覆盖"的保护、不改变值。
+ */
+export async function updateWorkMetaApi(
+    workKey: string,
+    patch: Partial<Record<WorkMetaField, string | string[] | null>>,
+    unlock: string[] = [],
+): Promise<{ manualFields: string[] }> {
+    const res = await postAction(`${API_BASE}/library/work/meta`, { workKey, patch, unlock });
+    return { manualFields: (res?.manualFields ?? []) as string[] };
+}
+
+/**
+ * 从零补：优先传已知番号，缺失时把卡片路径递上去让服务端用番号解析器推。
+ */
+export async function createWorkMetaApi(
+    target: string | { workKey?: string; fromPath?: string },
+    patch: Partial<Record<WorkMetaField, string | string[] | null>>,
+): Promise<{ workKey: string; manualFields: string[] }> {
+    const payload = typeof target === 'string'
+        ? { fromPath: target, patch }
+        : { workKey: target.workKey, fromPath: target.fromPath, patch };
+    const res = await postAction(`${API_BASE}/library/work/meta`, payload);
+    return {
+        workKey: String(res?.workKey ?? ''),
+        manualFields: (res?.manualFields ?? []) as string[],
+    };
+}
+
+/**
+ * 演员资料的**唯一表单入口**（新建与编辑同一件事）。
+ * 新建撞到别人的写法 ⇒ 后端 409（该去合并），这里照常抛出。
+ */
+export async function upsertActorProfileApi(input: {
+    actorId?: string | null;
+    canonicalName: string;
+    gender?: 'female' | 'male' | 'unknown';
+    bio?: Record<string, string | string[]>;
+    /** 别名列表（新建写入；编辑传了才同步，保护 merge 别名） */
+    aliases?: string[];
+    /** 头像网址：新建时可直接给；本地图片创建后在主页「更换头像」上传 */
+    avatarUrl?: string;
+}): Promise<{ actorId: string; canonicalName: string; created: boolean; avatarFailed?: boolean }> {
+    const res = await postAction(`${API_BASE}/library/actor/profile`, input);
+    return {
+        actorId: String(res?.actorId ?? ''),
+        canonicalName: String(res?.canonicalName ?? input.canonicalName),
+        created: Boolean(res?.created),
+        avatarFailed: Boolean(res?.avatarFailed),
+    };
+}
+
+/** 「未入库」清单的一行：缓存里认得出番号、但 `works` 表里还没有的目录 */
+export interface NotInLibraryRow {
+    workKey: string;
+    /** 缩略图名（`t-<sig>.enc`，走 /thumb 出口）—— 与演员作品页的 coverThumb 同一套 */
+    coverThumb?: string | null;
+    locations: WorkLocationRow[];
+}
+
+/** 缓存里认得出番号、但还没入库的目录（从零补的候选清单） */
+export async function fetchWorksNotInLibrary(): Promise<NotInLibraryRow[]> {
+    const res = await getAction(`${API_BASE}/library/works/not-in-library`);
+    return (res?.works ?? []) as NotInLibraryRow[];
 }

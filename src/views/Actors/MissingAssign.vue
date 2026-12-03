@@ -78,17 +78,18 @@
                 <span v-if="current.metaSource" class="mq-src">{{ current.metaSource }}</span>
                 <span v-for="loc in current.locations" :key="`${loc.serial}${loc.relPath}`" class="mq-loc"
                     :class="{ off: !loc.online }" :title="loc.path">
-                    {{ loc.online ? loc.path : `#${loc.serial}/${loc.relPath}` }}
+                    {{ loc.online ? loc.path : `#${loc.label || loc.serial}/${loc.relPath}` }}
                 </span>
             </div>
 
             <div class="mq-actors">
                 <div class="mq-lbl">演员{{ batch ? '（同一次绑定应用到全部已选）' : '' }} · 搜不到直接 Enter 新建</div>
                 <n-select v-model:value="picked" size="small" multiple filterable clearable remote tag :options="options"
-                    :loading="searching" placeholder="搜演员名或别名" :render-label="renderLabel" @search="search" />
+                    :loading="searching" placeholder="搜演员名或别名" :render-label="renderActorOption"
+                    @search="search" @update:value="search('')" />
                 <div v-if="lastOp" class="mq-last">
                     <span class="mq-last-text">刚绑定 {{ lastOp.label }} → {{ lastOp.workKeys.length }} 部</span>
-                    <button type="button" class="mq-link" :disabled="undoing" @click="undo">撤销</button>
+                    <button type="button" class="mq-link" :disabled="undoing" @click="undo()">撤销</button>
                 </div>
             </div>
 
@@ -112,15 +113,13 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { h } from 'vue';
 import { NSelect } from 'naive-ui';
-import type { SelectOption } from 'naive-ui';
 import useNotify from '@/hooks/useNotify';
 import { thumbUrl } from '@/utils/thumb';
 import {
     assignWorkActors, unlinkWorkActorApi, type MissingActorWorkRow,
 } from './libraryApi';
-import { useActorPicker, type AssignOption } from './useActorPicker';
+import { renderActorOption, useActorPicker } from './useActorPicker';
 import { useAssignSelection } from './useAssignSelection';
 
 const props = defineProps<{ works: MissingActorWorkRow[] }>();
@@ -168,17 +167,8 @@ function onRowClick(w: MissingActorWorkRow, index: number, e: MouseEvent) {
 
 function offlineNote(w: MissingActorWorkRow): string {
     const off = w.locations.find(l => !l.online);
-    return off ? `离线盘也可绑定 · ${off.path}` : '';
-}
-
-/** 菜单是 teleport 出去的（非 scoped）⇒ 样式内联，只准用 var(--ff-*) */
-function renderLabel(o: SelectOption) {
-    const row = (o as AssignOption).row;
-    if (!row) return String(o.label ?? '');
-    const face = row.avatarThumb
-        ? h('img', { src: thumbUrl(row.avatarThumb), alt: '', style: 'width:20px;height:20px;border-radius:50%;object-fit:cover;flex:0 0 20px;background:var(--ff-raised);' })
-        : h('span', { style: 'width:20px;height:20px;border-radius:50%;flex:0 0 20px;display:inline-flex;align-items:center;justify-content:center;font-size:11px;background:var(--ff-raised);color:var(--ff-text-2);' }, row.canonicalName.slice(0, 1));
-    return h('span', { style: 'display:inline-flex;align-items:center;gap:8px;min-width:0;' }, [face, h('span', { style: 'overflow:hidden;text-overflow:ellipsis;' }, String(o.label ?? ''))]);
+    // 提示里也别甩一串 serial：有别名用别名（锚点本体仍是 loc.path，只是显示换了脸）
+    return off ? `离线盘也可绑定 · #${off.label || off.serial}/${off.relPath}` : '';
 }
 
 function advancePast(key: string) {
@@ -210,13 +200,19 @@ async function bind() {
     if (ok.length) {
         doneKeys.value = new Set([...doneKeys.value, ...ok]);
         drop(ok);
-        lastOp.value = boundIds.length ? { workKeys: ok, actorIds: boundIds, label } : null;
+        const op = boundIds.length ? { workKeys: ok, actorIds: boundIds, label } : null;
+        lastOp.value = op;
         reset();
         if (!batch.value) advancePast(keys[0]);
         emit('bound');
-        notify(fail.size ? 'info' : 'success', '待分配', fail.size
-            ? `已绑定 ${ok.length} 部，${fail.size} 部失败留队`
-            : `已绑定 ${ok.length} 部影片的演员`);
+        notify(
+            fail.size ? 'info' : 'success',
+            '待分配',
+            fail.size
+                ? `已绑定 ${ok.length} 部（${label}），${fail.size} 部失败留队`
+                : `已将 ${label} 绑定到 ${ok.length} 部影片`,
+            op ? { duration: 5000, action: { label: '撤销', onClick: () => undo(op) } } : undefined,
+        );
     }
     if (fail.size) {
         failKeys.value = new Set([...failKeys.value, ...fail]);
@@ -224,8 +220,8 @@ async function bind() {
     }
 }
 
-async function undo() {
-    const op = lastOp.value;
+async function undo(opOverride = lastOp.value) {
+    const op = opOverride;
     if (!op || undoing.value) return;
     undoing.value = true;
     let bad = 0;
@@ -239,7 +235,7 @@ async function undo() {
         }
     }
     undoing.value = false;
-    lastOp.value = null;
+    if (lastOp.value === op) lastOp.value = null;
     emit('bound');
     notify(bad ? 'error' : 'success', '待分配', bad ? `撤销失败 ${bad} 项` : `已撤销 ${op.workKeys.length} 部的绑定`);
 }

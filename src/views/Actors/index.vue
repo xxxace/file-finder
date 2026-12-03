@@ -4,7 +4,7 @@
     <div class="page">
         <ActorProfileView v-if="activeId" :actor-id="activeId" :filling="jobRunning"
             :refresh-tick="profileRefreshTick" @back="closeActor" @merge="onMerge" @fill-avatar="fillOne"
-            @removed-from-wall="onRemovedFromWall" />
+            @removed-from-wall="onRemovedFromWall" @renamed="refreshAll" />
 
         <!-- ⚠️ 用 v-show 不用 v-if：从演员主页返回时，墙必须**原样还在** ——
              滚动位置、已解码的缩略图都靠它保住。v-if 会整片重建（回来先闪一屏空块）。 -->
@@ -26,11 +26,17 @@
 
                     <div class="search-box">
                         <n-icon :component="SearchOutline" :size="14" class="search-ico" />
-                        <input v-model="query" type="text" class="search-input" placeholder="搜演员名字或别名" />
+                        <input v-model="query" type="text" class="search-input" placeholder="搜名字、别名或拼音" />
                         <button v-if="query" type="button" class="search-clear" title="清空" @click="query = ''">
                             <n-icon :component="CloseOutline" :size="13" />
                         </button>
                     </div>
+
+                    <!-- 新建演员：手建的人（素人 / 站点没有的）也上墙（2026-12-02） -->
+                    <button v-if="tab === 'actors'" type="button" class="icon-menu-btn"
+                        v-tip="'新建演员'" aria-label="新建演员" @click="newActorEditor = true">
+                        <n-icon :component="AddOutline" :size="16" />
+                    </button>
 
                     <!-- 「待分配」页签下菜单是空的（那页没有演员名单）⇒ 整个按钮不出现 -->
                     <n-dropdown v-if="wallMenuOptions.length" trigger="click" placement="bottom-end"
@@ -49,7 +55,7 @@
                      共用一个 Transition（同一时刻只有一个在渲染）。 -->
                 <Transition name="seg-pane">
                     <div v-if="tab === 'actors'" key="actors">
-                        <div v-if="loading && !actors.length" class="actor-grid" aria-busy="true">
+                        <div v-if="wallLoading && !actors.length" class="actor-grid" aria-busy="true">
                             <div v-for="i in 12" :key="i" class="actor-card sk-card">
                                 <div class="face sk" />
                                 <div class="card-foot">
@@ -59,7 +65,7 @@
                             </div>
                         </div>
 
-                        <div v-else-if="!actors.length" class="empty-card">
+                        <div v-else-if="!shownActors.length" class="empty-card">
                             <div class="empty-ico">
                                 <n-icon :component="PeopleOutline" :size="28" />
                             </div>
@@ -70,7 +76,7 @@
                         </div>
 
                         <div v-else class="actor-grid">
-                            <button v-for="a in actors.slice(0, actorLimit)" :key="a.actorId" type="button" class="actor-card" @click="openActor(a)">
+                            <button v-for="a in shownActors.slice(0, actorLimit)" :key="a.actorId" type="button" class="actor-card" @click="openActor(a)">
                                 <div class="face">
                                     <img v-if="actorFaceUrl(a)" :src="actorFaceUrl(a)" alt="" loading="lazy" decoding="async" />
                                     <div v-else class="face-placeholder">
@@ -86,14 +92,18 @@
                             </button>
                         </div>
                         <!-- 渐进渲染哨兵：接近视口再追加下一批（useProgressiveList） -->
-                        <div v-if="actors.length > actorLimit" ref="wallSentinel" class="grid-sentinel" aria-hidden="true" />
+                        <div v-if="shownActors.length > actorLimit" ref="wallSentinel" class="grid-sentinel" aria-hidden="true" />
                     </div>
 
                     <!-- 「已移出」= 抓来的男演员 + 主人手动移出的。
                          卡片三行：脸 / 名字 + 「N 部」（前两行是点开区，进演员主页）/ 动作行（性别 · 恢复）。
                          脸**保持原亮度**（认人靠脸，压暗就看不清了 · 主人 2026-12-02 裁决）。 -->
                     <div v-else-if="tab === 'hidden'" key="hidden">
-                        <div v-if="!hidden.length" class="empty-card">
+                        <!-- 这份**不随墙一起加载**：不在墙上的人是低频名单，第一次切过来才拉。
+                             没回来之前不画空态 —— 否则会先闪一行「没有移出的演员」再变出人。 -->
+                        <div v-if="!hiddenLoaded" class="hide-none">正在读取…</div>
+
+                        <div v-else-if="!hidden.length" class="empty-card">
                             <div class="empty-ico">
                                 <n-icon :component="EyeOffOutline" :size="28" />
                             </div>
@@ -107,17 +117,21 @@
 
                         <template v-else>
                             <!-- 性别过滤：两枚等价开关，再点当前这枚 = 取消（回到全部）。
-                                 只在「已移出」里出现 —— 墙上全是女的，筛了也没意义。 -->
-                            <div class="hide-filter" role="group" aria-label="按性别筛选已移出的演员">
+                                 只在「已移出」里出现 —— 墙上全是女的，筛了也没意义。
+                                 数字取**搜索之后**那份：写着「女 12」却只列出 2 位，比没有数字更糊涂。 -->
+                            <div v-if="matchedHidden.length" class="hide-filter" role="group" aria-label="按性别筛选已移出的演员">
                                 <button v-for="f in hideFilterOptions" :key="f.value" type="button" class="hide-chip"
                                     :class="{ on: hideFilter === f.value }" :aria-pressed="hideFilter === f.value"
                                     @click="toggleHideFilter(f.value)">
-                                    {{ f.label }}<span class="hide-chip-n">{{ f.count }}</span>
+                                    <n-icon :component="f.value === 'female' ? FemaleOutline : MaleOutline" :size="12"
+                                        :class="f.value === 'female' ? 'gender-female' : 'gender-male'" />
+                                    <span>{{ f.label }}</span>
+                                    <span class="hide-chip-n">{{ f.count }}</span>
                                 </button>
                             </div>
 
                             <div v-if="!hiddenShown.length" class="hide-none">
-                                没有{{ hideFilter === 'female' ? '女' : '男' }}演员
+                                {{ matchedHidden.length ? `没有${hideFilter === 'female' ? '女' : '男'}演员` : '没有匹配的演员' }}
                             </div>
                             <div v-else class="actor-grid off-grid">
                                 <div v-for="a in hiddenShown" :key="a.actorId" class="actor-card">
@@ -156,7 +170,7 @@
                         </template>
                     </div>
 
-                    <div v-else-if="!missing.length" key="missing-empty" class="empty-card">
+                    <div v-else-if="tab === 'missing' && !missing.length" key="missing-empty" class="empty-card">
                         <div class="empty-ico">
                             <n-icon :component="CheckmarkCircleOutline" :size="28" />
                         </div>
@@ -168,7 +182,40 @@
                          弹窗一来一回的摩擦换掉 —— 勾选 n 部 → 输演员 → 一次绑定。
                          ⚠️ 必须是 Transition 的直接子节点：外面包一层 div 会断掉 .mq 的
                          height:100%（父级变成 auto 高度，分栏被压塌）。 -->
-                    <MissingAssign v-else key="missing" :works="missing" @bound="reloadAll" />
+                    <MissingAssign v-else-if="tab === 'missing'" key="missing" :works="missing" @bound="refreshAll" />
+                    <!-- ⚠️ 必须用 v-else-if 接住上面那条链：Transition 只认"单条 v-if 链"，
+                         中间再起一个 v-if 就会拆成多个子节点（vite:vue 直接报错）。 -->
+                    <!-- 未入库（2026-12-02）：从零补的候选清单。封面卡版式 —— 光给番号没法认出是哪部片
+                         （2026-12-02 主人反馈），封面走 /thumb 出口与作品页同一套。每条锚着缓存里的真实
+                         目录 ⇒ 位置不用写，建完资料派生索引自动接上。 -->
+                    <div v-else-if="tab === 'unknown'" key="unknown" class="unknown-list">
+                        <div v-if="!unknownLoaded" class="hide-none">正在读取…</div>
+                        <div v-else-if="!notInLibrary.length" class="unknown-empty">
+                            缓存里没有"认得出番号但未入库"的目录 —— 都已经入库了
+                        </div>
+                        <div v-else class="unknown-grid">
+                            <div v-for="r in notInLibrary" :key="r.workKey" class="unknown-card">
+                                <div class="uk-cover">
+                                    <img v-if="r.coverThumb" :src="thumbUrl(r.coverThumb)" alt="" loading="lazy" decoding="async" />
+                                    <div v-else class="uk-cover-none">
+                                        <n-icon :component="FilmOutline" :size="24" />
+                                        <span>无封面</span>
+                                    </div>
+                                </div>
+                                <div class="uk-body">
+                                    <div class="uk-head">
+                                        <span class="mono uk-key" :title="r.workKey">{{ r.workKey }}</span>
+                                        <button type="button" class="uk-btn" @click="openCreateMeta(r)">
+                                            填写资料
+                                        </button>
+                                    </div>
+                                    <span class="uk-loc" :title="r.locations[0]?.path">
+                                        {{ locLine(r) }}
+                                    </span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
                 </Transition>
             </main>
         </div>
@@ -177,60 +224,96 @@
             :actor-name="aliasFor?.canonicalName ?? ''" @merged="onAliasChanged" />
         <AvatarFillPanel v-model:show="taskPanelShow" :job="activeJob" @control="onControlJob"
             @retry="onRetryFailed" @skip="onSkipActors" @open-actor="openActorById" />
+        <!-- 新建演员（编辑走演员主页的 ⋯，同一张表单） -->
+        <ActorEditModal v-model:show="newActorEditor" :actor="null" @saved="onActorCreated" />
+        <!-- 作品资料从零补：直接传 workKey（位置只做兜底展示） -->
+        <WorkMetaEditModal v-model:show="unknownCreate.show" :work="null"
+            :work-key="unknownCreate.workKey" :from-path="unknownCreate.fromPath" @saved="reloadNotInLibrary" />
     </div>
 </template>
 
 <script setup lang="ts">
 /**
- * 数据只有两路（演员列表 / 待分配清单），都走 `/library/*`，**零读盘**：
- * 拔着盘也能把人物关系整理完。
+ * 演员墙 / 已移出 / 待分配 / 未入库 统一走 `/library/*`，**零读盘**：
+ * 拔着盘也能把人物关系与资料整理完。
  */
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { NDropdown, NIcon } from 'naive-ui';
 import {
-    CheckmarkCircleOutline, CloseOutline, EllipsisHorizontal, EyeOffOutline, PeopleOutline, SearchOutline,
-    SparklesOutline,
+    AddOutline, CheckmarkCircleOutline, CloseOutline, EllipsisHorizontal, EyeOffOutline, FemaleOutline, FilmOutline,
+    MaleOutline, PeopleOutline, SearchOutline, SparklesOutline,
 } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
 import useProgressiveList from '@/hooks/useProgressiveList';
+import { thumbUrl } from '@/utils/thumb';
 import FfSegment from '@/components/FfSegment/index.vue';
 import ActorAliasModal from './ActorAliasModal.vue';
 import ActorProfileView from './ActorProfileView.vue';
 import AvatarFillPanel from './AvatarFillPanel.vue';
 import MissingAssign from './MissingAssign.vue';
+import ActorEditModal from './ActorEditModal.vue';
+import WorkMetaEditModal from '../FileFinder/WorkMetaEditModal.vue';
 import { actorFaceUrl } from './actorFace';
+import { buildIndex, matchIndex } from './actorSearch';
 import {
     controlAvatarFillJob, fetchActors, fetchAvatarFillJob, fetchHiddenActors,
-    fetchMissingActorWorks, fillActorAvatars, setActorAvatarSkipApi, setActorWallHiddenApi,
-    type ActorDetailRow, type ActorSummaryRow, type AvatarFillJobSnapshot, type MissingActorWorkRow,
+    fetchMissingActorWorks, fetchWorksNotInLibrary, fillActorAvatars, setActorAvatarSkipApi,
+    setActorWallHiddenApi, type ActorDetailRow, type ActorSummaryRow, type AvatarFillJobSnapshot,
+    type MissingActorWorkRow, type NotInLibraryRow,
 } from './libraryApi';
 
 const notify = useNotify();
 const route = useRoute();
 const router = useRouter();
-const tab = ref<'actors' | 'missing' | 'hidden'>('actors');
-/** 分段控件三枚（FfSegment 徽标数字实时跟随） */
+const tab = ref<'actors' | 'missing' | 'hidden' | 'unknown'>('actors');
+/** 分段控件三枚（FfSegment 徽标数字实时跟随）。
+ *  「已移出」没加载过就不给数字 —— 显示一个假的 0 比不显示更糟。 */
 const segOptions = computed(() => [
     { label: '全部演员', value: 'actors', badge: actors.value.length },
     { label: '待分配', value: 'missing', badge: missing.value.length },
-    { label: '已移出', value: 'hidden', badge: hidden.value.length },
+    { label: '已移出', value: 'hidden', badge: hiddenLoaded.value ? hidden.value.length : undefined },
+    { label: '未入库', value: 'unknown', badge: unknownLoaded.value ? notInLibrary.value.length : undefined },
 ]);
 const query = ref('');
-const loading = ref(true);
+/** 只在**第一次**取墙时用：之后切页签/刷新都保留旧列表静默替换，不闪骨架 */
+const wallLoading = ref(true);
 const actors = ref<ActorSummaryRow[]>([]);
 const missing = ref<MissingActorWorkRow[]>([]);
+/** 未入库：缓存里认得出番号、但 works 表还没有的目录 —— 从零补的候选清单 */
+const notInLibrary = ref<NotInLibraryRow[]>([]);
+const unknownLoaded = ref(false);
 /** 已移出：抓来的男演员 + 主人手动移出的（含女演员）。判据在服务端，这里只管画 */
 const hidden = ref<ActorSummaryRow[]>([]);
+/** 已移出**第一次**读完之前不画空态（否则先闪一行「没有移出的演员」再变出人） */
+const hiddenLoaded = ref(false);
+
+/**
+ * 搜索全在本地（`actorSearch.ts`）：主名 / 别名 / 拼音首字母一条判据，零请求。
+ * 索引按列表建一次，`query` 变化只是内存过滤 —— 所以也不再需要防抖。
+ */
+const wallIndex = computed(() => buildIndex(actors.value));
+const hiddenIndex = computed(() => buildIndex(hidden.value));
+/** 墙上真正要画的那份（已过搜索） */
+const shownActors = computed(() => matchIndex(wallIndex.value, query.value));
+/** 已移出里命中搜索的那份（性别过滤在它之上再叠一层） */
+const matchedHidden = computed(() => matchIndex(hiddenIndex.value, query.value));
+
 /** 「已移出」里的性别过滤：null = 不看性别；再点当前这枚就清掉 */
 const hideFilter = ref<'female' | 'male' | null>(null);
 
 const hideFilterOptions = computed(() => [
-    { label: '女', value: 'female' as const, count: hidden.value.filter(a => a.gender === 'female').length },
-    { label: '男', value: 'male' as const, count: hidden.value.filter(a => a.gender === 'male').length },
+    {
+        label: '女', value: 'female' as const,
+        count: matchedHidden.value.filter(a => a.gender === 'female').length,
+    },
+    {
+        label: '男', value: 'male' as const,
+        count: matchedHidden.value.filter(a => a.gender === 'male').length,
+    },
 ]);
 const hiddenShown = computed(() =>
-    (hideFilter.value ? hidden.value.filter(a => a.gender === hideFilter.value) : hidden.value));
+    (hideFilter.value ? matchedHidden.value.filter(a => a.gender === hideFilter.value) : matchedHidden.value));
 
 function toggleHideFilter(g: 'female' | 'male') {
     hideFilter.value = hideFilter.value === g ? null : g;
@@ -240,6 +323,7 @@ function toggleHideFilter(g: 'female' | 'male') {
  * 过滤的那一侧清零了就自动取消过滤。
  * 不加这条会出现：恢复完最后一位男演员 → 过滤停在「男」→ 之后新移出的女演员
  * 明明在清单里却不显示（只有两种性别，`女` 上还写着 3）。
+ * ⚠️ 看的是 `hidden`（数据本身）而不是 `matchedHidden`：搜索也该能被这条悄悄清掉过滤。
  */
 watch(hidden, (rows) => {
     const f = hideFilter.value;
@@ -248,8 +332,9 @@ watch(hidden, (rows) => {
 
 const filling = ref(false);
 
-/** 演员墙渐进渲染：滚近底部再追加（DOM 总量 = 滚到过的位置） */
-const { limit: actorLimit, sentinel: wallSentinel } = useProgressiveList(computed(() => actors.value.length));
+/** 演员墙渐进渲染：滚近底部再追加（DOM 总量 = 滚到过的位置）。总数取**过滤后**那份，
+ *  否则从搜索里清空关键词时 limit 还停在上一轮的大数字上。 */
+const { limit: actorLimit, sentinel: wallSentinel } = useProgressiveList(computed(() => shownActors.value.length));
 
 const activeId = ref('');
 /** 唯一滚动容器（页头不在里面，滚动条才不会被顶到 header 那一行去） */
@@ -258,6 +343,30 @@ const bodyRef = ref<HTMLElement | null>(null);
 let wallScrollTop = 0;
 const profileRefreshTick = ref(0);
 const aliasShow = ref(false);
+/** 新建演员弹窗（编辑走演员主页的 ⋯，同一张表单） */
+const newActorEditor = ref(false);
+
+/** 建完直接进她的主页 —— 立刻能看到"她在墙上了"，不用再去墙里找 */
+function onActorCreated(actorId: string) {
+    void refreshAll();
+    if (actorId) openActorById(actorId);
+}
+
+/** 从零补：直接带已知番号（位置仅作兜底） */
+const unknownCreate = ref({ show: false, workKey: '', fromPath: '' });
+
+function openCreateMeta(row: NotInLibraryRow) {
+    unknownCreate.value = { show: true, workKey: row.workKey, fromPath: row.locations[0]?.path ?? '' };
+}
+
+/** 位置行显示：`#别名/路径`（与演员主页同一种写法），同一部片还有别处再标 `+N`。
+ *  `path` 仍是真锚点（title 上），显示层永远不拿它当数据。 */
+function locLine(row: NotInLibraryRow): string {
+    const loc = row.locations[0];
+    if (!loc) return '位置未知';
+    const base = `#${loc.label || loc.serial}/${loc.relPath}`;
+    return row.locations.length > 1 ? `${base} +${row.locations.length - 1} 处` : base;
+}
 const aliasFor = ref<ActorDetailRow | null>(null);
 
 // ── 补头像任务实时进度轮询 ────────────────────────────────────────────────
@@ -308,9 +417,9 @@ async function pollJob(jobId: string) {
         activeJob.value = snap;
         if (snap && snap.progress.hits > lastObservedHits) {
             lastObservedHits = snap.progress.hits;
-            void reloadActors();
-            // 「已移出」也能单人补头像 ⇒ 每拿到一张也要刷这一路，否则那边一直显示首字
-            void reloadHidden();
+            void reloadWall();
+            // 「已移出」也能单人补头像 ⇒ 已经加载过就一起刷，否则那边一直显示首字
+            if (hiddenLoaded.value) void reloadHidden();
             profileRefreshTick.value += 1;
         }
         if (snap && (snap.status === 'running' || snap.status === 'paused')) {
@@ -319,7 +428,7 @@ async function pollJob(jobId: string) {
         }
         if (snap) {
             notify(snap.status === 'error' ? 'error' : 'success', '演员', snap.message || '头像补齐已结束');
-            await reloadAll();
+            await refreshAll();
             profileRefreshTick.value += 1;
         }
     } catch {
@@ -355,7 +464,7 @@ async function onSkipActors(ids: string[]) {
     try {
         await Promise.all(ids.map((id) => setActorAvatarSkipApi(id, true)));
         notify('success', '演员', `已标记 ${ids.length} 位不再自动补，墙上显示默认占位图`);
-        await reloadActors();
+        await reloadWall();
     } catch (e) {
         notify('error', '演员', String(e));
     }
@@ -380,7 +489,7 @@ function onRemovedFromWall() {
     2026-12-02：**补的就是当前页签看见的人**，所以文案带上页签名；
     「待分配」这一页没有演员名单 ⇒ 整个 ⋯ 不出现（菜单里本来也只有这一项）。 */
 const wallMenuOptions = computed(() => {
-    if (tab.value === 'missing') return [];
+    if (tab.value === 'missing' || tab.value === 'unknown') return [];
     const scopeName = tab.value === 'hidden' ? '已移出' : '全部演员';
     return [
         {
@@ -397,17 +506,18 @@ function onWallMenu(key: string) {
 
 onBeforeUnmount(() => {
     stopJobPoll();
-    window.clearTimeout(searchTimer); // 防抖搜索的尾巴：卸载后不该再发请求、再改 ref
 });
 
-async function reloadActors() {
+async function reloadWall() {
     try {
         // 0 部作品的也上墙（主人 2026-12-02 裁决：这个条件不要了）。
         // 必须一起去掉：墙上曾是 `minWorks=1`，而「已移出」没有这个门槛 ⇒
         // 恢复一位 0 部演员，她会从两个清单里同时消失。
-        actors.value = await fetchActors(query.value.trim());
+        actors.value = await fetchActors();
     } catch (e) {
         notify('error', '演员', String(e));
+    } finally {
+        wallLoading.value = false;
     }
 }
 
@@ -419,21 +529,51 @@ async function reloadMissing() {
     }
 }
 
+
+/** 未入库清单：派生索引 − works 表。不缓存"没加载过"以外的状态，每次切进来都拉最新的 */
+async function reloadNotInLibrary() {
+    try {
+        notInLibrary.value = await fetchWorksNotInLibrary();
+    } catch (e) {
+        notify('error', '未入库', String(e));
+    } finally {
+        unknownLoaded.value = true;
+    }
+}
+/**
+ * 已移出：**只在真的要看它时拉**（首次切过去 / 之后每次切回）。
+ * 它和墙是两份互斥名单，墙上的人再多也不该拖着这份一起等。
+ */
 async function reloadHidden() {
     try {
-        hidden.value = await fetchHiddenActors(query.value.trim());
+        hidden.value = await fetchHiddenActors();
     } catch (e) {
         notify('error', '演员', String(e));
+    } finally {
+        // 失败也让空态出来：卡在「正在读取…」比"没人 + 一条报错提示"更让人以为程序死了
+        hiddenLoaded.value = true;
     }
 }
 
-async function reloadAll() {
-    loading.value = true;
-    try {
-        await Promise.all([reloadActors(), reloadMissing(), reloadHidden()]);
-    } finally {
-        loading.value = false;
-    }
+/**
+ * 切页签就重取这一路 —— 别处（演员主页、合并、补头像）改完库，
+ * 切回来必须是最新的，而不是进页面那一刻的快照。
+ */
+function loadTab(t: 'actors' | 'missing' | 'hidden' | 'unknown'): Promise<void> {
+    if (t === 'hidden') return reloadHidden();
+    if (t === 'missing') return reloadMissing();
+    if (t === 'unknown') return reloadNotInLibrary();
+    return reloadWall();
+}
+
+/** 全刷：只刷**已经加载过**的那几路 —— 一次合并不该顺手把没看过的名单也拉下来 */
+async function refreshAll(): Promise<void> {
+    await Promise.all([
+        reloadWall(),
+        reloadMissing(),
+        hiddenLoaded.value ? reloadHidden() : undefined,
+        unknownLoaded.value ? reloadNotInLibrary() : undefined,
+    ]);
 }
 
 /** 从「已移出」恢复一位：回到墙上（当初按男演员移出的，服务端顺带撤掉标记） */
@@ -441,7 +581,7 @@ async function restoreToWall(a: ActorSummaryRow) {
     try {
         await setActorWallHiddenApi(a.actorId, false);
         notify('success', '演员', `已将「${a.canonicalName}」恢复到演员墙`);
-        await reloadAll();
+        await refreshAll();
     } catch (e) {
         notify('error', '演员', String(e));
     }
@@ -477,15 +617,14 @@ function fillHiddenAvatar(a: ActorSummaryRow) {
     void startFill({ ids: [a.actorId] });
 }
 
-/** 防抖搜索：180ms 后向服务端按名字/别名过滤（墙上与已移出共用同一个搜索框） */
-let searchTimer = 0;
+/** 过滤是即时的（内存 indexOf）：但列表一变，原来的滚动位置就失去意义 ——
+ *  人在深处输入会看到一片空白，以为没搜到。所以每次改关键词都回到顶部。 */
 watch(query, () => {
-    window.clearTimeout(searchTimer);
-    searchTimer = window.setTimeout(() => {
-        void reloadActors();
-        void reloadHidden();
-    }, 180);
+    if (bodyRef.value) bodyRef.value.scrollTop = 0;
 });
+
+/** 切页签：重取这一路（拿最新的），已移出因此是懒加载 —— 第一次切过去才拉 */
+watch(tab, (t) => { void loadTab(t); });
 
 function openActor(a: ActorSummaryRow) {
     // 进主页前记下墙滚到哪了 —— v-show 隐藏时滚动容器被销毁，scrollTop 会归零。
@@ -498,10 +637,10 @@ async function closeActor() {
     if (route.query.id) {
         void router.replace({ path: '/actors' });
     }
-    // 等墙重新显示、布局生效后再落回原位；放在 reloadAll 前面，因为列表长度不变时它不改变高度。
+    // 等墙重新显示、布局生效后再落回原位；放在 refreshAll 前面，因为列表长度不变时它不改变高度。
     await nextTick();
     if (bodyRef.value) bodyRef.value.scrollTop = wallScrollTop;
-    void reloadAll();
+    void refreshAll();
 }
 
 function onMerge(actor: ActorDetailRow) {
@@ -511,7 +650,7 @@ function onMerge(actor: ActorDetailRow) {
 
 /** 弹窗关闭后统一刷新：合并要给到目标演员，只加别名则留在原地 */
 async function onAliasChanged(target: ActorDetailRow | null) {
-    await reloadAll();
+    await refreshAll();
     if (target) {
         activeId.value = target.actorId;
     }
@@ -557,8 +696,14 @@ function openFromQuery() {
     activeId.value = id;
 }
 
-onMounted(() => { void reloadAll(); openFromQuery(); });
-onActivated(() => { void reloadAll(); openFromQuery(); });
+/** 进页面 / 从演员主页回来：刷**已加载过**的那几路（已移出没看过就不拉） */
+function enterPage() {
+    void refreshAll();
+    openFromQuery();
+}
+
+onMounted(enterPage);
+onActivated(enterPage);
 </script>
 
 <style lang="less" scoped>
@@ -1009,6 +1154,9 @@ onActivated(() => { void reloadAll(); openFromQuery(); });
     }
 }
 
+.gender-female { color: var(--ff-gender-female); }
+.gender-male { color: var(--ff-gender-male); }
+
 .hide-chip-n {
     color: inherit;
     font-variant-numeric: tabular-nums;
@@ -1055,5 +1203,127 @@ onActivated(() => { void reloadAll(); openFromQuery(); });
     transition: background-color 140ms var(--ff-ease-move);
 
     &:hover { background: var(--ff-ctl-hover); }
+}
+
+/* ── 未入库（从零补候选清单） ─────────────────────────────────────────
+   与 .actor-grid.off-grid / .actor-card 完全同一套玻璃卡 DNA：
+   6 列网格（5 个 gap × 12px = 60px），内边距 var(--ff-sp-2) 包住圆角封面，
+   16:10 横版封面 + 两行紧凑卡脚（番号 + 填写资料 | 所在路径）。 */
+.unknown-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(max(140px, calc((100% - 60px) / 6)), 1fr));
+    gap: var(--ff-sp-3);
+}
+
+.unknown-card {
+    position: relative;
+    padding: var(--ff-sp-2);
+    border-radius: var(--ff-radius-card);
+    background: var(--ff-glass-bg);
+    box-shadow: var(--ff-glass-shadow);
+    display: flex;
+    flex-direction: column;
+    gap: var(--ff-sp-2);
+    transition: transform 160ms var(--ff-ease-move), box-shadow 160ms var(--ff-ease-move);
+    content-visibility: auto;
+    contain-intrinsic-size: auto 190px;
+
+    &:hover {
+        transform: translateY(-2px);
+        box-shadow: var(--ff-shadow-1), inset 0 0 0 1px var(--ff-highlight-line);
+    }
+}
+
+/* 横版封面：16:10 与演员主页作品卡同比例，圆角与 .face 一致 */
+.uk-cover {
+    position: relative;
+    aspect-ratio: 16 / 10;
+    border-radius: var(--ff-radius-ctl);
+    overflow: hidden;
+    background: var(--ff-raised);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+    }
+}
+
+.uk-cover-none {
+    width: 100%;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    color: var(--ff-text-2);
+    font-size: var(--ff-fs-meta);
+}
+
+.uk-body {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 0 2px 2px;
+    min-width: 0;
+}
+
+.uk-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    min-width: 0;
+}
+
+.uk-key {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--ff-fs-body);
+    font-weight: 500;
+    color: var(--ff-text-1);
+}
+
+.uk-loc {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--ff-fs-eyebrow);
+    color: var(--ff-text-2);
+}
+
+/* 动作键与 .work-badge / .sex-tag 同源：玻璃底 + 发丝边 */
+.uk-btn {
+    flex: 0 0 auto;
+    padding: 1px 7px;
+    border: 0;
+    border-radius: var(--ff-radius-pill, 6px);
+    background: var(--ff-tag-glass-bg);
+    box-shadow: inset 0 0 0 1px var(--ff-tag-glass-line);
+    color: var(--ff-text-1);
+    font-size: var(--ff-fs-eyebrow);
+    font-family: var(--ff-font);
+    cursor: pointer;
+    transition: background-color 140ms var(--ff-ease-move), box-shadow 140ms var(--ff-ease-move);
+
+    &:hover {
+        background: var(--ff-ctl-hover);
+        box-shadow: inset 0 0 0 1px var(--ff-highlight-line);
+    }
+}
+
+.unknown-empty {
+    padding: var(--ff-sp-6) 0;
+    text-align: center;
+    font-size: var(--ff-fs-meta);
+    color: var(--ff-text-2);
 }
 </style>

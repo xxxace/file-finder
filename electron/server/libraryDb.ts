@@ -5,7 +5,7 @@ import path from 'node:path';
 import config from '../config';
 import { ALIAS_MAP } from './assistant/gfriends';
 import type { HitRecord } from './assistant/hits';
-import { normalizeActorName, relOfPath } from './assistant/textNormalize';
+import { normalizeActorName } from './assistant/textNormalize';
 import { rebuildWorkTagsInConn } from './libraryTags';
 
 /**
@@ -53,17 +53,18 @@ function applyPragmasAndSchema(conn: DatabaseSync): void {
             created_at INTEGER
         );
 
-        CREATE TABLE IF NOT EXISTS work_locations (
-            serial TEXT NOT NULL,
-            rel_path TEXT NOT NULL,
-            work_key TEXT NOT NULL,
-            kind TEXT NOT NULL,
-            last_seen_at INTEGER,
-            PRIMARY KEY (serial, rel_path)
-        );
+        -- work_locations 已删（2026-12-02）：位置从扫描缓存派生（见 locationIndex.ts）。
+        -- 老库里那张表在下方 migrateAwayWorkLocations 里 DROP。
 
-        CREATE INDEX IF NOT EXISTS idx_work_locations_work_key
-            ON work_locations (work_key);
+        -- 解绑账（2026-12-02）：手动从一部片移除的演员，重抓不再加回来。
+        -- 这是**主人的裁定**（"这个人不该在这部片里"），不是缓存 —— 所以独立于 work_locations 存在，
+        -- 清资料也不清它；把人重新手动绑回去的那一下会自动销账。
+        CREATE TABLE IF NOT EXISTS work_actor_exclusions (
+            work_key TEXT NOT NULL,
+            actor_id TEXT NOT NULL,
+            created_at INTEGER NOT NULL,
+            PRIMARY KEY (work_key, actor_id)
+        );
 
         CREATE TABLE IF NOT EXISTS actors (
             actor_id TEXT PRIMARY KEY,
@@ -196,6 +197,18 @@ function applyPragmasAndSchema(conn: DatabaseSync): void {
     if (!cols.some((c) => c.name === 'wall_hidden')) {
         conn.exec('ALTER TABLE actors ADD COLUMN wall_hidden INTEGER NOT NULL DEFAULT 0');
     }
+
+    /**
+     * `works` 上被主人手改过的字段名（JSON 数组，如 `["title","summary"]`）。
+     *
+     * ⚠️ 单独一列而不是给每个字段加一个 `*_locked`：字段有 6 个，加 6 列就等于 6 处要同步；
+     *    而"哪些是人改的"是一件事，一件事只该有一个落点。
+     * 判据：重抓（`upsertWorkAndActors`）遇到这里列出的字段，一律保留库里的值，不覆盖。
+     */
+    const workCols = conn.prepare('PRAGMA table_info(works)').all() as Array<{ name: string }>;
+    if (!workCols.some((c) => c.name === 'manual_fields_json')) {
+        conn.exec('ALTER TABLE works ADD COLUMN manual_fields_json TEXT');
+    }
 }
 
 function openSqliteConnection(filePath: string): DatabaseSync {
@@ -301,31 +314,15 @@ function seedAliasMap(conn: DatabaseSync): void {
 }
 
 /**
- * 一次性迁移：把 `work_locations.rel_path` 里混进来的 `\` 归一成 `/`。
+ * 一次性撤掉 `work_locations`（2026-12-02）。
  *
- * ⚠️ 判据（`relOfPath`）：rel_path 只允许 `/` 分隔、无首尾分隔符。历史上有 7 行是
- *    `父目录\子目录/文件名`（某条生产路径用了 `path.join` 再和 `/` 拼）。
- *    **不只是显示难看**：`PRIMARY KEY (serial, rel_path)` 会把它和规范形式当成两行，
- *    同一位置存两份、按路径反查会落空。
- * ⚠️ 归一后若与已有行撞键 ⇒ **丢掉脏的那条**：同一位置留一份就够。
- * 空跑成本：`instr` 一次全表扫（706 行，微秒级）；修完再跑就是 0 行。
+ * 那张表是扫描缓存的二手拷贝，四处手写必然漏（实测缓存知 127 处多副本，表里只有 57）。
+ * 位置现在从缓存派生，这张表留着只会让人以为它是真相源 ⇒ 直接删。
+ *
+ * ⚠️ 只删"位置"，不碰 works / work_actors / work_tags / actor_* —— 那些是资料与关系，不是缓存。
  */
-function normalizeWorkLocationRels(conn: DatabaseSync): void {
-    const dirty = conn.prepare(
-        'SELECT serial, rel_path FROM work_locations WHERE instr(rel_path, char(92)) > 0',
-    ).all() as Array<{ serial: string; rel_path: string }>;
-    if (!dirty.length) return;
-
-    const exists = conn.prepare('SELECT 1 FROM work_locations WHERE serial = ? AND rel_path = ?');
-    const update = conn.prepare('UPDATE work_locations SET rel_path = ? WHERE serial = ? AND rel_path = ?');
-    const drop = conn.prepare('DELETE FROM work_locations WHERE serial = ? AND rel_path = ?');
-
-    for (const row of dirty) {
-        const clean = relOfPath(row.rel_path);
-        if (!clean || clean === row.rel_path) continue;
-        if (exists.get(row.serial, clean)) drop.run(row.serial, row.rel_path);
-        else update.run(clean, row.serial, row.rel_path);
-    }
+function migrateAwayWorkLocations(conn: DatabaseSync): void {
+    conn.exec('DROP TABLE IF EXISTS work_locations');
 }
 
 /**
@@ -507,9 +504,8 @@ export async function initLibraryDb(dataDir?: string): Promise<void> {
         await migrateLegacyAssistantHits(targetDir, conn);
         await migrateLegacyJavbusActresses(targetDir, conn);
 
-        // rel_path 归一（混进过 `\` 的旧行），写盘侧已在 `upsertWork` 卡住，这里补历史
         runInTransaction(conn, () => {
-            normalizeWorkLocationRels(conn);
+            migrateAwayWorkLocations(conn);
         });
 
         // 类型归一：词表版本变了（或库里有没归一的旧记录）就整体重算

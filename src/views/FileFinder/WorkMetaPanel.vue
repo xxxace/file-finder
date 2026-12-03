@@ -11,10 +11,14 @@
             <div class="sk sk-line sk-short" />
         </div>
 
-        <!-- 没有资料时**什么都不画**：浮层那边会把资料栏整条收起（判据在 `showInfo`）。
-             这里不再有"暂无入库资料"的空态 —— 卡片根本不出场，比用一句话解释更干净。 -->
+        <!-- 有资料 -->
         <template v-else-if="work">
             <header class="mp-head">
+                <!-- 编辑资料：静息不可见，hover / focus 才现（与演员区的 ＋ 同一条规矩） -->
+                <button type="button" class="panel-act head-act" v-tip="'编辑资料'" aria-label="编辑作品资料"
+                    @click="emit('edit-meta')">
+                    <n-icon :component="CreateOutline" :size="13" />
+                </button>
                 <h2 class="mp-title" :title="work.title || work.workKey">{{ work.title || work.workKey }}</h2>
                 <div class="mp-sub">
                     <span class="mono code-text">{{ work.workKey }}</span>
@@ -52,6 +56,15 @@
             <section v-if="work.actors.length" class="mp-block">
                 <div class="block-head">
                     <h3>演员</h3>
+                    <!-- 静息不可见，hover 或键盘 focus 才现（2026-12-02）：
+                         2026-11-29 那条「浮层不放编辑动作」要的是**一进来只看见片子本身**，
+                         不是"永不可编辑"。改字段 / 清资料仍然不在这一层。
+                         ⚠️ 整块 `v-if="work.actors.length"` 保留：0 演员的作品走「待分配」那条路，
+                            不要为了挂这个按钮把空块留在资料卡上。 -->
+                    <button type="button" class="panel-act" v-tip="'补演员 / 移除错的'"
+                        aria-label="编辑本片演员" @click="emit('edit-actors')">
+                        <n-icon :component="AddOutline" :size="13" />
+                    </button>
                 </div>
                 <div class="actor-chips">
                     <button v-for="a in work.actors" :key="a.actorId" type="button" class="chip"
@@ -84,17 +97,19 @@
                     <button v-for="loc in work.locations" :key="`${loc.serial}${loc.relPath}`" type="button"
                         class="loc-row" :class="{ off: !loc.online }" :title="loc.path" @click="openLocation(loc)">
                         <span class="loc-kind">{{ loc.kind === 'bare-file' ? '文件' : '目录' }}</span>
-                        <span class="loc-path mono">{{ loc.online ? loc.path : `#${loc.serial}/${loc.relPath}` }}</span>
+                        <!-- 离线时 serial 是一串没人认得的数字 ⇒ 用主人录的盘别名；
+                             `loc.path` 仍是真正的锚点（#serial/...），只是**显示**换了脸。 -->
+                        <span class="loc-path mono">{{ loc.online ? loc.path : `#${loc.label || loc.serial}/${loc.relPath}` }}</span>
                         <span class="loc-act">{{ loc.online ? (loc.kind === 'bare-file' ? '播放' : '打开') : '离线' }}</span>
                     </button>
                 </div>
             </section>
         </template>
 
-        <!-- 这里刻意**没有任何编辑动作**（原「分配 / 编辑」「清除资料」已移除，2026-11-29）：
+        <!-- 2026-12-02：演员区多了一个 ＋（静息不可见）。除此之外仍然**没有任何编辑动作** ——
+             原「分配 / 编辑」「清除资料」的移除（2026-11-29）继续有效：
              这是沉浸浏览的前台，一进来就该只看见片子本身。
-             演员分配在「演员」页有入口；清除资料的端点（`/library/work/meta/clear`）保留，
-             但不再挂在这个浮层上。 -->
+             清除资料的端点（`/library/work/meta/clear`）保留，但不再挂在这个浮层上。 -->
     </div>
 </template>
 
@@ -102,7 +117,7 @@
 import { computed } from 'vue';
 import { ipcRenderer } from 'electron';
 import { NIcon } from 'naive-ui';
-import { FemaleOutline, MaleOutline } from '@vicons/ionicons5';
+import { AddOutline, CreateOutline, FemaleOutline, MaleOutline } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
 import { thumbUrl } from '@/utils/thumb';
 import type { WorkDetailRow, WorkLocationRow } from '@/views/Actors/libraryApi';
@@ -115,6 +130,10 @@ const props = defineProps<{
 const emit = defineEmits<{
     'open-actor': [string];
     'refresh-work': [];
+    /** 演员区 ＋：交给宿主开编辑弹窗（这一层不持有"谁能改库"的判断） */
+    'edit-actors': [];
+    /** 标题区铅笔：编辑作品的资料字段 */
+    'edit-meta': [];
 }>();
 
 const notify = useNotify();
@@ -158,6 +177,7 @@ async function openLocation(loc: WorkLocationRow) {
 .sk-short { width: 64%; }
 
 .mp-head {
+    position: relative;   /* 标题右上角那枚铅笔是绝对定位，不参与标题的排版 */
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -165,6 +185,7 @@ async function openLocation(loc: WorkLocationRow) {
 
 .mp-title {
     margin: 0;
+    padding-right: 22px;   /* 给右上角那枚铅笔留位，长标题不会压到它下面 */
     font-size: 18px;
     font-weight: 600;
     line-height: 1.4;
@@ -234,6 +255,42 @@ async function openLocation(loc: WorkLocationRow) {
     overflow: hidden;
 }
 
+/* 资料卡上的编辑入口（演员区 ＋ / 标题区铅笔）：**静息不可见**，hover 或键盘 focus 才现。
+   ⚠️ 不能用 display:none —— 那样键盘永远 tab 不到，等于对键盘用户不存在。
+   判据（2026-11-29 主人裁决）：一进来看见的只有片子本身，不是一排按钮。 */
+.panel-act {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--ff-text-2);
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 140ms var(--ff-ease-move), color 140ms var(--ff-ease-move),
+        background-color 140ms var(--ff-ease-move);
+
+    &:hover {
+        color: var(--ff-text-1);
+        background: var(--ff-ctl-hover);
+    }
+
+    &:focus-visible { opacity: 1; }
+}
+
+.mp:hover .panel-act { opacity: 1; }
+
+/* 标题那枚绝对定位在右上角：不占标题的排版位，标题再长也不会把它挤走 */
+.head-act {
+    position: absolute;
+    top: -1px;
+    right: 0;
+}
+
 .mp-block {
     display: flex;
     flex-direction: column;
@@ -244,6 +301,7 @@ async function openLocation(loc: WorkLocationRow) {
     display: flex;
     align-items: center;
     justify-content: space-between;
+
 
     h3 {
         margin: 0;

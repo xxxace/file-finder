@@ -13,7 +13,6 @@ import { normalizeActorName } from '../electron/server/assistant/textNormalize';
 
 const EXPECTED_TABLES = [
     'works',
-    'work_locations',
     'actors',
     'actor_aliases',
     'actor_site_refs',
@@ -23,7 +22,7 @@ const EXPECTED_TABLES = [
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-test('initLibraryDb creates 7 tables, seeds ALIAS_MAP, migrates legacy files idempotently', async () => {
+test('initLibraryDb creates 6 tables, seeds ALIAS_MAP, migrates legacy files idempotently', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-library-mig-'));
     try {
         const hitsLines = [

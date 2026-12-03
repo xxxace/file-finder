@@ -4,9 +4,9 @@
  * 而 `.n-modal-mask` 那条压根不在我们的模板里。
  *
  * 层级：不与 FileFinder 卡片内的 `--z-*` 契约互相比较（那套管卡片内部）。
- *   3100 = 确认框（阻塞，压住一切）
- *   3200 = toast（结果的回声，必须浮在确认框之上）
- * 都高于 naive 的 modal（2000），低于它的 popup 容器。
+ *   4300 = 确认框（阻塞，压住包括 z-index=4200 弹窗在内的一切层）
+ *   4400 = toast（结果的回声，必须浮在确认框与表单弹窗之上）
+ * 都高于 naive 的 modal 与各业务弹窗（最高 4200）。
  */
 
 .ffo-mask {
@@ -33,7 +33,7 @@
     position: fixed;
     right: 16px;
     bottom: 16px;
-    z-index: 3200;
+    z-index: 4400;
     display: flex;
     flex-direction: column;
     gap: 8px;
@@ -195,7 +195,7 @@
 .ffo-confirm {
     position: fixed;
     inset: 0;
-    z-index: 3100;
+    z-index: 4300;
     display: grid;
     place-items: center;
     pointer-events: none;

@@ -594,7 +594,6 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
                 mode: body.force === true ? 'face-replace' : 'cover',
                 force: body.force === true,
                 append: true,
-                serial: body.serial,
             });
             sendJson(res, { code: 200, jobId: job.id, total: targets.length, appended: true });
             return;
@@ -621,7 +620,6 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         void runGrab(targets, picked, job, dataDir, {
             mode: body.force === true ? 'face-replace' : 'cover',
             force: body.force === true,
-            serial: body.serial,
         });
         sendJson(res, { code: 200, jobId: job.id, total: targets.length });
     }
@@ -914,7 +912,6 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         const job = createJob<GrabRow>('metadata', targets.length);
         void runGrab(targets, metadataSources(), job, dataDir, {
             mode: 'metadata',
-            serial: body.serial,
         });
         sendJson(res, { code: 200, jobId: job.id, total: targets.length });
     }

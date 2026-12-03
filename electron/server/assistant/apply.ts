@@ -50,7 +50,7 @@ import { getVerifiedCover, toJpeg } from './coverImage';
 import type { CoverCheck } from './coverImage';
 import { framePath } from './frame';
 import { bindActorAvatar } from './actorMatch';
-import { syncWorkLocationPath, upsertWorkAndActors, markScrapeTombstone } from '../libraryRepo';
+import { upsertWorkAndActors, markScrapeTombstone } from '../libraryRepo';
 import type { CoverSource, GrabRow } from './grab';
 import type { Job } from './jobs';
 import { bumpProgress, finishJob, pushRow } from './jobs';
@@ -120,7 +120,7 @@ interface ApplyGroup {
      * `false` = 写的是**新文件** `<目录名>.jpg` ⇒ 无破坏、不备份。
      */
     overwrite: boolean;
-    /** 作品标识（有它才写 `work_locations`；换封面/抽帧行没有） */
+    /** 作品标识（有它才会补资料；换封面/抽帧行没有 —— 位置从缓存派生，与它无关） */
     workKey?: string;
     /** 资料最后来自哪个站（`works.meta_source`） */
     metaSource?: string;
@@ -385,7 +385,6 @@ export async function runApply(
             // ── ④ 搬分卷（只文件形态；同卷 rename，瞬时、不复制数据）────────────
             // 封面已经躺在文件夹里了 —— 从这里开始，就算某一卷 rename 失败，
             // 也只会是"少搬了一卷"，绝不会是"多了一部没脸的作品"。
-            const movedTo: { from: string; to: string }[] = [];
             if (g.kind === 'file' && policy.wrapFolder) {
                 let moved = 0;
                 for (const src of g.srcRels) {
@@ -400,7 +399,6 @@ export async function runApply(
                     try {
                         await fsasync.rename(`${root}${src}`, `${root}${g.folderRel}/${newName}`);
                         moved += 1;
-                        movedTo.push({ from: src, to: joinRel(g.folderRel, newName) });
                     } catch (e) {
                         // 目标同名文件已存在 / 源已不在（缓存过期）—— 跳过这卷，不覆盖不删除
                         notes.push(`${base} 没搬（${e instanceof Error ? e.message : e}）`);
@@ -409,26 +407,20 @@ export async function runApply(
                 notes.unshift(`搬入 ${moved}/${g.srcRels.length} 个分卷`);
             }
 
-            // ── ⑤ 领域库同步（位置 / 演员绑定）─────────────────────────────────
+            // ── ⑤ 领域库同步（头像 / 补资料）─────────────────────────────────
             // 只有**盘上真的写成了**才记：失败时盘上什么都没变，提前记就是谎报。
             if (g.kind === 'person') {
                 notes.push(...await bindPerson(g, jpg));
             } else if (g.workKey) {
                 try {
-                    // 文件形态：裸视频那一行如果已被追踪，先把位置改成新文件夹
-                    for (const mv of movedTo) {
-                        await syncWorkLocationPath(serial, mv.from, mv.to, 'bare-file').catch(() => false);
-                    }
-                    const relPath = g.kind === 'file' ? g.folderRel : g.layerDir;
-                    if (relPath) {
-                        await upsertWorkAndActors(
-                            { workKey: g.workKey, metaSource: g.metaSource ?? '', markMetaComplete: false },
-                            { serial, relPath, kind: 'work' },
-                        );
-                    }
+                    // 位置不再手写（2026-12-02）：它从扫描缓存派生，
+                    // 下面第 ⑥ 步重建缓存后自然就是新位置，这里只补资料。
+                    await upsertWorkAndActors(
+                        { workKey: g.workKey, metaSource: g.metaSource ?? '', markMetaComplete: false },
+                    );
                 } catch (e) {
                     // 库写失败不能连累"封面已经写进盘了"这个事实
-                    notes.push(`库里记位置失败：${e instanceof Error ? e.message : e}`);
+                    notes.push(`库里补资料失败：${e instanceof Error ? e.message : e}`);
                 }
             }
 
@@ -445,11 +437,18 @@ export async function runApply(
             const targetDir = g.kind === 'file' ? g.layerDir : dirOf(g.layerDir);
             if (scanAndCache) {
                 affectedDirs.add(targetDir);
-                if (g.layerDir) removeCache(serial, g.layerDir, 'cover').catch(() => {});
+                /**
+                 * ⚠️ 这里**不要先 removeCache**（2026-12-02）。
+                 * `scanAndCache` 内部就是"读旧 → 读盘 → 先删后插"，还在同主键的串行队列里；
+                 * 先删只会让它拿不到 `prevDoc` ⇒ 已经存在的缩略图被白白重抽一遍
+                 * （补一次封面 = 把那一层的缩略图全部重做）。
+                 * 更要紧的是：位置改成从缓存派生之后，"删掉再建"中间的那一段，作品是没有位置的。
+                 */
             } else {
+                // 没有重建入口时只能失效，等下一次扫描
                 removeCache(serial, g.layerDir, 'cover').catch(() => {});
+                if (g.kind !== 'file') removeCache(serial, dirOf(g.layerDir), 'cover').catch(() => {});
             }
-            if (!scanAndCache && g.kind !== 'file') removeCache(serial, dirOf(g.layerDir), 'cover').catch(() => {});
             appendLog(dataDir, `${new Date().toISOString()}\t${serial}\t${g.coverWriteRel}\tok\t${notes.join('；')}`);
 
             pushRow(job, {

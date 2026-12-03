@@ -42,7 +42,6 @@ import {
     collectActorAvatarSigs,
     exportLibrarySnapshot,
     mergeLibrarySnapshot,
-    syncWorkLocationPath,
     type LibraryBackupSnapshot,
 } from './libraryRepo';
 import type { CacheMeta, OpenMode, SearchCache } from './nedb';
@@ -57,6 +56,7 @@ import { loadRules, mergeRules } from './assistant/rules';
 import type { SiteRule } from './assistant/rules';
 import { createPlaylistRoutes } from './playlist';
 import { createLibraryRoutes } from './libraryRoutes';
+import { initLocationIndex } from './locationIndex';
 import { loadPlaylists, mergePlaylists, reconcileItemSnapshots } from './playlistStore';
 import type { Playlist } from './playlistStore';
 import { inventoryRedundantStorage, purgeRedundantStorage, readCleanupAsset } from './storageCleanup';
@@ -2474,9 +2474,8 @@ async function renameItemController(req: Req, res: http.ServerResponse) {
         return { changed: false, item: plItem };
     });
 
-    await syncWorkLocationPath(disk.serial, parts.relPath, newRelPath).catch((err) => {
-        console.error('[rename] 领域库路径同步失败:', err);
-    });
+    // 位置不再需要同步（2026-12-02）：它从缓存派生，而上面已经用 `renameCacheEntries`
+    // 把缓存里的路径改好了 ⇒ 派生结果自然就是新路径。
 
     const renamedMapObj: Record<string, string> = {};
     for (const p of doneInner) {
@@ -2573,6 +2572,13 @@ for (const [playlistPath, playlistHandler] of createPlaylistRoutes({ sendJson, d
 
 // 领域库（演员 / 作品资料 / 手动分配）。同一模式：依赖注入 + 经 route() 咽喉点。
 // ⚠️ 这里只读 `library.sqlite` 与内存盘表，**零读盘**（跨盘作品列表拔盘也能列）。
+/**
+ * 位置索引：订阅缓存的写通知 + 先建一份。
+ * ⚠️ 不要在这里再 `initCacheDb` —— 缓存库自己在模块加载时就初始化了（nedb.ts 末尾），
+ *    再调一次会把库关掉重开。`exportAllCacheDocs()` 内部会 `await ensureReady()`，等着就行。
+ */
+initLocationIndex();
+
 for (const [libraryPath, libraryHandler] of createLibraryRoutes({
     sendJson, dataDir: config.userBasePath,
     drives: async () => (await getDrives()).filter(d => d.root).map(d => ({ serial: d.serial, root: d.root })),

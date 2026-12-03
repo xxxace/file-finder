@@ -62,3 +62,8 @@ docs/probes/**/*.bundle.cjs
 
 # sheetagent 素材（含真实演员名，永不入库）
 .sheet-materials/
+
+# 临时备份、开发日志与防膨胀兜底
+.tmp-*
+*.bak
+dist.bak/

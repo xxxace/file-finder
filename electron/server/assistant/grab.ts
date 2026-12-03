@@ -212,24 +212,8 @@ export interface GrabOptions {
     force?: boolean;
     /** `true` = 追加一批目标到**已有的** job（重抓失败项 / 过验证后重抓）。 */
     append?: boolean;
-    /**
-     * 盘序列号。只有它能让 `library.sqlite` 记下 `work_locations` ——
-     * 而 `ScanTarget` 里全是盘内相对路径，反推不出是哪块盘。
-     */
-    serial?: string;
     /** 见 `GrabDeps`：只有单测会传 */
     deps?: GrabDeps;
-}
-
-/** 老数据里 target 没带 workRel 时，按形态反推"作品在盘上的位置" */
-function workRelOf(t: ScanTarget): string {
-    if (t.workRel) return t.workRel;
-    if (t.kind === 'dir') {
-        const i = t.writeRel.lastIndexOf('/');
-        return i === -1 ? t.writeRel : t.writeRel.slice(0, i);
-    }
-    const q = t.query || t.name;
-    return t.dir ? `${t.dir}/${q}` : q;
 }
 
 /** 抓取模式 → 抽取完成判据（换封面只要真封面，与补封面同判） */
@@ -329,7 +313,6 @@ export async function runGrab(
         workKey: string,
         siteId: string,
         meta: ExtractedFields,
-        workRel?: string,
     ): Promise<void> {
         await upsertWorkAndActors(
             {
@@ -346,7 +329,6 @@ export async function runGrab(
                 metaSource: siteId,
                 markMetaComplete: metadataReady(meta),
             },
-            workRel && opts.serial ? { serial: opts.serial, relPath: workRel, kind: 'work' } : undefined,
         );
     }
 
@@ -695,9 +677,8 @@ export async function runGrab(
              * ⚠️ 这两个动作失败不能连累"这一张抓到了"这个事实 —— 它们只是缓存/索引。
              */
             if (mode !== 'face-replace') {
-                const workRel = mode === 'metadata' ? workRelOf(t0) : undefined;
                 try {
-                    await persistMetadata(id, outcome.match.hitSite, meta, workRel);
+                    await persistMetadata(id, outcome.match.hitSite, meta);
                 } catch (e) {
                     console.error('[grab] 写领域库失败:', id, e);
                 }
@@ -729,7 +710,7 @@ export async function runGrab(
                     coverUrl: outcome.match.coverUrl,
                     title: meta.title ?? null,
                     metadata: meta,
-                    // ⚠️ 换封面**不带 workKey**：`apply` 只有看到它才会写 `work_locations`，
+                    // ⚠️ 换封面**不带 workKey**：`apply` 只有看到它才会补资料，
                     //    而"换一张图"不该让一部没入库的片悄悄进库（设计 §5.2 L4）
                     workKey: mode === 'face-replace' ? undefined : id,
                     status: 'ok',

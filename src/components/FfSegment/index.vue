@@ -16,6 +16,7 @@
         <button v-for="o in options" :key="o.value" type="button" class="ff-seg-item"
             :class="{ active: o.value === modelValue }" :aria-pressed="o.value === modelValue"
             @click="emit('update:modelValue', o.value)">
+            <n-icon v-if="o.icon" :component="o.icon" :size="13" :color="o.iconColor" class="ff-seg-ico" />
             <span class="ff-seg-label">{{ o.label }}</span>
             <b v-if="o.badge !== undefined" class="ff-seg-badge">{{ o.badge }}</b>
         </button>
@@ -23,11 +24,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, type Component } from 'vue';
+import { NIcon } from 'naive-ui';
 
 export interface FfSegmentOption {
     label: string;
     value: string;
+    /** 可选前置图标与颜色（只传 CSS 变量如 var(--ff-gender-female)） */
+    icon?: Component;
+    iconColor?: string;
     /** 可选徽标数字（如「待分配 32」的 32）；与文字同色，不搞第二色 */
     badge?: string | number;
 }
@@ -105,6 +110,10 @@ const activeIndex = computed(() => {
     font-variant-numeric: tabular-nums;
     /* 数字跟名字同色：一枚里出现两种颜色才叫"花"（缓存页同一条裁决） */
     color: inherit;
+}
+
+.ff-seg-ico {
+    flex: none;
 }
 
 .ff-seg-label {

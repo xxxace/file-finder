@@ -9,8 +9,11 @@ import {
     resolveOrCreateActor,
     upsertWorkAndActors,
     assignManualActors,
+    renameActor,
+    unlinkWorkActor,
+    updateWorkMeta,
+    upsertActorProfile,
     mergeActors,
-    syncWorkLocationPath,
     getWorkDetail,
     listActors,
     getActorDetail,
@@ -141,6 +144,160 @@ test('assignManualActors binds manual actor and subsequent scraped upsert preser
     });
 });
 
+test('补演员的番位接在现有之后 —— 补第 3 个人不该插到第一位去', async () => {
+    await withTempDb(async () => {
+        await upsertWorkAndActors({
+            workKey: 'ABP-002',
+            title: 'Two Scraped',
+            actors: [
+                { name: '一号', link: '/star/p1' },
+                { name: '二号', link: '/star/p2' },
+            ],
+            metaSource: 'javbus',
+            markMetaComplete: false,
+        });
+
+        await assignManualActors('ABP-002', [], ['三号']);
+
+        const detail = getWorkDetail('ABP-002');
+        assert.ok(detail);
+        // 抓来的占 0/1；人工补的从 0 重来的话会跟「一号」并列，按名字排可能挤到最前
+        assert.deepEqual(detail.actors.map((a) => a.canonicalName), ['一号', '二号', '三号']);
+        assert.deepEqual(detail.actors.map((a) => a.roleOrder), [0, 1, 2]);
+    });
+});
+
+test('renameActor：旧名留成别名、新名也进别名表；撞别人的写法就拒绝', async () => {
+    await withTempDb(async () => {
+        const a = resolveOrCreateActor('javbus', { name: '旧艺名', link: '/star/r1' });
+        resolveOrCreateActor('javbus', { name: '另一位', link: '/star/r2' });
+
+        const ok = await renameActor(a, '新艺名');
+        assert.equal(ok.ok, true);
+
+        // 旧写法仍能解析到她 —— 这是"改名不换人"的关键：站点下次还用旧名抓也不新增一条
+        assert.equal(resolveOrCreateActor('javbus', { name: '旧艺名', link: '/star/r1' }), a);
+        // 新写法同样解析到她
+        assert.equal(resolveOrCreateActor('javbus', { name: '新艺名', link: '/star/r1' }), a);
+
+        const taken = await renameActor(a, '另一位');
+        assert.equal(taken.ok, false);
+        assert.equal((taken as { reason: string }).reason, 'taken');
+        // 被拒之后主名不能变
+        const still = getActorDetail(a);
+        assert.equal(still?.canonicalName, '新艺名');
+    });
+});
+
+test('解绑记账：移除的演员重抓不再回来；手动绑回去自动销账', async () => {
+    await withTempDb(async () => {
+        await upsertWorkAndActors({
+            workKey: 'EXC-001', title: 't', actors: [{ name: '她', link: '/star/x1' }],
+            metaSource: 'javbus', markMetaComplete: true,
+        });
+        const she = getWorkDetail('EXC-001')!.actors[0].actorId;
+
+        // 手动移除 → 记账
+        await unlinkWorkActor('EXC-001', she);
+        assert.deepEqual(getWorkDetail('EXC-001')!.actors, []);
+
+        // 重抓（同一站点同一写法）→ 不再加回来
+        await upsertWorkAndActors({
+            workKey: 'EXC-001', title: 't', actors: [{ name: '她', link: '/star/x1' }],
+            metaSource: 'javbus', markMetaComplete: true,
+        });
+        assert.deepEqual(getWorkDetail('EXC-001')!.actors, []);
+
+        // 手动绑回去 → 销账，之后再重抓就正常收录
+        await assignManualActors('EXC-001', [she]);
+        assert.equal(getWorkDetail('EXC-001')!.actors.length, 1);
+        await upsertWorkAndActors({
+            workKey: 'EXC-001', title: 't', actors: [{ name: '她', link: '/star/x1' }],
+            metaSource: 'javbus', markMetaComplete: true,
+        });
+        assert.equal(getWorkDetail('EXC-001')!.actors.length, 1);
+    });
+});
+
+test('从零补：updateWorkMeta 对不存在的作品直接建行，提交过的字段全部锁定', async () => {
+    await withTempDb(async () => {
+        const out = await updateWorkMeta('MANUAL-001', { title: '手建标题', studio: '手建片商', tags: ['素人'] });
+        assert.deepEqual(out.manualFields, ['title', 'studio', 'tags']);
+        const detail = getWorkDetail('MANUAL-001');
+        assert.ok(detail);
+        assert.equal(detail.title, '手建标题');
+        assert.equal(detail.metaSource, 'manual');
+        assert.deepEqual(detail.tags, ['素人']);
+    });
+});
+
+test('演员资料 upsert：新建上墙、撞名拒绝、编辑改名留别名', async () => {
+    await withTempDb(async () => {
+        const created = await upsertActorProfile({
+            canonicalName: '手建演员', gender: 'female',
+            bio: { birthday: '1995-04-01', hobby: '  旅行  ' },
+        });
+        assert.equal(created.ok, true);
+        assert.equal(created.created, true);
+        const detail = getActorDetail(created.actorId);
+        assert.ok(detail);
+        assert.equal(detail.gender, 'female');
+        assert.deepEqual(detail.aliases.map(a => a.aliasRaw), ['手建演员']);
+
+        // 撞别人的写法 ⇒ 拒绝（该去合并）
+        const taken = await upsertActorProfile({ canonicalName: '手建演员' });
+        assert.equal(taken.ok, false);
+        assert.equal((taken as { reason: string }).reason, 'taken');
+
+        // 编辑：改名 + bio 改一项 / 清一项，其余（生日）原样保留
+        const edited = await upsertActorProfile({
+            actorId: created.actorId,
+            canonicalName: '改后的名字',
+            gender: 'female',
+            bio: { hobby: '', heightCm: '168' },
+        });
+        assert.equal(edited.ok, true);
+        const after = getActorDetail(created.actorId)!;
+        assert.equal(after.canonicalName, '改后的名字');
+        assert.equal(after.aliases.some(a => a.aliasRaw === '手建演员'), true, '旧名留成别名');
+        const bio = JSON.parse(after.bioJson ?? '{}');
+        assert.equal(bio.birthday, '1995-04-01');
+        assert.equal(bio.heightCm, '168');
+        assert.equal(bio.hobby, undefined);
+    });
+});
+
+test('手改过的作品字段不被重抓覆盖；解锁后才重新交给抓取', async () => {
+    await withTempDb(async () => {
+        await upsertWorkAndActors({
+            workKey: 'EDIT-001', title: '站点标题', director: '站点导演',
+            metaSource: 'javbus', markMetaComplete: true,
+        });
+
+        const out = await updateWorkMeta('EDIT-001', { title: '我改的标题' });
+        assert.deepEqual(out.manualFields, ['title']);
+        assert.equal(getWorkDetail('EDIT-001')?.title, '我改的标题');
+
+        // 重抓：改过的 title 留着，没改过的 director 照常更新
+        await upsertWorkAndActors({
+            workKey: 'EDIT-001', title: '站点新标题', director: '站点新导演',
+            metaSource: 'javbus', markMetaComplete: true,
+        });
+        const kept = getWorkDetail('EDIT-001');
+        assert.equal(kept?.title, '我改的标题');
+        assert.equal(kept?.director, '站点新导演');
+        assert.deepEqual(kept?.manualFields, ['title']);
+
+        // 点锁解除后，下一次抓取就能盖回来
+        await updateWorkMeta('EDIT-001', {}, ['title']);
+        assert.deepEqual(getWorkDetail('EDIT-001')?.manualFields, []);
+        await upsertWorkAndActors({
+            workKey: 'EDIT-001', title: '站点第三版', metaSource: 'javbus', markMetaComplete: true,
+        });
+        assert.equal(getWorkDetail('EDIT-001')?.title, '站点第三版');
+    });
+});
+
 test('mergeActors transfers works with highest provenance, records manual alias, transfers site_refs, deletes source actor', async () => {
     await withTempDb(async () => {
         const actorA = resolveOrCreateActor('javbus', { name: 'ActorAlpha', link: '/star/a1' });
@@ -192,38 +349,6 @@ test('mergeActors transfers works with highest provenance, records manual alias,
         assert.ok(betaAlias);
         assert.equal(betaAlias.source, 'merge');
         assert.ok(detailA.siteRefs.some((r) => r.siteId === 'javbus' && r.externalKey === '/star/b1'));
-    });
-});
-
-test('syncWorkLocationPath updates tracked row and returns false without inserting untracked paths', async () => {
-    await withTempDb(async () => {
-        await upsertWorkAndActors(
-            {
-                workKey: 'LOC-001',
-                title: 'Location Work',
-                metaSource: 'local',
-                markMetaComplete: false,
-            },
-            { serial: 'DISK1', relPath: 'old/path/LOC-001', kind: 'work' },
-        );
-
-        const updated = await syncWorkLocationPath('DISK1', 'old/path/LOC-001', 'new/path/LOC-001', 'bare-file');
-        assert.equal(updated, true);
-
-        const detail = getWorkDetail('LOC-001');
-        assert.ok(detail);
-        assert.equal(detail.locations.length, 1);
-        assert.equal(detail.locations[0].relPath, 'new/path/LOC-001');
-        assert.equal(detail.locations[0].kind, 'bare-file');
-
-        const missing = await syncWorkLocationPath('DISK1', 'untracked/path', 'anywhere/else');
-        assert.equal(missing, false);
-
-        const db = getLibraryDb();
-        const cnt = (
-            db.prepare('SELECT COUNT(*) AS cnt FROM work_locations WHERE serial = ?').get('DISK1') as { cnt: number }
-        ).cnt;
-        assert.equal(cnt, 1);
     });
 });
 
@@ -385,5 +510,87 @@ test('头像留档：合并/换头像都记住旧的那张，且只认候选表�
         assert.ok(listAvatarCandidates(b.actorId).some((c) => c.sig === 'sigB'), '被换下的那张也要留档');
 
         assert.equal(await useAvatarCandidate(b.actorId, 'no-such-sig'), false, '陌生 sig 不许写');
+    });
+});
+
+test('演员资料 upsert 边界：标签数组、尺寸清 sizeRaw、别名冲突原子回滚、合并别名保护', async () => {
+    await withTempDb(async () => {
+        // 1) 新建：别名冲突必须拒绝且不建新行；tags 存成 string[]
+        await importActorAliases([{ canonical: '占用者', alias: '撞车别名' }]);
+        const badCreate = await upsertActorProfile({
+            canonicalName: '新来的人',
+            aliases: ['撞车别名'],
+            bio: { tags: ['巨乳'] },
+        });
+        assert.equal(badCreate.ok, false);
+        assert.equal((badCreate as { reason: string }).reason, 'taken');
+        assert.equal(listActors({ q: '新来的人' }).length, 0, '别名冲突不得留下半截演员');
+
+        const created = await upsertActorProfile({
+            canonicalName: '主建演员',
+            gender: 'female',
+            aliases: ['手录别名'],
+            bio: { tags: ['巨乳', '人妻'], sizeRaw: 'T160 / B88(F)', heightCm: '160' },
+        });
+        assert.equal(created.ok, true);
+        if (!created.ok) throw new Error('expected ok');
+        const bio0 = JSON.parse(getActorDetail(created.actorId)!.bioJson ?? '{}');
+        assert.deepEqual(bio0.tags, ['巨乳', '人妻']);
+
+        // 2) 编辑：同时改名 + 改简介 + 撞别人别名 ⇒ 必须整笔回滚，不能把主名/简介改坏
+        const badEdit = await upsertActorProfile({
+            actorId: created.actorId,
+            canonicalName: '差点改成的名',
+            gender: 'male',
+            bio: { heightCm: '170' },
+            aliases: ['撞车别名'],
+        });
+        assert.equal(badEdit.ok, false);
+        const afterFail = getActorDetail(created.actorId)!;
+        assert.equal(afterFail.canonicalName, '主建演员');
+        assert.equal(afterFail.gender, 'female');
+        assert.equal(JSON.parse(afterFail.bioJson ?? '{}').heightCm, '160');
+
+        // 3) 编辑：改身高必须清掉抓取原文 sizeRaw；改名 + 改别名不得删掉旧主名；tags 清空则删 key
+        const goodEdit = await upsertActorProfile({
+            actorId: created.actorId,
+            canonicalName: '主建改名后',
+            bio: { heightCm: '165', tags: [] },
+            aliases: ['新别名一'],
+        });
+        assert.equal(goodEdit.ok, true);
+        const afterEdit = getActorDetail(created.actorId)!;
+        const bio1 = JSON.parse(afterEdit.bioJson ?? '{}');
+        assert.equal(bio1.heightCm, '165');
+        assert.equal(bio1.sizeRaw, undefined, '改了尺寸必须清掉旧 sizeRaw');
+        assert.equal(bio1.tags, undefined, '空数组 tags 应从 bio_json 清除');
+        assert.ok(afterEdit.aliases.some(a => a.aliasRaw === '主建演员'), '改名同时改别名也要保住旧主名');
+        assert.ok(afterEdit.aliases.some(a => a.aliasRaw === '新别名一'));
+
+        // 4) 合并后的 source='merge' 别名不得被编辑资料误删，确保仍可拆出
+        const victim = await upsertActorProfile({ canonicalName: '待合并乙', gender: 'female' });
+        if (!victim.ok) throw new Error('expected ok');
+        await mergeActors(victim.actorId, created.actorId);
+        await upsertActorProfile({
+            actorId: created.actorId,
+            canonicalName: '主建改名后',
+            aliases: ['只留这一个手写'],
+        });
+        const afterAliasEdit = getActorDetail(created.actorId)!;
+        assert.ok(
+            afterAliasEdit.aliases.some(a => a.aliasRaw === '待合并乙' && a.source === 'merge'),
+            'merge 来源别名受保护，不得被同步删除',
+        );
+        const splitRes = await splitMergedActor(created.actorId, '待合并乙');
+        assert.ok(splitRes, '保护住 merge 别名后仍可正常拆回');
+    });
+});
+
+test('updateWorkMeta：空 patch 建行必须被拒绝', async () => {
+    await withTempDb(async () => {
+        const res = await updateWorkMeta('EMPTY-001', {});
+        assert.equal(res.ok, false);
+        assert.equal(res.reason, 'empty');
+        assert.equal(getWorkDetail('EMPTY-001'), null);
     });
 });

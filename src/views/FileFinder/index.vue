@@ -515,18 +515,27 @@
         <WorkDetailOverlay :show="detailOpen" :suspended="previewOpen" :src="previewSrc"
             :name="previewFile?.name ?? ''" :index="previewIndex" :total="previewTotal" :zoom="zoomScale"
             :work="previewWork" :loading="detailLoading" :bursting="bursting"
+            :keys-paused="actorEditor.show || metaEditor"
             @close="closeDetail" @prev="stepPreview(-1)" @next="stepPreview(1)" @locate-grid="closeDetail"
-            @zoom="onPreviewZoom" @open-actor="jumpToActor" @refresh-work="loadPreviewWork" />
+            @zoom="onPreviewZoom" @open-actor="jumpToActor" @refresh-work="loadPreviewWork"
+            @edit-actors="openActorEditor" @edit-meta="metaEditor = true" />
         <!-- 放大预览：自绘浮层（2026-11-27 Stage 4）。纯图片保持原样；已入库作品多一栏资料。 -->
         <WorkPreviewOverlay :show="previewOpen" :src="previewSrc" :name="previewFile?.name ?? ''"
             :index="previewIndex" :total="previewTotal" :zoom="zoomScale" :work="previewWork"
             :loading="detailLoading" :bursting="bursting"
+            :keys-paused="actorEditor.show || metaEditor"
             @close="closePreview" @prev="stepPreview(-1)" @next="stepPreview(1)" @locate-grid="locateInGrid"
-            @zoom="onPreviewZoom" @open-actor="jumpToActor" @refresh-work="loadPreviewWork" />
+            @zoom="onPreviewZoom" @open-actor="jumpToActor" @refresh-work="loadPreviewWork"
+            @edit-actors="openActorEditor" @edit-meta="metaEditor = true" />
         <!-- 清单 / 缓存 / 站点规则 2026-10-21 起是**独立页**（左轨切换），不再挂在这里。
              ⚠️ 别再往这个文件里塞页级弹窗 —— 判据见 docs/DESIGN-BILIBILI-2026-10-21.md： -->
         <AssistantCoverModal ref="assistantModal" @refresh="refreshAfterApply" />
         <AssistantAvatarModal v-model:show="showAvatarModal" :current-path="currentPath" @applied="refreshAfterApply" />
+        <!-- 作品·演员编辑（入口：资料卡演员区 hover 才现的 ＋）。只改库里的关系，零读盘。 -->
+        <ActorAssignModal v-model:show="actorEditor.show" :work-key="actorEditor.workKey"
+            :work-title="actorEditor.title" :current-actors="previewWork?.actors ?? []"
+            @saved="reloadPreviewDetail" />
+        <WorkMetaEditModal v-model:show="metaEditor" :work="previewWork" :from-path="previewPath" @saved="reloadPreviewDetail" />
         <n-modal v-model:show="renameModal.visible" preset="card"
             :title="renameModal.kind === 'bundle' ? '重命名合体目录' : renameModal.kind === 'folder' ? '重命名文件夹' : '重命名文件'"
             :bordered="false" style="width: 400px" @keydown.stop>
@@ -576,6 +585,8 @@ import { usePreview } from './usePreview';
 import WorkPreviewOverlay from './WorkPreviewOverlay.vue';
 import WorkDetailOverlay from './WorkDetailOverlay.vue';
 import { fetchWorkByPath, fetchWorkDetail } from '@/views/Actors/libraryApi';
+import ActorAssignModal from '@/views/Actors/ActorAssignModal.vue';
+import WorkMetaEditModal from './WorkMetaEditModal.vue';
 import type { WorkDetailRow } from '@/views/Actors/libraryApi';
 import { useGridCursor } from './useGridCursor';
 import GridDensityMenu from './GridDensityMenu.vue';
@@ -2693,6 +2704,37 @@ async function loadPreviewWork() {
 }
 
 /**
+ * 作品·演员编辑弹窗。入口 = 资料卡演员区那个 ＋（`WorkMetaPanel` → 两个浮层转发到这里）。
+ * 宿主只负责"开窗 + 改完刷新"，判断谁能改库不在这一层。
+ */
+const actorEditor = ref({ show: false, workKey: '', title: '' });
+
+/** 作品资料编辑弹窗（入口：资料卡标题右上角的铅笔）。与演员弹窗同一套外观 */
+const metaEditor = ref(false);
+
+function openActorEditor() {
+    const w = previewWork.value;
+    if (!w) return;
+    actorEditor.value = { show: true, workKey: w.workKey, title: w.title || w.workKey };
+}
+
+/**
+ * 演员 / 资料两个弹窗改完都走这里：只重取这一部并**就地替换** —— 不能走 `loadPreviewWork()`：
+ * 它按"换片"语义先把 work 置空，会让资料卡闪一帧骨架（这里只是改了几个演员）。
+ * 重取而不是就地改数组，是因为 `/library/work` 会顺手补上头像缩略图（`avatarThumb`）。
+ */
+async function reloadPreviewDetail() {
+    const key = previewWork.value?.workKey;
+    if (!key) return;
+    try {
+        const fresh = await fetchWorkDetail(key);
+        if (fresh) previewWork.value = fresh;
+    } catch {
+        // 静默：下次开浮层还会重查，不值得在这里打扰人
+    }
+}
+
+/**
  * 「该给手上这张查资料了」的**唯一出口**：打开、翻页、停稳后补查全走它。
  * 连翻期间不查（只记 dirty），停稳时由 `watch(bursting)` 补这一次。
  */
@@ -2764,7 +2806,8 @@ const onKeyup = (e: KeyboardEvent) => {
  *    `e.repeat` 必须挡（长按回车实测 1 秒 33 次 keyup ⇒ 定位 33 次，画面抽搐）。
  */
     if (previewOpen.value) {
-        if (e.key === 'Enter' && !e.repeat) locateInGrid();
+        // 演员编辑弹窗开着时 Enter 不是"定位"：它可能是在按钮上确认 —— 别把背后那一屏换掉
+        if (!actorEditor.value.show && !metaEditor.value && e.key === 'Enter' && !e.repeat) locateInGrid();
         return;
     }
 

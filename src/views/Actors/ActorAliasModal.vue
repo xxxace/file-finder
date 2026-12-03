@@ -2,9 +2,10 @@
     <!-- 一个输入框两种结果：选中已有的人 → 合并（作品/别名/站点锚点全过去，名字成为别名）；
          输入库里没有的写法 → 只加别名。方向固定为「选中的人 → 本演员」（本演员是保留方），
          所以从哪个入口进来结果都一样。⚠️ 合并会删掉源记录，执行前必须把"谁消失"说清楚。 -->
-    <n-modal :show="show" preset="card" :bordered="false" :style="{ width: '480px' }" :mask-closable="false"
-        :title="`别名 · ${actorName}`" :header-style="HEADER_STYLE" :title-style="TITLE_STYLE"
-        :content-style="CONTENT_STYLE" @update:show="(v: boolean) => !v && close()">
+    <n-modal :show="show" preset="card" :bordered="false" :style="{ width: `${META_MODAL_WIDTH}px` }"
+        :mask-closable="false" :title="`别名 / 并入 · ${actorName}`"
+        :header-style="META_MODAL_CHROME.headerStyle" :title-style="META_MODAL_CHROME.titleStyle"
+        :content-style="META_MODAL_CHROME.contentStyle" @update:show="(v: boolean) => !v && close()">
         <div class="body">
             <n-input ref="inputRef" v-model:value="q" clearable :placeholder="PLACEHOLDER"
                 @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.home.prevent="jump(0)"
@@ -21,39 +22,48 @@
             <!-- 过滤按"有没有作品"切：0 部作品的那批多是空壳/废记录，混在真人里只会挡路 -->
             <FfSegment :options="segOptions" :model-value="filter" @update:model-value="setFilter" />
 
+            <div class="merge-dir">
+                <template v-if="picked">
+                    将 <b>「{{ picked.canonicalName }}」</b> 并入 <b>「{{ actorName }}」</b>（前者移除，作品与别名全部归入后者）
+                </template>
+                <template v-else>
+                    选中列表中的演员，将其作品与别名并入 <b>「{{ actorName }}」</b>
+                </template>
+            </div>
+
             <!-- 全量列表 + 渐进渲染：只给前几条会逼人输全名，而"0 部作品"的那些恰好排在最后 -->
-            <div ref="listRef" class="list" role="listbox" :aria-label="`可并入 ${actorName} 的演员`">
-                <div v-for="(r, i) in shown" :key="r.actorId" class="row" :class="{ cur: i === selIndex }"
+            <div ref="listRef" class="actor-list" role="listbox" :aria-label="`可并入 ${actorName} 的演员`">
+                <div v-for="(r, i) in shown" :key="r.actorId" class="actor-row" :class="{ cur: i === selIndex }"
                     role="option" :aria-selected="i === selIndex" @click="selIndex = i">
-                    <img v-if="faceOf(r)" class="face" :src="faceOf(r)" alt="" loading="lazy" decoding="async" />
-                    <span v-else class="face face-txt">{{ r.canonicalName.slice(0, 1) }}</span>
-                    <span class="main">
-                        <span class="name">{{ r.canonicalName }}</span>
-                        <span class="sub">{{ r.workCount ? `${r.workCount} 部作品` : '0 部作品 · 并入后消失' }}</span>
+                    <img v-if="faceOf(r)" class="actor-face" :src="faceOf(r)" alt="" loading="lazy" decoding="async" />
+                    <span v-else class="actor-face face-txt">{{ r.canonicalName.slice(0, 1) }}</span>
+                    <span class="actor-main">
+                        <span class="actor-name">{{ r.canonicalName }}</span>
+                        <span class="actor-sub">{{ r.workCount ? `${r.workCount} 部作品` : '0 部作品 · 并入后消失' }}</span>
                     </span>
                     <n-icon v-if="i === selIndex" class="tick" :component="CheckmarkOutline" :size="15" />
                 </div>
                 <div v-if="visible.length > limit" ref="sentinel" class="sentinel" />
-                <div v-if="!visible.length && !aliasCandidate" class="empty">{{ emptyText }}</div>
+                <div v-if="!visible.length && !aliasCandidate" class="actor-empty">{{ emptyText }}</div>
             </div>
 
             <!-- 输入的是库里没有的写法 ⇒ 这条路常驻在列表下面，不用先搜到"没结果"才知道有它 -->
-            <div v-if="aliasCandidate" class="row new" @click="submitAlias">
-                <span class="face face-txt face-new"><n-icon :component="AddOutline" :size="14" /></span>
-                <span class="main">
-                    <span class="name">添加别名「{{ aliasCandidate }}」</span>
-                    <span class="sub">库里没有这个写法，只加别名，不动作品</span>
+            <div v-if="aliasCandidate" class="actor-row new" @click="submitAlias">
+                <span class="actor-face face-txt face-new"><n-icon :component="AddOutline" :size="14" /></span>
+                <span class="actor-main">
+                    <span class="actor-name">添加别名「{{ aliasCandidate }}」</span>
+                    <span class="actor-sub">库里没有这个写法，只加别名，不动作品</span>
                 </span>
             </div>
         </div>
 
         <template #footer>
-            <div class="foot">
-                <span class="hint" :title="hint">{{ hint }}</span>
-                <div class="acts">
+            <div class="actor-foot">
+                <span class="actor-hint" :title="hint">{{ hint }}</span>
+                <div class="actor-acts">
                     <n-button size="small" @click="close">取消</n-button>
                     <n-button size="small" type="primary" :loading="saving" :disabled="!canSubmit" @click="submit">
-                        {{ picked ? '合并' : '添加别名' }}
+                        {{ picked ? '确认并入' : '添加别名' }}
                     </n-button>
                 </div>
             </div>
@@ -76,6 +86,8 @@ import useNotify from '@/hooks/useNotify';
 import useProgressiveList from '@/hooks/useProgressiveList';
 import FfSegment, { type FfSegmentOption } from '@/components/FfSegment/index.vue';
 import { actorFaceUrl } from './actorFace';
+import { buildIndex, matchIndex } from './actorSearch';
+import { META_MODAL_CHROME, META_MODAL_WIDTH } from './metaModal';
 import {
     addActorAliasApi, fetchActors, mergeActorsApi, type ActorDetailRow, type ActorSummaryRow,
 } from './libraryApi';
@@ -84,14 +96,12 @@ const props = defineProps<{ show: boolean; actorId: string; actorName: string }>
 const emit = defineEmits<{ 'update:show': [boolean]; merged: [ActorDetailRow | null] }>();
 
 const PLACEHOLDER = '搜名字，或输入一个新写法';
-/** 弹窗自己收窄：n-card 默认 24px 内边距 + 18px 标题，480 宽下会显得空 */
-const HEADER_STYLE = { padding: '14px 16px 0' } as const;
-const TITLE_STYLE = { fontSize: '14px', fontWeight: '500' } as const;
-const CONTENT_STYLE = { padding: '10px 16px 14px' } as const;
 
 const notify = useNotify();
 const q = ref('');
-const rows = ref<ActorSummaryRow[]>([]);
+/** 全量（已去掉自己）。搜索是本地过滤 ⇒ 这份只在打开时取一次 */
+const allRows = ref<ActorSummaryRow[]>([]);
+const index = computed(() => buildIndex(allRows.value));
 const selIndex = ref(-1);
 const loading = ref(false);
 const saving = ref(false);
@@ -102,60 +112,16 @@ type RowFilter = 'all' | 'owned' | 'empty';
 /** 默认「全部」：藏起来反而让人以为库里没有那些空记录；靠分段把"有 N 条 0 部"直接说出来 */
 const filter = ref<RowFilter>('all');
 
+/** 计数取**全量**：写「0 部 12」的徽标不该随搜索词变来变去 */
 const counts = computed(() => {
-    const owned = rows.value.filter(r => r.workCount > 0).length;
-    return { all: rows.value.length, owned, empty: rows.value.length - owned };
+    const owned = allRows.value.filter(r => r.workCount > 0).length;
+    return { all: allRows.value.length, owned, empty: allRows.value.length - owned };
 });
 const segOptions = computed<FfSegmentOption[]>(() => [
     { label: '全部', value: 'all', badge: counts.value.all },
     { label: '有作品', value: 'owned', badge: counts.value.owned },
     { label: '0 部', value: 'empty', badge: counts.value.empty },
 ]);
-const visible = computed(() => {
-    if (filter.value === 'owned') return rows.value.filter(r => r.workCount > 0);
-    if (filter.value === 'empty') return rows.value.filter(r => r.workCount === 0);
-    return rows.value;
-});
-
-const { limit, sentinel } = useProgressiveList(computed(() => visible.value.length), 30, '160px');
-const shown = computed(() => visible.value.slice(0, limit.value));
-
-function setFilter(v: string) {
-    filter.value = v as RowFilter;
-    // 选中项可能被过滤掉了 —— 不能留一个看不见的选中态让主按钮可点；
-    // 但如果输入正好是某人的全名，就在新段里把它重新选上（否则切段要再点一次）
-    const text = q.value.trim();
-    selIndex.value = text ? visible.value.findIndex(r => r.canonicalName.trim() === text) : -1;
-    if (listRef.value) listRef.value.scrollTop = 0;
-}
-
-const emptyText = computed(() => {
-    const text = q.value.trim();
-    if (filter.value === 'empty') return text ? '「0 部」里没有匹配' : '没有 0 部作品的记录';
-    if (!text) return '库里没有别的演员';
-    if (filter.value === 'owned' && counts.value.empty) return '「有作品」里没有匹配 —— 切到「0 部」看看';
-    return '没有匹配的演员';
-});
-
-let searchTimer = 0;
-let seq = 0; // 并发用请求序号（铁律：不用 if(loading)）
-
-const picked = computed<ActorSummaryRow | null>(() => visible.value[selIndex.value] ?? null);
-const faceOf = (r: ActorSummaryRow) => actorFaceUrl(r);
-
-/** 输入串本身：库里有同名的就不再给"添加"，否则等于让同一个写法挂两遍 */
-const aliasCandidate = computed(() => {
-    const text = q.value.trim();
-    if (!text || text === props.actorName.trim()) return '';
-    return rows.value.some(r => r.canonicalName.trim() === text) ? '' : text;
-});
-
-const canSubmit = computed(() => Boolean(picked.value) || Boolean(aliasCandidate.value));
-const hint = computed(() => {
-    if (picked.value) return `「${picked.value.canonicalName}」会从墙上消失，名字与头像都留下`;
-    if (aliasCandidate.value) return '只加写法，不影响任何作品';
-    return '';
-});
 
 /** 精确同名排最前，其次名字以输入开头，最后按作品数（服务端已按作品数降序） */
 function rankOf(r: ActorSummaryRow, text: string): number {
@@ -165,40 +131,94 @@ function rankOf(r: ActorSummaryRow, text: string): number {
     return name.startsWith(text) ? 1 : 2;
 }
 
-async function search(text: string) {
-    const my = ++seq;
-    loading.value = true;
-    try {
-        const list = await fetchActors(text);
-        if (my !== seq) return;
-        const trimmed = text.trim();
-        rows.value = list
-            .filter(r => r.actorId !== props.actorId)
-            .map((r, i) => ({ r, i, rank: rankOf(r, trimmed) }))
-            .sort((a, b) => a.rank - b.rank || a.i - b.i) // 稳定：同档保持服务端的作品数顺序
-            .map(x => x.r);
-        // ⚠️ 下标按 `visible` 找：selIndex 索引的是过滤后的数组，用 rows 的下标会选错行
-        selIndex.value = visible.value.findIndex(r => r.canonicalName.trim() === trimmed);
-    } catch {
-        if (my === seq) rows.value = [];
-    } finally {
-        if (my === seq) loading.value = false;
-    }
+/** 命中搜索的那份（主名 / 别名 / 拼音首字母，一条判据） */
+const matched = computed(() => matchIndex(index.value, q.value));
+
+/** 再叠「有作品 / 0 部」这一段，最后按命中质量排序 */
+const visible = computed(() => {
+    const text = q.value.trim();
+    const bySeg = filter.value === 'owned'
+        ? matched.value.filter(r => r.workCount > 0)
+        : filter.value === 'empty'
+            ? matched.value.filter(r => r.workCount === 0)
+            : matched.value;
+    if (!text) return bySeg;
+    return bySeg
+        .map((r, i) => ({ r, i, rank: rankOf(r, text) }))
+        .sort((a, b) => a.rank - b.rank || a.i - b.i) // 稳定：同档保持服务端的作品数顺序
+        .map(x => x.r);
+});
+
+const { limit, sentinel } = useProgressiveList(computed(() => visible.value.length), 30, '160px');
+const shown = computed(() => visible.value.slice(0, limit.value));
+
+/** 选中项可能被过滤掉了 —— 不能留一个看不见的选中态让主按钮可点 */
+function setFilter(v: string) {
+    filter.value = v as RowFilter;
+    // 输入正好是某人的全名时，在新段里把它重新选上（否则切段要再点一次）
+    const text = q.value.trim();
+    selIndex.value = text ? visible.value.findIndex(r => r.canonicalName.trim() === text) : -1;
+    if (listRef.value) listRef.value.scrollTop = 0;
 }
 
-function scheduleSearch(text: string) {
-    window.clearTimeout(searchTimer);
-    searchTimer = window.setTimeout(() => { void search(text); }, 180);
+const emptyText = computed(() => {
+    const text = q.value.trim();
+    if (text && !matched.value.length) return '没有匹配的演员';
+    if (filter.value === 'empty') return text ? '「0 部」里没有匹配' : '没有 0 部作品的记录';
+    if (!text) return '库里没有别的演员';
+    if (filter.value === 'owned' && counts.value.empty) return '「有作品」里没有匹配 —— 切到「0 部」看看';
+    return '没有匹配的演员';
+});
+
+const picked = computed<ActorSummaryRow | null>(() => visible.value[selIndex.value] ?? null);
+const faceOf = (r: ActorSummaryRow) => actorFaceUrl(r);
+
+/** 输入串本身：库里有同名的就不再给"添加"，否则等于让同一个写法挂两遍 */
+const aliasCandidate = computed(() => {
+    const text = q.value.trim();
+    if (!text || text === props.actorName.trim()) return '';
+    return allRows.value.some(r => r.canonicalName.trim() === text) ? '' : text;
+});
+
+const canSubmit = computed(() => Boolean(picked.value) || Boolean(aliasCandidate.value));
+const hint = computed(() => {
+    if (picked.value) return `「${picked.value.canonicalName}」→ 并入「${props.actorName}」`;
+    if (aliasCandidate.value) return `仅给「${props.actorName}」加一条别名，不影响任何作品`;
+    return '';
+});
+
+/** 打开弹窗强制重取（别处的合并/改名要看得见） */
+let inflight: Promise<void> | null = null;
+
+async function loadAll(): Promise<void> {
+    if (inflight) return inflight;
+    inflight = (async () => {
+        loading.value = true;
+        try {
+            allRows.value = (await fetchActors()).filter(r => r.actorId !== props.actorId);
+        } catch {
+            allRows.value = [];
+        } finally {
+            loading.value = false;
+            inflight = null;
+        }
+    })();
+    return inflight;
 }
 
-watch(() => q.value, (v) => { selIndex.value = -1; scheduleSearch(v); });
+/** 输入即过滤（内存里 indexOf，没有请求也就不需要防抖） */
+watch(() => q.value, () => {
+    if (listRef.value) listRef.value.scrollTop = 0;
+    // 输入正好是某人的全名 ⇒ 直接选中她（键盘一次 Enter 就能合并）
+    const text = q.value.trim();
+    selIndex.value = text ? visible.value.findIndex(r => r.canonicalName.trim() === text) : -1;
+});
 
 watch(() => props.show, async (v) => {
     if (!v) return;
     q.value = '';
-    rows.value = [];
     selIndex.value = -1;
-    void search('');
+    void loadAll();
     await nextTick();
     inputRef.value?.focus();
 });
@@ -207,7 +227,7 @@ watch(() => props.show, async (v) => {
 async function scrollToSel() {
     await nextTick();
     const box = listRef.value;
-    const el = box?.querySelector<HTMLElement>('.row.cur');
+    const el = box?.querySelector<HTMLElement>('.actor-row.cur');
     if (!box || !el) return;
     const top = el.offsetTop;
     const bottom = top + el.offsetHeight;
@@ -279,98 +299,39 @@ function close() {
 </script>
 
 <style lang="less" scoped>
+/* 行 / 脸 / 列表 / 底部：与「本片演员」弹窗同一份（改一处两个都变） */
+@import './actorModal.less';
+
 .body {
     display: flex;
     flex-direction: column;
     gap: var(--ff-sp-2);
 }
 
-.list {
-    position: relative;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-    max-height: 300px;
-    min-height: 120px;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-
-    /* 弹窗里的滚动条收细一档：8px 的全身滚动条在这个 300px 高的小盒子里太抢 */
-    scrollbar-width: thin;
-
-    &::-webkit-scrollbar { width: 6px; }
-    &::-webkit-scrollbar-track { background: transparent; }
-    &::-webkit-scrollbar-thumb {
-        background: var(--ff-line);
-        border-radius: 3px;
-
-        &:hover { background: var(--ff-text-2); }
-    }
-}
-
-.row {
-    display: flex;
-    align-items: center;
-    gap: var(--ff-sp-2);
-    padding: 6px 8px;
+.merge-dir {
+    padding: 6px 10px;
     border-radius: var(--ff-radius-ctl);
-    cursor: pointer;
-    flex: none;
-
-    /* 悬停只给一圈轮廓，不给填充：填充是"已选中"的专属信号，两者混起来就分不清了 */
-    &:hover { box-shadow: inset 0 0 0 1px var(--ff-line); }
-
-    /* 选中态借 chip 的玻璃底 + 一圈内描边：卡片上再叠一层实色会显脏 */
-    &.cur {
-        background: var(--ff-tag-glass-bg);
-        box-shadow: inset 0 0 0 1px var(--ff-line);
-    }
-
-    &.new { margin-top: 2px; }
-}
-
-.face {
-    flex: none;
-    width: 28px;
-    height: 28px;
-    border-radius: 50%;
-    object-fit: cover;
-    background: var(--ff-fill);
-
-    &.face-txt {
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        font-size: var(--ff-fs-meta);
-        color: var(--ff-text-2);
-    }
-
-    &.face-new { box-shadow: inset 0 0 0 1px var(--ff-line); }
-}
-
-.main {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-    flex: 1;
-    line-height: 1.35;
-
-    > span {
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
-    }
-}
-
-.name {
-    font-size: var(--ff-fs-body);
-    color: var(--ff-text-1);
-}
-
-.sub {
+    background: var(--ff-raised);
     font-size: var(--ff-fs-meta);
     color: var(--ff-text-2);
+    line-height: 1.45;
+
+    b {
+        font-weight: 500;
+        color: var(--ff-text-1);
+    }
 }
+
+/* 选中态（合并弹窗专属）：借 chip 的玻璃底 + 一圈内描边，卡片上再叠一层实色会显脏 */
+.actor-row.cur {
+    background: var(--ff-tag-glass-bg);
+    box-shadow: inset 0 0 0 1px var(--ff-line);
+}
+
+/* 列表下面那条「添加别名」：与候选行同形，往下错 2px 跟列表分开 */
+.actor-row.new { margin-top: 2px; }
+
+.actor-face.face-new { box-shadow: inset 0 0 0 1px var(--ff-line); }
 
 .tick {
     flex: none;
@@ -380,34 +341,5 @@ function close() {
 .sentinel {
     height: 1px;
     flex: none;
-}
-
-.empty {
-    padding: var(--ff-sp-4) 0;
-    font-size: var(--ff-fs-meta);
-    color: var(--ff-text-2);
-    text-align: center;
-}
-
-.foot {
-    display: flex;
-    align-items: center;
-    gap: var(--ff-sp-3);
-}
-
-.hint {
-    flex: 1;
-    min-width: 0;
-    font-size: var(--ff-fs-meta);
-    color: var(--ff-text-2);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.acts {
-    flex: none;
-    display: flex;
-    gap: var(--ff-sp-2);
 }
 </style>

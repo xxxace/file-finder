@@ -66,6 +66,15 @@ try {
                 }));
                 build.onResolve({ filter: /^[^./]/ }, (args) => {
                     if (args.kind === 'entry-point') return;
+                    // `@/xxx` 是渲染层的路径别名（vite 那边配的）：不解析它就成外部依赖，
+                    // 跑到 `import` 那一刻才炸。要测渲染层的纯逻辑就得在这里认它。
+                    if (args.path.startsWith('@/')) {
+                        const base = path.join(ROOT, 'src', args.path.slice(2));
+                        for (const ext of ['', '.ts', '.tsx', '/index.ts']) {
+                            if (fs.existsSync(base + ext)) return { path: base + ext };
+                        }
+                        return { path: base };
+                    }
                     if (args.path.startsWith('node:') || builtinModules.includes(args.path)) {
                         return { external: true };
                     }

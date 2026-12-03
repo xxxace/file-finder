@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { initLibraryDb, closeLibraryDb } from '../electron/server/libraryDb';
 import { initCacheDb, closeCacheDb, insertCache, CACHE_VERSION } from '../electron/server/nedb';
+import { refreshLocationIndex } from '../electron/server/locationIndex';
 import {
     assignManualActors, getActorDetail, getWorkDetail, importActorAliases,
     resolveOrCreateActor, upsertWorkAndActors,
@@ -64,7 +65,23 @@ async function withTempDb(fn: () => Promise<void>): Promise<void> {
     }
 }
 
-const LOC: WorkLocationRecord = { serial: 'AAA11111', relPath: '影片/TST-901', kind: 'work', lastSeenAt: 1 };
+const LOC: WorkLocationRecord = { serial: 'AAA11111', relPath: '影片/TST-901', kind: 'work' };
+
+/** 一篇目录缓存文档：dirs / names 一一对应，条目形态就是"作品目录 + 里面一个视频" */
+const cacheDoc = (serial: string, relPath: string, dirs: string[], names: string[]) => ({
+    v: CACHE_VERSION, serial, relPath, mode: 'cover' as const,
+    count: dirs.length, create_at: '',
+    data: dirs.map((d, i) => ({
+        dir: d, name: names[i], isDirectory: false, type: 'work' as const, size: 1,
+        files: [{ name: 'v', size: 1 }],
+    })) as any,
+});
+
+/** 种下位置（写缓存）—— 位置不再由 upsert 传入，而是从缓存派生 */
+async function seedLocations(docs: Array<ReturnType<typeof cacheDoc>>): Promise<void> {
+    for (const doc of docs) await insertCache(doc);
+    await refreshLocationIndex();
+}
 
 test('locationPath：在线盘给真实路径，离线盘给只读锚点', () => {
     const online = locationPath(LOC, new Map([['AAA11111', 'H:/']]));
@@ -104,16 +121,21 @@ test('/library/actor 返回离线锚点路径与跨盘作品', async () => {
         await upsertWorkAndActors({
             workKey: 'TST-910', title: '作品十', actors: [{ name: '演员丙' }],
             metaSource: 'javbus', markMetaComplete: true,
-        }, { serial: 'AAA11111', relPath: '影片/TST-910', kind: 'work' });
+        });
         await upsertWorkAndActors({
             workKey: 'TST-911', title: '作品十一', actors: [{ name: '演员丙' }],
             metaSource: 'javbus', markMetaComplete: true,
-        }, { serial: 'BBB22222', relPath: 'other/TST-911', kind: 'work' });
+        });
         // 再加一部盘不在线的
         await upsertWorkAndActors({
             workKey: 'TST-912', title: '离线作品', actors: [{ name: '演员丙' }],
             metaSource: 'javbus', markMetaComplete: true,
-        }, { serial: 'CCC33333', relPath: 'x/TST-912', kind: 'work' });
+        });
+        await seedLocations([
+            cacheDoc('AAA11111', '影片', ['影片/TST-910'], ['TST-910']),
+            cacheDoc('BBB22222', 'other', ['other/TST-911'], ['TST-911']),
+            cacheDoc('CCC33333', 'x', ['x/TST-912'], ['TST-912']),
+        ]);
 
         const actorId = getWorkDetail('TST-910')!.actors[0].actorId;
         const res = await call('GET', '/library/actor', { id: actorId });
@@ -176,29 +198,30 @@ test('/library/work 支持按 key 与按 (serial, relPath) 两种定位；没入
     await withTempDb(async () => {
         const call = makeRoutes([{ serial: 'AAA11111', root: 'H:/' }]);
         await upsertWorkAndActors({
-            workKey: 'W-1', title: '按位置找', metaSource: 'javbus', markMetaComplete: true,
-        }, { serial: 'AAA11111', relPath: 'a/W-1', kind: 'work' });
+            workKey: 'TST-950', title: '按位置找', metaSource: 'javbus', markMetaComplete: true,
+        });
+        await seedLocations([cacheDoc('AAA11111', 'a', ['a/TST-950'], ['TST-950'])]);
 
-        const byKey = await call('GET', '/library/work', { key: 'W-1' });
-        assert.equal(byKey.body.work.workKey, 'W-1');
-        assert.equal(byKey.body.work.locations[0].path, 'H:/a/W-1');
+        const byKey = await call('GET', '/library/work', { key: 'TST-950' });
+        assert.equal(byKey.body.work.workKey, 'TST-950');
+        assert.equal(byKey.body.work.locations[0].path, 'H:/a/TST-950');
 
-        const byLocation = await call('GET', '/library/work', { serial: 'AAA11111', relPath: 'a/W-1' });
-        assert.equal(byLocation.body.work.workKey, 'W-1');
+        const byLocation = await call('GET', '/library/work', { serial: 'AAA11111', relPath: 'a/TST-950' });
+        assert.equal(byLocation.body.work.workKey, 'TST-950');
 
         // 渲染层手上是**绝对路径**（在线盘）或**只读锚点**（离线盘），不是盘内相对路径。
         // 2026-11-28 之前这里直接拿原串比对 ⇒ 预览资料栏永远是空的（点卡进不到详情）。
-        const byFullPath = await call('GET', '/library/work', { serial: 'AAA11111', relPath: 'H:/a/W-1' });
-        assert.equal(byFullPath.body.work?.workKey, 'W-1', '绝对路径要能定位到');
-        const byAnchor = await call('GET', '/library/work', { serial: 'AAA11111', relPath: '#AAA11111/a/W-1' });
-        assert.equal(byAnchor.body.work?.workKey, 'W-1', '只读锚点要能定位到');
+        const byFullPath = await call('GET', '/library/work', { serial: 'AAA11111', relPath: 'H:/a/TST-950' });
+        assert.equal(byFullPath.body.work?.workKey, 'TST-950', '绝对路径要能定位到');
+        const byAnchor = await call('GET', '/library/work', { serial: 'AAA11111', relPath: '#AAA11111/a/TST-950' });
+        assert.equal(byAnchor.body.work?.workKey, 'TST-950', '只读锚点要能定位到');
 
         // 前端**只传完整路径**（不猜 serial）—— 盘符换 serial 由服务端用盘表做
-        const byDiskPath = await call('GET', '/library/work', { path: 'H:/a/W-1' });
-        assert.equal(byDiskPath.body.work?.workKey, 'W-1', '只给 ?path= 也要能定位');
-        const byAnchorPath = await call('GET', '/library/work', { path: '#AAA11111/a/W-1' });
-        assert.equal(byAnchorPath.body.work?.workKey, 'W-1', '只给锚点 ?path= 也要能定位');
-        const byUnknownRoot = await call('GET', '/library/work', { path: 'Z:/a/W-1' });
+        const byDiskPath = await call('GET', '/library/work', { path: 'H:/a/TST-950' });
+        assert.equal(byDiskPath.body.work?.workKey, 'TST-950', '只给 ?path= 也要能定位');
+        const byAnchorPath = await call('GET', '/library/work', { path: '#AAA11111/a/TST-950' });
+        assert.equal(byAnchorPath.body.work?.workKey, 'TST-950', '只给锚点 ?path= 也要能定位');
+        const byUnknownRoot = await call('GET', '/library/work', { path: 'Z:/a/TST-950' });
         assert.equal(byUnknownRoot.body.code, 400, '盘表里没有的盘符 ⇒ 定位不到（不是崩）');
 
         const notInLibrary = await call('GET', '/library/work', { key: 'NOPE-1' });
@@ -221,10 +244,13 @@ test('/library/work 按番号跨盘共享：位置只在盘 A，盘 B / 盘 C �
             { serial: 'BBB22222', root: 'G:/' },
             { serial: 'CCC33333', root: 'I:/' },
         ]);
-        // 只在盘 A 收过资料 ⇒ 位置表里只有一行
+        // 只在盘 A 扫进缓存（盘 B / 盘 C 缓存里没有这部片）
         await upsertWorkAndActors({
             workKey: 'TST-101', title: '跨盘共享', metaSource: 'javbus', markMetaComplete: true,
-        }, { serial: 'AAA11111', relPath: 'videos/演员/TST-101', kind: 'work' });
+        });
+        await seedLocations([
+            cacheDoc('AAA11111', 'videos/演员', ['videos/演员/TST-101'], ['TST-101']),
+        ]);
 
         const onA = await call('GET', '/library/work', { path: 'H:/videos/演员/TST-101' });
         assert.equal(onA.body.work?.workKey, 'TST-101');
@@ -269,41 +295,34 @@ test('按番号兜底只读：打开盘 B 不得改掉盘 A 的位置；盘内�
             { serial: 'AAA11111', root: 'H:/' },
             { serial: 'BBB22222', root: 'G:/' },
         ]);
-        const cacheDoc = (serial: string, relPath: string, dirs: string[], names: string[]) => ({
-            v: CACHE_VERSION, serial, relPath, mode: 'cover' as const,
-            count: dirs.length, create_at: '',
-            data: dirs.map((d, i) => ({
-                dir: d, name: names[i], isDirectory: false, type: 'work' as const, size: 1,
-            })) as any,
-        });
         const locRows = (key: string) =>
             getWorkDetail(key)!.locations.map(l => `${l.serial}:${l.relPath}`);
 
         await upsertWorkAndActors(
             { workKey: 'TST-102', title: '只读', metaSource: 'javbus', markMetaComplete: true },
-            { serial: 'AAA11111', relPath: 'videos/演员/TST-102', kind: 'work' },
         );
-        await insertCache(cacheDoc('AAA11111', 'videos/演员', ['videos/演员/别的'], ['TST-777']));
-        await insertCache(cacheDoc('BBB22222', 'temp/演员', ['temp/演员/TST-102'], ['TST-102']));
+        await seedLocations([
+            cacheDoc('AAA11111', 'videos/演员', ['videos/演员/TST-102'], ['TST-102']),
+            cacheDoc('BBB22222', 'temp/演员', ['temp/演员/TST-102'], ['TST-102']),
+        ]);
 
         const onB = await call('GET', '/library/work', { path: 'G:/temp/演员/TST-102' });
         assert.equal(onB.body.work?.workKey, 'TST-102');
-        assert.deepEqual(locRows('TST-102'), ['AAA11111:videos/演员/TST-102'],
-            '兜底命中是只读，不许改掉盘 A 的位置');
-
-        await upsertWorkAndActors(
-            { workKey: 'TST-103', title: '自愈', metaSource: 'javbus', markMetaComplete: true },
-            { serial: 'AAA11111', relPath: 'videos/演员/TST-103-old', kind: 'work' },
+        assert.deepEqual(
+            locRows('TST-102').sort(),
+            ['AAA11111:videos/演员/TST-102', 'BBB22222:temp/演员/TST-102'],
+            '两块盘的副本都要在 —— 以前那张手写的表只记一份',
         );
-        await insertCache(cacheDoc('AAA11111', 'videos/演员',
-            ['videos/演员/TST-103', 'videos/演员/别的'], ['TST-103', 'TST-777']));
-        await insertCache(cacheDoc('BBB22222', 'temp/演员',
-            ['temp/演员/TST-103', 'temp/演员/TST-102'], ['TST-103', 'TST-102']));
 
-        const onOld = await call('GET', '/library/work', { path: 'H:/videos/演员/TST-103-old' });
-        assert.equal(onOld.body.work?.workKey, 'TST-103');
-        assert.deepEqual(locRows('TST-103'), ['AAA11111:videos/演员/TST-103'],
-            '同一块盘上改名：同盘唯一的新位置要能纠回来，不能被别盘抢走');
+        // 盘内改名：目录名仍认得出番号（TST-103 [中字] ⇒ TST-103）⇒ 派生位置自动跟过去
+        await upsertWorkAndActors(
+            { workKey: 'TST-103', title: '改名跟随', metaSource: 'javbus', markMetaComplete: true },
+        );
+        await seedLocations([
+            cacheDoc('AAA11111', 'videos/演员', ['videos/演员/TST-103 [中字]'], ['TST-103 [中字]']),
+        ]);
+        assert.deepEqual(locRows('TST-103'), ['AAA11111:videos/演员/TST-103 [中字]'],
+            '改了目录名，位置不用任何人写回 —— 重算即自愈');
     });
 });
 
@@ -388,5 +407,95 @@ test('/library/actor/wall-hidden：移出与恢复互逆，墙上与已移出正
         assert.equal((await call('POST', '/library/actor/wall-hidden', {}, { actorId: 'x' })).body.code, 400);
         assert.equal((await call('POST', '/library/actor/wall-hidden', {}, { hidden: true })).body.code, 400);
         assert.equal((await call('POST', '/library/actor/wall-hidden', {}, { actorId: 'x', hidden: true, gender: 'x' as any })).body.code, 400);
+    });
+});
+
+test('POST /library/actor/profile：缺省 aliases/gender 保留原值、标签数组往返、非法入参 400', async () => {
+    await withTempDb(async () => {
+        const call = makeRoutes([]);
+        const createRes = await call('POST', '/library/actor/profile', {}, {
+            canonicalName: '路由演员甲',
+            gender: 'female',
+            aliases: ['甲别名'],
+            bio: { tags: ['标签一', '标签二'] },
+        });
+        assert.equal(createRes.body.code, 200);
+        const id = createRes.body.actorId;
+
+        // 编辑仅改名，不传 aliases 与 gender ⇒ 不能清空已有别名，也不能把 gender 覆盖成 unknown
+        const editRes = await call('POST', '/library/actor/profile', {}, {
+            actorId: id,
+            canonicalName: '路由演员乙',
+        });
+        assert.equal(editRes.body.code, 200);
+        const detail = getActorDetail(id)!;
+        assert.equal(detail.gender, 'female', '未传 gender 不得覆盖原值');
+        assert.ok(detail.aliases.some(a => a.aliasRaw === '甲别名'), '未传 aliases 不得清空已有别名');
+        assert.deepEqual(JSON.parse(detail.bioJson ?? '{}').tags, ['标签一', '标签二']);
+
+        // 名字全是标点 ⇒ 400
+        const badName = await call('POST', '/library/actor/profile', {}, { canonicalName: '---' });
+        assert.equal(badName.status, 400);
+        assert.equal(badName.body.code, 400);
+    });
+});
+
+test('GET /library/works/not-in-library + POST /library/work/meta + unlink 完整闭环', async () => {
+    await withTempDb(async () => {
+        const call = makeRoutes([{ serial: 'AAA11111', root: 'H:/' }]);
+        await seedLocations([
+            cacheDoc('AAA11111', 'videos', ['videos/SSIS-001', 'videos/SSIS-002'], ['SSIS-001', 'SSIS-002']),
+        ]);
+
+        const list0 = await call('GET', '/library/works/not-in-library');
+        assert.deepEqual(list0.body.works.map((w: any) => w.workKey), ['SSIS-001', 'SSIS-002']);
+
+        // 非法 patch / 空 patch 必须 400
+        assert.equal((await call('POST', '/library/work/meta', {}, { workKey: 'SSIS-001', patch: [] })).body.code, 400);
+        assert.equal((await call('POST', '/library/work/meta', {}, { workKey: 'SSIS-001', patch: {} })).status, 400);
+        assert.equal((await call('POST', '/library/work/meta', {}, { workKey: 'SSIS-001', patch: { tags: 'not-array' } })).body.code, 400);
+
+        // 从 bare-file 路径兜底推番号并建档（含 releaseDate / duration）
+        const createRes = await call('POST', '/library/work/meta', {}, {
+            fromPath: 'H:/videos/SSIS-001.mp4',
+            patch: { title: '手补标题', releaseDate: '2024-05-01', duration: '120 分钟', tags: ['独占'] },
+        });
+        assert.equal(createRes.body.code, 200);
+        assert.equal(createRes.body.workKey, 'SSIS-001');
+        assert.deepEqual(createRes.body.manualFields, ['title', 'releaseDate', 'duration', 'tags']);
+
+        // 编辑已有作品的 releaseDate（映射 release_date 列）
+        const editRes = await call('POST', '/library/work/meta', {}, {
+            workKey: 'SSIS-001',
+            patch: { releaseDate: '2024-06-15' },
+        });
+        assert.equal(editRes.body.code, 200);
+        assert.equal(getWorkDetail('SSIS-001')!.releaseDate, '2024-06-15');
+        assert.equal(getWorkDetail('SSIS-001')!.duration, '120 分钟');
+
+        const list1 = await call('GET', '/library/works/not-in-library');
+        assert.deepEqual(list1.body.works.map((w: any) => w.workKey), ['SSIS-002'], '建档后应从未入库列表消失');
+
+        // 绑定演员后用 /library/work/actors/unlink 解除关联
+        await call('POST', '/library/work/actors', {}, { workKey: 'SSIS-001', newActorNames: ['解绑测试员'] });
+        const aid = getWorkDetail('SSIS-001')!.actors[0].actorId;
+        const unlinkRes = await call('POST', '/library/work/actors/unlink', {}, { workKey: 'SSIS-001', actorId: aid });
+        assert.equal(unlinkRes.body.code, 200);
+        assert.equal(getWorkDetail('SSIS-001')!.actors.length, 0);
+    });
+});
+
+test('locationIndex：构建过程中发生缓存写入时不会吞掉 dirty 标志', async () => {
+    await withTempDb(async () => {
+        await insertCache(cacheDoc('AAA11111', 'v', ['v/TST-001'], ['TST-001']));
+        // 故意不 await refreshLocationIndex 直接并发写入新缓存，验证 ensureLocationsReady 不会丢掉第二条
+        const p1 = refreshLocationIndex();
+        await insertCache(cacheDoc('AAA11111', 'v2', ['v2/TST-002'], ['TST-002']));
+        await p1;
+        const call = makeRoutes([{ serial: 'AAA11111', root: 'H:/' }]);
+        const res = await call('GET', '/library/works/not-in-library');
+        const keys = res.body.works.map((w: any) => w.workKey);
+        assert.ok(keys.includes('TST-001'));
+        assert.ok(keys.includes('TST-002'), '并发写入的 TST-002 不能因旧构建清 dirty 而丢失');
     });
 });

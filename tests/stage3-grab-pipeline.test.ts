@@ -115,7 +115,7 @@ test('cover 模式：封面验不过就继续下一个站点，绝不记命中�
     });
 });
 
-test('metadata 模式：没有封面也算命中，更新 meta_updated_at 并记下盘上位置', async () => {
+test('metadata 模式：没有封面也算命中，更新 meta_updated_at（位置由缓存派生，不再由抓取写入）', async () => {
     await withTempDb(async () => {
         // 只有字段、没有封面：素人片/FC2 的真实形态
         const noCover: ExtractedFields = { ...FULL_FIELDS, cover: undefined };
@@ -130,9 +130,9 @@ test('metadata 模式：没有封面也算命中，更新 meta_updated_at 并记
         assert.ok(work);
         assert.equal(work.director, '监督');
         assert.ok(work.metaUpdatedAt);
-        assert.equal(work.locations.length, 1);
-        assert.equal(work.locations[0].serial, 'DISKX');
-        assert.equal(work.locations[0].relPath, '素人/FC2-PPV-999999');
+        // 位置不再由抓取写入（2026-12-02）：它从扫描缓存派生。
+        // 这里没有缓存文档 ⇒ 就是空的，说明"抓资料"和"知道它在哪"已经彻底解耦。
+        assert.deepEqual(work.locations, []);
     });
 });
 

@@ -1,0 +1,27 @@
+/* 资料编辑弹窗的**通用件**（演员 / 作品都用）：只放"底部一条"。尺寸规格在 metaModal.ts。
+ *
+ * ⚠️ 与 actorModal.less 分家：那一份是演员列表的行/脸，作品资料弹窗用不上，
+ *    不该为了拿一个底部样式把整份演员行样式拖进去。
+ */
+
+.actor-foot {
+    display: flex;
+    align-items: center;
+    gap: var(--ff-sp-3);
+}
+
+.actor-hint {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--ff-fs-meta);
+    color: var(--ff-text-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.actor-acts {
+    flex: none;
+    display: flex;
+    gap: var(--ff-sp-2);
+}

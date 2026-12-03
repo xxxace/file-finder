@@ -2,7 +2,8 @@ import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { getLibraryDb, enqueueLibraryWrite } from './libraryDb';
 import { parseTagsJson, syncWorkTagsInConn } from './libraryTags';
-import { actorNameTokens, normalizeActorName, relOfPath, toKanjiVariant } from './assistant/textNormalize';
+import { locationsForMany, locationsOf } from './locationIndex';
+import { actorNameTokens, normalizeActorName, toKanjiVariant } from './assistant/textNormalize';
 
 export type WorkLocationKind = 'work' | 'bare-file';
 export type ActorLinkSource = 'manual' | 'folder' | 'scraped';
@@ -28,17 +29,10 @@ export interface WorkMetadataInput {
     markMetaComplete: boolean;
 }
 
-export interface WorkLocationInput {
-    serial: string;
-    relPath: string;
-    kind: WorkLocationKind;
-}
-
 export interface WorkLocationRecord {
     serial: string;
     relPath: string;
     kind: WorkLocationKind;
-    lastSeenAt: number | null;
 }
 
 export interface WorkActorRecord {
@@ -64,6 +58,8 @@ export interface WorkDetail {
     metaSource: string | null;
     metaUpdatedAt: number | null;
     createdAt: number | null;
+    /** 被主人手改过的字段名（重抓不会覆盖它们）；界面据此画锁 */
+    manualFields: string[];
     locations: WorkLocationRecord[];
     actors: WorkActorRecord[];
 }
@@ -84,6 +80,11 @@ export interface ActorSummary {
     onWall: boolean;
     updatedAt: number | null;
     workCount: number;
+    /**
+     * 别名原文（去重、按加入时间）。随列表一起下发，因为**搜索在渲染层做**：
+     * 只给主名的话，`ssy` 这种靠别名才认得出的写法永远搜不到。
+     */
+    aliasRaw: string[];
 }
 
 export interface ActorDetail extends ActorSummary {
@@ -301,14 +302,38 @@ export function resolveOrCreateActor(siteId: string | null, actor: { name: strin
  * 写入/更新作品元数据、位置与刮削演员关联。
  * 重新刮削时保留已有 `source = 'manual'` 或 `'folder'` 的演员关联。
  */
-export function upsertWorkAndActors(
-    input: WorkMetadataInput,
-    location?: WorkLocationInput,
-): Promise<void> {
+export function upsertWorkAndActors(input: WorkMetadataInput): Promise<void> {
     return withWriteTx((conn) => {
         const now = Date.now();
-        const tagsJson = input.tags ? JSON.stringify(input.tags) : null;
         const metaUpdatedAt = input.markMetaComplete ? now : null;
+
+        /**
+         * 主人手改过的字段：**这一趟不写**（`COALESCE` 之外的另一条路，见下）。
+         *
+         * 做法是把"库里的现值"当成这一趟的入参传下去 —— COALESCE 于是保留现值，SQL 一个字不用改。
+         * 不改成 6 个 `CASE WHEN`：那既要在 SQL 里解析 JSON，又让这段 SQL 没法一眼读懂。
+         * ⚠️ 锁只保护"人写的那几个字段"，位置 / 来源 / 演员关联照旧按抓取走。
+         */
+        const before = conn
+            .prepare(`
+                SELECT title, release_date, duration, director, studio, series, summary, tags_json, manual_fields_json
+                FROM works WHERE work_key = ?
+            `)
+            .get(input.workKey) as
+            | {
+                title: string | null; release_date: string | null; duration: string | null;
+                director: string | null; studio: string | null;
+                series: string | null; summary: string | null; tags_json: string | null;
+                manual_fields_json: string | null;
+            }
+            | undefined;
+        const locked = parseManualFields(before?.manual_fields_json);
+        const keep = (field: ManualWorkField, next: string | null | undefined, prev: string | null | undefined) =>
+            locked.has(field) ? (prev ?? null) : (next ?? null);
+
+        const tagsJson = locked.has('tags')
+            ? (before?.tags_json ?? null)
+            : (input.tags ? JSON.stringify(input.tags) : null);
 
         conn.prepare(`
             INSERT INTO works (
@@ -333,42 +358,27 @@ export function upsertWorkAndActors(
                 END
         `).run(
             input.workKey,
-            input.title ?? null,
-            input.releaseDate ?? null,
-            input.duration ?? null,
-            input.director ?? null,
-            input.studio ?? null,
-            input.series ?? null,
+            keep('title', input.title, before?.title),
+            keep('releaseDate', input.releaseDate, before?.release_date),
+            keep('duration', input.duration, before?.duration),
+            keep('director', input.director, before?.director),
+            keep('studio', input.studio, before?.studio),
+            keep('series', input.series, before?.series),
             tagsJson,
-            input.summary ?? null,
+            keep('summary', input.summary, before?.summary),
             input.metaSource,
             metaUpdatedAt,
             now,
         );
 
         // 类型归一：只有这一次**真的写了 tags_json** 才重算 work_tags。
-        // `input.tags` 为空 ⇒ 上面的 COALESCE 保留了旧 tags_json，此时动 work_tags 会让两边打架。
-        if (input.tags) {
+        // `input.tags` 为空（或 tags 被锁）⇒ 上面保留的是旧 tags_json，此时动 work_tags 会让两边打架。
+        if (input.tags && !locked.has('tags')) {
             syncWorkTagsInConn(conn, input.workKey, input.tags, now);
         }
 
-        if (location) {
-            /**
-             * `rel_path` 只允许一种规范形式：`/` 分隔、无首尾分隔符（`relOfPath` 的口径）。
-             * ⚠️ 生产侧混进过 `path.join` 的 `\`（2026-11-30 实测库里 7/706 行是 `父目录\子目录/文件名`），
-             *    后果不只是详情页显示成 `F:/videos\美…`：`PRIMARY KEY (serial, rel_path)` 认不出它和
-             *    规范形式的"同一个位置" ⇒ 同一位置可能存两份、按路径反查会落空。
-             *    所以在这里（**唯一的写入点**）归一 —— 而不是在读取处各自擦屁股。
-             */
-            conn.prepare(`
-                INSERT INTO work_locations (serial, rel_path, work_key, kind, last_seen_at)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(serial, rel_path) DO UPDATE SET
-                    work_key = excluded.work_key,
-                    kind = excluded.kind,
-                    last_seen_at = excluded.last_seen_at
-            `).run(location.serial, relOfPath(location.relPath), input.workKey, location.kind, now);
-        }
+        // 位置**不在这里写**（2026-12-02）：它从扫描缓存派生，见 `locationIndex.ts`。
+        // 一部作品在盘上哪儿，由"扫描过"这件事决定，不是由哪条业务路径顺手记一笔决定。
 
         if (input.actors !== undefined) {
             conn.prepare("DELETE FROM work_actors WHERE work_key = ? AND source = 'scraped'").run(input.workKey);
@@ -380,6 +390,11 @@ export function upsertWorkAndActors(
             `);
 
             const siteId = input.metaSource || null;
+            /** 主人手动移除过的演员：重抓不再加回（解绑账，见 `work_actor_exclusions`） */
+            const excluded = new Set(
+                (conn.prepare('SELECT actor_id FROM work_actor_exclusions WHERE work_key = ?')
+                    .all(input.workKey) as Array<{ actor_id: string }>).map(r => r.actor_id),
+            );
             for (let i = 0; i < input.actors.length; i++) {
                 const actor = input.actors[i];
                 const hasName = Boolean(actor.name && actor.name.trim());
@@ -387,6 +402,8 @@ export function upsertWorkAndActors(
                 if (!hasName && !hasKey) continue;
 
                 const actorId = resolveOrCreateActorInConn(conn, siteId, actor, 'scraped');
+                if (excluded.has(actorId)) continue;
+
                 insertWorkActorStmt.run(input.workKey, actorId, i);
             }
         }
@@ -422,6 +439,10 @@ export function assignManualActors(
             }
         }
 
+        // 手动绑回去 = 解除解绑账（对称撤销）：不然这次是绑上了，下次重抓又把她跳过
+        const clearExclusion = conn.prepare('DELETE FROM work_actor_exclusions WHERE work_key = ? AND actor_id = ?');
+        for (const id of resolvedIds) clearExclusion.run(workKey, id);
+
         const upsertStmt = conn.prepare(`
             INSERT INTO work_actors (work_key, actor_id, role_order, source)
             VALUES (?, ?, ?, 'manual')
@@ -430,8 +451,18 @@ export function assignManualActors(
                 role_order = excluded.role_order
         `);
 
+        /**
+         * 番位接着现有的往后排 —— **不能从 0 重来**：抓来的那几位占着 0..n，
+         * 人工补的也从 0 起就会跟他们并列，而 `getWorkDetail` 是按 `role_order` 排的
+         * ⇒ 刚补的人可能插到第一个去（看起来像"补错了人"）。
+         * 空片（待分配那条路）MAX 为 -1，仍然从 0 开始，行为不变。
+         */
+        const maxOrder = (conn
+            .prepare('SELECT COALESCE(MAX(role_order), -1) AS m FROM work_actors WHERE work_key = ?')
+            .get(workKey) as { m: number } | undefined)?.m ?? -1;
+
         for (let i = 0; i < resolvedIds.length; i++) {
-            upsertStmt.run(workKey, resolvedIds[i], i);
+            upsertStmt.run(workKey, resolvedIds[i], maxOrder + 1 + i);
         }
 
         return resolvedIds;
@@ -638,75 +669,12 @@ export function splitMergedActor(
     });
 }
 
-/**
- * 同步已追踪作品位置路径；若 `(serial, oldRelPath)` 不存在则绝不插入新行，返回 `false`。
- */
-export function syncWorkLocationPath(
-    serial: string,
-    oldRelPath: string,
-    newRelPath: string,
-    newKind?: WorkLocationKind,
-): Promise<boolean> {
-    return withWriteTx((conn) => {
-        const existing = conn
-            .prepare('SELECT kind FROM work_locations WHERE serial = ? AND rel_path = ?')
-            .get(serial, oldRelPath) as { kind: WorkLocationKind } | undefined;
-
-        if (!existing) {
-            return false;
-        }
-
-        const now = Date.now();
-        const targetKind = newKind ?? existing.kind;
-        conn.prepare(`
-            UPDATE work_locations
-            SET rel_path = ?, kind = ?, last_seen_at = ?
-            WHERE serial = ? AND rel_path = ?
-        `).run(newRelPath, targetKind, now, serial, oldRelPath);
-
-        return true;
-    });
-}
-
-/**
- * 位置自愈的写回（读时修）：旧位置在缓存里已对不上，而按身份（作品目录名 = work_key）
- * 在全缓存里**唯一**命中了新位置 ⇒ 删旧插新（同一事务）。
- *
- * ⚠️ 调用方必须先保证"唯一命中"，这里不猜（0 个或多个命中都不许走到这）。
- * ⚠️ DELETE 必须带 `work_key` 限定：坐标撞车时绝不能误删别的作品的行。
- */
-export function relocateWorkLocation(
-    workKey: string,
-    from: Array<{ serial: string; relPath: string }>,
-    to: { serial: string; relPath: string },
-): Promise<void> {
-    return withWriteTx((conn) => {
-        const del = conn.prepare('DELETE FROM work_locations WHERE work_key = ? AND serial = ? AND rel_path = ?');
-        for (const f of from) del.run(workKey, f.serial, f.relPath);
-        // 占用守卫：目标坐标若已被**别的**作品占着（番号变体的两行挤同一个目录），绝不抢行 —— 放弃自愈
-        const owner = conn.prepare('SELECT work_key FROM work_locations WHERE serial = ? AND rel_path = ?')
-            .get(to.serial, to.relPath) as { work_key: string } | undefined;
-        if (owner && owner.work_key !== workKey) {
-            // ⚠️ 报错文案不带对方作品键 —— 日志可能入库，写值就违规了
-            throw new Error('目标位置已被其他作品占用，放弃自愈');
-        }
-        conn.prepare(`
-            INSERT INTO work_locations (serial, rel_path, work_key, kind, last_seen_at)
-            VALUES (?, ?, ?, 'work', ?)
-            ON CONFLICT(serial, rel_path) DO UPDATE SET
-                work_key = excluded.work_key,
-                kind = excluded.kind,
-                last_seen_at = excluded.last_seen_at
-        `).run(to.serial, to.relPath, workKey, Date.now());
-    });
-}
-
 export function getWorkDetail(workKey: string): WorkDetail | null {
     const conn = getLibraryDb();
     const work = conn
         .prepare(`
             SELECT work_key, title, release_date, duration, director, studio, series,
-                   tags_json, summary, meta_source, meta_updated_at, created_at
+                   tags_json, summary, meta_source, meta_updated_at, created_at, manual_fields_json
             FROM works
             WHERE work_key = ?
         `)
@@ -724,6 +692,7 @@ export function getWorkDetail(workKey: string): WorkDetail | null {
               meta_source: string | null;
               meta_updated_at: number | null;
               created_at: number | null;
+              manual_fields_json: string | null;
           }
         | undefined;
 
@@ -744,14 +713,7 @@ export function getWorkDetail(workKey: string): WorkDetail | null {
         ? tagRows.map((t) => t.name ?? t.tag_key)
         : parseTagsJson(work.tags_json);
 
-    const locations = conn
-        .prepare('SELECT serial, rel_path, kind, last_seen_at FROM work_locations WHERE work_key = ? ORDER BY serial, rel_path')
-        .all(workKey) as Array<{
-        serial: string;
-        rel_path: string;
-        kind: WorkLocationKind;
-        last_seen_at: number | null;
-    }>;
+    const locations = locationsOf(workKey);
 
     const actors = conn
         .prepare(`
@@ -784,12 +746,8 @@ export function getWorkDetail(workKey: string): WorkDetail | null {
         metaSource: work.meta_source,
         metaUpdatedAt: work.meta_updated_at,
         createdAt: work.created_at,
-        locations: locations.map((l) => ({
-            serial: l.serial,
-            relPath: l.rel_path,
-            kind: l.kind,
-            lastSeenAt: l.last_seen_at,
-        })),
+        manualFields: [...parseManualFields(work.manual_fields_json)],
+        locations: locations.map((l) => ({ serial: l.serial, relPath: l.relPath, kind: l.kind })),
         actors: actors.map((a) => ({
             actorId: a.actor_id,
             canonicalName: a.canonical_name,
@@ -809,29 +767,31 @@ export function getWorkDetail(workKey: string): WorkDetail | null {
  * 所以这里按 `IN (...)` 分批查，只取位置表。
  */
 export function listLocationsFor(workKeys: string[]): Map<string, WorkLocationRecord[]> {
-    const out = new Map<string, WorkLocationRecord[]>();
-    if (!workKeys.length) return out;
-    const conn = getLibraryDb();
-    const CHUNK = 400;
-    for (let i = 0; i < workKeys.length; i += CHUNK) {
-        const chunk = workKeys.slice(i, i + CHUNK);
-        const marks = chunk.map(() => '?').join(',');
-        const rows = conn
-            .prepare(`SELECT work_key, serial, rel_path, kind, last_seen_at FROM work_locations WHERE work_key IN (${marks})`)
-            .all(...chunk) as Array<{
-                work_key: string;
-                serial: string;
-                rel_path: string;
-                kind: WorkLocationKind;
-                last_seen_at: number | null;
-            }>;
-        for (const r of rows) {
-            const list = out.get(r.work_key) ?? [];
-            list.push({ serial: r.serial, relPath: r.rel_path, kind: r.kind, lastSeenAt: r.last_seen_at });
-            out.set(r.work_key, list);
-        }
+    return locationsForMany(workKeys);
+}
+
+/** 快照合并时的人工字段**并集**：两边改过的都要保住，谁也不能把谁顶掉 */
+function unionManualFields(a: string | null | undefined, b: string | null | undefined): string | null {
+    const set = new Set([...parseManualFields(a), ...parseManualFields(b)]);
+    return set.size ? JSON.stringify([...set]) : null;
+}
+
+/** 可手改、且会被"锁定"保护的作品字段（与 `updateWorkMeta` 的白名单同一份） */
+export const MANUAL_WORK_FIELDS = ['title', 'releaseDate', 'duration', 'director', 'studio', 'series', 'summary', 'tags'] as const;
+export type ManualWorkField = (typeof MANUAL_WORK_FIELDS)[number];
+
+/**
+ * 解析 `works.manual_fields_json`。
+ * 坏数据一律当空：手工值没了顶多被重抓覆盖一次，而抛错会让整条抓取链断掉。
+ */
+function parseManualFields(raw: string | null | undefined): Set<string> {
+    if (!raw) return new Set();
+    try {
+        const arr = JSON.parse(raw);
+        return new Set(Array.isArray(arr) ? arr.filter((v): v is string => typeof v === 'string') : []);
+    } catch {
+        return new Set();
     }
-    return out;
 }
 
 /**
@@ -922,6 +882,20 @@ export function listActors(opts?: {
             .all() as typeof rows;
     }
 
+    /**
+     * 别名一次取全表再按 id 分桶（1401 行，微秒级）。
+     * 不用 `IN (...)`：演员数会涨，占位符有上限；全表扫一遍没有这个隐患。
+     */
+    const aliasMap = new Map<string, string[]>();
+    const aliasRows = conn
+        .prepare('SELECT actor_id, alias_raw FROM actor_aliases ORDER BY created_at ASC')
+        .all() as Array<{ actor_id: string; alias_raw: string }>;
+    for (const a of aliasRows) {
+        const list = aliasMap.get(a.actor_id) ?? [];
+        if (!list.includes(a.alias_raw)) list.push(a.alias_raw);
+        aliasMap.set(a.actor_id, list);
+    }
+
     return rows.map((r) => ({
         actorId: r.actor_id,
         canonicalName: r.canonical_name,
@@ -933,6 +907,7 @@ export function listActors(opts?: {
         onWall: isOnWall(r.gender, r.wall_hidden),
         updatedAt: r.updated_at,
         workCount: Number(r.work_count ?? 0),
+        aliasRaw: aliasMap.get(r.actor_id) ?? [],
     }));
 }
 
@@ -1002,6 +977,7 @@ export function getActorDetail(actorId: string): ActorDetail | null {
         bioJson: actor.bio_json,
         updatedAt: actor.updated_at,
         workCount: works.length,
+        aliasRaw: aliases.map((a) => a.alias_raw).filter((v, i, arr) => arr.indexOf(v) === i),
         aliases: aliases.map((a) => ({
             aliasNorm: a.alias_norm,
             aliasRaw: a.alias_raw,
@@ -1102,9 +1078,21 @@ export function clearAllActorAvatars(): Promise<number> {
     });
 }
 
+/**
+ * 手动把一位演员从一部片移除。
+ *
+ * ⚠️ 移除会**记一笔账**（`work_actor_exclusions`）：不记的话，下一次重抓（同一站点还会给出她）
+ *    会把她原样加回来 —— "删错的人"永远删不掉。账是主人的裁定，不是缓存 ⇒ 清资料不清它。
+ * 撤销的方式是**对称的**：把人手动绑回去（`assignManualActors`）时自动销账。
+ */
 export function unlinkWorkActor(workKey: string, actorId: string): Promise<void> {
     return withWriteTx((conn) => {
         conn.prepare('DELETE FROM work_actors WHERE work_key = ? AND actor_id = ?').run(workKey, actorId);
+        conn.prepare(`
+            INSERT INTO work_actor_exclusions (work_key, actor_id, created_at)
+            VALUES (?, ?, ?)
+            ON CONFLICT(work_key, actor_id) DO NOTHING
+        `).run(workKey, actorId, Date.now());
     });
 }
 
@@ -1115,6 +1103,350 @@ export interface WorkMetaClearResult {
     hits: number;
 }
 
+export interface WorkMetaPatch {
+    title?: string | null;
+    releaseDate?: string | null;
+    duration?: string | null;
+    director?: string | null;
+    studio?: string | null;
+    series?: string | null;
+    summary?: string | null;
+    tags?: string[];
+}
+
+/**
+ * 手改一部作品的资料（只写传进来的字段）。
+ *
+ * 写过的字段进 `manual_fields_json` ⇒ 之后重抓不覆盖（`upsertWorkAndActors` 读同一份清单）。
+ * `unlock` 只**解除保护、不动值**：下次抓取就能重新喂它（Plex 那个锁图标就是这个意思）。
+ *
+ * ⚠️ 只接受 `MANUAL_WORK_FIELDS` 白名单：`work_key` / 位置 / 演员关系不在这条路上 ——
+ *    那是别的语义（身份 / 缓存 / 关系），各有各的入口。
+ */
+export function updateWorkMeta(
+    workKey: string,
+    patch: WorkMetaPatch,
+    unlock: string[] = [],
+): Promise<{ ok: boolean; reason?: 'empty'; manualFields: string[] }> {
+    return withWriteTx((conn) => {
+        const row = conn
+            .prepare('SELECT manual_fields_json FROM works WHERE work_key = ?')
+            .get(workKey) as { manual_fields_json: string | null } | undefined;
+
+        // ── 从零补（2026-12-02 主人："怎么都抓不到，我想手补"）──
+        // 库里没有这一行 ⇒ patch 里的值就是初始资料，建行并把提交过的字段全部标为手改。
+        // ⚠️ 资料来源标 'manual'、meta_updated_at 记当前时间：这条片"资料是齐的"，
+        //    不能再进「补全影片资料」的待补清单让人白抓一遍。
+        if (!row) {
+            const normStr = (v: string | null | undefined) => (v == null ? null : v.trim() || null);
+            const title = normStr(patch.title);
+            const releaseDate = normStr(patch.releaseDate);
+            const duration = normStr(patch.duration);
+            const director = normStr(patch.director);
+            const studio = normStr(patch.studio);
+            const series = normStr(patch.series);
+            const summary = normStr(patch.summary);
+            const tags = patch.tags ?? null;
+            const manual = MANUAL_WORK_FIELDS.filter((f) => patch[f] !== undefined);
+            if (!manual.length) {
+                return { ok: false, reason: 'empty' as const, manualFields: [] };
+            }
+            conn.prepare(`
+                INSERT INTO works (
+                    work_key, title, release_date, duration, director, studio, series, tags_json, summary,
+                    meta_source, meta_updated_at, created_at, manual_fields_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?, ?)
+            `).run(
+                workKey, title, releaseDate, duration, director, studio, series,
+                tags !== null ? JSON.stringify(tags) : null, summary,
+                Date.now(), Date.now(),
+                JSON.stringify(manual),
+            );
+            if (tags) syncWorkTagsInConn(conn, workKey, tags, Date.now());
+            return { ok: true, manualFields: manual };
+        }
+
+        const locked = parseManualFields(row.manual_fields_json);
+        const sets: string[] = [];
+        const args: Array<string | null> = [];
+
+        for (const field of MANUAL_WORK_FIELDS) {
+            if (field === 'tags') continue;
+            const v = patch[field];
+            if (v === undefined) continue;
+            const col = field === 'releaseDate' ? 'release_date' : field;
+            sets.push(`${col} = ?`);
+            args.push(v === null ? null : String(v).trim() || null);
+            locked.add(field);
+        }
+        if (patch.tags !== undefined) {
+            sets.push('tags_json = ?');
+            args.push(JSON.stringify(patch.tags));
+            locked.add('tags');
+        }
+        // 解锁优先于加锁：同一个字段既改了值又点了锁 ⇒ 以"别再管它"为准
+        for (const u of unlock) locked.delete(u);
+
+        sets.push('manual_fields_json = ?');
+        args.push(locked.size ? JSON.stringify([...locked]) : null);
+        conn.prepare(`UPDATE works SET ${sets.join(', ')} WHERE work_key = ?`).run(...args, workKey);
+
+        if (patch.tags !== undefined) {
+            syncWorkTagsInConn(conn, workKey, patch.tags, Date.now());
+        }
+        return { ok: true, manualFields: [...locked] };
+    });
+}
+
+export interface ActorProfileInput {
+    /** 空 = 新建；给了 = 编辑那一位 */
+    actorId?: string | null;
+    canonicalName: string;
+    gender?: ActorGender;
+    /** 基础资料补丁：只提交用户改过的项；**空串 / 空数组 = 删除该项**（不想留就清空） */
+    bio?: Record<string, string | string[]>;
+    /** 别名列表（新建写入；编辑传了才同步，且保护 source='merge' 不被误删） */
+    aliases?: string[];
+    /** 头像网址（新建时可直接给；编辑用「更换头像」，那里还有本地文件与站点候选） */
+    avatarUrl?: string;
+}
+
+export type ActorProfileResult =
+    | { ok: true; actorId: string; canonicalName: string; created: boolean }
+    | { ok: false; reason: 'invalid' | 'notfound' | 'taken'; takenBy?: string; conflictText?: string };
+
+const ACTOR_SIZE_KEYS = new Set(['heightCm', 'bustCm', 'waistCm', 'hipCm', 'cup', 'shoeSize']);
+
+function applyActorBioPatch(
+    bio: Record<string, unknown>,
+    patch: Record<string, string | string[]> | undefined,
+): Record<string, unknown> {
+    let sizeEdited = false;
+    for (const [k, v] of Object.entries(patch ?? {})) {
+        if (ACTOR_SIZE_KEYS.has(k)) sizeEdited = true;
+        if (Array.isArray(v)) {
+            const arr = v
+                .map((x) => String(x ?? '').trim())
+                .filter((x, i, a) => Boolean(x) && a.indexOf(x) === i);
+            if (arr.length) bio[k] = arr;
+            else delete bio[k];
+        } else {
+            const val = String(v ?? '').trim();
+            if (val) bio[k] = val;
+            else delete bio[k];
+        }
+    }
+    // 编辑过结构化尺寸后必须清掉抓取原文 sizeRaw，否则主页优先渲染旧原文
+    if (sizeEdited) delete bio.sizeRaw;
+    return bio;
+}
+
+/**
+ * 演员资料的**唯一表单入口**：新建与编辑是同一件事的两种初始状态（主人 2026-12-02："不要拆成两个功能"）。
+ *
+ * 改名语义与 `renameActor` 完全一致（旧名留成别名、撞别人的写法就拒绝）——这里不再各写一份判据。
+ * bio 合并：patch 只覆盖提交的 key，**其余原样保留**（kana / romaji / aliasReadings 这些采集来的东西不动）。
+ */
+export function upsertActorProfile(input: ActorProfileInput): Promise<ActorProfileResult> {
+    return withWriteTx((conn) => {
+        const trimmed = (input.canonicalName || '').trim();
+        const norm = normalizeActorName(trimmed);
+        if (!trimmed || !norm) return { ok: false as const, reason: 'invalid' as const };
+
+        const selfId = input.actorId || null;
+        let self: { canonical_name: string; gender: string | null; bio_json: string | null } | undefined;
+        if (selfId) {
+            self = conn
+                .prepare('SELECT canonical_name, gender, bio_json FROM actors WHERE actor_id = ?')
+                .get(selfId) as { canonical_name: string; gender: string | null; bio_json: string | null } | undefined;
+            if (!self) return { ok: false as const, reason: 'notfound' as const };
+        }
+
+        const readOwnerName = (ownerId: string) => {
+            const owner = conn
+                .prepare('SELECT canonical_name FROM actors WHERE actor_id = ?')
+                .get(ownerId) as { canonical_name: string } | undefined;
+            return owner?.canonical_name;
+        };
+
+        // ── 全部冲突校验前置到任何写 SQL 之前，防止部分写入（withWriteTx 仅抛异常才回滚） ──
+        const byNorm = conn.prepare('SELECT actor_id FROM actor_aliases WHERE alias_norm = ?').get(norm) as
+            | { actor_id: string }
+            | undefined;
+        const byName = conn
+            .prepare('SELECT actor_id FROM actors WHERE canonical_name = ? AND actor_id <> ?')
+            .get(trimmed, selfId ?? '') as { actor_id: string } | undefined;
+        const nameOwnerId = [byNorm?.actor_id, byName?.actor_id].find((id) => id && id !== selfId);
+        if (nameOwnerId) {
+            return {
+                ok: false as const,
+                reason: 'taken' as const,
+                takenBy: readOwnerName(nameOwnerId),
+                conflictText: trimmed,
+            };
+        }
+
+        const cleanAliases: string[] = [];
+        const aliasNorms = new Set<string>();
+        if (input.aliases !== undefined) {
+            const findAliasOwner = conn.prepare('SELECT actor_id FROM actor_aliases WHERE alias_norm = ?');
+            const findCanonOwner = conn.prepare('SELECT actor_id FROM actors WHERE canonical_name = ? AND actor_id <> ?');
+            for (const raw of input.aliases) {
+                const alias = raw.trim();
+                const aNorm = normalizeActorName(alias);
+                if (!aNorm || aNorm === norm) continue;
+                const variants = [aNorm, normalizeActorName(toKanjiVariant(alias))].filter(
+                    (v, idx, arr): v is string => Boolean(v) && arr.indexOf(v) === idx,
+                );
+                for (const v of variants) {
+                    const row = findAliasOwner.get(v) as { actor_id: string } | undefined;
+                    if (row && row.actor_id !== selfId) {
+                        return {
+                            ok: false as const,
+                            reason: 'taken' as const,
+                            takenBy: readOwnerName(row.actor_id),
+                            conflictText: alias,
+                        };
+                    }
+                    aliasNorms.add(v);
+                }
+                const canonRow = findCanonOwner.get(alias, selfId ?? '') as { actor_id: string } | undefined;
+                if (canonRow) {
+                    return {
+                        ok: false as const,
+                        reason: 'taken' as const,
+                        takenBy: readOwnerName(canonRow.actor_id),
+                        conflictText: alias,
+                    };
+                }
+                cleanAliases.push(alias);
+            }
+        }
+
+        const now = Date.now();
+
+        if (selfId && self) {
+            const gender =
+                input.gender === 'female' || input.gender === 'male' || input.gender === 'unknown'
+                    ? input.gender
+                    : normalizeGender(self.gender);
+
+            // bio 合并：patch 覆盖提交的 key（空串/空数组 = 清掉），其余原样保留
+            let bio: Record<string, unknown> = {};
+            if (self.bio_json) {
+                try {
+                    const parsed = JSON.parse(self.bio_json);
+                    if (parsed && typeof parsed === 'object') bio = parsed as Record<string, unknown>;
+                } catch { /* 坏了就当空，别让编辑入口打不开 */ }
+            }
+            applyActorBioPatch(bio, input.bio);
+
+            conn.prepare('UPDATE actors SET canonical_name = ?, gender = ?, bio_json = ?, updated_at = ? WHERE actor_id = ?')
+                .run(trimmed, gender, JSON.stringify(bio), now, selfId);
+
+            const oldNorm = normalizeActorName(self.canonical_name);
+            if (input.aliases !== undefined) {
+                const keepNorms = new Set<string>([norm, ...aliasNorms]);
+                if (oldNorm && oldNorm !== norm) keepNorms.add(oldNorm);
+                const existing = conn
+                    .prepare('SELECT alias_norm FROM actor_aliases WHERE actor_id = ?')
+                    .all(selfId) as Array<{ alias_norm: string }>;
+                // 保护 source='merge' 不被编辑资料误删（那是拆出合并演员的唯一账本）
+                const delAlias = conn.prepare(
+                    "DELETE FROM actor_aliases WHERE actor_id = ? AND alias_norm = ? AND source <> 'merge'",
+                );
+                for (const row of existing) {
+                    if (!keepNorms.has(row.alias_norm)) delAlias.run(selfId, row.alias_norm);
+                }
+                for (const alias of cleanAliases) {
+                    recordActorAliases(conn, selfId, alias, 'manual', now);
+                }
+            }
+
+            if (oldNorm && oldNorm !== norm) {
+                conn.prepare("INSERT OR IGNORE INTO actor_aliases (alias_norm, alias_raw, actor_id, source, created_at) VALUES (?, ?, ?, 'rename', ?)")
+                    .run(oldNorm, self.canonical_name, selfId, now);
+            }
+            conn.prepare("INSERT OR IGNORE INTO actor_aliases (alias_norm, alias_raw, actor_id, source, created_at) VALUES (?, ?, ?, 'rename', ?)")
+                .run(norm, trimmed, selfId, now);
+
+            return { ok: true as const, actorId: selfId, canonicalName: trimmed, created: false as const };
+        }
+
+        // ── 新建 ──
+        const gender = normalizeGender(input.gender);
+        const bio = applyActorBioPatch({}, input.bio);
+        const actorId = crypto.randomUUID();
+        conn.prepare(`
+            INSERT INTO actors (actor_id, canonical_name, gender, avatar_url, avatar_source, bio_json, updated_at)
+            VALUES (?, ?, ?, ?, 'manual', ?, ?)
+        `).run(actorId, trimmed, gender, input.avatarUrl?.trim() || null, JSON.stringify(bio), now);
+        conn.prepare(
+            "INSERT OR IGNORE INTO actor_aliases (alias_norm, alias_raw, actor_id, source, created_at) VALUES (?, ?, ?, 'manual', ?)",
+        ).run(norm, trimmed, actorId, now);
+        for (const alias of cleanAliases) {
+            recordActorAliases(conn, actorId, alias, 'manual', now);
+        }
+
+        return { ok: true as const, actorId, canonicalName: trimmed, created: true as const };
+    });
+}
+
+export type RenameActorResult =
+    | { ok: true; canonicalName: string }
+    | { ok: false; reason: 'invalid' | 'notfound' | 'taken'; takenBy?: string };
+
+/**
+ * 改演员主名。
+ *
+ * 三条判据：
+ *   ① **旧名留成别名**（source='rename'）—— 站点下次还用旧写法时仍然认得是她；
+ *   ② 新名也落一条别名 —— 与 `seedAliasMap` / 抓取侧同一口径（主名一定在别名表里）；
+ *   ③ 写法已被别人占用就**拒绝**，并告诉他是谁 —— 同一写法不可能属于两个人，
+ *      那种情况唯一正确的动作是「合并」，不是硬改。
+ */
+export function renameActor(actorId: string, name: string): Promise<RenameActorResult> {
+    return withWriteTx((conn) => {
+        const trimmed = name.trim();
+        const norm = normalizeActorName(trimmed);
+        if (!trimmed || !norm) return { ok: false as const, reason: 'invalid' as const };
+
+        const self = conn
+            .prepare('SELECT canonical_name FROM actors WHERE actor_id = ?')
+            .get(actorId) as { canonical_name: string } | undefined;
+        if (!self) return { ok: false as const, reason: 'notfound' as const };
+
+        const byNorm = conn
+            .prepare('SELECT actor_id FROM actor_aliases WHERE alias_norm = ?')
+            .get(norm) as { actor_id: string } | undefined;
+        const byName = conn
+            .prepare('SELECT actor_id FROM actors WHERE canonical_name = ? AND actor_id <> ?')
+            .get(trimmed, actorId) as { actor_id: string } | undefined;
+        const ownerId = [byNorm?.actor_id, byName?.actor_id].find((id) => id && id !== actorId);
+        if (ownerId) {
+            const owner = conn
+                .prepare('SELECT canonical_name FROM actors WHERE actor_id = ?')
+                .get(ownerId) as { canonical_name: string } | undefined;
+            return { ok: false as const, reason: 'taken' as const, takenBy: owner?.canonical_name };
+        }
+
+        const now = Date.now();
+        conn.prepare('UPDATE actors SET canonical_name = ?, updated_at = ? WHERE actor_id = ?')
+            .run(trimmed, now, actorId);
+
+        const insertAlias = conn.prepare(
+            "INSERT OR IGNORE INTO actor_aliases (alias_norm, alias_raw, actor_id, source, created_at) VALUES (?, ?, ?, 'rename', ?)",
+        );
+        const oldNorm = normalizeActorName(self.canonical_name);
+        if (oldNorm && oldNorm !== norm) {
+            insertAlias.run(oldNorm, self.canonical_name, actorId, now);
+        }
+        insertAlias.run(norm, trimmed, actorId, now);
+
+        return { ok: true as const, canonicalName: trimmed };
+    });
+}
+
 /**
  * 清空一部作品的**资料**（不是文件）。
  *
@@ -1123,9 +1455,8 @@ export interface WorkMetaClearResult {
  *
  * ⚠️ **`scrape_hits` 必须一起删**：留着它，下次补资料 `readHit()` 会直接命中缓存、
  *    把旧 payload 原样返回，等于没清（这是"清完重抓还是老样子"的唯一原因）。
- * ⚠️ **`work_locations` 不许删**：那是作品与盘上文件的唯一联系。删了这部片就从库里
- *    彻底消失，连"待补清单"都进不去 —— 而它其实还在盘上。
- *    保留位置 ⇒ 它会自动重新出现在待补清单里，抓一次就回来。
+ * ⚠️ 位置**不存在于库**（2026-12-02 改从缓存派生）：清掉资料后，只要缓存里那个目录还在，
+ *    位置自动就回来了 —— "清资料重抓"不再需要任何人为的保留动作。
  * ⚠️ `actors` 表不碰：演员是跨作品共享实体，删掉会牵连别的片子。
  */
 export function clearWorkMeta(workKey: string): Promise<WorkMetaClearResult> {
@@ -1405,6 +1736,8 @@ export interface LibraryWorkRow {
     meta_source: string | null;
     meta_updated_at: number | null;
     created_at: number | null;
+    /** 主人手改过的字段名（JSON 数组）。快照合并时取**并集**，谁改的都保住 */
+    manual_fields_json: string | null;
 }
 
 export interface LibraryWorkLocationRow {
@@ -1458,7 +1791,8 @@ export interface LibraryScrapeHitRow {
 
 export interface LibraryBackupSnapshot {
     works: LibraryWorkRow[];
-    workLocations: LibraryWorkLocationRow[];
+    /** 老版 .ffbak 里还有它；新导出不再包含（位置从缓存派生），合并时忽略 */
+    workLocations?: LibraryWorkLocationRow[];
     actors: LibraryActorRow[];
     actorAliases: LibraryActorAliasRow[];
     actorSiteRefs: LibraryActorSiteRefRow[];
@@ -1493,7 +1827,8 @@ export function exportLibrarySnapshot(): LibraryBackupSnapshot {
     const conn = getLibraryDb();
     return {
         works: conn.prepare('SELECT * FROM works').all() as unknown as LibraryWorkRow[],
-        workLocations: conn.prepare('SELECT * FROM work_locations').all() as unknown as LibraryWorkLocationRow[],
+        // ⚠️ 位置**不在快照里**（2026-12-02）：它从扫描缓存派生，不是"跨机器要同步的资料"。
+        //    快照字段 `workLocations` 保留（老 .ffbak 里还有它），合并时直接忽略。
         actors: conn.prepare('SELECT * FROM actors').all() as unknown as LibraryActorRow[],
         actorAliases: conn.prepare('SELECT * FROM actor_aliases').all() as unknown as LibraryActorAliasRow[],
         actorSiteRefs: conn.prepare('SELECT * FROM actor_site_refs').all() as unknown as LibraryActorSiteRefRow[],
@@ -1524,13 +1859,13 @@ export function mergeLibrarySnapshot(
         const insertWorkStmt = conn.prepare(`
             INSERT INTO works (
                 work_key, title, release_date, duration, director, studio, series,
-                tags_json, summary, meta_source, meta_updated_at, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                tags_json, summary, meta_source, meta_updated_at, created_at, manual_fields_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         `);
         const updateWorkStmt = conn.prepare(`
             UPDATE works SET
                 title = ?, release_date = ?, duration = ?, director = ?, studio = ?,
-                series = ?, tags_json = ?, summary = ?, meta_source = ?, meta_updated_at = ?, created_at = ?
+                series = ?, tags_json = ?, summary = ?, meta_source = ?, meta_updated_at = ?, created_at = ?, manual_fields_json = ?
             WHERE work_key = ?
         `);
         const touchedWorks = new Set<string>();
@@ -1552,6 +1887,7 @@ export function mergeLibrarySnapshot(
                     w.meta_source ?? null,
                     w.meta_updated_at ?? null,
                     w.created_at ?? null,
+                    w.manual_fields_json ?? null,
                 );
                 worksCount += 1;
                 touchedWorks.add(w.work_key);
@@ -1574,6 +1910,7 @@ export function mergeLibrarySnapshot(
                     incomingNewer ? (w.meta_source ?? existing.meta_source) : (existing.meta_source ?? w.meta_source ?? null),
                     incomingNewer ? (w.meta_updated_at ?? existing.meta_updated_at) : (existing.meta_updated_at ?? w.meta_updated_at ?? null),
                     minCreated,
+                    unionManualFields(existing.manual_fields_json, w.manual_fields_json),
                     w.work_key,
                 );
                 worksCount += 1;
@@ -1591,17 +1928,8 @@ export function mergeLibrarySnapshot(
             }
         }
 
-        // 2. 合并 work_locations
-        const upsertLocStmt = conn.prepare(`
-            INSERT INTO work_locations (serial, rel_path, work_key, kind, last_seen_at)
-            VALUES (?, ?, ?, ?, ?)
-            ON CONFLICT(serial, rel_path) DO UPDATE SET
-                last_seen_at = MAX(COALESCE(work_locations.last_seen_at, 0), COALESCE(excluded.last_seen_at, 0))
-        `);
-        for (const loc of Array.isArray(incoming.workLocations) ? incoming.workLocations : []) {
-            if (!loc?.serial || !loc?.rel_path || !loc?.work_key) continue;
-            upsertLocStmt.run(loc.serial, loc.rel_path, loc.work_key, loc.kind || 'work', loc.last_seen_at ?? null);
-        }
+        // 2. `incoming.workLocations` **忽略**（2026-12-02）：位置从缓存派生，跨机器带位置的
+        //    老快照在这里被丢弃，而不是写进一张已不存在的表。
 
         // 3. 合并 actors 并对齐 actor_id
         const incomingRefsByActor = new Map<string, LibraryActorSiteRefRow[]>();

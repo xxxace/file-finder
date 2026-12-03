@@ -15,9 +15,9 @@
  */
 import type http from 'node:http';
 import * as fsp from 'node:fs/promises';
-import { getDrives } from '../utils/driveIdentity';
+import { getDrives, readRegistry } from '../utils/driveIdentity';
 import { hasBin, thumbNameOf } from '../utils/binStore';
-import { findCache, loadMeta } from './nedb';
+import { findCache } from './nedb';
 import { isSubtitleFile } from './subtitleExt';
 import type { FileInfo } from './index';
 import {
@@ -26,14 +26,15 @@ import {
     clearAllActorAvatars, removeActorAlias, addActorAlias, splitMergedActor, setActorGender, setActorAvatarSkip, unlinkWorkActor, updateActorAvatar,
     setActorWallHidden,
     listAvatarCandidates, useAvatarCandidate,
-    clearWorkMeta, relocateWorkLocation,
+    clearWorkMeta,
+    MANUAL_WORK_FIELDS, updateWorkMeta, upsertActorProfile,
 } from './libraryRepo';
-import type { ActorGender, WorkLocationRecord } from './libraryRepo';
+import type { ActorGender, ManualWorkField, WorkLocationRecord, WorkMetaPatch } from './libraryRepo';
 import { getLibraryDb } from './libraryDb';
+import { allDerivedWorkKeys, ensureLocationsReady, workKeyAt, workKeysAtPath } from './locationIndex';
 import { cacheAvatarBin, fetchAvatarToBin, startAvatarFillJob } from './assistant/actorMatch';
 import { parseTitle } from './assistant/match';
 import { relOfPath } from './assistant/textNormalize';
-import { isWorkEntry } from './folderClassify';
 
 type ReqLike = http.IncomingMessage & { params?: URLSearchParams; body?: any };
 type SendJson = (res: http.ServerResponse, body: unknown, status?: number) => void;
@@ -75,6 +76,31 @@ export function avatarThumbOf(sig: string | null | undefined): string | null {
 export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
     const { sendJson } = deps;
 
+    /**
+     * 盘别名（主人手录的 label）：**离线盘也查得到** —— 它按 serial 存在注册表里，
+     * 不依赖盘插没插。一次请求读一次（几 KB 的 JSON），别每个位置查一次。
+     */
+    const readLabels = async (): Promise<Map<string, string>> => {
+        const reg = await readRegistry();
+        const out = new Map<string, string>();
+        for (const [serial, rec] of Object.entries(reg)) {
+            const label = (rec as { label?: string }).label?.trim();
+            if (label) out.set(serial.toUpperCase(), label);
+        }
+        return out;
+    };
+
+    /** 位置行的公共形状：地址口径 + 盘别名 */
+    const withLabel = (
+        l: { serial: string; relPath: string; kind: string },
+        roots: Map<string, string>,
+        labels: Map<string, string>,
+    ) => ({
+        ...l,
+        ...locationPath(l as WorkLocationRecord, roots),
+        label: labels.get(l.serial.toUpperCase()) ?? null,
+    });
+
     /** 一次性取盘根表：一次请求只扫一遍盘表，不要每个位置查一次 */
     const readRoots = async (): Promise<Map<string, string>> => {
         const map = new Map<string, string>();
@@ -112,11 +138,10 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             sendJson(res, { code: 404, error: '演员不存在' }, 404);
             return;
         }
-        const roots = await readRoots();
+        // 位置是派生的 ⇒ 先确保索引跟上（扫描刚写完时它可能还差一拍）
+        await ensureLocationsReady();
+        const [roots, labels] = await Promise.all([readRoots(), readLabels()]);
         const keys = detail.works.map(w => w.workKey);
-        // 先对账再取：位置刚被搬正的那一部，这一响应里封面 / 播放 / 定位立刻全对，
-        // 不用等他再刷一遍（2026-11-30 业主："数据更新了要能自愈"）。
-        await relocateStaleWorkLocations(keys, listLocationsFor(keys));
         const locations = listLocationsFor(keys);
         const mediaMap = await resolveWorkMediaFromCache(keys, locations, roots);
         sendJson(res, {
@@ -130,7 +155,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
                         ...w,
                         coverThumb: media?.coverThumb ?? null,
                         playPath: media?.playPath ?? null,
-                        locations: (locations.get(w.workKey) ?? []).map(l => ({ ...l, ...locationPath(l, roots) })),
+                        locations: (locations.get(w.workKey) ?? []).map(l => withLabel(l as WorkLocationRecord, roots, labels)),
                     };
                 }),
             },
@@ -195,21 +220,13 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         let rootsPromise: Promise<Map<string, string>> | null = null;
         const getRoots = () => (rootsPromise ??= readRoots());
 
+        await ensureLocationsReady();
         let workKey = key;
-        /**
-         * 只有"位置表认出来的"（或调用方直接给 key 的）才允许触发读时自愈。
-         * 按番号兜底命中只读不写：它说明"**别处**有这部片"，拿它去重定位会删掉别盘的真实记录。
-         */
-        let allowRelocate = Boolean(key);
         if (!workKey && diskPath) {
-            const found = await findWorkKeyByDiskPath(diskPath, getRoots);
-            workKey = found.workKey;
-            allowRelocate = found.fromTable;
+            workKey = (await findWorkKeyByDiskPath(diskPath, getRoots)).workKey;
         }
         if (!workKey && serial && relPath) {
-            const found = findWorkKeyUnderSerial(serial, relPath);
-            workKey = found.workKey;
-            allowRelocate = found.fromTable;
+            workKey = findWorkKeyUnderSerial(serial, relPath).workKey;
         }
         if (!workKey) {
             sendJson(res, { code: 400, error: '缺少 key，或 path / serial + relPath 定位不到作品' });
@@ -221,23 +238,21 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             sendJson(res, { code: 200, work: null });
             return;
         }
-        const roots = await getRoots();
-        // 预览资料卡同一条自愈路径：位置失效时按身份唯一重定位（见 relocateStaleWorkLocations）
-        // ⚠️ 兜底命中不走这里（allowRelocate = false）—— 只读，不写库
-        if (allowRelocate) await relocateStaleWorkLocations([workKey], new Map([[workKey, detail.locations]]));
-        detail.locations = listLocationsFor([workKey]).get(workKey) ?? detail.locations;
+        const [roots, labels] = await Promise.all([getRoots(), readLabels()]);
+        // `getWorkDetail` 里的位置已经是派生的，不用再对账（重算本身就是自愈）
         sendJson(res, {
             code: 200,
             work: {
                 ...detail,
                 actors: detail.actors.map(a => ({ ...a, avatarThumb: avatarThumbOf(a.avatarSig) })),
-                locations: detail.locations.map(l => ({ ...l, ...locationPath(l, roots) })),
+                locations: detail.locations.map(l => withLabel(l, roots, labels)),
             },
         });
     }
 
     async function missingActors(_req: ReqLike, res: http.ServerResponse) {
-        const roots = await readRoots();
+        await ensureLocationsReady();
+        const [roots, labels] = await Promise.all([readRoots(), readLabels()]);
         const rows = listWorksMissingActors();
         const locations = listLocationsFor(rows.map(r => r.workKey));
         // 封面走 cache.sqlite + bin.sqlite **零读盘**解析；与演员作品页同一套实现（resolveWorkMediaFromCache）
@@ -247,7 +262,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             works: rows.map(r => ({
                 ...r,
                 coverThumb: media.get(r.workKey)?.coverThumb ?? null,
-                locations: (locations.get(r.workKey) ?? []).map(l => ({ ...l, ...locationPath(l, roots) })),
+                locations: (locations.get(r.workKey) ?? []).map(l => withLabel(l as WorkLocationRecord, roots, labels)),
             })),
         });
     }
@@ -444,6 +459,153 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         sendJson(res, { code: 200, removed });
     }
 
+    /**
+     * 演员资料的**唯一表单入口**（2026-12-02）：新建与编辑同一件事。
+     * 不带 actorId = 新建（主名撞别人的写法 ⇒ 409 让他去合并）；带了 = 编辑（改名语义同 renameActor）。
+     */
+    async function actorProfileRoute(req: ReqLike, res: http.ServerResponse) {
+        const body = (req.body || {}) as {
+            actorId?: string;
+            canonicalName?: string;
+            gender?: string;
+            bio?: Record<string, unknown>;
+            aliases?: unknown[];
+            avatarUrl?: string;
+        };
+        const name = (body.canonicalName || '').trim();
+        if (!name) {
+            sendJson(res, { code: 400, error: '缺少 canonicalName（演员主名）' });
+            return;
+        }
+        const bio: Record<string, string | string[]> = {};
+        for (const [k, v] of Object.entries(body.bio ?? {})) {
+            if (typeof k !== 'string' || !k) continue;
+            if (Array.isArray(v)) {
+                bio[k] = v.map(x => String(x ?? '').trim()).filter(Boolean);
+            } else {
+                bio[k] = String(v ?? '');
+            }
+        }
+        if (body.aliases !== undefined && !Array.isArray(body.aliases)) {
+            sendJson(res, { code: 400, error: 'aliases 必须是数组' });
+            return;
+        }
+        const aliases = body.aliases !== undefined
+            ? body.aliases.map(a => String(a ?? '').trim()).filter(Boolean)
+            : undefined;
+        if (body.gender !== undefined && body.gender !== 'female' && body.gender !== 'male' && body.gender !== 'unknown') {
+            sendJson(res, { code: 400, error: '非法的 gender 取值' });
+            return;
+        }
+        const gender = body.gender as ActorGender | undefined;
+        const avatarUrl = (body.avatarUrl || '').trim() || undefined;
+
+        const out = await upsertActorProfile({
+            actorId: body.actorId || null,
+            canonicalName: name,
+            gender,
+            bio,
+            aliases,
+            avatarUrl,
+        });
+        if (!out.ok) {
+            if (out.reason === 'taken') {
+                const who = out.conflictText || name;
+                sendJson(res, {
+                    code: 409,
+                    error: `「${who}」已经是${out.takenBy ? `「${out.takenBy}」` : '另一位演员'}的写法 —— 想合成一个人，请用合并`,
+                }, 409);
+                return;
+            }
+            const status = out.reason === 'notfound' ? 404 : 400;
+            sendJson(res, { code: status, error: out.reason === 'notfound' ? '演员不存在' : '名字里没有有效字符' }, status);
+            return;
+        }
+        let avatarFailed = false;
+        if (out.created && avatarUrl) {
+            const ac = new AbortController();
+            const fetched = await fetchAvatarToBin(avatarUrl, ac.signal).catch(() => null);
+            if (fetched) {
+                await updateActorAvatar(out.actorId, { avatarUrl, avatarSig: fetched.sig, avatarSource: 'manual' });
+            } else {
+                avatarFailed = true;
+            }
+        }
+        sendJson(res, {
+            code: 200,
+            actorId: out.actorId,
+            canonicalName: out.canonicalName,
+            created: out.created,
+            ...(avatarFailed ? { avatarFailed: true } : {}),
+        });
+    }
+
+    /** 手改作品资料。只改传进来的字段；`unlock` 只解除"重抓不覆盖"的保护 */
+    async function updateWorkMetaRoute(req: ReqLike, res: http.ServerResponse) {
+        const body = (req.body || {}) as {
+            workKey?: string;
+            /** 从零补时没有 key：前端把卡片对应的路径递上来，服务端用番号解析器推 */
+            fromPath?: string;
+            patch?: Record<string, unknown>;
+            unlock?: unknown;
+        };
+        let key = (body.workKey || '').trim();
+        if (!key && body.fromPath) {
+            const base = baseNameOf(body.fromPath);
+            key = parseTitle(base).id || parseTitle(base.replace(/\.[^./\\]+$/, '')).id;
+        }
+        if (!key) {
+            sendJson(res, {
+                code: 400,
+                error: '认不出这部片的番号 —— 目录名里得有像样的番号，或者在表单里先填一个',
+            });
+            return;
+        }
+        if (!body.patch || typeof body.patch !== 'object' || Array.isArray(body.patch)) {
+            sendJson(res, { code: 400, error: '缺少 patch' });
+            return;
+        }
+        const patch: WorkMetaPatch = {};
+        const allowedFields = new Set<string>(MANUAL_WORK_FIELDS);
+        for (const [field, rawVal] of Object.entries(body.patch)) {
+            if (!allowedFields.has(field) || rawVal === undefined) continue;
+            if (field === 'tags') {
+                if (!Array.isArray(rawVal)) {
+                    sendJson(res, { code: 400, error: 'patch.tags 必须是字符串数组' });
+                    return;
+                }
+                const clean: string[] = [];
+                for (const item of rawVal) {
+                    const s = String(item ?? '').trim();
+                    if (s && !clean.includes(s)) clean.push(s);
+                }
+                patch.tags = clean;
+            } else {
+                const k = field as Exclude<ManualWorkField, 'tags'>;
+                patch[k] = rawVal === null ? null : String(rawVal).trim() || null;
+            }
+        }
+        if (body.unlock !== undefined && !Array.isArray(body.unlock)) {
+            sendJson(res, { code: 400, error: 'unlock 必须是数组' });
+            return;
+        }
+        const unlock = Array.isArray(body.unlock)
+            ? body.unlock.map(u => String(u ?? '')).filter(u => allowedFields.has(u))
+            : [];
+        const out = await updateWorkMeta(key, patch, unlock);
+        if (!out.ok) {
+            const status = out.reason === 'empty' ? 400 : 404;
+            sendJson(res, {
+                code: status,
+                error: out.reason === 'empty' ? '至少填写一项资料' : '库里没有这部作品',
+            }, status);
+            return;
+        }
+        // 只回 workKey 与"哪些字段被锁了"。作品本体不走这里 —— 前端统一用 `/library/work` 取，
+        // 那条路会顺带补 avatarThumb 与位置地址（两份形状迟早漂）。
+        sendJson(res, { code: 200, workKey: key, manualFields: out.manualFields });
+    }
+
     return [
         ['/library/actors', (req, res) => {
             if (req.method?.toUpperCase() !== 'GET') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
@@ -468,6 +630,28 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         ['/library/work', (req, res) => {
             if (req.method?.toUpperCase() !== 'GET') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
             return work(req, res);
+        }],
+        ['/library/works/not-in-library', async (_req, res) => {
+            if (_req.method?.toUpperCase() !== 'GET') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
+            await ensureLocationsReady();
+            const [roots, labels] = await Promise.all([readRoots(), readLabels()]);
+            const known = new Set(
+                (getLibraryDb().prepare('SELECT work_key FROM works').all() as Array<{ work_key: string }>)
+                    .map(r => r.work_key),
+            );
+            const keys = allDerivedWorkKeys().filter(k => !known.has(k)).sort();
+            // 封面与演员作品页同一套实现（resolveWorkMediaFromCache，零读盘）：
+            // 没入库也先让人看得出是哪部片 —— 光给番号列表没法干活（2026-12-02 主人反馈）。
+            const locations = listLocationsFor(keys);
+            const mediaMap = await resolveWorkMediaFromCache(keys, locations, roots);
+            sendJson(res, {
+                code: 200,
+                works: keys.map(workKey => ({
+                    workKey,
+                    coverThumb: mediaMap.get(workKey)?.coverThumb ?? null,
+                    locations: (locations.get(workKey) ?? []).map(l => withLabel(l as WorkLocationRecord, roots, labels)),
+                })),
+            });
         }],
         ['/library/works/missing-actors', (req, res) => {
             if (req.method?.toUpperCase() !== 'GET') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
@@ -521,6 +705,14 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
             return splitActorAlias(req, res);
         }],
+        ['/library/actor/profile', (req, res) => {
+            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
+            return actorProfileRoute(req, res);
+        }],
+        ['/library/work/meta', (req, res) => {
+            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
+            return updateWorkMetaRoute(req, res);
+        }],
     ];
 }
 
@@ -530,22 +722,14 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
  * 按物理位置找作品。
  *
  * ⚠️ 调用方（渲染层）手上的路径是**绝对路径**（`H:/影片/SSIS-001`）或**只读锚点**
- * （`#<serial>/影片/SSIS-001`），而库里 `work_locations.rel_path` 存的是**盘内相对路径**
+ * （`#<serial>/影片/SSIS-001`），而缓存里 `it.dir` 存的是**盘内相对路径**
  * （`影片/SSIS-001`）。2026-11-28 之前这里直接拿原串比对 ⇒ 永远查不到、`/library/work`
  * 一律 400（预览资料栏一直是空的，只在 API 手测时"能用"）。
  * 归一只有一份实现（`relOfPath`），放服务端而不是渲染层：界面上任何位置都能传原样路径。
  */
 function findWorkKeyByLocation(serial: string, relPath: string): string {
-    try {
-        const rel = relOfPath(relPath);
-        if (!rel) return '';
-        const row = getLibraryDb()
-            .prepare('SELECT work_key FROM work_locations WHERE serial = ? AND rel_path = ?')
-            .get(serial, rel) as { work_key: string } | undefined;
-        return row?.work_key ?? '';
-    } catch {
-        return '';
-    }
+    // 位置 → 作品：查派生索引（不再查 work_locations —— 那张表已删）
+    return workKeyAt(serial, relPath) ?? '';
 }
 
 /** 路径最后一段（忽略尾分隔符） */
@@ -556,7 +740,7 @@ function baseNameOf(p: string): string {
 }
 
 /**
- * `work_locations` 没登记这个位置时，用这一层的名字当番号回 `works` 查。
+ * 缓存里认不出这个位置时，用这一层的名字当番号回 `works` 查。
  *
  * ⚠️ 位置表是**懒登记**的（只有扫过 / 写盘经过那块盘才有行），而 `works.work_key`
  *    就是归一化番号、天然跨盘唯一。同一部片存在三块盘时只有收过资料的那块有位置行
@@ -583,8 +767,8 @@ function findWorkKeyByIdentity(levelName: string): string {
  * `?serial&relPath` 入口和 `?path=` 里的每个候选层都走它，避免两条路一宽一窄。
  *
  * ⚠️ 必须逐级（自己 → 父 → 祖父）：用户点的常常是作品目录里的那张封面图。
- * ⚠️ `fromTable` 必须带出去：**按番号兜底命中的是只读结果**，绝不能让它触发
- *    `relocateStaleWorkLocations` —— 那条路会删掉别盘的真实位置记录（2026-12-02 自查到的副作用）。
+ * ⚠️ `fromTable` 保留：它表示"这个位置是索引里真有的"，而不是"按番号猜到的"。
+ *    位置改成派生之后不再需要它触发写回（自愈已整段删除），但调用方仍据此区分两者。
  */
 interface WorkLookup { workKey: string; fromTable: boolean }
 const NOT_FOUND: WorkLookup = { workKey: '', fromTable: false };
@@ -642,19 +826,13 @@ async function findWorkKeyByDiskPath(
         //    带盘符但不在盘表里的路径绝不走兜底，否则未挂载/未知盘符会误撞其他盘的同名相对路径。
         //    只认"唯一命中"：两块盘放着同一条相对路径时，宁可查不到，也不要张冠李戴。
         if (/^[A-Za-z]:/.test(cand)) continue;
-        try {
-            const rel = relOfPath(cand);
-            if (!rel) continue;
-            const rows = getLibraryDb()
-                .prepare('SELECT work_key FROM work_locations WHERE rel_path = ?')
-                .all(rel) as Array<{ work_key: string }>;
-            if (rows.length === 1) return { workKey: rows[0].work_key, fromTable: true };
-            // 这里也同样补一次身份兜底：相对路径没有盘符，就不存在"撞别的盘"的问题
-            const byId = findWorkKeyByIdentity(baseNameOf(rel));
-            if (byId) return { workKey: byId, fromTable: false };
-        } catch {
-            // ignore
-        }
+        const rel = relOfPath(cand);
+        if (!rel) continue;
+        const keys = workKeysAtPath(rel);
+        if (keys.length === 1) return { workKey: keys[0], fromTable: true };
+        // 这里也同样补一次身份兜底：相对路径没有盘符，就不存在"撞别的盘"的问题
+        const byId = findWorkKeyByIdentity(baseNameOf(rel));
+        if (byId) return { workKey: byId, fromTable: false };
     }
     return NOT_FOUND;
 }
@@ -745,108 +923,4 @@ async function resolveWorkMediaFromCache(
         out.set(wk, { coverThumb, playPath });
     }
     return out;
-}
-
-// ── 读时自愈：库里的位置是**快照**，盘上在应用外整理过就对不上 ──────────────────
-//
-// 第一性原理：作品的身份是**目录名**（= work_key；改了名身份就丢了，所以它不变），
-// 位置只是身份的**缓存值**。缓存值失效不靠"在每个改盘的入口挂同步代码"去追 ——
-// 那样每多一种整理方式就漏一次 —— 而是**在被消费的那一刻按身份重算**：
-// 消费者（这一页）本来就持有身份，缓存又是本地毫秒级小表，这就是全部成本。
-// 算完写回，下次连重算都省了。位置因此永远可以从「身份 + 缓存事实」重建。
-//
-// 三条保守判据，缺一不写：
-//   ① 这一部**所有**位置在缓存里都解析不出内容（有一个能解析就当它没错）；
-//   ② 全缓存按目录名找，**唯一**命中（0 个 = 真没这作品；多个 = 身份有歧义）；
-//   ③ 写回走 relocateWorkLocation（事务内删旧插新，且用 work_key 限定删除）。
-//
-// 副作用边界：找的时机是"有人看"，没人看的位置永远不动 —— 不做后台扫描，零新增读盘。
-
-/** 缓存里一个作品条目的落点（dir = 作品自己的目录，sig/files 供封面与播放直接用） */
-interface WorkCacheHit { serial: string; dir: string; sig?: string; files?: { name: string; size: number }[] }
-
-/** 全缓存的作品索引：目录名（小写）→ 出现处。百级记录 × 百字节级 blob，现算毫秒级 */
-async function buildWorkIndex(): Promise<Map<string, WorkCacheHit[]>> {
-    const idx = new Map<string, WorkCacheHit[]>();
-    for (const m of await loadMeta()) {
-        let doc: { data?: unknown } | null = null;
-        try { doc = (await findCache(m.serial, m.relPath, m.mode)) ?? null; } catch { continue; }
-        const items = (doc && Array.isArray(doc.data) ? doc.data : []) as FileInfo[];
-        for (const it of items) {
-            /**
-             * ⚠️ 判据必须与消费侧（`locResolves` / `resolveWorkMediaFromCache`）同源：
-             *    旧缓存里的作品卡是 `type:'image' + files`（`isWorkEntry` 已把这条收进来）。
-             *    只认 `type:'work'` 会让这些作品**进不了索引** ⇒ 位置失效时永远纠不回来。
-             */
-            if (!isWorkEntry(it)) continue;
-            const key = it.name.toLowerCase();
-            const list = idx.get(key) ?? [];
-            list.push({ serial: m.serial, dir: it.dir || `${m.relPath}/${it.name}`, sig: it.sig, files: it.files });
-            idx.set(key, list);
-        }
-    }
-    return idx;
-}
-
-/** 这条位置在缓存里还认不认得出来（命中判据与 `resolveWorkMediaFromCache` 逐字一致） */
-async function locResolves(loc: WorkLocationRecord): Promise<boolean> {
-    const norm = loc.relPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
-    const cut = norm.lastIndexOf('/');
-    const parentRel = cut === -1 ? '' : norm.slice(0, cut);
-    let items: FileInfo[] = [];
-    try {
-        const doc = (await findCache(loc.serial, parentRel, 'cover')) ?? (await findCache(loc.serial, parentRel, 'folder'));
-        if (doc && Array.isArray(doc.data)) items = doc.data;
-    } catch {
-        return false;
-    }
-    return items.some((it) => {
-        if (it.type === 'work' || it.type === 'image') {
-            return (it.dir || '').replace(/\\/g, '/').toLowerCase() === norm.toLowerCase();
-        }
-        const full = `${it.dir ? `${it.dir}/` : ''}${it.name}${it.ext ? `.${it.ext}` : ''}`.toLowerCase();
-        return full === norm.toLowerCase();
-    });
-}
-
-/** 对账入口：解析不出内容的作品，按身份找新位置并写回（同盘唯一优先，其次全局唯一；都不成立就不动） */
-async function relocateStaleWorkLocations(
-    keys: string[],
-    locations: Map<string, WorkLocationRecord[]>,
-): Promise<void> {
-    const stale: Array<{ key: string; from: WorkLocationRecord[] }> = [];
-    for (const key of keys) {
-        const locs = locations.get(key) ?? [];
-        if (!locs.length) continue;
-        let ok = false;
-        for (const loc of locs) {
-            if (await locResolves(loc)) { ok = true; break; }
-        }
-        if (!ok) stale.push({ key, from: locs });
-    }
-    if (!stale.length) return;
-
-    const idx = await buildWorkIndex();
-    for (const { key, from } of stale) {
-        const uniq = new Map<string, WorkCacheHit>();
-        for (const h of idx.get(key.toLowerCase()) ?? []) {
-            uniq.set(`${h.serial}\0${h.dir.toLowerCase()}`, h);
-        }
-        /**
-         * 同一部片在几块盘各存一份时（本机常见），"全局唯一"永远不成立 ⇒ 自愈等于没有。
-         * 判据改成两级：**同一块盘**上的唯一候选（盘内改名/挪目录，最常见的失配）优先，
-         * 其次才是全局唯一；两者都不成立就仍然不动 —— 位置是缓存值，宁可旧、不可错。
-         */
-        const sameSerial = [...uniq.values()]
-            .filter(h => from.some(f => f.serial.toUpperCase() === h.serial.toUpperCase()));
-        const hit: WorkCacheHit | null = sameSerial.length === 1
-            ? sameSerial[0]
-            : (uniq.size === 1 ? (uniq.values().next().value ?? null) : null);
-        if (!hit) continue;
-        try {
-            await relocateWorkLocation(key, from, { serial: hit.serial, relPath: hit.dir });
-        } catch (e) {
-            console.error('[library] 位置自愈写回失败:', key, e);
-        }
-    }
 }

@@ -496,6 +496,8 @@ export async function initCacheDb(dataDir?: string, opts?: InitCacheDbOptions): 
         });
     initPromise = p;
     await p;
+    // 换库（初始化 / 还原 / 测试换临时目录）⇒ 让订阅方整份重建，别拿上一个库的派生结果接着用
+    notifyCacheChanged(true);
 }
 
 if (process.env.NODE_ENV !== 'test') {
@@ -514,6 +516,7 @@ export async function reloadFromDisk(): Promise<void> {
         db = openSqliteConnection(CACHE_DB_PATH);
         repairBackslashEntries(db);
         loadError = null;
+        notifyCacheChanged(true);
     } catch (err) {
         loadError = err instanceof Error ? err : new Error(String(err));
         throw loadError;
@@ -684,6 +687,7 @@ export async function replaceAllCacheDocs(docs: SearchCache[]): Promise<void> {
         conn.exec('ROLLBACK');
         throw err;
     }
+    notifyCacheChanged();
 }
 
 export async function exportSnapshotPlain(): Promise<string> {
@@ -770,6 +774,33 @@ export async function findCache(serial: string, relPath: string, mode: OpenMode)
     };
 }
 
+/**
+ * 缓存**写入**的通知口（2026-12-02）。
+ *
+ * 位置不再落库、改为从缓存派生 ⇒ 派生方必须知道"缓存变了"。
+ * 让 nedb 反过来认识位置索引会造成循环依赖，所以这里只放一个纯订阅表：
+ * 谁关心谁订阅，nedb 不认识任何人。
+ *
+ * ⚠️ 只在**写**的时候发（insert / remove / rename / replace / restore）。
+ *    读不发 —— 否则每次查缓存都触发一次重建，等于风车自转。
+ */
+const cacheChangeListeners = new Set<(reset: boolean) => void>();
+
+/**
+ * @param fn 收到 `reset=true` 表示"换了一个缓存库"（初始化/还原）—— 订阅方该整份丢掉重建，
+ *           而不是像普通写入那样"先保留旧值，等新值来"。
+ */
+export function onCacheChanged(fn: (reset: boolean) => void): () => void {
+    cacheChangeListeners.add(fn);
+    return () => { cacheChangeListeners.delete(fn); };
+}
+
+function notifyCacheChanged(reset = false): void {
+    for (const fn of cacheChangeListeners) {
+        try { fn(reset); } catch { /* 订阅方的错不该打断写缓存 */ }
+    }
+}
+
 export async function insertCache(doc: SearchCache): Promise<void> {
     const conn = await ensureReady();
     const relPath = normalizeRelPath(doc.relPath || '');
@@ -793,6 +824,7 @@ export async function insertCache(doc: SearchCache): Promise<void> {
         doc.dirMtime ?? null,
         blob,
     );
+    notifyCacheChanged();
 }
 
 export async function removeCache(serial: string, relPath: string, mode: OpenMode): Promise<number> {
@@ -801,7 +833,9 @@ export async function removeCache(serial: string, relPath: string, mode: OpenMod
         DELETE FROM cache_entries
         WHERE serial = ? AND rel_path_lower = ? AND mode = ?
     `).run(serial, normalizeRelPath(relPath || '').toLowerCase(), mode);
-    return Number(res.changes ?? 0);
+    const changed = Number(res.changes ?? 0);
+    if (changed) notifyCacheChanged();
+    return changed;
 }
 
 export interface MetaQuery {
@@ -1390,6 +1424,7 @@ export async function renameCacheEntries(params: {
         conn.exec('ROLLBACK');
         throw e;
     }
+    notifyCacheChanged();
 }
 
 export default {
