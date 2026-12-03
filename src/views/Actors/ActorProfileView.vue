@@ -475,9 +475,13 @@ const {
 });
 
 watch(bursting, (b) => {
-    if (b || !burstWorkDirty || !previewVisible.value) return;
-    burstWorkDirty = false;
-    void loadPreviewWorkByKey(previewKey.value);
+    if (b || !previewVisible.value) return;
+    if (burstWorkDirty) {
+        burstWorkDirty = false;
+        void loadPreviewWorkByKey(previewKey.value);
+    }
+    const item = previewItem.value;
+    if (item && sharpKey.value !== item.workKey) scheduleSharpUpgrade(item);
 });
 
 function openWorkDetail(w: ActorWorkRow) {
@@ -504,11 +508,12 @@ function stepPreview(delta: -1 | 1) {
     const next = list[(previewIndex.value + delta + list.length) % list.length];
     previewKey.value = next.workKey;
     resetZoom();
-    scheduleSharpUpgrade(next);
     if (bursting.value) {
+        resetSharp();
         burstWorkDirty = true;
         return;
     }
+    scheduleSharpUpgrade(next);
     burstWorkDirty = false;
     void loadPreviewWorkByKey(next.workKey);
 }

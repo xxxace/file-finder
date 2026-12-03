@@ -1,6 +1,6 @@
 import { onBeforeUnmount, ref } from 'vue';
 
-export const SHARP_DELAY_READY_MS = 300;
+export const SHARP_DELAY_READY_MS = 120;
 export const SHARP_DELAY_BUILD_MS = 300;
 
 /**
