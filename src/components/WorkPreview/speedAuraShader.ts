@@ -1,18 +1,20 @@
 /**
- * 预览高速氛围的 GLSL —— 移植自 `DistortionWaves/renderer.ts` 的 `MAIN_FRAG`
- * （Jakubantalik/Libraries.dev，MIT），只保留**水波材质**，剥掉与截图有关的一切：
+ * 预览高速氛围的 GLSL —— 把 `DistortionWaves`（扫描光）的水波材质**贴到视口四周极窄边带**上。
  *
- *   去掉：uC* 与 uR* 六张贴图、透镜位移（lensed）、渐进模糊（uBlur*）、cover/own 合成。
- *   保留：fieldAt（环形距离场 + 双正弦弯曲）、edgeSDF / perimeterAt / rimThickness（7 组 LUMPS）、
- *         bandA（白热波峰 uLead + 带 lobes 的后缘 uTail）、rimA / hairA（紧致边缘光环 + 1.5px 发丝）、
- *         paletteAt + oklabToSRGB + 1.22 彩度增益 + d≈-8 处 L=0.99 的白热核心。
+ * 移植自 `renderer.ts` 的 `MAIN_FRAG`（Jakubantalik/Libraries.dev，MIT），只留材质、去掉一切截图相关：
+ *   保留：edgeSDF / perimeterAt / rimThickness（7 组 LUMPS 有机起伏）、paletteAt + oklabToSRGB
+ *         （1.22 彩度增益）、uAhead / uBehind 润色、1.5px 发丝（hairA）、dither。
+ *   去掉：六张贴图、透镜（lensed）、渐进模糊（uBlur*）、cover/own 合成、中心环形波前（fieldAt）。
  *
- * 输出**预乘 alpha**，配合 `ONE, ONE_MINUS_SRC_ALPHA` ⇒ 只会加光，永远不会压暗底下的东西。
- * 一个波环 = 一次全屏 pass（同一个 program 换 uniforms），多环叠加靠混合而非 shader 里的循环。
+ * 三条硬约束：
+ *  1. **只贴边**：`inset > 44px` 直接返回 0 ⇒ 视口中心 85%+ 一个像素都不画，也不挖洞
+ *     （画布压在最顶层，靠"只画外圈"避开封面，而不是靠矩形遮挡）。
+ *  2. **只加光**：预乘 alpha + `ONE, ONE_MINUS_SRC_ALPHA`，永远不会让底下变暗。
+ *  3. **波浪形内缘**：带宽 = 基础宽 × LUMPS 起伏 ×(1 + 双正弦行进波)，像液态隔着边框拍打；
+ *     波峰沿边**朝翻页反方向**流动，越快越密。
  */
 import { LUMPS } from '@/components/DistortionWaves/model';
 
-/** 全屏四边形（与扫描光同一套顶点方式：aPos 走 attribute 0） */
 export const AURA_VERT = `#version 300 es
 in vec2 aPos;
 void main() { gl_Position = vec4(aPos, 0.0, 1.0); }`;
@@ -22,61 +24,20 @@ precision highp float;
 
 uniform vec2 uSize;        // 逻辑尺寸（CSS px，y 向下）
 uniform vec2 uPx;          // 画布设备像素
-uniform float uF[19];      // 波前状态（字段含义与扫描光一致）
-uniform vec3 uPal[9];      // Oklab 调色板
+uniform float uPhase;      // 行进相位（CPU 累加：反向不跳变，减少动效时冻结）
+uniform float uEnergy;     // 0..1
+uniform float uWind;       // -1..1 平滑后的迎风方向（左右亮度倾斜）
+uniform float uBaseW;      // 边缘基础带宽（CSS px）
+uniform float uStatic;     // 1 = 减少动效：冻结流动，只留静态边缘微光
+uniform vec3 uPal[9];
 uniform int uPalCount;
 uniform vec3 uAhead;
 uniform vec3 uBehind;
-uniform float uLead;
-uniform float uTail;
-uniform float uStrength;
-uniform float uRimWidth;
-uniform float uRimSoftness;
-uniform float uCorner;
-uniform float uUneven;
-uniform float uPulse;
-uniform float uHairW;
-uniform float uHairO;
-uniform float uHairWhite;
 uniform vec3 uLumps[${LUMPS}];
-uniform vec4 uGuard;       // 中心保护矩形：xy = 中心，zw = 半尺寸（0 = 不保护）
-uniform float uWind;       // -1..1 迎风方向（左右亮度倾斜）
-uniform float uGain;       // 这一环的整体强度
-uniform float uStatic;     // 1 = 减少动效：只留边缘微光
 out vec4 outColor;
 
 const float PI = 3.14159265;
-
-struct Field { float d; vec2 n; vec2 q; vec2 raw; float g; };
-
-Field fieldAt(vec2 p) {
-  vec2 raw = p - vec2(uF[0], uF[1]);
-  float cs = cos(uF[14]), sn = sin(uF[14]);
-  vec2 q = vec2(cs * raw.x + sn * raw.y, -sn * raw.x + cs * raw.y);
-  float spine = uF[2], radius = uF[3], squash = uF[4], time = uF[5], swell = uF[7];
-  float mx = q.x * squash;
-  vec2 v = vec2(max(abs(mx) - spine, 0.0), q.y);
-  float l = max(length(v), 1e-3);
-  vec2 grad = vec2(v.x * sign(q.x) * squash, v.y) / l;
-  float g = max(length(grad), 1e-3);
-  float bend;
-  if (uF[15] > 0.5) {
-    // 环形：沿极角做双正弦有机弯曲（扫描光"完成期"同款）
-    float a = atan(q.y, q.x);
-    bend = 0.62 * sin(2.0 * a + time * 1.1) + 0.38 * sin(3.0 * a - time * 1.5 + 1.7);
-  } else {
-    float s = mx * 0.0058;
-    bend = 0.62 * sin(s + time * 1.1) + 0.38 * sin(s * 2.1 - time * 1.5 + 1.7);
-  }
-  vec2 n = grad / g;
-  Field o;
-  o.d = (l - radius) / g + swell * bend;
-  o.n = vec2(cs * n.x - sn * n.y, sn * n.x + cs * n.y);
-  o.q = q;
-  o.raw = raw;
-  o.g = g;
-  return o;
-}
+const float MAX_W = 38.0;   // 波峰外扩上限（CSS px）
 
 float continuousRectSDF(vec2 p, vec2 halfSize, float radius) {
   float a = min(radius * 1.528665, min(halfSize.x, halfSize.y));
@@ -117,6 +78,7 @@ vec2 perimeterAt(vec2 p, vec2 halfSize, float r) {
   return vec2(p.y < 0.0 ? (p.x >= 0.0 ? p.x : P + p.x) : ex + 2.0 * arc + 2.0 * ey + (ex - p.x), P);
 }
 
+/** 7 组 LUMPS ⇒ 0.5~2.5 的带宽倍数（原样移植：有机游走的"拍岸"厚薄） */
 float rimThickness(float s, float P) {
   float t = 0.08;
   for (int i = 0; i < ${LUMPS}; i++) {
@@ -154,90 +116,62 @@ vec3 oklabToSRGB(vec3 c) {
 
 void main() {
   vec2 p = vec2(gl_FragCoord.x, uPx.y - gl_FragCoord.y) * (uSize.x / uPx.x);
-  Field w = fieldAt(p);
-  float d = w.d;
-  float time = uF[5], glow = uF[11], rim = uF[13];
+  vec2 halfSize = uSize * 0.5;
+  vec2 c = p - halfSize;
 
-  vec2 c = p - uSize * 0.5;
-  float inset = max(-edgeSDF(c, uSize * 0.5, uCorner), 0.0);
+  float dT = p.y, dB = uSize.y - p.y, dL = p.x, dR = uSize.x - p.x;
+  float inset = min(min(dT, dB), min(dL, dR));
+  if (inset > MAX_W + 6.0) { outColor = vec4(0.0); return; }   // 中心一个像素都不画
 
-  // 中央保护：封面矩形内一个像素都不画，羽化 46px ⇒ 视觉上"从封面背后炸开"
-  if (uGuard.z > 0.0) {
-    vec2 gq = abs(p - uGuard.xy) - uGuard.zw;
-    if (smoothstep(0.0, 46.0, max(gq.x, gq.y)) <= 0.0) { outColor = vec4(0.0); return; }
-  }
+  float energy = clamp(uEnergy, 0.0, 1.0);
+  float px = uPx.x / max(uSize.x, 1.0);   // device px per CSS px
 
-  bool nearEdge = rim > 0.0 && inset < max(uRimWidth * 2.2 * (1.0 + 1.9 * uUneven), uHairW * 0.5 + 0.75);
-  // 便宜的大头早退：只有"波带环"与"贴边一圈"需要往下算
-  if (uStatic < 0.5 && !nearEdge && (d > uLead || d < -(uTail * 1.4))) { outColor = vec4(0.0); return; }
-  if (glow <= 0.0 && !nearEdge) { outColor = vec4(0.0); return; }
+  // 哪条边：上下用 x、左右用 y 作"沿边坐标" ⇒ 所有横边的波峰都朝同一侧跑（方向感）
+  bool horiz = min(dT, dB) <= min(dL, dR);
+  float along = horiz ? p.x / max(uSize.x, 1.0) : p.y / max(uSize.y, 1.0);
 
-  bool ring = uF[15] > 0.5;
-  float turn = atan(w.q.y, w.q.x);
-  float along = w.q.x * 0.0068;
-  float lobes = ring
-    ? 0.5 + 0.5 * sin(2.0 * turn + time * 1.4) * cos(turn - time * 0.7 + 1.2)
-    : 0.5 + 0.5 * sin(along * 1.3 + time * 1.4) * cos(along * 0.6 - time * 0.7 + 1.2);
+  // LUMPS 有机起伏（沿真实周长分布，自己也在游走）
+  vec2 edge = perimeterAt(c, halfSize, 0.0);
+  float thick = clamp(rimThickness(edge.x, edge.y), 0.35, 2.4);
+  float lump = 0.62 + 0.45 * thick;
 
-  // 迎风侧更亮：同一环里按横向位置倾斜（左右冲刺方向感）
-  float windW = 1.0 + uWind * 0.5 * clamp(c.x / max(uSize.x * 0.5, 1.0), -1.0, 1.0);
+  // 双正弦行进波 ⇒ 内缘弯曲、波峰沿边流动（下一张时整体向左驰过）
+  float phase = along * 2.0 * PI * 2.0 + uPhase;
+  float bend = 0.62 * sin(phase) + 0.38 * sin(phase * 1.7 + 1.7);
 
-  float bandA = 0.0;
-  if (glow > 0.0 && d < uLead) {
-    if (d >= 0.0) {
-      float k = 1.0 - d / uLead;
-      bandA = k * k * k * (k * (k * 6.0 - 15.0) + 10.0);
-    } else {
-      bandA = pow(1.0 - clamp(-d / (uTail * mix(0.6, 1.3, lobes)), 0.0, 1.0), 2.3);
-    }
-    bandA *= glow * uStrength * mix(0.6, 1.0, exp(-inset / 140.0)) * mix(1.0, windW, 0.55);
-  }
+  float width = clamp(uBaseW * lump * (1.0 + 0.5 * bend) * (0.75 + 0.5 * energy), 9.0, MAX_W);
+  float hk = inset / width;
+  float halo = exp(-hk * hk);
 
-  float aroundA = atan(c.y / uSize.y, c.x / uSize.x);
-  float rimA = 0.0;
-  float hairA = 0.0;
-  float shimmer = 0.5;
-  if (nearEdge) {
-    vec2 edge = perimeterAt(c, uSize * 0.5, uCorner);
-    float thickness = 1.0;
-    if (uUneven > 0.0) thickness = max(1.0 + (rimThickness(edge.x, edge.y) - 1.0) * uUneven, 0.04);
-    float hk = inset / (uRimWidth * thickness);
-    float hug = exp(-hk * hk);
-    float reached = uStatic > 0.5 ? 1.0 : (1.0 - smoothstep(-uLead * 0.7, uLead * 0.5, d));
-    float kept = smoothstep(-uRimSoftness, uRimSoftness, d + (uF[3] - uF[12]) / w.g);
-    shimmer = 0.5 + 0.5 * sin(time * 3.4 - edge.x / edge.y * 4.0 * PI);
-    rimA = hug * reached * kept * rim * windW * mix(1.0, 0.7 + 0.3 * shimmer, uPulse);
-    if (uHairW > 0.0) {
-      float line = 1.0 - smoothstep(uHairW * 0.5, uHairW * 0.5 + 0.75, inset);
-      float hairKept = smoothstep(-uRimSoftness, uRimSoftness, d + (uF[3] - uF[18]) / w.g);
-      hairA = line * reached * hairKept * rim * uHairO * windW
-        * mix(0.5, 1.0, smoothstep(0.1, 1.5, thickness))
-        * mix(1.0, 0.55 + 0.45 * shimmer, uPulse);
-    }
-  }
+  // 迎风侧略强（next 右缘更亮，prev 左缘更亮）
+  float windW = 1.0 + uWind * 0.30 * clamp(c.x / max(halfSize.x, 1.0), -1.0, 1.0);
 
-  float cover = 1.0 - (1.0 - bandA) * (1.0 - rimA);
-  float total = 1.0 - (1.0 - cover) * (1.0 - hairA);
-  if (total <= 0.0005) { outColor = vec4(0.0); return; }
+  float peak = min((0.30 + 0.20 * energy) * windW, 0.55);   // 通透区间，封顶 0.55
+  float rimA = halo * peak;
 
-  float flow = 0.62 + (ring ? turn / (2.0 * PI) : along * 0.2) + time * 0.13 + d * 0.0015;
+  // 波峰最前缘：贴着"波浪内缘"走的一条窄亮线 —— 带宽起伏靠它才看得出来
+  float crest = exp(-pow((inset - width) / 3.0, 2.0)) * (0.10 + 0.16 * energy) * windW * (1.0 - uStatic);
+
+  // 1.5px 液态发丝：贴边一条纯白混色细线，亮斑沿边跑
+  float hairLine = 1.0 - smoothstep(0.55 * px, 1.55 * px, inset);
+  float shimmer = 0.5 + 0.5 * sin(edge.x / max(edge.y, 1.0) * 2.0 * PI * 9.0 + uPhase * 0.9);
+  shimmer = mix(shimmer, 0.65, uStatic);
+  float hairA = min(hairLine * (0.55 + 0.20 * energy) * (0.62 + 0.38 * shimmer) * windW, 0.9);
+
+  float a = 1.0 - (1.0 - clamp(rimA + crest, 0.0, 1.0)) * (1.0 - hairA);
+  if (a <= 0.0015) { outColor = vec4(0.0); return; }
+
+  float flow = along * 0.9 + uPhase * 0.02 + 0.18;
   vec3 lab = paletteAt(flow);
-  lab = mix(lab, uAhead, 0.5 * exp(-pow((d - 30.0) / 50.0, 2.0)));
-  lab = mix(lab, uBehind, 0.5 * exp(-pow((d + 84.0) / 72.0, 2.0)));
+  lab = mix(lab, uAhead, 0.45 * exp(-pow(inset / 9.0, 2.0)));                            // 贴边更亮
+  lab = mix(lab, uBehind, 0.42 * exp(-pow((inset - width * 0.7) / max(width * 0.36, 4.0), 2.0)));
   lab.yz *= 1.22;
-  // 波峰白热核心（d ≈ -8）：扫描光"完成期"最上头的那一笔，不能省
-  lab = mix(lab, vec3(0.99, 0.0, 0.0), 0.7 * exp(-pow((d + 8.0) / 26.0, 2.0)));
-  vec3 rimLab = paletteAt(aroundA / (2.0 * PI) + time * (0.12 + 0.25 * uPulse) + inset * 0.0012);
-  rimLab.yz *= 1.1;
-  lab = mix(lab, rimLab, rimA / (rimA + bandA + 1e-4));
   vec3 rgb = oklabToSRGB(lab);
-  if (hairA > 0.0) {
-    vec3 hair = mix(oklabToSRGB(rimLab), vec3(1.0), uHairWhite * (0.5 + 0.5 * shimmer));
-    rgb = (rgb * cover * (1.0 - hairA) + hair * hairA) / total;
-  }
+  // 发丝：向白里混（原扫描光的 hairlineWhite），但只在那一像素上
+  rgb = mix(rgb, mix(rgb, vec3(1.0), 0.88), hairA / max(a, 1e-4));
 
   float noise = dither(gl_FragCoord.xy) * 2.0 / 255.0;
-  float over = clamp(total * uGain + noise, 0.0, 1.0);
+  float over = clamp(a + noise, 0.0, 1.0);
   outColor = vec4(clamp(rgb + noise, 0.0, 1.0) * over, over);
 }`;
 

@@ -1,40 +1,37 @@
 /**
- * 预览氛围的 WebGL 2 管线：全屏波环 pass（可叠多层）+ 原生发光粒子 pass。
+ * 预览氛围的 WebGL 2 管线：一次全屏"贴边水波"pass + 一次发光粒子 pass。
  *
- * 拆出来是为了让组件只管"什么时候发波"：这里不碰 Vue、不碰能量曲线、不碰 rAF。
+ * 拆出来是为了让组件只管能量曲线与粒子位置：这里不碰 Vue、不碰 rAF。
  * 三条纪律：
  *  1. 拿不到 WebGL 2 ⇒ 返回 null（静默降级，调用方留一块空画布）。
  *  2. 编译/链接失败 ⇒ `console.warn`（那不是降级，是代码 bug，必须能看见）。
  *  3. `dispose()` 删掉 buffer/program 并主动 `loseContext()`：反复开关预览会攒上下文
  *     （Chromium 上限约 16 个，超了最老的直接被回收）。
  */
-import { oklab, type Front, type Palette, type WaveStyle } from '@/components/DistortionWaves/model';
+import { oklab, type Palette } from '@/components/DistortionWaves/model';
 import { AURA_FRAG, AURA_VERT, DOT_FRAG, DOT_VERT } from './speedAuraShader';
 
-export interface AuraRingFrame {
-    front: Front;
-    /** 这一环的整体强度（预热环更弱，巡航环拉满） */
-    gain: number;
-    /** 该环自己那一份 7 组 (centre, length, amp) */
-    lumps: Float32Array;
-}
-
 export interface AuraFrame {
-    /** 逻辑尺寸（CSS px，y 向下）—— 与扫描光同一套"pt"坐标 */
+    /** 逻辑尺寸（CSS px，y 向下） */
     width: number;
     height: number;
-    /** 中央保护矩形：中心 x/y + 半宽/半高；半宽为 0 = 不保护 */
-    guard: [number, number, number, number];
+    /** 行进相位（CPU 累加，反向不跳变） */
+    phase: number;
+    energy: number;
     /** -1..1 迎风方向 */
     wind: number;
-    /** 减少动效：只留边缘微光（由调用方塞一个半径极大的合成波前） */
+    /** 边缘基础带宽（CSS px） */
+    baseW: number;
+    /** 减少动效：冻结流动，只留静态边缘微光 */
     staticMode: boolean;
-    rings: AuraRingFrame[];
-    /** x, y, 打包(尺寸 + 透明度) 三元组 */
+    palette: Palette;
+    /** 7 组 (centre, length, amp) */
+    lumps: Float32Array;
+    /** x, y, 打包(尺寸 + 透明度) */
     dots: Float32Array | null;
     dotCount: number;
-    style: WaveStyle;
-    palette: Palette;
+    /** 粒子直径（CSS px） */
+    dotSize: number;
 }
 
 export interface AuraGl {
@@ -104,7 +101,6 @@ export function createAuraGl(canvas: HTMLCanvasElement): AuraGl | null {
     ctx.bufferData(ctx.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), ctx.STATIC_DRAW);
     const dotBuf = ctx.createBuffer();
 
-    const field = new Float32Array(19);
     const pal = new Float32Array(27);
     const ahead = new Float32Array(3);
     const behind = new Float32Array(3);
@@ -112,22 +108,7 @@ export function createAuraGl(canvas: HTMLCanvasElement): AuraGl | null {
     let palCount = 1;
     let dotCapacity = 0;
 
-    /** WaveStyle 里与材质有关的常量（每环喂一次，成本可忽略） */
-    const setStyle = (s: WaveStyle) => {
-        ctx.uniform1f(wU('uLead'), s.lead);
-        ctx.uniform1f(wU('uTail'), s.tail);
-        ctx.uniform1f(wU('uStrength'), s.strength);
-        ctx.uniform1f(wU('uRimWidth'), s.rimWidth);
-        ctx.uniform1f(wU('uRimSoftness'), s.rimSoftness);
-        ctx.uniform1f(wU('uCorner'), s.cornerRadius);
-        ctx.uniform1f(wU('uUneven'), s.rimUnevenness);
-        ctx.uniform1f(wU('uPulse'), s.rimPulse);
-        ctx.uniform1f(wU('uHairW'), s.hairlineWidth);
-        ctx.uniform1f(wU('uHairO'), s.hairlineOpacity);
-        ctx.uniform1f(wU('uHairWhite'), s.hairlineWhite);
-    };
-
-    /** 调色板只在对象换身份时重算（主题切换 / resize 会新建一个） */
+    /** 调色板只在对象换身份时重算（主题切换会新建一个） */
     const setPalette = (p: Palette) => {
         if (palKey === p) return;
         palKey = p;
@@ -138,20 +119,10 @@ export function createAuraGl(canvas: HTMLCanvasElement): AuraGl | null {
         palCount = Math.max(n, 1);
     };
 
-    const drawQuad = () => {
-        ctx.bindBuffer(ctx.ARRAY_BUFFER, quad);
-        ctx.enableVertexAttribArray(0);
-        ctx.vertexAttribPointer(0, 2, ctx.FLOAT, false, 0, 0);
-        ctx.drawArrays(ctx.TRIANGLE_STRIP, 0, 4);
-    };
-
-    let W = 1;
-    let H = 1;
-
     return {
         render(f) {
-            W = Math.max(f.width, 1);
-            H = Math.max(f.height, 1);
+            const W = Math.max(f.width, 1);
+            const H = Math.max(f.height, 1);
             ctx.bindFramebuffer(ctx.FRAMEBUFFER, null);
             ctx.viewport(0, 0, ctx.drawingBufferWidth, ctx.drawingBufferHeight);
             ctx.clearColor(0, 0, 0, 0);
@@ -162,52 +133,30 @@ export function createAuraGl(canvas: HTMLCanvasElement): AuraGl | null {
 
             setPalette(f.palette);
 
-            for (let i = 0; i < f.rings.length; i++) {
-                const ring = f.rings[i];
-                const fr = ring.front;
-                field[0] = fr.ox;
-                field[1] = fr.oy;
-                field[2] = fr.spine;
-                field[3] = fr.radius;
-                field[4] = fr.squash;
-                field[5] = fr.time;
-                field[6] = fr.energy;
-                field[7] = fr.swell;
-                field[8] = fr.width;
-                field[9] = fr.height;
-                field[10] = fr.gravity;
-                field[11] = fr.glow;
-                field[12] = fr.clearRadius;
-                field[13] = fr.rim;
-                field[14] = fr.tilt;
-                field[15] = fr.ring ? 1 : 0;
-                field[16] = fr.hold;
-                field[17] = fr.launched ? 1 : 0;
-                field[18] = fr.hairClearRadius;
-
-                ctx.useProgram(waveProg);
-                ctx.uniform2f(wU('uSize'), W, H);
-                ctx.uniform2f(wU('uPx'), ctx.drawingBufferWidth, ctx.drawingBufferHeight);
-                ctx.uniform1fv(wU('uF'), field);
-                ctx.uniform3fv(wU('uPal'), pal);
-                ctx.uniform1i(wU('uPalCount'), palCount);
-                ctx.uniform3fv(wU('uAhead'), ahead);
-                ctx.uniform3fv(wU('uBehind'), behind);
-                ctx.uniform3fv(wU('uLumps'), ring.lumps);
-                ctx.uniform4f(wU('uGuard'), f.guard[0], f.guard[1], f.guard[2], f.guard[3]);
-                ctx.uniform1f(wU('uWind'), f.wind);
-                ctx.uniform1f(wU('uGain'), ring.gain);
-                ctx.uniform1f(wU('uStatic'), f.staticMode ? 1 : 0);
-                setStyle(f.style);
-                drawQuad();
-            }
+            ctx.useProgram(waveProg);
+            ctx.uniform2f(wU('uSize'), W, H);
+            ctx.uniform2f(wU('uPx'), ctx.drawingBufferWidth, ctx.drawingBufferHeight);
+            ctx.uniform1f(wU('uPhase'), f.phase);
+            ctx.uniform1f(wU('uEnergy'), f.energy);
+            ctx.uniform1f(wU('uWind'), f.wind);
+            ctx.uniform1f(wU('uBaseW'), f.baseW);
+            ctx.uniform1f(wU('uStatic'), f.staticMode ? 1 : 0);
+            ctx.uniform3fv(wU('uPal'), pal);
+            ctx.uniform1i(wU('uPalCount'), palCount);
+            ctx.uniform3fv(wU('uAhead'), ahead);
+            ctx.uniform3fv(wU('uBehind'), behind);
+            ctx.uniform3fv(wU('uLumps'), f.lumps);
+            ctx.bindBuffer(ctx.ARRAY_BUFFER, quad);
+            ctx.enableVertexAttribArray(0);
+            ctx.vertexAttribPointer(0, 2, ctx.FLOAT, false, 0, 0);
+            ctx.drawArrays(ctx.TRIANGLE_STRIP, 0, 4);
 
             if (f.dots && f.dotCount > 0) {
                 ctx.useProgram(dotProg);
                 ctx.uniform2f(dU('uSize'), W, H);
                 const scale = ctx.drawingBufferWidth / W;
                 ctx.uniform1f(dU('uScale'), scale);
-                ctx.uniform1f(dU('uPoint'), Math.ceil((f.style.particleSize + 1) * scale) + 2);
+                ctx.uniform1f(dU('uPoint'), Math.ceil((f.dotSize + 1) * scale) + 2);
                 ctx.bindBuffer(ctx.ARRAY_BUFFER, dotBuf);
                 if (dotCapacity < f.dots.length) {
                     ctx.bufferData(ctx.ARRAY_BUFFER, f.dots.byteLength, ctx.DYNAMIC_DRAW);
