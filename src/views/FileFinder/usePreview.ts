@@ -30,6 +30,7 @@ import type { WiredFileInfo } from '../../../electron/server/index';
 import {
     SHARP_DELAY_BUILD_MS, SHARP_DELAY_READY_MS, useSharpLoader,
 } from '@/components/WorkPreview/useSharpLoader';
+import { useBurstStep } from '@/components/WorkPreview/useBurstStep';
 import { useZoomScale } from '@/components/WorkPreview/useZoomScale';
 
 type RefLike<T> = { value: T };
@@ -106,47 +107,7 @@ export function usePreview(deps: {
     const { zoomScale, setZoom, zoomIn, zoomOut, resetZoom } = useZoomScale();
 
     // ── 连翻判定 ────────────────────────────────────────────────────────────
-    /**
-     * 「正在连翻」。判据只有一处：`goStep` 是翻页的唯一出口（方向键 / 工具条 / 上一条下一条全走它）。
-     *
-     * 为什么需要它：连翻时每一步都会发一次资料查询（sqlite + 缓存目录文档 + 头像图 + 整块重绘），
-     * 而这几百毫秒里根本没人读资料栏。跳过去，停稳后补一次就够 —— 消费方见
-     * `index.vue` 的 `burstWorkDirty`。
-     *
-     * ⚠️ **两拍才算**（第 3 步起进入）：手点两下工具条不该把整张资料卡收掉。
-     * ⚠️ `BURST_GAP_MS` 必须**大于**浮层的 `KEY_MIN_MS`(100)：按住时连发被节流成 100ms 一步，
-     *    取小于 100 就永远判不进连翻。
-     * ⚠️ 静默 `BURST_QUIET_MS` 必须够长，让"停稳"与"又按了一下"分得开；
-     *    它也是资料卡收起→展开两段动画之间唯一的等待。
-     */
-    const BURST_GAP_MS = 180;
-    const BURST_QUIET_MS = 240;
-    const bursting = ref(false);
-    let lastStepAt = 0;
-    let burstChain = 0;
-    let settleTimer: number | undefined;
-
-    const resetBurst = () => {
-        window.clearTimeout(settleTimer);
-        settleTimer = undefined;
-        lastStepAt = 0;
-        burstChain = 0;
-        bursting.value = false;
-    };
-
-    const noteStep = () => {
-        const now = performance.now();
-        burstChain = now - lastStepAt < BURST_GAP_MS ? burstChain + 1 : 0;
-        lastStepAt = now;
-        if (burstChain >= 2) bursting.value = true;
-        window.clearTimeout(settleTimer);
-        settleTimer = window.setTimeout(() => {
-            settleTimer = undefined;
-            lastStepAt = 0;
-            burstChain = 0;
-            bursting.value = false;
-        }, BURST_QUIET_MS);
-    };
+    const { bursting, noteStep, resetBurst, clearTimer: clearBurstTimer } = useBurstStep();
 
     // ── 开关 ────────────────────────────────────────────────────────────────
     /**
@@ -225,8 +186,7 @@ export function usePreview(deps: {
 
     const dispose = () => {
         // 只掐计时器，不复位状态：复位会触发 `watch(bursting)`，让页面在卸载后再补查一次
-        window.clearTimeout(settleTimer);
-        settleTimer = undefined;
+        clearBurstTimer();
         disposeSharp();
     };
 

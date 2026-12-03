@@ -336,6 +336,7 @@
             :zoom="zoomScale"
             :work="previewWork"
             :loading="detailLoading"
+            :bursting="bursting"
             :keys-paused="keysPaused"
             :show-locate="Boolean(previewItem && primaryLoc(previewItem))"
             locate-tip="在文件视图中定位"
@@ -377,6 +378,7 @@ import { openInFiles } from '@/views/FileFinder/target';
 import WorkDetailOverlay from '@/components/WorkPreview/WorkDetailOverlay.vue';
 import WorkEditModals from '@/components/WorkPreview/WorkEditModals.vue';
 import { useWorkDetailSession } from '@/components/WorkPreview/useWorkDetailSession';
+import { useBurstStep } from '@/components/WorkPreview/useBurstStep';
 import { useSharpLoader } from '@/components/WorkPreview/useSharpLoader';
 import { useZoomScale } from '@/components/WorkPreview/useZoomScale';
 import { actorFaceUrl } from './actorFace';
@@ -434,6 +436,8 @@ const previewItem = computed<ActorWorkRow | null>(() =>
 const previewVisible = computed(() => previewOpen.value && previewIndex.value >= 0);
 
 const { zoomScale, resetZoom, stepZoom } = useZoomScale();
+const { bursting, noteStep, resetBurst } = useBurstStep();
+let burstWorkDirty = false;
 const {
     sharpKey,
     schedule: scheduleSharp,
@@ -470,7 +474,15 @@ const {
     },
 });
 
+watch(bursting, (b) => {
+    if (b || !burstWorkDirty || !previewVisible.value) return;
+    burstWorkDirty = false;
+    void loadPreviewWorkByKey(previewKey.value);
+});
+
 function openWorkDetail(w: ActorWorkRow) {
+    resetBurst();
+    burstWorkDirty = false;
     previewKey.value = w.workKey;
     previewOpen.value = true;
     resetZoom();
@@ -481,15 +493,23 @@ function openWorkDetail(w: ActorWorkRow) {
 function closeWorkDetail() {
     previewOpen.value = false;
     cancelSharp();
+    resetBurst();
+    burstWorkDirty = false;
 }
 
 function stepPreview(delta: -1 | 1) {
     const list = filteredWorks.value;
     if (list.length <= 1 || previewIndex.value < 0) return;
+    noteStep();
     const next = list[(previewIndex.value + delta + list.length) % list.length];
     previewKey.value = next.workKey;
     resetZoom();
     scheduleSharpUpgrade(next);
+    if (bursting.value) {
+        burstWorkDirty = true;
+        return;
+    }
+    burstWorkDirty = false;
     void loadPreviewWorkByKey(next.workKey);
 }
 
@@ -589,6 +609,8 @@ async function reload() {
         previewOpen.value = false;
         previewKey.value = '';
         resetSharp();
+        resetBurst();
+        burstWorkDirty = false;
         clearWorkDetail();
     }
     loading.value = true;
