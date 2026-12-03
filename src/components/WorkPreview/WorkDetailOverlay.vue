@@ -55,6 +55,7 @@
             <!-- 底部还原版 48px 全 icon 磨砂大胶囊工具条 -->
             <PreviewCapsuleBar :name="name" :index="index" :total="total" :zoom="zoom"
                 :show-info-toggle="true" :info-visible="infoVisible"
+                :show-locate="showLocate" :locate-tip="locateTip"
                 @close="close" @prev="emit('prev')" @next="emit('next')"
                 @locate-grid="emit('locate-grid')" @zoom="(d) => emit('zoom', d)"
                 @toggle-info="toggleInfo" />
@@ -72,9 +73,9 @@ import { useImagePan } from './useImagePan';
 import { usePosterAspect } from './usePosterAspect';
 import { useSheetHeight } from './useSheetHeight';
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
     show: boolean;
-    suspended: boolean;
+    suspended?: boolean;
     src: string;
     name: string;
     index: number;
@@ -82,6 +83,8 @@ const props = defineProps<{
     zoom: number;
     work: WorkDetailRow | null;
     loading: boolean;
+    showLocate?: boolean;
+    locateTip?: string;
     /** 正在连翻（`usePreview` 的 `bursting`）：资料栏瞬时收起，停稳后带过渡弹回 */
     bursting?: boolean;
     /**
@@ -90,7 +93,11 @@ const props = defineProps<{
      *    所以 `@keydown.stop` 那种冒泡拦截对它无效 —— 不显式暂停，弹窗里打一个字就会翻页。
      */
     keysPaused?: boolean;
-}>();
+}>(), {
+    suspended: false,
+    showLocate: true,
+    locateTip: '定位到网格',
+});
 
 const emit = defineEmits<{
     close: [];
@@ -205,7 +212,7 @@ const onKeydown = (e: KeyboardEvent) => {
     if (!props.show || props.suspended || props.keysPaused) return;
     const stop = () => { e.preventDefault(); e.stopPropagation(); };
     if (e.key === 'Escape') { stop(); close(); return; }
-    if (e.key === 'Enter') { stop(); emit('locate-grid'); return; }
+    if (e.key === 'Enter') { if (props.showLocate) { stop(); emit('locate-grid'); } return; }
     if (e.key === 'ArrowLeft') { stop(); navByKey(-1); return; }
     if (e.key === 'ArrowRight') { stop(); navByKey(1); return; }
     if (e.key === 'ArrowUp') { stop(); emit('zoom', 1); return; }

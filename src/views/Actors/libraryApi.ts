@@ -51,6 +51,7 @@ export interface ActorWorkRow {
     roleOrder: number;
     source: string;
     coverThumb: string | null;
+    coverPreview?: string | null;
     playPath: string | null;
     locations: WorkLocationRow[];
 }

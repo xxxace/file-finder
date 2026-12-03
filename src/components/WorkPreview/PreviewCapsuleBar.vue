@@ -13,7 +13,8 @@
             <!-- ⚠️ 键帽必须用对象写法 `{ text, keys }`：字符串糖整串当 text，
                  `·` 不会被拆、键帽不渲染（11-30 dc8f406 曾写错成字符串，键帽样式丢失）。
                  keys 全部真实绑定于 WorkDetailOverlay 的 window keydown。 -->
-            <button type="button" class="ptb-cell" v-tip="{ text: '定位到网格', keys: 'Enter' }" aria-label="定位到网格"
+            <button v-if="showLocate" type="button" class="ptb-cell"
+                v-tip="{ text: locateTip, keys: 'Enter' }" :aria-label="locateTip"
                 @pointerenter="onCellEnter" @click="emit('locate-grid')">
                 <n-icon :component="LocateOutline" />
             </button>
@@ -71,14 +72,19 @@ import {
     ContractOutline, InformationCircleOutline, LocateOutline, RemoveOutline,
 } from '@vicons/ionicons5';
 
-defineProps<{
+withDefaults(defineProps<{
     name: string;
     index: number;
     total: number;
     zoom: number;
     showInfoToggle?: boolean;
     infoVisible?: boolean;
-}>();
+    showLocate?: boolean;
+    locateTip?: string;
+}>(), {
+    showLocate: true,
+    locateTip: '定位到网格',
+});
 
 const emit = defineEmits<{
     close: [];

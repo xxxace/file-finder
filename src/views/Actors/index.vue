@@ -4,7 +4,7 @@
     <div class="page">
         <ActorProfileView v-if="activeId" :actor-id="activeId" :filling="jobRunning"
             :refresh-tick="profileRefreshTick" @back="closeActor" @merge="onMerge" @fill-avatar="fillOne"
-            @removed-from-wall="onRemovedFromWall" @renamed="refreshAll" />
+            @removed-from-wall="onRemovedFromWall" @renamed="refreshAll" @open-actor="switchActor" />
 
         <!-- ⚠️ 用 v-show 不用 v-if：从演员主页返回时，墙必须**原样还在** ——
              滚动位置、已解码的缩略图都靠它保住。v-if 会整片重建（回来先闪一屏空块）。 -->
@@ -253,7 +253,7 @@ import ActorProfileView from './ActorProfileView.vue';
 import AvatarFillPanel from './AvatarFillPanel.vue';
 import MissingAssign from './MissingAssign.vue';
 import ActorEditModal from './ActorEditModal.vue';
-import WorkMetaEditModal from '../FileFinder/WorkMetaEditModal.vue';
+import WorkMetaEditModal from '@/components/WorkPreview/WorkMetaEditModal.vue';
 import { actorFaceUrl } from './actorFace';
 import { buildIndex, matchIndex } from './actorSearch';
 import {
@@ -630,6 +630,11 @@ function openActor(a: ActorSummaryRow) {
     // 进主页前记下墙滚到哪了 —— v-show 隐藏时滚动容器被销毁，scrollTop 会归零。
     wallScrollTop = bodyRef.value?.scrollTop ?? 0;
     activeId.value = a.actorId;
+}
+
+function switchActor(actorId: string) {
+    activeId.value = actorId;
+    if (route.query.id) void router.replace({ path: '/actors' });
 }
 
 async function closeActor() {

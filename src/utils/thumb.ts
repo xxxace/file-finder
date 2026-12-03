@@ -23,3 +23,4 @@ export function assetUrl(route: 'thumb' | 'preview', key?: string): string {
 }
 
 export const thumbUrl = (key?: string) => assetUrl('thumb', key);
+export const previewUrl = (key?: string) => assetUrl('preview', key);

@@ -515,7 +515,7 @@
         <WorkDetailOverlay :show="detailOpen" :suspended="previewOpen" :src="previewSrc"
             :name="previewFile?.name ?? ''" :index="previewIndex" :total="previewTotal" :zoom="zoomScale"
             :work="previewWork" :loading="detailLoading" :bursting="bursting"
-            :keys-paused="actorEditor.show || metaEditor"
+            :keys-paused="keysPaused"
             @close="closeDetail" @prev="stepPreview(-1)" @next="stepPreview(1)" @locate-grid="closeDetail"
             @zoom="onPreviewZoom" @open-actor="jumpToActor" @refresh-work="loadPreviewWork"
             @edit-actors="openActorEditor" @edit-meta="metaEditor = true" />
@@ -523,7 +523,7 @@
         <WorkPreviewOverlay :show="previewOpen" :src="previewSrc" :name="previewFile?.name ?? ''"
             :index="previewIndex" :total="previewTotal" :zoom="zoomScale" :work="previewWork"
             :loading="detailLoading" :bursting="bursting"
-            :keys-paused="actorEditor.show || metaEditor"
+            :keys-paused="keysPaused"
             @close="closePreview" @prev="stepPreview(-1)" @next="stepPreview(1)" @locate-grid="locateInGrid"
             @zoom="onPreviewZoom" @open-actor="jumpToActor" @refresh-work="loadPreviewWork"
             @edit-actors="openActorEditor" @edit-meta="metaEditor = true" />
@@ -531,11 +531,9 @@
              ⚠️ 别再往这个文件里塞页级弹窗 —— 判据见 docs/DESIGN-BILIBILI-2026-10-21.md： -->
         <AssistantCoverModal ref="assistantModal" @refresh="refreshAfterApply" />
         <AssistantAvatarModal v-model:show="showAvatarModal" :current-path="currentPath" @applied="refreshAfterApply" />
-        <!-- 作品·演员编辑（入口：资料卡演员区 hover 才现的 ＋）。只改库里的关系，零读盘。 -->
-        <ActorAssignModal v-model:show="actorEditor.show" :work-key="actorEditor.workKey"
-            :work-title="actorEditor.title" :current-actors="previewWork?.actors ?? []"
-            @saved="reloadPreviewDetail" />
-        <WorkMetaEditModal v-model:show="metaEditor" :work="previewWork" :from-path="previewPath" @saved="reloadPreviewDetail" />
+        <!-- 作品·演员/资料编辑弹窗（入口：资料卡 hover 才现的 ＋ / 铅笔）。只改库，零读盘。 -->
+        <WorkEditModals :actor-editor="actorEditor" :meta-editor="metaEditor" :work="previewWork"
+            :from-path="previewPath" @update:meta-editor="metaEditor = $event" @saved="reloadPreviewDetail" />
         <n-modal v-model:show="renameModal.visible" preset="card"
             :title="renameModal.kind === 'bundle' ? '重命名合体目录' : renameModal.kind === 'folder' ? '重命名文件夹' : '重命名文件'"
             :bordered="false" style="width: 400px" @keydown.stop>
@@ -582,11 +580,11 @@ import useNotify from '@/hooks/useNotify';
 import useConfirm from '@/hooks/useConfirm';
 import Banner from '@/components/Overlay/Banner.vue';
 import { usePreview } from './usePreview';
-import WorkPreviewOverlay from './WorkPreviewOverlay.vue';
-import WorkDetailOverlay from './WorkDetailOverlay.vue';
-import { fetchWorkByPath, fetchWorkDetail } from '@/views/Actors/libraryApi';
-import ActorAssignModal from '@/views/Actors/ActorAssignModal.vue';
-import WorkMetaEditModal from './WorkMetaEditModal.vue';
+import WorkPreviewOverlay from '@/components/WorkPreview/WorkPreviewOverlay.vue';
+import WorkDetailOverlay from '@/components/WorkPreview/WorkDetailOverlay.vue';
+import WorkEditModals from '@/components/WorkPreview/WorkEditModals.vue';
+import { useWorkDetailSession } from '@/components/WorkPreview/useWorkDetailSession';
+import { fetchWorkByPath } from '@/views/Actors/libraryApi';
 import type { WorkDetailRow } from '@/views/Actors/libraryApi';
 import { useGridCursor } from './useGridCursor';
 import GridDensityMenu from './GridDensityMenu.vue';
@@ -2580,18 +2578,10 @@ const onPreviewClick = async (item: WiredFileInfo) => {
     if (performance.now() < navClickLockedUntil) return;
     if (picking.value) return;
     // 点卡时手上就有路径，直接查；查的这段时间若又来了别的查询（连翻停稳补查），以最新的为准
-    const seq = ++workSeq;
-    const work = await loadWorkFor(item);
-    if (seq === workSeq) {
-        /**
-         * ⚠️ 查到 `null` 也要**写回**：`previewWork` 是资料栏的唯一真相。
-         *    留着上一部作品的值，再加上 `loadedWorkPath` 已记成新路径（watcher 会提前 return），
-         *    就会出现"点一部没资料的片、显示上一部的详情"（2026-11-29 串台 bug）。
-         */
-        previewWork.value = work ?? null;
-        detailLoading.value = false;
+    const target = pathOf(item);
+    if (await preloadPreviewWork(target || null)) {
         // 这条路径刚查过了 ⇒ 让下面的 watcher 别再发第二次
-        loadedWorkPath = pathOf(item);
+        loadedWorkPath = target;
         burstWorkDirty = false;
     }
     // 序号过期（期间有更新的查询）：一个字都不记，交给 watcher 重新查一次，别把错资料当成查过了
@@ -2646,9 +2636,20 @@ function pathOf(f: WiredFileInfo | undefined): string {
 
 const previewPath = computed(() => pathOf(previewFile.value));
 
-const previewWork = ref<WorkDetailRow | null>(null);
-/** 正在查这部片的资料（详情浮层据此显示"正在读资料…"而不是"没有资料"） */
-const detailLoading = ref(false);
+const {
+    work: previewWork,
+    loading: detailLoading,
+    actorEditor,
+    metaEditor,
+    keysPaused,
+    load: loadWorkByPath,
+    preload: preloadPreviewWork,
+    openActorEditor,
+    reloadDetail: reloadPreviewDetail,
+} = useWorkDetailSession({
+    fetcher: fetchWorkByPath,
+});
+
 /**
  * 上一次装载资料对应的位置。
  * 用处：单击点卡时已经查过一次，`previewKey` 随后才变 ⇒ 那个 watcher 不该再查一次
@@ -2657,81 +2658,15 @@ const detailLoading = ref(false);
 let loadedWorkPath = '';
 
 /**
- * 资料查询的**请求序号**。只有最新一次能写 `previewWork` / 清 `detailLoading`。
- *
- * 为什么必须有：连翻时旧请求可能晚到 —— 它会覆盖刚查好的新资料（显示上一部作品，串台），
- * 并把 `detailLoading` 提前置 false，于是资料卡收到"没在查 + 没有资料" ⇒ **闪一下"暂无入库资料"**。
- * 位置（`loadedWorkPath`）无法当这个守卫：它按"最新请求"更新，晚到的旧响应照样能写。
- */
-let workSeq = 0;
-/**
  * 连翻期间被跳过的资料查询。停稳后补一次 —— 见 `usePreview` 的 `bursting`。
  * `true` 表示"手上这张还没查过"，不是"有请求在飞"。
  */
 let burstWorkDirty = false;
 
-/** 按位置查资料。查不到不是错误：调用方据此降级为"直接看图" */
-async function loadWorkFor(item: WiredFileInfo | undefined): Promise<WorkDetailRow | null> {
-    const fullPath = pathOf(item);
-    if (!fullPath) return null;
-    try {
-        return await fetchWorkByPath(fullPath);
-    } catch {
-        return null;
-    }
-}
-
 async function loadPreviewWork() {
     const fullPath = previewPath.value;
-    const seq = ++workSeq;
-    // 换片先置空（2026-11-29 裁决）：查的这几十毫秒里宁可显示骨架，也不显示上一部作品的资料
-    previewWork.value = null;
     loadedWorkPath = fullPath;
-    if (!fullPath) {
-        detailLoading.value = false;
-        return;
-    }
-    detailLoading.value = true;
-    try {
-        const work = await fetchWorkByPath(fullPath);
-        if (seq === workSeq) previewWork.value = work ?? null;
-    } catch {
-        // 查不到资料不是错误：预览照样看图，只是没有资料栏
-        if (seq === workSeq) previewWork.value = null;
-    } finally {
-        if (seq === workSeq) detailLoading.value = false;
-    }
-}
-
-/**
- * 作品·演员编辑弹窗。入口 = 资料卡演员区那个 ＋（`WorkMetaPanel` → 两个浮层转发到这里）。
- * 宿主只负责"开窗 + 改完刷新"，判断谁能改库不在这一层。
- */
-const actorEditor = ref({ show: false, workKey: '', title: '' });
-
-/** 作品资料编辑弹窗（入口：资料卡标题右上角的铅笔）。与演员弹窗同一套外观 */
-const metaEditor = ref(false);
-
-function openActorEditor() {
-    const w = previewWork.value;
-    if (!w) return;
-    actorEditor.value = { show: true, workKey: w.workKey, title: w.title || w.workKey };
-}
-
-/**
- * 演员 / 资料两个弹窗改完都走这里：只重取这一部并**就地替换** —— 不能走 `loadPreviewWork()`：
- * 它按"换片"语义先把 work 置空，会让资料卡闪一帧骨架（这里只是改了几个演员）。
- * 重取而不是就地改数组，是因为 `/library/work` 会顺手补上头像缩略图（`avatarThumb`）。
- */
-async function reloadPreviewDetail() {
-    const key = previewWork.value?.workKey;
-    if (!key) return;
-    try {
-        const fresh = await fetchWorkDetail(key);
-        if (fresh) previewWork.value = fresh;
-    } catch {
-        // 静默：下次开浮层还会重查，不值得在这里打扰人
-    }
+    await loadWorkByPath(fullPath || null);
 }
 
 /**

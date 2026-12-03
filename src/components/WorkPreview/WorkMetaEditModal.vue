@@ -244,7 +244,7 @@ function onShow(v: boolean) {
 
 <style lang="less" scoped>
 /* 底部那条与演员弹窗同一份 */
-@import '../Actors/metaModal.less';
+@import '../../views/Actors/metaModal.less';
 
 .body {
     display: flex;

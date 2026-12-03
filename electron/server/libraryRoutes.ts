@@ -16,7 +16,7 @@
 import type http from 'node:http';
 import * as fsp from 'node:fs/promises';
 import { getDrives, readRegistry } from '../utils/driveIdentity';
-import { hasBin, thumbNameOf } from '../utils/binStore';
+import { hasBin, previewNameOf, thumbNameOf } from '../utils/binStore';
 import { findCache } from './nedb';
 import { isSubtitleFile } from './subtitleExt';
 import type { FileInfo } from './index';
@@ -154,6 +154,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
                     return {
                         ...w,
                         coverThumb: media?.coverThumb ?? null,
+                        coverPreview: media?.coverPreview ?? null,
                         playPath: media?.playPath ?? null,
                         locations: (locations.get(w.workKey) ?? []).map(l => withLabel(l as WorkLocationRecord, roots, labels)),
                     };
@@ -865,8 +866,8 @@ async function resolveWorkMediaFromCache(
     workKeys: string[],
     locations: Map<string, WorkLocationRecord[]>,
     roots: Map<string, string>,
-): Promise<Map<string, { coverThumb: string | null; playPath: string | null }>> {
-    const out = new Map<string, { coverThumb: string | null; playPath: string | null }>();
+): Promise<Map<string, { coverThumb: string | null; coverPreview: string | null; playPath: string | null }>> {
+    const out = new Map<string, { coverThumb: string | null; coverPreview: string | null; playPath: string | null }>();
     const cacheByParent = new Map<string, FileInfo[]>();
 
     const loadParent = async (serial: string, parentRel: string): Promise<FileInfo[]> => {
@@ -887,6 +888,7 @@ async function resolveWorkMediaFromCache(
     for (const wk of workKeys) {
         const locs = locations.get(wk) ?? [];
         let coverThumb: string | null = null;
+        let coverPreview: string | null = null;
         let playPath: string | null = null;
 
         for (const loc of locs) {
@@ -907,6 +909,10 @@ async function resolveWorkMediaFromCache(
                 const tn = thumbNameOf(hit.sig);
                 if (tn && hasBin(tn)) coverThumb = tn;
             }
+            if (!coverPreview && hit?.sig) {
+                const pn = previewNameOf(hit.sig);
+                if (pn && hasBin(pn)) coverPreview = pn;
+            }
             if (!playPath) {
                 const resolved = locationPath(loc, roots);
                 if (resolved.online) {
@@ -918,9 +924,9 @@ async function resolveWorkMediaFromCache(
                     }
                 }
             }
-            if (coverThumb && playPath) break;
+            if (coverThumb && coverPreview && playPath) break;
         }
-        out.set(wk, { coverThumb, playPath });
+        out.set(wk, { coverThumb, coverPreview, playPath });
     }
     return out;
 }

@@ -27,6 +27,7 @@
  */
 import { computed, ref, watch } from 'vue';
 import type { WiredFileInfo } from '../../../electron/server/index';
+import { useZoomScale } from '@/components/WorkPreview/useZoomScale';
 
 type RefLike<T> = { value: T };
 type ComputedRefLike<T> = { readonly value: T };
@@ -146,15 +147,7 @@ export function usePreview(deps: {
     });
 
     // ── 缩放 ────────────────────────────────────────────────────────────────
-    const ZOOM_MIN = 0.5;
-    const ZOOM_MAX = 6;
-    const zoomScale = ref(1);
-    const setZoom = (v: number) => {
-        zoomScale.value = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Number(v.toFixed(3))));
-    };
-    const zoomIn = () => setZoom(zoomScale.value * 1.25);
-    const zoomOut = () => setZoom(zoomScale.value / 1.25);
-    const resetZoom = () => { zoomScale.value = 1; };
+    const { zoomScale, setZoom, zoomIn, zoomOut, resetZoom } = useZoomScale();
 
     // ── 连翻判定 ────────────────────────────────────────────────────────────
     /**

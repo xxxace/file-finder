@@ -145,8 +145,20 @@
 
                 <section class="works-section">
                     <div class="section-head">
-                        <h2>关联作品</h2>
-                        <span class="section-count">{{ actor.works.length }} 部</span>
+                        <div class="section-head-left">
+                            <h2>关联作品</h2>
+                            <span class="section-count">
+                                {{ trimmedWorkQuery ? `${filteredWorks.length} / ${actor.works.length} 部` : `${actor.works.length} 部` }}
+                            </span>
+                        </div>
+                        <div v-if="actor.works.length > 1" class="search-box">
+                            <n-icon :component="SearchOutline" :size="14" class="search-ico" />
+                            <input v-model="workQuery" type="text" class="search-input" placeholder="搜番号或标题" />
+                            <button v-if="workQuery" type="button" class="search-clear" title="清空" aria-label="清空搜索"
+                                @click="workQuery = ''">
+                                <n-icon :component="CloseOutline" :size="13" />
+                            </button>
+                        </div>
                     </div>
 
                     <div v-if="!actor.works.length" class="empty-card">
@@ -154,10 +166,15 @@
                         <div class="empty-desc">当包含该演员的作品写入资料库后，会自动出现在这里。</div>
                     </div>
 
+                    <div v-else-if="!filteredWorks.length" class="empty-card">
+                        <div class="empty-title">没有匹配的作品</div>
+                        <div class="empty-desc">试试换个番号或标题关键词，或者清空搜索查看全部关联作品。</div>
+                        <button type="button" class="nav-btn" @click="workQuery = ''">清空搜索</button>
+                    </div>
+
                     <div v-else class="works-grid">
-                        <article v-for="w in actor.works.slice(0, workLimit)" :key="w.workKey" class="work-card">
-                            <div class="work-cover" :class="{ clickable: Boolean(primaryLoc(w)) }"
-                                @click="jumpToView(w)">
+                        <article v-for="w in filteredWorks.slice(0, workLimit)" :key="w.workKey" class="work-card">
+                            <div class="work-cover clickable" @click="openWorkDetail(w)">
                                 <img v-if="w.coverThumb" :src="thumbUrl(w.coverThumb)" alt="" loading="lazy" decoding="async" />
                                 <div v-else class="cover-fallback">
                                     <n-icon :component="FilmOutline" :size="22" />
@@ -214,7 +231,7 @@
                         </article>
                     </div>
                     <!-- 渐进渲染哨兵：接近视口再追加下一批（useProgressiveList） -->
-                    <div v-if="actor.works.length > workLimit" ref="workSentinel" class="grid-sentinel"
+                    <div v-if="filteredWorks.length > workLimit" ref="workSentinel" class="grid-sentinel"
                         aria-hidden="true" />
                 </section>
             </template>
@@ -308,6 +325,37 @@
 
         <!-- 演员资料编辑（与演员页的 ＋ 是**同一张表单**）：保存后主页重取，主名变了再让父层刷墙 -->
         <ActorEditModal v-model:show="profileEditor" :actor="actor" @saved="onProfileSaved" />
+
+        <!-- 关联作品资料预览浮层（与文件视图共用同一套交互与编辑弹窗） -->
+        <WorkDetailOverlay
+            :show="previewVisible"
+            :src="previewSrc"
+            :name="previewItem?.workKey || ''"
+            :index="Math.max(0, previewIndex)"
+            :total="filteredWorks.length"
+            :zoom="zoomScale"
+            :work="previewWork"
+            :loading="detailLoading"
+            :keys-paused="keysPaused"
+            :show-locate="Boolean(previewItem && primaryLoc(previewItem))"
+            locate-tip="在文件视图中定位"
+            @close="closeWorkDetail"
+            @prev="stepPreview(-1)"
+            @next="stepPreview(1)"
+            @locate-grid="locateFromPreview"
+            @zoom="stepZoom"
+            @open-actor="openActorFromPreview"
+            @refresh-work="previewItem && loadPreviewWorkByKey(previewItem.workKey)"
+            @edit-actors="openActorEditor"
+            @edit-meta="metaEditor = true"
+        />
+        <WorkEditModals
+            :actor-editor="actorEditor"
+            :meta-editor="metaEditor"
+            :work="previewWork"
+            @update:meta-editor="metaEditor = $event"
+            @saved="reloadPreviewDetail"
+        />
     </div>
 </template>
 
@@ -318,19 +366,24 @@ import { ipcRenderer, webUtils } from 'electron';
 import { NButton, NDropdown, NIcon, NInput, NModal, NPopconfirm } from 'naive-ui';
 import type { DropdownOption } from 'naive-ui';
 import {
-    ArrowBackOutline, CreateOutline, EllipsisHorizontal, FilmOutline, FolderOpenOutline,
-    ImageOutline, LocateOutline, PlayOutline, SparklesOutline, TrashOutline, UnlinkOutline,
+    ArrowBackOutline, CloseOutline, CreateOutline, EllipsisHorizontal, FilmOutline, FolderOpenOutline,
+    ImageOutline, LocateOutline, PlayOutline, SearchOutline, SparklesOutline, TrashOutline, UnlinkOutline,
 } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
 import useProgressiveList from '@/hooks/useProgressiveList';
-import { thumbUrl } from '@/utils/thumb';
+import { previewUrl, thumbUrl } from '@/utils/thumb';
 import { normalizeActorName } from '@/utils/actorName';
 import { openInFiles } from '@/views/FileFinder/target';
+import WorkDetailOverlay from '@/components/WorkPreview/WorkDetailOverlay.vue';
+import WorkEditModals from '@/components/WorkPreview/WorkEditModals.vue';
+import { useWorkDetailSession } from '@/components/WorkPreview/useWorkDetailSession';
+import { useZoomScale } from '@/components/WorkPreview/useZoomScale';
 import { actorFaceUrl } from './actorFace';
 import ActorEditModal from './ActorEditModal.vue';
 import {
-    clearWorkMetaApi, fetchActor, fetchAvatarCandidates, removeActorAliasApi, splitActorAliasApi, setActorAvatarApi,
-    setActorAvatarSkipApi, setActorWallHiddenApi, unlinkWorkActorApi,
+    clearWorkMetaApi, fetchActor, fetchAvatarCandidates, fetchWorkDetail, removeActorAliasApi,
+    splitActorAliasApi, setActorAvatarApi, setActorAvatarSkipApi, setActorWallHiddenApi,
+    unlinkWorkActorApi,
     type ActorDetailRow, type ActorWorkRow, type AvatarCandidateRow, type WorkLocationRow,
 } from './libraryApi';
 
@@ -347,6 +400,7 @@ const emit = defineEmits<{
     renamed: [];
     'fill-avatar': [string];
     'removed-from-wall': [];
+    'open-actor': [string];
 }>();
 
 const router = useRouter();
@@ -354,9 +408,105 @@ const notify = useNotify();
 const actor = ref<ActorDetailRow | null>(null);
 const loading = ref(true);
 
+const workQuery = ref('');
+const trimmedWorkQuery = computed(() => workQuery.value.trim().toLowerCase());
+const filteredWorks = computed<ActorWorkRow[]>(() => {
+    const works = actor.value?.works ?? [];
+    const q = trimmedWorkQuery.value;
+    if (!q) return works;
+    return works.filter((w) => w.workKey.toLowerCase().includes(q) || (w.title ?? '').toLowerCase().includes(q));
+});
+
 /** 作品卡渐进渲染：滚近底部再追加（DOM 总量 = 滚到过的位置） */
 const { limit: workLimit, sentinel: workSentinel } = useProgressiveList(
-    computed(() => actor.value?.works.length ?? 0));
+    computed(() => filteredWorks.value.length));
+
+// ── 关联作品资料预览浮层（复用 WorkDetailOverlay + useWorkDetailSession） ──
+const previewOpen = ref(false);
+const previewKey = ref('');
+const previewIndex = computed(() =>
+    previewKey.value ? filteredWorks.value.findIndex(w => w.workKey === previewKey.value) : -1,
+);
+const previewItem = computed<ActorWorkRow | null>(() =>
+    previewIndex.value >= 0 ? filteredWorks.value[previewIndex.value] : null,
+);
+const previewVisible = computed(() => previewOpen.value && previewIndex.value >= 0);
+
+const { zoomScale, resetZoom, stepZoom } = useZoomScale();
+const sharpKey = ref('');
+let sharpSeq = 0;
+
+function scheduleSharpUpgrade(item: ActorWorkRow) {
+    sharpKey.value = '';
+    const mySeq = ++sharpSeq;
+    const url = previewUrl(item.coverPreview ?? undefined);
+    if (!url) return;
+    const img = new Image();
+    img.onload = () => {
+        if (mySeq === sharpSeq && previewKey.value === item.workKey) sharpKey.value = item.workKey;
+    };
+    img.src = url;
+}
+
+const previewSrc = computed(() => {
+    const item = previewItem.value;
+    if (!item) return '';
+    if (item.coverPreview && sharpKey.value === item.workKey) return previewUrl(item.coverPreview);
+    return thumbUrl(item.coverThumb ?? undefined);
+});
+
+const {
+    work: previewWork,
+    loading: detailLoading,
+    actorEditor,
+    metaEditor,
+    keysPaused,
+    load: loadPreviewWorkByKey,
+    clear: clearWorkDetail,
+    openActorEditor,
+    reloadDetail: reloadPreviewDetail,
+} = useWorkDetailSession({
+    fetcher: fetchWorkDetail,
+    onUpdated: () => {
+        void reload();
+        emit('renamed');
+    },
+});
+
+function openWorkDetail(w: ActorWorkRow) {
+    previewKey.value = w.workKey;
+    previewOpen.value = true;
+    resetZoom();
+    scheduleSharpUpgrade(w);
+    void loadPreviewWorkByKey(w.workKey);
+}
+
+function closeWorkDetail() {
+    previewOpen.value = false;
+}
+
+function stepPreview(delta: -1 | 1) {
+    const list = filteredWorks.value;
+    if (list.length <= 1 || previewIndex.value < 0) return;
+    const next = list[(previewIndex.value + delta + list.length) % list.length];
+    previewKey.value = next.workKey;
+    resetZoom();
+    scheduleSharpUpgrade(next);
+    void loadPreviewWorkByKey(next.workKey);
+}
+
+function locateFromPreview() {
+    const item = previewItem.value;
+    closeWorkDetail();
+    if (item) jumpToView(item);
+}
+
+function openActorFromPreview(targetActorId: string) {
+    closeWorkDetail();
+    if (targetActorId && targetActorId !== props.actorId) {
+        emit('open-actor', targetActorId);
+    }
+}
 
 /** 大头像三态：真图 → 已跳过的内置占位图 → 首字 */
 const faceUrl = computed(() => (actor.value ? actorFaceUrl(actor.value) : null));
@@ -435,8 +585,12 @@ async function reload() {
     if (!id) return;
     if (actor.value?.actorId !== id) {
         actor.value = null;
-        // 换人必须退出编辑模式：上一位的"编辑中"不该继承过来
+        // 换人必须退出编辑模式并清空搜索/预览：上一位的状态不该继承过来
         editing.value = false;
+        workQuery.value = '';
+        previewOpen.value = false;
+        previewKey.value = '';
+        clearWorkDetail();
     }
     loading.value = true;
     try {
@@ -1305,7 +1459,9 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
 
 .section-head {
     display: flex;
-    align-items: baseline;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
     gap: var(--ff-sp-2);
 
     h2 {
@@ -1316,9 +1472,70 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     }
 }
 
+.section-head-left {
+    display: flex;
+    align-items: baseline;
+    gap: var(--ff-sp-2);
+}
+
 .section-count {
     font-size: var(--ff-fs-meta);
     color: var(--ff-text-2);
+}
+
+.search-box {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 220px;
+    height: 30px;
+    padding: 0 10px;
+    box-sizing: border-box;
+    border-radius: var(--ff-radius-ctl);
+    background: var(--ff-field);
+    border: 1px solid transparent;
+    transition: border-color 140ms var(--ff-ease-move);
+
+    &:focus-within { border-color: var(--ff-highlight-line); }
+}
+
+.search-ico {
+    flex: 0 0 auto;
+    color: var(--ff-text-2);
+    margin-right: 6px;
+}
+
+.search-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--ff-text-1);
+    font-family: var(--ff-font);
+    font-size: var(--ff-fs-meta);
+
+    &::placeholder { color: var(--ff-text-2); }
+}
+
+.search-clear {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--ff-text-2);
+    cursor: pointer;
+
+    &:hover {
+        background: var(--ff-ctl-hover);
+        color: var(--ff-text-1);
+    }
 }
 
 .works-grid {
