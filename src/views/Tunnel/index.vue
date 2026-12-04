@@ -1,20 +1,24 @@
 <template>
+    <!--
+      **界面**跟着主题走：空状态（面板 + 反色主按钮）、加载态（`n-spin`）、工具条（`--ff-media-bar-*`）。
+      **3D 场景恒定暗房**（主人 2026-12-04 定：浅色与暗色一模一样），它不读任何主题令牌。
+    -->
     <div class="tunnel-page">
         <!-- 加载中状态 -->
         <div v-if="loading" class="tunnel-loading">
-            <n-spin size="large" />
-            <div class="loading-text">正在汇聚全库已缓存封面...</div>
+            <n-spin />
+            <div class="loading-text">正在汇聚全库已缓存封面…</div>
         </div>
 
-        <!-- 封面空状态 -->
+        <!-- 封面空状态（结构与演员墙空状态同一套：面板 + 48px 圆底图标 + 标题/说明 + 28px 按钮） -->
         <div v-else-if="covers.length === 0" class="tunnel-empty">
             <div class="empty-card">
-                <div class="empty-icon">
-                    <svg viewBox="0 0 24 24" width="48" height="48">
+                <div class="empty-ico">
+                    <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
                         <path fill="currentColor" d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V5h14v14zm-5-7l-3 3.72L9 13l-3 4h12l-4-5z" />
                     </svg>
                 </div>
-                <div class="empty-title">{{ selectedSerial ? '当前磁盘暂无已缓存封面' : '暂无已缓存的封面' }}</div>
+                <div class="empty-title">{{ selectedSerial ? '当前磁盘暂无已缓存的封面' : '暂无已缓存的封面' }}</div>
                 <div class="empty-desc">
                     <template v-if="selectedSerial">
                         「{{ selectedDiskName }}」下还没有已缓存的作品封面，可切换回全部磁盘、改选其他磁盘，或前往「文件」扫描该磁盘目录。
@@ -23,35 +27,33 @@
                         请先在「文件」中浏览移动硬盘或本地磁盘，扫描包含作品封面的目录。
                     </template>
                 </div>
-                <div v-if="selectedSerial" class="empty-actions">
-                    <button type="button" class="empty-btn" @click="handleSerialChange('')">
-                        返回全部磁盘
-                    </button>
-                    <select
-                        v-if="disks.length > 1"
-                        class="empty-select"
-                        aria-label="切换磁盘"
-                        :value="selectedSerial"
-                        @change="handleSerialChange(($event.target as HTMLSelectElement).value)"
-                    >
-                        <option value="">全部磁盘</option>
-                        <option v-for="d in disks" :key="d.serial" :value="d.serial">{{ d.name }}</option>
-                    </select>
-                    <button type="button" class="empty-btn-secondary" @click="goHome">
+                <div class="empty-actions">
+                    <template v-if="selectedSerial">
+                        <button type="button" class="empty-btn empty-btn--ghost" @click="handleSerialChange('')">
+                            返回全部磁盘
+                        </button>
+                        <select
+                            v-if="disks.length > 1"
+                            class="empty-select"
+                            aria-label="切换磁盘"
+                            :value="selectedSerial"
+                            @change="handleSerialChange(($event.target as HTMLSelectElement).value)"
+                        >
+                            <option value="">全部磁盘</option>
+                            <option v-for="d in disks" :key="d.serial" :value="d.serial">{{ d.name }}</option>
+                        </select>
+                    </template>
+                    <button type="button" class="empty-btn empty-btn--primary" @click="goHome">
                         前往文件浏览
                     </button>
                 </div>
-                <button v-else type="button" class="empty-btn" @click="goHome">
-                    前往文件浏览
-                </button>
             </div>
         </div>
 
-        <!-- 3D 封面漫游画廊主体 -->
+        <!-- 3D 封面漫游画廊主体（场景恒定暗房，不随主题变；跟着主题走的只有上面那两种状态） -->
         <AlbumCoverTunnel
             v-else
             :items="covers"
-            :theme="isDark ? 'dark' : 'light'"
             :show-back="true"
             :disks="disks"
             :selected-serial="selectedSerial"
@@ -76,11 +78,9 @@ import { assetUrl } from '@/utils/thumb';
 import { openInFiles } from '@/views/FileFinder/target';
 import { openCover } from '@/views/FileFinder/openCover';
 import useNotify from '@/hooks/useNotify';
-import { useTheme } from '@/hooks/useTheme';
 
 const router = useRouter();
 const notify = useNotify();
-const { isDark } = useTheme();
 
 const loading = ref(true);
 const covers = ref<TunnelCover[]>([]);
@@ -276,9 +276,10 @@ onBeforeUnmount(() => {
     width: 100%;
     height: 100%;
     overflow: hidden;
-    background: #05060f;
+    background: var(--ff-canvas);
 }
 
+/* ── 加载中（`n-spin` = 全站同一份加载态，颜色跟主操作走，两套主题都看得见） ── */
 .tunnel-loading {
     display: flex;
     flex-direction: column;
@@ -286,15 +287,13 @@ onBeforeUnmount(() => {
     justify-content: center;
     width: 100%;
     height: 100%;
-    gap: 20px;
-    background: #05060f;
-    color: rgba(255, 255, 255, 0.7);
-    font-size: 14px;
+    gap: var(--ff-sp-3);
+    background: var(--ff-canvas);
 }
 
 .loading-text {
-    letter-spacing: 0.05em;
-    color: #c084fc;
+    font-size: var(--ff-fs-body);
+    color: var(--ff-text-2);
 }
 
 .tunnel-empty {
@@ -303,64 +302,47 @@ onBeforeUnmount(() => {
     justify-content: center;
     width: 100%;
     height: 100%;
-    background: #05060f;
+    background: var(--ff-canvas);
 }
 
+/* 与 `Actors/index.vue` 的 `.empty-card` 同一套：面板底 + 10px 圆角 + 发丝内描边 + 48px 圆底图标 */
 .empty-card {
     display: flex;
     flex-direction: column;
     align-items: center;
+    gap: var(--ff-sp-2);
+    width: 100%;
+    max-width: 440px;
+    padding: var(--ff-sp-6);
+    border-radius: var(--ff-r-card);
+    box-sizing: border-box;
+    background: var(--ff-panel);
+    box-shadow: inset 0 0 0 1px var(--ff-card-outline);
     text-align: center;
-    max-width: 420px;
-    padding: 40px 32px;
-    background: rgba(18, 20, 36, 0.75);
-    backdrop-filter: blur(20px);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 20px;
-    box-shadow: 0 16px 48px rgba(0, 0, 0, 0.5);
 }
 
-.empty-icon {
-    width: 72px;
-    height: 72px;
-    display: grid;
-    place-items: center;
+.empty-ico {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 48px;
+    height: 48px;
+    margin-bottom: var(--ff-sp-1);
     border-radius: 50%;
-    background: rgba(168, 85, 247, 0.12);
-    color: #c084fc;
-    margin-bottom: 20px;
+    background: var(--ff-raised);
+    color: var(--ff-text-2);
 }
 
 .empty-title {
-    font-size: 18px;
-    font-weight: 600;
-    color: #f1f5f9;
-    margin-bottom: 8px;
+    font-size: var(--ff-fs-title);
+    font-weight: 500;
+    color: var(--ff-text-1);
 }
 
 .empty-desc {
-    font-size: 13px;
+    font-size: var(--ff-fs-meta);
     line-height: 1.6;
-    color: rgba(255, 255, 255, 0.55);
-    margin-bottom: 24px;
-}
-
-.empty-btn {
-    padding: 10px 24px;
-    border: 1px solid rgba(255, 255, 255, 0.2);
-    border-radius: 999px;
-    background: linear-gradient(135deg, #9333ea, #6366f1);
-    color: #ffffff;
-    font-size: 14px;
-    font-weight: 500;
-    cursor: pointer;
-    box-shadow: 0 4px 16px rgba(147, 51, 234, 0.4);
-    transition: all 0.2s cubic-bezier(0.2, 0, 0, 1);
-}
-
-.empty-btn:hover {
-    filter: brightness(1.15);
-    transform: translateY(-1px);
+    color: var(--ff-text-2);
 }
 
 .empty-actions {
@@ -368,35 +350,70 @@ onBeforeUnmount(() => {
     flex-wrap: wrap;
     align-items: center;
     justify-content: center;
-    gap: 10px;
+    gap: var(--ff-sp-2);
+    margin-top: var(--ff-sp-1);
 }
 
-.empty-select,
-.empty-btn-secondary {
-    height: 38px;
-    padding: 0 16px;
-    border-radius: 999px;
-    border: 1px solid var(--ff-raw-line-strong);
-    background: var(--ff-raised);
-    color: var(--ff-text-primary);
-    font-size: 13px;
-    font-weight: 500;
+/* 按钮 = 全局那一套（`Overlay/overlay.css` 的 `.ffo-btn`）：28px 高 / 8px 圆角 / 主操作反色。
+   ⚠️ 不引 `n-button`：它自带一套高度/圆角/内边距，混进"面板 + 480px 卡片"这套尺寸里会差 2px。 */
+.empty-btn {
+    height: var(--ff-h-ctl);
+    padding: 0 12px;
+    border: 1px solid transparent;
+    border-radius: var(--ff-r-ctl);
+    font-family: inherit;
+    box-sizing: border-box;
+    font-size: var(--ff-fs-body);
+    line-height: 1;
     cursor: pointer;
-    transition: background-color var(--ff-dur-hover) ease, transform 0.2s cubic-bezier(0.2, 0, 0, 1);
+    transition:
+        background-color var(--ff-dur-hover) var(--ff-ease-move),
+        border-color var(--ff-dur-hover) var(--ff-ease-move);
+}
+
+.empty-btn--primary {
+    background: var(--ff-action);
+    color: var(--ff-on-action);
+}
+
+.empty-btn--primary:hover {
+    background: var(--ff-action-hover);
+}
+
+.empty-btn--primary:active {
+    background: var(--ff-action-pressed);
+}
+
+.empty-btn--ghost {
+    border-color: var(--ff-line-strong);
+    background: transparent;
+    color: var(--ff-text-1);
+}
+
+.empty-btn--ghost:hover {
+    background: var(--ff-ctl-hover);
 }
 
 .empty-select {
-    padding-right: 12px;
-    outline: none;
+    height: var(--ff-h-ctl);
+    padding: 0 8px;
+    border: 1px solid var(--ff-line-strong);
+    border-radius: var(--ff-r-ctl);
+    background: var(--ff-field);
+    box-sizing: border-box;
+    color: var(--ff-text-1);
+    font-family: inherit;
+    font-size: var(--ff-fs-meta);
+    cursor: pointer;
 }
 
-.empty-select:hover,
-.empty-btn-secondary:hover {
+.empty-select:hover {
     background: var(--ff-raised-hover);
-    transform: translateY(-1px);
 }
 
+.empty-btn:focus-visible,
 .empty-select:focus-visible {
-    border-color: var(--ff-highlight);
+    outline: 2px solid var(--ff-highlight);
+    outline-offset: 2px;
 }
 </style>

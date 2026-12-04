@@ -62,6 +62,9 @@
         面积够大才看得出"抬了一档"。**小面积**（类型 tag、状态胶囊、22px 头像占位）
         用它会在深色下糊进面板、看不出形状 —— 那种场合用 `--ff-tag-bg`。
         2026-11-29 一天里在 tag / 离线胶囊 / 演员头像占位三处踩了同一个坑。 */
+  /* ⚠️ 颜色别名（值 = 另一个令牌）必须**两套主题各声明一遍**：`var()` 在声明处就替换完了，
+     只写在这里的话，把 `data-theme` 挂到子树时子元素会继承到算好的浅色值。
+     原因与实例见 `[data-theme='dark']` 块开头那段。 */
   --ff-canvas: var(--ff-raw-n0);
   --ff-panel: var(--ff-raw-n1);
   --ff-raised: var(--ff-raw-n2);
@@ -682,8 +685,31 @@
   --ff-chrome-line: #262626;
   --ff-chrome-icon: #ebebeb;
   --ff-chrome-active: #313131;
-  /* `--ff-ctl-hover` 不用重写：它指向 `--ff-chrome-active`，到这里自动变成 #313131。
-     选中态必须显式给值 —— 深色的"抬一档"是**更亮**，而 `--ff-raw-n4` 这个槽位不存在，
+  /* ⚠️⚠️ 下面这组**只是指向**（没有新值），但不写就会出事故。
+     自定义属性里的 `var()` 是在**声明它的元素**上就替换完的，子元素继承到的是算好的字面值。
+     所以只写在 `:root` 的别名，在"把 `data-theme` 挂到子树"的用法下不会跟着变 ——
+     2026-12-04 漫游页的暗场就是这样拿到「白面板 + 黑按钮 + 黑字」：`--ff-panel` 冻在 #ffffff，
+     而 `--ff-on-action` 因为写在本块里已经是 #0e0e0e。
+     ⇒ 判据：**凡是"值等于另一个令牌"的颜色别名，两套主题各声明一遍**，子树作用域才完整。 */
+  --ff-canvas: var(--ff-raw-n0);
+  --ff-panel: var(--ff-raw-n1);
+  --ff-raised: var(--ff-raw-n2);
+  --ff-raised-hover: var(--ff-raw-n3);
+  --ff-text-1: var(--ff-raw-t1);
+  --ff-text-2: var(--ff-raw-t2);
+  --ff-line: var(--ff-raw-line);
+  --ff-line-strong: var(--ff-raw-line-strong);
+  --ff-ctl-hover: var(--ff-chrome-active);
+  --ff-tag-bg: var(--ff-field);
+  --ff-tag-text: var(--ff-text-1);
+  --ff-shadow-1: var(--ff-shadow-lift);
+  /* 旧名别名（同样会被冻住，一并指回来） */
+  --ff-bg: var(--ff-canvas);
+  --ff-fill: var(--ff-raised);
+  --ff-fill-strong: var(--ff-raised-hover);
+  --ff-text-3: var(--ff-text-2);
+  --ff-text-muted: var(--ff-text-2);
+  /* 选中态必须显式给值 —— 深色的"抬一档"是**更亮**，而 `--ff-raw-n4` 这个槽位不存在，
      所以直接写值（#3a3a3a 在 #313131 之上再亮 9 级，指着已选中的按钮时一眼能分）。 */
   --ff-ctl-on: #3a3a3a;
   /* 分段控件（深色）：槽要**压暗**（凹），选中段要**抬亮**（凸）—— 见浅色块那段注释。

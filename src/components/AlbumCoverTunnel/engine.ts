@@ -27,21 +27,26 @@ function getAspectScale(asp: number): { scaleX: number; scaleY: number } {
     }
 }
 
-function createPlaceholderCanvas(index: number, text: string): HTMLCanvasElement {
+interface PlaceholderPalette {
+    surface: string;
+    ground: string;
+    ink: string;
+}
+
+function createPlaceholderCanvas(index: number, text: string, pal: PlaceholderPalette): HTMLCanvasElement {
     const cv = document.createElement('canvas');
     cv.width = cv.height = TS;
     const ctx = cv.getContext('2d')!;
 
-    // 随机但确定的深邃渐变
-    const hue = (index * 47) % 360;
     const g = ctx.createLinearGradient(0, 0, TS, TS);
-    g.addColorStop(0, `hsl(${hue}, 45%, 22%)`);
-    g.addColorStop(1, `hsl(${(hue + 40) % 360}, 55%, 10%)`);
+    g.addColorStop(0, pal.surface);
+    g.addColorStop(1, pal.ground);
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, TS, TS);
 
     // 装饰圆环与几何
-    ctx.strokeStyle = `hsla(${hue}, 80%, 75%, 0.25)`;
+    ctx.strokeStyle = pal.ink;
+    ctx.globalAlpha = 0.22;
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.arc(TS / 2, TS / 2, TS * 0.35, 0, Math.PI * 2);
@@ -52,11 +57,13 @@ function createPlaceholderCanvas(index: number, text: string): HTMLCanvasElement
     ctx.stroke();
 
     // 文字
-    ctx.fillStyle = '#ffffff';
+    ctx.globalAlpha = 0.8;
+    ctx.fillStyle = pal.ink;
     ctx.font = 'bold 24px system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(text.slice(0, 16) || `Cover ${index + 1}`, TS / 2, TS / 2);
+    ctx.globalAlpha = 1;
 
     return cv;
 }
@@ -66,7 +73,6 @@ export function createAlbumCoverTunnel(
     initialOptions: TunnelOptions = {},
 ): TunnelController {
     let options: TunnelOptions = {
-        theme: 'dark',
         autoTravel: true,
         ...initialOptions,
     };
@@ -84,6 +90,31 @@ export function createAlbumCoverTunnel(
     const win = container.ownerDocument.defaultView || window;
     const doc = container.ownerDocument;
     const dpr = win.devicePixelRatio || 1;
+
+    /**
+     * 房间**恒定为暗房**（主人 2026-12-04 定：浅色的 3D 漫游与暗色一模一样，别为它另做一套）。
+     * 于是这里不需要主题分支、不需要读令牌换色 —— 就一组数，和改造前完全相同。
+     *
+     * 唯一还要按"暗房"取的是占位封面（封面还没解码出来时铺的那张底片）：
+     * 页面主题可能是浅的，直接读容器会拿到浅色令牌 ⇒ 用一个挂了 `data-theme="dark"` 的
+     * 隐藏探针取一次，取完即摘。
+     */
+    const placeholderPalette: PlaceholderPalette = (() => {
+        const probe = doc.createElement('div');
+        probe.setAttribute('data-theme', 'dark');
+        probe.style.display = 'none';
+        container.appendChild(probe);
+        const cs = win.getComputedStyle(probe);
+        const read = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback;
+        // 兜底用命名色（探针在，落不到这里）：业务代码里不留调色板值
+        const pal: PlaceholderPalette = {
+            surface: read('--ff-panel', 'gray'),
+            ground: read('--ff-canvas', 'black'),
+            ink: read('--ff-text-2', 'silver'),
+        };
+        probe.remove();
+        return pal;
+    })();
 
     let PR = Math.min(dpr, 2.0);
 
@@ -146,8 +177,8 @@ export function createAlbumCoverTunnel(
         c.width = c.height = 32;
         const g = c.getContext('2d')!;
         const gr = g.createRadialGradient(16, 16, 0, 16, 16, 16);
-        gr.addColorStop(0, '#fff');
-        gr.addColorStop(0.35, 'rgba(255,240,255,.5)');
+        gr.addColorStop(0, 'white');
+        gr.addColorStop(0.35, 'rgba(255,255,255,.5)');
         gr.addColorStop(1, 'rgba(255,255,255,0)');
         g.fillStyle = gr;
         g.fillRect(0, 0, 32, 32);
@@ -305,7 +336,7 @@ export function createAlbumCoverTunnel(
     const emptyHeroCv = doc.createElement('canvas');
     emptyHeroCv.width = emptyHeroCv.height = 1;
     const emptyHeroCtx = emptyHeroCv.getContext('2d')!;
-    emptyHeroCtx.fillStyle = '#000000';
+    emptyHeroCtx.fillStyle = 'black';
     emptyHeroCtx.fillRect(0, 0, 1, 1);
     const emptyHeroTexture = new THREE.CanvasTexture(emptyHeroCv);
     emptyHeroTexture.minFilter = THREE.NearestFilter;
@@ -319,7 +350,6 @@ export function createAlbumCoverTunnel(
             uHeroMap: { value: emptyHeroTexture as THREE.Texture },
             uHeroBlend: { value: 0 },
             uHeroTexId: { value: -1 },
-            uRim: { value: new THREE.Color(0xb4acf0) },
             uTime: { value: 0 },
             uRes: { value: new THREE.Vector2(1, 1) },
         },
@@ -344,7 +374,6 @@ export function createAlbumCoverTunnel(
             uniform sampler2D uHeroMap;
             uniform float uHeroBlend;
             uniform float uHeroTexId;
-            uniform vec3 uRim;
             uniform float uTime;
             uniform vec2 uRes;
             varying vec2 vUv;
@@ -1182,7 +1211,7 @@ export function createAlbumCoverTunnel(
                     g.drawImage(img, 0, 0, TS, TS);
                     data.set(g.getImageData(0, 0, TS, TS).data, i * TS * TS * 4);
                 } else {
-                    const placeholder = createPlaceholderCanvas(i, item?.title || `Cover ${i + 1}`);
+                    const placeholder = createPlaceholderCanvas(i, item?.title || `Cover ${i + 1}`, placeholderPalette);
                     g.clearRect(0, 0, TS, TS);
                     g.drawImage(placeholder, 0, 0, TS, TS);
                     data.set(g.getImageData(0, 0, TS, TS).data, i * TS * TS * 4);
@@ -1314,10 +1343,6 @@ export function createAlbumCoverTunnel(
         destroy,
         update: (next = {}) => {
             options = { ...options, ...next };
-            if (next.theme) {
-                PR = Math.min(dpr, 2.0);
-                resize();
-            }
             wake();
         },
         setCovers: loadCovers,

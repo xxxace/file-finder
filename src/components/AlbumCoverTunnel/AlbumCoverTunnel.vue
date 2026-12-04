@@ -14,7 +14,7 @@
         <!-- 顶部 HUD 工具栏 -->
         <div class="hud-top">
             <div class="hud-left">
-                <button v-if="showBack" type="button" class="hud-btn hud-btn-back" @click="$emit('back')">
+                <button v-if="showBack" type="button" class="hud-btn" @click="$emit('back')">
                     <svg viewBox="0 0 24 24" class="hud-icon">
                         <path fill="currentColor" d="M20 11H7.83l5.59-5.59L12 4l-8 8l8 8l1.41-1.41L7.83 13H20v-2z" />
                     </svg>
@@ -26,10 +26,16 @@
                     <span class="hud-count">{{ items.length }} 张封面</span>
                 </div>
 
-                <select v-if="disks && disks.length > 1" class="hud-select" :value="selectedSerial" @change="$emit('change-serial', ($event.target as HTMLSelectElement).value)">
-                    <option value="">全部磁盘</option>
-                    <option v-for="d in disks" :key="d.serial" :value="d.serial">{{ d.name }}</option>
-                </select>
+                <span v-if="disks && disks.length > 1" class="hud-select-wrap">
+                    <select class="hud-select" aria-label="切换磁盘" :value="selectedSerial" @change="$emit('change-serial', ($event.target as HTMLSelectElement).value)">
+                        <option value="">全部磁盘</option>
+                        <option v-for="d in disks" :key="d.serial" :value="d.serial">{{ d.name }}</option>
+                    </select>
+                    <!-- 箭头画在外面：`select` 里塞不进伪元素，而写死 stroke 色的 data-URI 在浅色主题下会白上白 -->
+                    <svg class="hud-select-arrow" viewBox="0 0 24 24" aria-hidden="true">
+                        <path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M6 9l6 6 6-6" />
+                    </svg>
+                </span>
             </div>
 
             <div class="hud-right">
@@ -42,7 +48,13 @@
                     <span>{{ isPaused ? '已暂停' : '自动漫游' }}</span>
                 </button>
 
-                <button type="button" class="hud-btn" v-tip="isFullscreen ? '退出全屏' : '全屏体验'" @click="toggleFullscreen">
+                <button
+                    type="button"
+                    class="hud-btn"
+                    :aria-label="isFullscreen ? '退出全屏' : '全屏体验'"
+                    v-tip="isFullscreen ? '退出全屏' : '全屏体验'"
+                    @click="toggleFullscreen"
+                >
                     <svg viewBox="0 0 24 24" class="hud-icon">
                         <path v-if="isFullscreen" fill="currentColor" d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z" />
                         <path v-else fill="currentColor" d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z" />
@@ -81,36 +93,28 @@
                 <div class="card-info">
                     <div class="card-title" :title="activeCover.title">{{ activeCover.title }}</div>
                     <div class="card-meta">
-                        <n-tag v-if="activeCover.raw?.serial" size="small" :bordered="false" type="info">
-                            {{ activeCover.raw.serial }}
-                        </n-tag>
+                        <span v-if="activeCover.raw?.serial" class="meta-chip">{{ activeCover.raw.serial }}</span>
                         <span v-if="activeCover.raw?.dir" class="meta-dir" :title="activeCover.raw.dir">
                             {{ activeCover.raw.dir }}
                         </span>
-                        <n-tag v-if="activeCover.raw?.size" size="small" :bordered="false">
-                            {{ formatSize(activeCover.raw.size) }}
-                        </n-tag>
+                        <span v-if="activeCover.raw?.size" class="meta-chip">{{ formatSize(activeCover.raw.size) }}</span>
                     </div>
                 </div>
                 <div class="card-actions">
-                    <n-button type="primary" size="small" secondary @click="handleSelect">
-                        <template #icon>
-                            <n-icon :component="PlayOutline" />
-                        </template>
+                    <button type="button" class="hud-action hud-action--primary" @click="handleSelect">
+                        <n-icon :component="PlayOutline" :size="14" />
                         播放
-                    </n-button>
-                    <n-button
+                    </button>
+                    <button
                         v-if="activeCover.raw?.dir"
-                        size="small"
-                        secondary
+                        type="button"
+                        class="hud-action hud-action--ghost"
                         v-tip="{ text: '在文件列表中定位' }"
                         @click="handleNavigateDir"
                     >
-                        <template #icon>
-                            <n-icon :component="FolderOpenOutline" />
-                        </template>
+                        <n-icon :component="FolderOpenOutline" :size="14" />
                         定位目录
-                    </n-button>
+                    </button>
                 </div>
             </div>
         </Transition>
@@ -119,7 +123,7 @@
 
 <script setup lang="ts">
 import { ref, onMounted, onBeforeUnmount, onActivated, onDeactivated, watch } from 'vue';
-import { NButton, NTag, NIcon } from 'naive-ui';
+import { NIcon } from 'naive-ui';
 import { PlayOutline, FolderOpenOutline } from '@vicons/ionicons5';
 import { createAlbumCoverTunnel } from './engine';
 import { dedupeCovers } from './types';
@@ -130,13 +134,11 @@ import { playSfx } from '@/utils/sfx';
 const props = withDefaults(
     defineProps<{
         items: TunnelCover[];
-        theme?: 'dark' | 'light';
         showBack?: boolean;
         disks?: Array<{ serial: string; name: string }>;
         selectedSerial?: string;
     }>(),
     {
-        theme: 'dark',
         showBack: true,
         disks: () => [],
         selectedSerial: '',
@@ -300,7 +302,6 @@ onMounted(() => {
     window.addEventListener('blur', onWindowBlur);
 
     controller = createAlbumCoverTunnel(stageRef.value, {
-        theme: props.theme,
         autoTravel: true,
         onSelect: (item) => {
             activeCover.value = item;
@@ -354,12 +355,16 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
+/* 3D 舞台的房间跟着主题走（底色取 `--ff-canvas`，见 `engine.ts` 的 room 配色）。
+   浮在舞台上的这套 HUD **不是又一套玻璃**，用的是看图画廊那套工具条令牌
+   （`--ff-media-bar-*`，与 `WorkPreview` 同一材质）：压在照片上、只有一条发丝边、
+   圆角与控件高度跟全站一致（8px / 28px），不再有 999px 胶囊与紫色辉光。 */
 .tunnel-container {
     position: relative;
     width: 100%;
     height: 100%;
     overflow: hidden;
-    background: #05060f;
+    background: var(--ff-canvas);
     user-select: none;
     font-family: var(--ff-font, system-ui, sans-serif);
 }
@@ -374,6 +379,19 @@ onBeforeUnmount(() => {
     inset: 0;
     width: 100%;
     height: 100%;
+}
+
+/* HUD 的统一材质：一处定义，六个面共用 */
+.hud-badge,
+.hud-btn,
+.hud-select-wrap,
+.hud-fps,
+.hud-hint,
+.hud-bottom-card {
+    background-color: var(--ff-media-bar-bg);
+    backdrop-filter: var(--ff-tip-backdrop);
+    box-shadow: var(--ff-media-bar-shadow);
+    color: var(--ff-text-1);
 }
 
 /* 顶部 HUD */
@@ -393,99 +411,117 @@ onBeforeUnmount(() => {
 .hud-right {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: var(--ff-sp-2);
     pointer-events: auto;
 }
 
 .hud-badge {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
-    padding: 6px 14px;
-    background: rgba(18, 20, 36, 0.7);
-    backdrop-filter: blur(16px);
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    border-radius: 999px;
-    color: #e2e8f0;
-    font-size: 13px;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+    gap: 6px;
+    height: var(--ff-h-ctl);
+    padding: 0 10px;
+    border-radius: var(--ff-r-ctl);
+    box-sizing: border-box;
+    font-size: var(--ff-fs-body);
 }
 
+/* 一点绿 = "正在漫游"，不是装饰色；去掉了原来的紫色光晕 */
 .hud-dot {
-    width: 8px;
-    height: 8px;
+    width: 6px;
+    height: 6px;
     border-radius: 50%;
-    background: #a855f7;
-    box-shadow: 0 0 10px #a855f7;
-    animation: pulse 2.5s infinite;
+    background: var(--ff-status-ok);
+    animation: pulse 2.5s ease-in-out infinite;
 }
 
 @keyframes pulse {
-    0%, 100% { opacity: 1; transform: scale(1); }
-    50% { opacity: 0.5; transform: scale(0.85); }
+    0%,
+    100% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.45;
+    }
 }
 
 .hud-title {
-    font-weight: 600;
-    letter-spacing: 0.02em;
+    font-weight: 500;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
 }
 
 .hud-count {
-    color: rgba(255, 255, 255, 0.5);
-    font-size: 12px;
+    color: var(--ff-text-2);
+    font-size: var(--ff-fs-meta);
+    white-space: nowrap;
+}
+
+/* 面在外层：`select` 是替换元素，塞不进伪元素，箭头只能单独画一层（见模板） */
+.hud-select-wrap {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    height: var(--ff-h-ctl);
+    border-radius: var(--ff-r-ctl);
+    box-sizing: border-box;
 }
 
 .hud-select {
-    /* 原生 select 的箭头固定在边框内侧、padding 推不动 ⇒ 关掉原生外观，自绘 chevron（右侧留 11px，与左侧文字内边距对称） */
     appearance: none;
     -webkit-appearance: none;
-    padding: 6px 32px 6px 12px;
-    background-color: rgba(18, 20, 36, 0.75);
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23e2e8f0' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: right 11px center;
-    background-size: 14px 14px;
-    backdrop-filter: blur(16px);
-    border: 1px solid rgba(255, 255, 255, 0.15);
-    border-radius: 999px;
-    color: #e2e8f0;
-    font-size: 13px;
+    height: 100%;
+    padding: 0 26px 0 10px;
+    border: 0;
+    border-radius: var(--ff-r-ctl);
+    background: transparent;
+    color: inherit;
+    font-family: inherit;
+    font-size: var(--ff-fs-meta);
     outline: none;
     cursor: pointer;
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+}
+
+.hud-select-arrow {
+    position: absolute;
+    right: 8px;
+    width: 12px;
+    height: 12px;
+    color: var(--ff-text-2);
+    pointer-events: none;
 }
 
 .hud-select option {
-    background: #121424;
-    color: #e2e8f0;
+    background: var(--ff-panel);
+    color: var(--ff-text-1);
 }
 
 .hud-btn {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 6px 14px;
-    background: rgba(18, 20, 36, 0.75);
-    backdrop-filter: blur(16px);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 999px;
-    color: #e2e8f0;
-    font-size: 13px;
+    height: var(--ff-h-ctl);
+    padding: 0 10px;
+    border: 1px solid transparent;
+    border-radius: var(--ff-r-ctl);
+    box-sizing: border-box;
+    font-family: inherit;
+    font-size: var(--ff-fs-meta);
+    line-height: 1;
     cursor: pointer;
-    transition: all 0.2s cubic-bezier(0.2, 0, 0, 1);
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+    transition:
+        background-color var(--ff-dur-hover) var(--ff-ease-move),
+        border-color var(--ff-dur-hover) var(--ff-ease-move);
 }
 
 .hud-btn:hover {
-    background: rgba(45, 48, 80, 0.85);
-    border-color: rgba(255, 255, 255, 0.25);
-    transform: translateY(-1px);
+    background-color: var(--ff-media-bar-sel);
 }
 
+/* 开着的开关 = 选中态，全站唯一的彩色只出现在这里 */
 .hud-btn.is-active {
-    background: rgba(168, 85, 247, 0.25);
-    border-color: rgba(168, 85, 247, 0.6);
-    color: #d8b4fe;
+    background-color: var(--ff-highlight-weak);
+    border-color: var(--ff-highlight-line);
 }
 
 .hud-icon {
@@ -494,13 +530,15 @@ onBeforeUnmount(() => {
 }
 
 .hud-fps {
-    padding: 4px 10px;
-    background: rgba(0, 0, 0, 0.4);
-    border: 1px solid rgba(255, 255, 255, 0.06);
-    border-radius: 6px;
-    color: rgba(255, 255, 255, 0.45);
-    font-size: 11px;
-    font-family: monospace;
+    display: inline-flex;
+    align-items: center;
+    height: 20px;
+    padding: 0 6px;
+    border-radius: var(--ff-r-pill);
+    box-sizing: border-box;
+    font-size: var(--ff-fs-eyebrow);
+    font-variant-numeric: tabular-nums;
+    color: var(--ff-text-2);
 }
 
 /* 居中指引 */
@@ -509,25 +547,22 @@ onBeforeUnmount(() => {
     bottom: 110px;
     left: 50%;
     transform: translateX(-50%);
-    padding: 8px 18px;
-    background: rgba(15, 17, 30, 0.85);
-    backdrop-filter: blur(16px);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 999px;
-    color: rgba(255, 255, 255, 0.7);
-    font-size: 12px;
-    letter-spacing: 0.02em;
+    padding: 6px 12px;
+    border-radius: var(--ff-r-ctl);
+    font-size: var(--ff-fs-meta);
+    color: var(--ff-text-2);
+    letter-spacing: 0.01em;
     pointer-events: none;
-    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
     z-index: 10;
 }
 
+/* 键位/操作名用正文色承担强调，不另上色相 */
 .hint-tag {
-    color: #c084fc;
-    font-weight: 600;
+    color: var(--ff-text-1);
+    font-weight: 500;
 }
 
-/* 底部对焦卡片浮层（规范统一、距离底部 16px、支持鼠标活动激活/静止收起） */
+/* 底部对焦卡片（鼠标活动时唤醒、静止收起） */
 .hud-bottom-card {
     position: absolute;
     bottom: 16px;
@@ -536,28 +571,23 @@ onBeforeUnmount(() => {
     width: min(680px, calc(100% - 32px));
     display: flex;
     align-items: center;
-    gap: 16px;
-    padding: 10px 16px;
-    background: rgba(16, 18, 32, 0.9);
-    backdrop-filter: blur(24px);
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    border-radius: 14px;
-    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(168, 85, 247, 0.12);
+    gap: var(--ff-sp-3);
+    padding: 10px 12px;
+    border-radius: var(--ff-r-card);
     z-index: 15;
 }
 
 .card-thumb-wrap {
     width: 52px;
     height: 52px;
-    border-radius: 8px;
-    background-color: #1e1e2f;
     flex-shrink: 0;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
     display: flex;
     align-items: center;
     justify-content: center;
     overflow: hidden;
-    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: var(--ff-r-ctl);
+    background-color: var(--ff-raised);
+    border: 1px solid var(--ff-line);
 }
 
 .card-thumb-img {
@@ -570,7 +600,7 @@ onBeforeUnmount(() => {
 .card-thumb-fallback {
     width: 100%;
     height: 100%;
-    background: #2a2d4a;
+    background: var(--ff-raised-hover);
 }
 
 .card-info {
@@ -579,9 +609,9 @@ onBeforeUnmount(() => {
 }
 
 .card-title {
-    font-size: 14px;
-    font-weight: 600;
-    color: #f1f5f9;
+    font-size: var(--ff-fs-body);
+    font-weight: 500;
+    color: var(--ff-text-1);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -591,9 +621,22 @@ onBeforeUnmount(() => {
 .card-meta {
     display: flex;
     align-items: center;
-    gap: 8px;
-    font-size: 12px;
-    color: rgba(255, 255, 255, 0.55);
+    gap: 6px;
+    font-size: var(--ff-fs-meta);
+    color: var(--ff-text-2);
+}
+
+/* 压在玻璃上的小信息块 ⇒ 走 `--ff-tag-glass-*`（相对薄涂，不赌底色），
+   不是面板上的 `--ff-tag-*`（绝对明度，落在半透玻璃上会读成一块污渍）。 */
+.meta-chip {
+    padding: 0 6px;
+    border: 1px solid var(--ff-tag-glass-line);
+    border-radius: var(--ff-r-pill);
+    background: var(--ff-tag-glass-bg);
+    color: var(--ff-text-1);
+    font-size: var(--ff-fs-eyebrow);
+    line-height: 16px;
+    white-space: nowrap;
 }
 
 .meta-dir {
@@ -606,14 +649,65 @@ onBeforeUnmount(() => {
 .card-actions {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: var(--ff-sp-2);
     flex-shrink: 0;
 }
 
-/* 动画过渡 */
+/* 按钮 = 全站那一套（`Overlay/overlay.css` 的 `.ffo-btn`）：28px 高 / 8px 圆角 / 主操作反色。
+   ⚠️ 不引 `n-button`：它自带一套高度/圆角/内边距，混进这排 28px 玻璃控件里会不齐。 */
+.hud-action {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: var(--ff-h-ctl);
+    padding: 0 12px;
+    border: 1px solid transparent;
+    border-radius: var(--ff-r-ctl);
+    box-sizing: border-box;
+    font-family: inherit;
+    font-size: var(--ff-fs-body);
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition:
+        background-color var(--ff-dur-hover) var(--ff-ease-move),
+        border-color var(--ff-dur-hover) var(--ff-ease-move);
+}
+
+.hud-action--primary {
+    background: var(--ff-action);
+    color: var(--ff-on-action);
+}
+
+.hud-action--primary:hover {
+    background: var(--ff-action-hover);
+}
+
+.hud-action--primary:active {
+    background: var(--ff-action-pressed);
+}
+
+.hud-action--ghost {
+    border-color: var(--ff-line-strong);
+    background: transparent;
+    color: var(--ff-text-1);
+}
+
+.hud-action--ghost:hover {
+    background: var(--ff-ctl-hover);
+}
+
+.hud-action:focus-visible,
+.hud-btn:focus-visible,
+.hud-select:focus-visible {
+    outline: 2px solid var(--ff-highlight);
+    outline-offset: 2px;
+}
+
+/* 动效：进出都走系统那两档时长与曲线，两个主题同一条 */
 .fade-enter-active,
 .fade-leave-active {
-    transition: opacity 0.5s ease;
+    transition: opacity var(--ff-dur-enter) var(--ff-ease-move);
 }
 
 .fade-enter-from,
@@ -623,13 +717,15 @@ onBeforeUnmount(() => {
 
 .slide-up-enter-active,
 .slide-up-leave-active {
-    transition: all 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+    transition:
+        opacity var(--ff-dur-enter) var(--ff-ease-move),
+        transform var(--ff-dur-enter) var(--ff-ease-enter);
 }
 
 .slide-up-enter-from,
 .slide-up-leave-to {
     opacity: 0;
-    transform: translate(-50%, 20px) scale(0.97);
+    transform: translate(-50%, 12px);
     pointer-events: none;
 }
 </style>

@@ -42,7 +42,6 @@ export function dedupeCovers(items: TunnelCover[]): TunnelCover[] {
 
 export interface TunnelOptions {
     height?: number;
-    theme?: 'dark' | 'light';
     autoTravel?: boolean;
     onSelect?: (cover: TunnelCover) => void;
     onHover?: (cover: TunnelCover | null) => void;
