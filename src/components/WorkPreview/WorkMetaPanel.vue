@@ -28,7 +28,7 @@
                     </template>
                     <template v-if="work.duration">
                         <span class="dot">·</span>
-                        <span>{{ work.duration }}</span>
+                        <span>{{ durationLabel(work.duration) }}</span>
                     </template>
                 </div>
             </header>
@@ -120,6 +120,7 @@ import { NIcon } from 'naive-ui';
 import { AddOutline, CreateOutline, FemaleOutline, MaleOutline } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
 import { thumbUrl } from '@/utils/thumb';
+import { durationLabel } from './durationLabel';
 import type { WorkDetailRow, WorkLocationRow } from '@/views/Actors/libraryApi';
 
 const props = defineProps<{

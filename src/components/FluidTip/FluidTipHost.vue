@@ -126,7 +126,11 @@ onBeforeUnmount(() => {
     position: fixed;
     top: 0;
     left: 0;
-    z-index: 4000;
+    /* 全站最高层：业务弹窗 4100/4200、确认框 4300、toast 4400（见 Overlay/overlay.css）。
+       提示是 `pointer-events:none` 的纯视觉层，压在弹窗之上不会挡任何点击；
+       原来给 4000（与预览浮层同级）⇒ 弹窗里的 `v-tip`（如资料编辑的锁图标）被弹窗自己盖住
+       （主人 2026-12-04 报「弹出层级过高遮住 tooltip」—— 其实是提示被压在了下面）。 */
+    z-index: 4500;
     display: flex;
     align-items: center;
     gap: 7px;

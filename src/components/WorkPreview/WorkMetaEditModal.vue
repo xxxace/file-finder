@@ -92,6 +92,7 @@ import {
     createWorkMetaApi, updateWorkMetaApi, type WorkDetailRow, type WorkMetaField,
 } from '@/views/Actors/libraryApi';
 import { ACTOR_EDIT_MODAL_WIDTH, META_MODAL_CHROME } from '@/views/Actors/metaModal';
+import { durationLabel } from './durationLabel';
 
 const props = defineProps<{
     show: boolean;
@@ -133,7 +134,7 @@ function snapshot(w: WorkDetailRow | null) {
     draft.value = {
         title: w?.title ?? '',
         releaseDate: w?.releaseDate ?? '',
-        duration: w?.duration ?? '',
+        duration: durationLabel(w?.duration),
         director: w?.director ?? '',
         studio: w?.studio ?? '',
         series: w?.series ?? '',
@@ -141,6 +142,14 @@ function snapshot(w: WorkDetailRow | null) {
     };
     tagsDraft.value = (w?.tags ?? []).join(', ');
 }
+
+/**
+ * 比较基准与显示同一口径：时长已归一化成「29 分钟」，若这里拿库里原文（`29` / `120 minute(s)`）
+ * 去比，打开弹窗什么都没改也会被判成"改过"⇒ 静默写库 + 加锁。
+ * 其它字段就是去空格。
+ */
+const prevText = (key: TextKey, raw: string | null | undefined) =>
+    key === 'duration' ? durationLabel(raw) : (raw ?? '').trim();
 
 const isLocked = (key: string) => (props.work?.manualFields ?? []).includes(key);
 
@@ -161,7 +170,7 @@ const patch = computed<Partial<Record<WorkMetaField, string | string[] | null>>>
             if (next) out[f.key] = next;
             continue;
         }
-        const prev = (w[f.key] ?? '').trim();
+        const prev = prevText(f.key, w[f.key]);
         if (next !== prev) out[f.key] = next || null;
     }
     const nextTags = splitTags(tagsDraft.value);
