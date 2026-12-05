@@ -371,7 +371,7 @@ export function createPlaylistRoutes(deps: PlaylistDeps): PlaylistRoute[] {
     async function create(req: ReqLike, res: http.ServerResponse) {
         const name = String((req.body || {}).name || '').trim();
         if (!name) {
-            sendJson(res, { code: 400, error: '清单名称不能为空' });
+            sendJson(res, { code: 400, error: '清单名称不能为空' }, 400);
             return;
         }
         const pl = await createPlaylist(dataDir, name);
@@ -381,12 +381,12 @@ export function createPlaylistRoutes(deps: PlaylistDeps): PlaylistRoute[] {
     async function rename(req: ReqLike, res: http.ServerResponse) {
         const body = (req.body || {}) as { id?: string; name?: string };
         if (!body.id || !String(body.name || '').trim()) {
-            sendJson(res, { code: 400, error: '缺少 id / name' });
+            sendJson(res, { code: 400, error: '缺少 id / name' }, 400);
             return;
         }
         const ok = await renamePlaylist(dataDir, body.id, String(body.name));
         if (!ok) {
-            sendJson(res, { code: 400, error: '默认清单「收藏」不能改名' });
+            sendJson(res, { code: 400, error: '默认清单「收藏」不能改名' }, 400);
             return;
         }
         sendJson(res, { code: 200, ok: true });
@@ -395,12 +395,12 @@ export function createPlaylistRoutes(deps: PlaylistDeps): PlaylistRoute[] {
     async function remove(req: ReqLike, res: http.ServerResponse) {
         const body = (req.body || {}) as { id?: string };
         if (!body.id) {
-            sendJson(res, { code: 400, error: '缺少 id' });
+            sendJson(res, { code: 400, error: '缺少 id' }, 400);
             return;
         }
         const ok = await deletePlaylist(dataDir, body.id);
         if (!ok) {
-            sendJson(res, { code: 400, error: '默认清单「收藏」不能删除' });
+            sendJson(res, { code: 400, error: '默认清单「收藏」不能删除' }, 400);
             return;
         }
         sendJson(res, { code: 200, ok: true });
@@ -408,21 +408,25 @@ export function createPlaylistRoutes(deps: PlaylistDeps): PlaylistRoute[] {
 
     /** 加入。entries 是卡片快照数组（v1 前端一次只送一张，留数组是为 P2 批量） */
     async function add(req: ReqLike, res: http.ServerResponse) {
-        const body = (req.body || {}) as { id?: string; entries?: CardSnapshot[] };
+        const body = (req.body || {}) as { id?: string; entries?: unknown };
         if (!body.id) {
-            sendJson(res, { code: 400, error: '缺少 id' });
+            sendJson(res, { code: 400, error: '缺少 id' }, 400);
             return;
         }
-        const entries = body.entries ?? [];
-        if (!entries.length) {
-            sendJson(res, { code: 400, error: '没有要加入的条目' });
+        if (!Array.isArray(body.entries) || !body.entries.length) {
+            sendJson(res, { code: 400, error: '没有要加入的条目' }, 400);
             return;
         }
+        const entries = body.entries as CardSnapshot[];
         const items: PlaylistItem[] = [];
         for (const e of entries) {
+            if (!e || typeof e !== 'object' || typeof e.dir !== 'string' || typeof e.name !== 'string') {
+                sendJson(res, { code: 400, error: '条目快照格式不合法' }, 400);
+                return;
+            }
             const id = deriveIdentity(e.dir);
             if (!id) {
-                sendJson(res, { code: 400, error: `认不出这块盘的身份：${e.dir || '(空)'}` });
+                sendJson(res, { code: 400, error: `认不出这块盘的身份：${e.dir || '(空)'}` }, 400);
                 return;
             }
             items.push({
@@ -455,7 +459,7 @@ export function createPlaylistRoutes(deps: PlaylistDeps): PlaylistRoute[] {
     async function removeItem(req: ReqLike, res: http.ServerResponse) {
         const body = (req.body || {}) as { id?: string; key?: string };
         if (!body.id || !body.key) {
-            sendJson(res, { code: 400, error: '缺少 id / key' });
+            sendJson(res, { code: 400, error: '缺少 id / key' }, 400);
             return;
         }
         const pl: Playlist | undefined = (await loadPlaylists(dataDir)).find(p => p.id === body.id);

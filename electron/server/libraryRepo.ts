@@ -1048,6 +1048,24 @@ export function listWorksMissingActors(): Array<{
     }));
 }
 
+export function listKnownWorkKeys(): Set<string> {
+    const conn = getLibraryDb();
+    const rows = conn.prepare('SELECT work_key FROM works').all() as Array<{ work_key: string }>;
+    return new Set(rows.map((r) => r.work_key));
+}
+
+export function hasWorkKey(workKey: string): boolean {
+    if (!workKey) return false;
+    try {
+        const row = getLibraryDb()
+            .prepare('SELECT 1 AS x FROM works WHERE work_key = ?')
+            .get(workKey) as { x: number } | undefined;
+        return Boolean(row);
+    } catch {
+        return false;
+    }
+}
+
 export function importActorAliases(
     pairs: Array<{ canonical: string; alias: string }>,
 ): Promise<{ added: number }> {

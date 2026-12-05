@@ -1023,9 +1023,20 @@ async function scanAndCache(serial: string, drive: string, relPath: string, mode
     return doc;
 }
 
-function sendJson(res: http.ServerResponse, body: unknown, status = 200) {
+function sendJson(res: http.ServerResponse, body: unknown, status?: number) {
+    const inferred = (
+        status === undefined
+        && body !== null
+        && typeof body === 'object'
+        && typeof (body as { code?: unknown }).code === 'number'
+        && Number.isInteger((body as { code: number }).code)
+        && (body as { code: number }).code >= 200
+        && (body as { code: number }).code < 600
+    )
+        ? (body as { code: number }).code
+        : 200;
     const text = JSON.stringify(body);
-    res.writeHead(status, {
+    res.writeHead(status ?? inferred, {
         'Content-Type': 'application/json;charset=utf-8',
         'Content-Length': Buffer.byteLength(text),
     });
@@ -1563,12 +1574,17 @@ interface HistoryRow extends CacheMeta {
 async function getHistory(req: Req, res: http.ServerResponse) {
     const serial = req.params?.get('serial') || '';
     const keyword = (req.params?.get('path') || '').trim().toLowerCase();
-    const pageNo = Number(req.params?.get('pageNo')) || 1;
-    const pageSize = Number(req.params?.get('pageSize')) || 10;
+    const rawPage = Number(req.params?.get('pageNo'));
+    const pageNo = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+    const rawSize = Number(req.params?.get('pageSize'));
+    const pageSize = Number.isFinite(rawSize) && rawSize >= 1 ? Math.min(Math.floor(rawSize), 1000) : 10;
     // 排序。不传 = 老行为（create_at 倒序），这样老调用方语义不变。
     // 面板默认传 sort=path：那是"黄页"该有的顺序 —— 同盘相邻，
     // 而且老盘的记录**不会因为扫得早就被时间冲到底部**（那会直接伤"盘不在也能看有哪些"）。
-    const sortBy = (req.params?.get('sort') || 'create_at') as 'path' | 'count' | 'bytes' | 'create_at';
+    const rawSort = req.params?.get('sort') || 'create_at';
+    const sortBy: 'path' | 'count' | 'bytes' | 'create_at' = (
+        rawSort === 'path' || rawSort === 'count' || rawSort === 'bytes' || rawSort === 'create_at'
+    ) ? rawSort : 'create_at';
     const dir: 1 | -1 = req.params?.get('dir') === 'asc' ? 1 : -1;
 
     const drives = await getDrives();
@@ -1618,7 +1634,7 @@ async function removeHistoryBatch(req: Req, res: http.ServerResponse) {
         .map(s => s.trim())
         .filter(Boolean);
     if (!idList.length) {
-        return sendJson(res, { code: 500, error: '参数 ids 不能为空' });
+        return sendJson(res, { code: 400, error: '参数 ids 不能为空' }, 400);
     }
 
     // 用户手里拿到的是 `_id`（表格行键），但**删除必须按主键 (serial, relPath, mode) 进各自的串行链**：
@@ -1644,11 +1660,13 @@ async function backup(_req: Req, res: http.ServerResponse) {
     sendJson(res, { code: 200, message: 'backup success' });
 }
 
-/** POST body 里取一个非空路径。取不到就抛 —— 由 route() 兜住变成 500 */
+/** POST body 里取一个非空路径。取不到就抛 400 —— 由 route() 兜住返回 400 */
 function bodyPath(req: Req): string {
     const p = (req.body as { path?: unknown } | undefined)?.path;
-    if (typeof p !== 'string' || !p) {
-        throw new Error('参数 path 不能为空');
+    if (typeof p !== 'string' || !p.trim()) {
+        const err = new Error('参数 path 不能为空') as Error & { status?: number };
+        err.status = 400;
+        throw err;
     }
     return p;
 }
@@ -2232,7 +2250,7 @@ async function resolveAnchorController(req: Req, res: http.ServerResponse) {
     const anchor = req.params?.get('path') || '';
     const parsed = parseAnchor(anchor);
     if (!parsed) {
-        return sendJson(res, { code: 400, error: '不是一条可解析的只读地址' });
+        return sendJson(res, { code: 400, error: '不是一条可解析的只读地址' }, 400);
     }
 
     // 先查进程内缓存（不扫盘）；查不到再强制扫一次 —— 覆盖"启动之后才把盘插上"这个场景
@@ -2279,11 +2297,13 @@ function route(path: string, handler: (req: Req, res: http.ServerResponse) => un
                 if (!res.writableEnded) res.end();
                 return;
             }
+            const rawStatus = (e as { status?: unknown })?.status;
+            const status = typeof rawStatus === 'number' && rawStatus >= 400 && rawStatus < 600 ? rawStatus : 500;
             sendJson(res, {
-                code: 500,
+                code: status,
                 error: e instanceof Error ? e.message : String(e),
                 kind: (e as { kind?: string })?.kind ?? 'unknown',
-            }, 500);
+            }, status);
         });
     });
 }
@@ -2348,7 +2368,7 @@ async function setDiskLabelController(req: Req, res: http.ServerResponse) {
     const body = (req.body ?? {}) as { serial?: unknown; label?: unknown };
     const serial = typeof body.serial === 'string' ? body.serial.trim().toUpperCase() : '';
     if (!serial) {
-        return sendJson(res, { code: 400, error: '参数 serial 不能为空' });
+        return sendJson(res, { code: 400, error: '参数 serial 不能为空' }, 400);
     }
     const label = typeof body.label === 'string' ? body.label : '';
     const saved = await setDiskLabel(serial, label);

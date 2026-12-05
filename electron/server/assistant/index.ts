@@ -141,9 +141,9 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
     }
 
     async function reorderRuleList(req: ReqLike, res: http.ServerResponse) {
-        const body = (req.body || {}) as { ids?: string[] };
-        if (!Array.isArray(body.ids)) {
-            sendJson(res, { code: 400, error: '缺少 ids 数组' });
+        const body = (req.body || {}) as { ids?: unknown };
+        if (!Array.isArray(body.ids) || !body.ids.every(id => typeof id === 'string')) {
+            sendJson(res, { code: 400, error: '缺少 ids 字符串数组' }, 400);
             return;
         }
         sendJson(res, { code: 200, rules: await reorderRules(dataDir, body.ids) });
@@ -454,8 +454,12 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
      * 前端顺手把盘选对上（多盘机器上这一步很关键：picks 来自哪块盘，界面就该查哪块）。
      */
     async function faces(req: ReqLike, res: http.ServerResponse) {
-        const body = (req.body || {}) as { serial?: string; picks?: FacePick[] };
-        const picks = body.picks ?? [];
+        const body = (req.body || {}) as { serial?: string; picks?: unknown };
+        if (body.picks !== undefined && !Array.isArray(body.picks)) {
+            sendJson(res, { code: 400, error: 'picks 必须是数组' }, 400);
+            return;
+        }
+        const picks = (body.picks ?? []) as FacePick[];
         if (!picks.length) {
             sendJson(res, { code: 200, serial: body.serial ?? '', targets: [], probed: 0, received: 0 });
             return;
@@ -739,9 +743,14 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
     }
 
     async function framePurge(req: ReqLike, res: http.ServerResponse) {
-        const files = ((req.body || {}).files ?? []) as string[];
-        if (!Array.isArray(files) || !files.length) {
-            sendJson(res, { code: 400, error: '没有要清理的文件' });
+        const rawFiles = (req.body || {}).files;
+        if (!Array.isArray(rawFiles) || !rawFiles.length) {
+            sendJson(res, { code: 400, error: '没有要清理的文件' }, 400);
+            return;
+        }
+        const files = rawFiles.filter((f): f is string => typeof f === 'string' && f.length > 0);
+        if (!files.length) {
+            sendJson(res, { code: 400, error: '没有要清理的文件' }, 400);
             return;
         }
         sendJson(res, { code: 200, ...(await purgeFrames(dataDir, files, (req.body || {}).verify === true)) });
@@ -1105,12 +1114,12 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
     }
 
     async function avatarScan(req: ReqLike, res: http.ServerResponse) {
-        const { serial, relPath } = req.body || {};
-        if (!serial) {
-            sendJson(res, { code: 400, error: '缺少 serial' });
+        const { serial, relPath } = (req.body || {}) as { serial?: unknown; relPath?: unknown };
+        if (typeof serial !== 'string' || !serial.trim()) {
+            sendJson(res, { code: 400, error: '缺少 serial' }, 400);
             return;
         }
-        const candidates = await scanActorFolders(serial, relPath || '');
+        const candidates = await scanActorFolders(serial.trim(), typeof relPath === 'string' ? relPath : '');
         sendJson(res, { code: 200, candidates });
     }
 
@@ -1122,15 +1131,15 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
      * 收在那边一处，这里只管协议与错误兜底。
      */
     async function avatarMatch(req: ReqLike, res: http.ServerResponse) {
-        const { name, source, actorId } = (req.body || {}) as { name?: string; source?: string; actorId?: string };
-        if (!name) {
-            sendJson(res, { code: 400, error: '缺少 name' });
+        const { name, source, actorId } = (req.body || {}) as { name?: unknown; source?: unknown; actorId?: unknown };
+        if (typeof name !== 'string' || !name.trim()) {
+            sendJson(res, { code: 400, error: '缺少 name' }, 400);
             return;
         }
         const rules = await loadRules(dataDir);
         const hit = await matchActorAvatar({
-            name,
-            actorId: actorId || null,
+            name: name.trim(),
+            actorId: typeof actorId === 'string' && actorId ? actorId : null,
             dataDir,
             rules,
             // `source === 'gfriends'` = 用户点名只查本地索引（UI 上那两档来源开关）

@@ -15,14 +15,14 @@
  */
 import type http from 'node:http';
 import * as fsp from 'node:fs/promises';
-import { getDrives, readRegistry } from '../utils/driveIdentity';
+import { getDrives, readRegistry, splitPath } from '../utils/driveIdentity';
 import { hasBin, previewNameOf, thumbNameOf } from '../utils/binStore';
 import { findCache } from './nedb';
 import { isSubtitleFile } from './subtitleExt';
 import type { FileInfo } from './index';
 import {
     listActors, getActorDetail, mergeActors, importActorAliases, getWorkDetail,
-    assignManualActors, listWorksMissingActors, listLocationsFor,
+    assignManualActors, listWorksMissingActors, listKnownWorkKeys, hasWorkKey, listLocationsFor,
     clearAllActorAvatars, removeActorAlias, addActorAlias, splitMergedActor, setActorGender, setActorAvatarSkip, unlinkWorkActor, updateActorAvatar,
     setActorWallHidden,
     listAvatarCandidates, useAvatarCandidate,
@@ -30,9 +30,9 @@ import {
     MANUAL_WORK_FIELDS, updateWorkMeta, upsertActorProfile,
 } from './libraryRepo';
 import type { ActorGender, ManualWorkField, WorkLocationRecord, WorkMetaPatch } from './libraryRepo';
-import { getLibraryDb } from './libraryDb';
 import { allDerivedWorkKeys, ensureLocationsReady, workKeyAt, workKeysAtPath } from './locationIndex';
 import { cacheAvatarBin, fetchAvatarToBin, startAvatarFillJob } from './assistant/actorMatch';
+import { isUsableCoverUrl } from './assistant/coverImage';
 import { parseTitle } from './assistant/match';
 import { relOfPath } from './assistant/textNormalize';
 
@@ -130,7 +130,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
     async function actor(req: ReqLike, res: http.ServerResponse) {
         const id = req.params?.get('id') || '';
         if (!id) {
-            sendJson(res, { code: 400, error: '缺少 id' });
+            sendJson(res, { code: 400, error: '缺少 id' }, 400);
             return;
         }
         const detail = getActorDetail(id);
@@ -164,26 +164,41 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
     }
 
     async function merge(req: ReqLike, res: http.ServerResponse) {
-        const body = (req.body || {}) as { fromActorId?: string; toActorId?: string };
-        if (!body.fromActorId || !body.toActorId) {
-            sendJson(res, { code: 400, error: '缺少 fromActorId / toActorId' });
+        const body = (req.body || {}) as { fromActorId?: unknown; toActorId?: unknown };
+        const fromId = typeof body.fromActorId === 'string' ? body.fromActorId.trim() : '';
+        const toId = typeof body.toActorId === 'string' ? body.toActorId.trim() : '';
+        if (!fromId || !toId) {
+            sendJson(res, { code: 400, error: '缺少 fromActorId / toActorId' }, 400);
             return;
         }
-        if (body.fromActorId === body.toActorId) {
-            sendJson(res, { code: 400, error: '不能把演员并进自己' });
+        if (fromId === toId) {
+            sendJson(res, { code: 400, error: '不能把演员并进自己' }, 400);
             return;
         }
-        const result = await mergeActors(body.fromActorId, body.toActorId);
-        sendJson(res, { code: 200, ...result, actor: getActorDetail(body.toActorId) });
+        const result = await mergeActors(fromId, toId);
+        sendJson(res, { code: 200, ...result, actor: getActorDetail(toId) });
     }
 
     async function importAliases(req: ReqLike, res: http.ServerResponse) {
-        const body = (req.body || {}) as { pairs?: Array<{ canonical: string; alias: string }> };
+        const body = (req.body || {}) as { pairs?: unknown };
         if (!Array.isArray(body.pairs) || !body.pairs.length) {
-            sendJson(res, { code: 400, error: '缺少 pairs 数组' });
+            sendJson(res, { code: 400, error: '缺少 pairs 数组' }, 400);
             return;
         }
-        sendJson(res, { code: 200, ...(await importActorAliases(body.pairs)) });
+        const validPairs: Array<{ canonical: string; alias: string }> = [];
+        for (const item of body.pairs) {
+            if (!item || typeof item !== 'object' || Array.isArray(item)) {
+                sendJson(res, { code: 400, error: 'pairs 每一项必须是 { canonical, alias }' }, 400);
+                return;
+            }
+            const rec = item as { canonical?: unknown; alias?: unknown };
+            if (typeof rec.canonical !== 'string' || typeof rec.alias !== 'string') {
+                sendJson(res, { code: 400, error: 'pairs 每一项的 canonical / alias 必须是字符串' }, 400);
+                return;
+            }
+            validPairs.push({ canonical: rec.canonical, alias: rec.alias });
+        }
+        sendJson(res, { code: 200, ...(await importActorAliases(validPairs)) });
     }
 
     /**
@@ -196,10 +211,17 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
      */
     async function fillAvatars(req: ReqLike, res: http.ServerResponse) {
         const body = (req.body || {}) as {
-            actorIds?: string[]; includeExisting?: boolean; scope?: 'wall' | 'hidden';
+            actorIds?: unknown; includeExisting?: boolean; scope?: 'wall' | 'hidden';
         };
-        const ids = Array.isArray(body.actorIds) && body.actorIds.length
-            ? body.actorIds
+        if (body.actorIds !== undefined && !Array.isArray(body.actorIds)) {
+            sendJson(res, { code: 400, error: 'actorIds 必须是数组' }, 400);
+            return;
+        }
+        const requestedIds = Array.isArray(body.actorIds)
+            ? body.actorIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+            : [];
+        const ids = requestedIds.length
+            ? requestedIds
             : listActors({ scope: body.scope === 'hidden' ? 'hidden' : 'wall' })
                 // skip = 用户判定「抓不到，别再自动动她」：批量补不带上；显式单人操作不受限
                 .filter(a => !a.avatarSkip && (body.includeExisting || !a.avatarSig))
@@ -230,7 +252,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             workKey = findWorkKeyUnderSerial(serial, relPath).workKey;
         }
         if (!workKey) {
-            sendJson(res, { code: 400, error: '缺少 key，或 path / serial + relPath 定位不到作品' });
+            sendJson(res, { code: 400, error: '缺少 key，或 path / serial + relPath 定位不到作品' }, 400);
             return;
         }
         const detail = getWorkDetail(workKey);
@@ -269,19 +291,30 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
     }
 
     async function bindActors(req: ReqLike, res: http.ServerResponse) {
-        const body = (req.body || {}) as { workKey?: string; actorIds?: string[]; newActorNames?: string[] };
-        if (!body.workKey) {
-            sendJson(res, { code: 400, error: '缺少 workKey' });
+        const body = (req.body || {}) as { workKey?: unknown; actorIds?: unknown; newActorNames?: unknown };
+        const workKey = typeof body.workKey === 'string' ? body.workKey.trim() : '';
+        if (!workKey) {
+            sendJson(res, { code: 400, error: '缺少 workKey' }, 400);
             return;
         }
-        const ids = await assignManualActors(body.workKey, body.actorIds ?? [], body.newActorNames ?? []);
-        sendJson(res, { code: 200, actorIds: ids, work: getWorkDetail(body.workKey) });
+        if (body.actorIds !== undefined && !Array.isArray(body.actorIds)) {
+            sendJson(res, { code: 400, error: 'actorIds 必须是数组' }, 400);
+            return;
+        }
+        if (body.newActorNames !== undefined && !Array.isArray(body.newActorNames)) {
+            sendJson(res, { code: 400, error: 'newActorNames 必须是数组' }, 400);
+            return;
+        }
+        const actorIds = (body.actorIds ?? []).filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+        const newActorNames = (body.newActorNames ?? []).filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
+        const ids = await assignManualActors(workKey, actorIds, newActorNames);
+        sendJson(res, { code: 200, actorIds: ids, work: getWorkDetail(workKey) });
     }
 
     async function updateGender(req: ReqLike, res: http.ServerResponse) {
         const body = (req.body || {}) as { actorId?: string; gender?: ActorGender };
         if (!body.actorId || (body.gender !== 'female' && body.gender !== 'male' && body.gender !== 'unknown')) {
-            sendJson(res, { code: 400, error: '缺少 actorId 或非法 gender' });
+            sendJson(res, { code: 400, error: '缺少 actorId 或非法 gender' }, 400);
             return;
         }
         await setActorGender(body.actorId, body.gender);
@@ -296,11 +329,11 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
     async function updateWallHidden(req: ReqLike, res: http.ServerResponse) {
         const body = (req.body || {}) as { actorId?: string; hidden?: boolean; gender?: ActorGender };
         if (!body.actorId || typeof body.hidden !== 'boolean') {
-            sendJson(res, { code: 400, error: '缺少 actorId 或 hidden' });
+            sendJson(res, { code: 400, error: '缺少 actorId 或 hidden' }, 400);
             return;
         }
         if (body.gender && body.gender !== 'female' && body.gender !== 'male' && body.gender !== 'unknown') {
-            sendJson(res, { code: 400, error: '非法 gender' });
+            sendJson(res, { code: 400, error: '非法 gender' }, 400);
             return;
         }
         await setActorWallHidden(body.actorId, body.hidden, body.gender);
@@ -312,7 +345,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             actorId?: string; filePath?: string; url?: string; sig?: string; clear?: boolean;
         };
         if (!body.actorId || (!body.clear && !body.filePath && !body.url && !body.sig)) {
-            sendJson(res, { code: 400, error: '缺少 actorId，以及 clear / sig / filePath / url 之一' });
+            sendJson(res, { code: 400, error: '缺少 actorId，以及 clear / sig / filePath / url 之一' }, 400);
             return;
         }
         if (body.clear) {
@@ -323,7 +356,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         if (body.sig) {
             const ok = await useAvatarCandidate(body.actorId, body.sig);
             if (!ok) {
-                sendJson(res, { code: 400, error: '这张头像不在「用过的头像」里' });
+                sendJson(res, { code: 400, error: '这张头像不在「用过的头像」里' }, 400);
                 return;
             }
             sendJson(res, { code: 200, sig: body.sig, avatarThumb: avatarThumbOf(body.sig) });
@@ -331,23 +364,31 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         }
         let sig: string | null = null;
         if (body.filePath) {
+            if (typeof body.filePath !== 'string' || !splitPath(body.filePath) || body.filePath.includes('..')) {
+                sendJson(res, { code: 400, error: '图片路径不合法' }, 400);
+                return;
+            }
             try {
                 const buf = await fsp.readFile(body.filePath);
                 sig = await cacheAvatarBin(buf);
             } catch {
-                sendJson(res, { code: 400, error: '读取本地图片失败' });
+                sendJson(res, { code: 400, error: '读取本地图片失败' }, 400);
                 return;
             }
             if (!sig) {
-                sendJson(res, { code: 400, error: '不支持的图片格式' });
+                sendJson(res, { code: 400, error: '不支持的图片格式' }, 400);
                 return;
             }
             await updateActorAvatar(body.actorId, { avatarSig: sig, avatarSource: 'disk' });
         } else if (body.url) {
+            if (!isUsableCoverUrl(body.url)) {
+                sendJson(res, { code: 400, error: '图片地址必须是 http/https 绝对地址' }, 400);
+                return;
+            }
             const ac = new AbortController();
             const fetched = await fetchAvatarToBin(body.url, ac.signal);
             if (!fetched) {
-                sendJson(res, { code: 400, error: '图片地址下载或解码失败' });
+                sendJson(res, { code: 400, error: '图片地址下载或解码失败' }, 400);
                 return;
             }
             sig = fetched.sig;
@@ -360,7 +401,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
     async function setAvatarSkip(req: ReqLike, res: http.ServerResponse) {
         const body = (req.body || {}) as { actorId?: string; skip?: boolean };
         if (!body.actorId || typeof body.skip !== 'boolean') {
-            sendJson(res, { code: 400, error: '缺少 actorId / skip' });
+            sendJson(res, { code: 400, error: '缺少 actorId / skip' }, 400);
             return;
         }
         await setActorAvatarSkip(body.actorId, body.skip);
@@ -375,7 +416,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
     async function unlinkActorWork(req: ReqLike, res: http.ServerResponse) {
         const body = (req.body || {}) as { workKey?: string; actorId?: string };
         if (!body.workKey || !body.actorId) {
-            sendJson(res, { code: 400, error: '缺少 workKey / actorId' });
+            sendJson(res, { code: 400, error: '缺少 workKey / actorId' }, 400);
             return;
         }
         await unlinkWorkActor(body.workKey, body.actorId);
@@ -385,7 +426,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
     async function deleteActorAlias(req: ReqLike, res: http.ServerResponse) {
         const body = (req.body || {}) as { actorId?: string; aliasNorm?: string };
         if (!body.actorId || !body.aliasNorm) {
-            sendJson(res, { code: 400, error: '缺少 actorId / aliasNorm' });
+            sendJson(res, { code: 400, error: '缺少 actorId / aliasNorm' }, 400);
             return;
         }
         await removeActorAlias(body.actorId, body.aliasNorm);
@@ -399,7 +440,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
     async function createActorAlias(req: ReqLike, res: http.ServerResponse) {
         const body = (req.body || {}) as { actorId?: string; alias?: string };
         if (!body.actorId || !(body.alias || '').trim()) {
-            sendJson(res, { code: 400, error: '缺少 actorId / alias' });
+            sendJson(res, { code: 400, error: '缺少 actorId / alias' }, 400);
             return;
         }
         const out = await addActorAlias(body.actorId, body.alias as string);
@@ -419,7 +460,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
     async function avatarCandidateList(req: ReqLike, res: http.ServerResponse) {
         const id = req.params?.get('actorId') || '';
         if (!id) {
-            sendJson(res, { code: 400, error: '缺少 actorId' });
+            sendJson(res, { code: 400, error: '缺少 actorId' }, 400);
             return;
         }
         const list = listAvatarCandidates(id).map(c => ({ ...c, avatarThumb: avatarThumbOf(c.sig) }));
@@ -430,12 +471,12 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
     async function splitActorAlias(req: ReqLike, res: http.ServerResponse) {
         const body = (req.body || {}) as { actorId?: string; aliasNorm?: string };
         if (!body.actorId || !body.aliasNorm) {
-            sendJson(res, { code: 400, error: '缺少 actorId / aliasNorm' });
+            sendJson(res, { code: 400, error: '缺少 actorId / aliasNorm' }, 400);
             return;
         }
         const out = await splitMergedActor(body.actorId, body.aliasNorm);
         if (!out) {
-            sendJson(res, { code: 404, error: '这条别名不是合并来的 —— 拆不出独立演员，可以直接移除' });
+            sendJson(res, { code: 404, error: '这条别名不是合并来的 —— 拆不出独立演员，可以直接移除' }, 404);
             return;
         }
         sendJson(res, { code: 200, ...out });
@@ -449,12 +490,12 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         const body = (req.body || {}) as { workKey?: string };
         const key = (body.workKey || '').trim();
         if (!key) {
-            sendJson(res, { code: 400, error: '缺少 workKey' });
+            sendJson(res, { code: 400, error: '缺少 workKey' }, 400);
             return;
         }
         const removed = await clearWorkMeta(key);
         if (!removed.works) {
-            sendJson(res, { code: 404, error: '库里没有这部作品（可能已被清过）' });
+            sendJson(res, { code: 404, error: '库里没有这部作品（可能已被清过）' }, 404);
             return;
         }
         sendJson(res, { code: 200, removed });
@@ -475,7 +516,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         };
         const name = (body.canonicalName || '').trim();
         if (!name) {
-            sendJson(res, { code: 400, error: '缺少 canonicalName（演员主名）' });
+            sendJson(res, { code: 400, error: '缺少 canonicalName（演员主名）' }, 400);
             return;
         }
         const bio: Record<string, string | string[]> = {};
@@ -488,18 +529,22 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             }
         }
         if (body.aliases !== undefined && !Array.isArray(body.aliases)) {
-            sendJson(res, { code: 400, error: 'aliases 必须是数组' });
+            sendJson(res, { code: 400, error: 'aliases 必须是数组' }, 400);
             return;
         }
         const aliases = body.aliases !== undefined
             ? body.aliases.map(a => String(a ?? '').trim()).filter(Boolean)
             : undefined;
         if (body.gender !== undefined && body.gender !== 'female' && body.gender !== 'male' && body.gender !== 'unknown') {
-            sendJson(res, { code: 400, error: '非法的 gender 取值' });
+            sendJson(res, { code: 400, error: '非法的 gender 取值' }, 400);
             return;
         }
         const gender = body.gender as ActorGender | undefined;
-        const avatarUrl = (body.avatarUrl || '').trim() || undefined;
+        const avatarUrl = typeof body.avatarUrl === 'string' ? body.avatarUrl.trim() || undefined : undefined;
+        if (avatarUrl && !isUsableCoverUrl(avatarUrl)) {
+            sendJson(res, { code: 400, error: 'avatarUrl 必须是 http/https 绝对地址' }, 400);
+            return;
+        }
 
         const out = await upsertActorProfile({
             actorId: body.actorId || null,
@@ -559,11 +604,11 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             sendJson(res, {
                 code: 400,
                 error: '认不出这部片的番号 —— 目录名里得有像样的番号，或者在表单里先填一个',
-            });
+            }, 400);
             return;
         }
         if (!body.patch || typeof body.patch !== 'object' || Array.isArray(body.patch)) {
-            sendJson(res, { code: 400, error: '缺少 patch' });
+            sendJson(res, { code: 400, error: '缺少 patch' }, 400);
             return;
         }
         const patch: WorkMetaPatch = {};
@@ -572,7 +617,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             if (!allowedFields.has(field) || rawVal === undefined) continue;
             if (field === 'tags') {
                 if (!Array.isArray(rawVal)) {
-                    sendJson(res, { code: 400, error: 'patch.tags 必须是字符串数组' });
+                    sendJson(res, { code: 400, error: 'patch.tags 必须是字符串数组' }, 400);
                     return;
                 }
                 const clean: string[] = [];
@@ -587,7 +632,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             }
         }
         if (body.unlock !== undefined && !Array.isArray(body.unlock)) {
-            sendJson(res, { code: 400, error: 'unlock 必须是数组' });
+            sendJson(res, { code: 400, error: 'unlock 必须是数组' }, 400);
             return;
         }
         const unlock = Array.isArray(body.unlock)
@@ -636,10 +681,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             if (_req.method?.toUpperCase() !== 'GET') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
             await ensureLocationsReady();
             const [roots, labels] = await Promise.all([readRoots(), readLabels()]);
-            const known = new Set(
-                (getLibraryDb().prepare('SELECT work_key FROM works').all() as Array<{ work_key: string }>)
-                    .map(r => r.work_key),
-            );
+            const known = listKnownWorkKeys();
             const keys = allDerivedWorkKeys().filter(k => !known.has(k)).sort();
             // 封面与演员作品页同一套实现（resolveWorkMediaFromCache，零读盘）：
             // 没入库也先让人看得出是哪部片 —— 光给番号列表没法干活（2026-12-02 主人反馈）。
@@ -753,14 +795,7 @@ function baseNameOf(p: string): string {
 function findWorkKeyByIdentity(levelName: string): string {
     const id = parseTitle(levelName).id;
     if (!id) return '';
-    try {
-        const row = getLibraryDb()
-            .prepare('SELECT 1 AS x FROM works WHERE work_key = ?')
-            .get(id) as { x: number } | undefined;
-        return row ? id : '';
-    } catch {
-        return '';
-    }
+    return hasWorkKey(id) ? id : '';
 }
 
 /**
