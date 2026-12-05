@@ -197,11 +197,11 @@
 
 ---
 
-## 七、待你拍板（三条）
+## 七、待你拍板（三条 · **12-05 21:20 全部已结**）
 
-1. **标签归一判据**（§十）：要不要改成「版本变了 **或** 有 `tags_json` 的作品数 > 有 `work_tags` 的作品数」就重建？
-2. **功能减法**：8 个入口（FileFinder / Actors / Playlists / Tunnel / Lucky / Cache / Settings / Shell），有没有该长期停养的？
-3. **从哪开始**：P0 可立即跑（只读）。
+1. **标签归一判据**（§十）→ **已批并落地**（`b63e2b9`）：判据 =「版本变了 **或** 有 tags_json 的作品数 > 有 work_tags 的作品数」。实现细节见 §十三 #4。
+2. **功能减法** → **已裁决**：深耕 文件 / 演员 / 设置 / 缓存记录；**冻结** 收藏 / 3D 漫游 / 手气不错（不删、不加功能、坏了才修）。
+3. **从哪开始** → P0 已开跑；静态两项 12-05 完成（§十三），真机两项待主人在场。
 
 ---
 
@@ -264,8 +264,10 @@ UI 验证按 10-21 的裁决：先让他目视，探针只在「静态全对、�
 批量直连 SQLite 导入（javdb / javbus 脚本）不走 `upsertWorkAndActors`，所以不会调 `syncWorkTagsInConn`。
 **只要词表版本没变，这批作品永远不归一。**
 
-- 现状（12-05 只读实测真库）：`works` 1016 / 有 `tags_json` 1013 / 有 `work_tags` **997（98.1%）** / `work_tags` 行 5796。
-  覆盖率已经不低，说明重算被触发过一次；但判据没改，**下次直连导入照样复发**。
+- 现状（12-05 只读实测真库）：`works` 1016 / 有 `tags_json` 1013（其中 `'[]'` 16 部、NULL 3 部）/
+  有 `work_tags` **997** / `work_tags` 行 5796。
+  ⇒ **真实覆盖率 997/997 = 100%，当前没有缺口**。V4 上版记的「98.1%」是分母把 16 部 `'[]'` 算进去的假缺口 —— 见 §十三 #4。
+  但判据没改，**下次直连导入照样复发**。
 - 修法候选（需他拍板）：条件改成「版本变了 **或** 有 `tags_json` 的作品数 > 有 `work_tags` 的作品数」。
   1016 部重算耗时很小，也可以在 init 时无条件跑一次。
 
@@ -324,3 +326,61 @@ UI 验证按 10-21 的裁决：先让他目视，探针只在「静态全对、�
 **遗留待定**：若要"长按也丝滑"，需要换成"单一 rAF 追随循环 + 限速"，而不是逐键启原生平滑。
 本轮不做 —— 它改的是滚动策略，与换层回退的当帧断言耦合，风险高于收益。
 
+
+---
+
+## 十三、P0 基线（12-05 21:45 · 只读，零改动）
+
+取数方式：`src`+`electron` 全量静态扫描（223 个 `.ts/.vue`、69,785 行）+ `library.sqlite` 只读查询。**没有读移动盘。**
+
+### 1 代码体检
+
+| 项 | 数 | 说明 |
+|---|---|---|
+| 死文件 | **0** | 判据 = 文件名在别的文件里零出现 |
+| 零调用导出 | **8** | 全仓只有定义那一处 |
+| 多余 `export` | 78 | 同文件内还在用 ⇒ **不是死代码**，只是导出多余 |
+| `console.*` | **72** | server 39 / electron-utils 16 / views 9 / components 6 / 其他 2 |
+| `any` | **19** | 集中在 `assistant/apply.ts`、`server/index.ts`、`playlist*.ts` |
+| IPC 通道 | **12** | 9 个 `handle` + 3 个 `on`（`ff-token` / `ff-server-port` / `openDirectory`） |
+
+零调用 8 个（P2 候选，**"零引用 ≠ 该删"**，先问当初为什么留）：
+
+```
+src/views/Actors/libraryApi.ts        setActorGenderApi / clearAllActorAvatarsApi
+electron/server/assistant/hits.ts     appendTombstone
+electron/server/assistant/sources/javdb.ts  javdbCoverUrl / toJavdbWorkInput
+electron/server/nedb.ts               migrateLegacyThumbs / exportSnapshotPlain / readExternalCache
+```
+
+⚠️ 头两个是**服务端已接、界面没接**：`/library/actor/gender` 与「清空全部头像」两个端点都有实现（`libraryRoutes.ts:287 / :371`），渲染层两个 wrapper **零调用**。是漏做还是故意留着，P2 拍。
+
+### 2 文件规模（与 §二 同口径，无变化）
+
+最大 `electron/server/index.ts` **3065** · `src/views/FileFinder/index.vue` **3049**；
+>1400 行 **9** 个 · >1200 **13** 个 · >800 **20** 个（= eslint 告警基线 151 条 warn 的来源）。
+
+### 3 数据（C 盘只读快照）
+
+| 项 | 数 |
+|---|---|
+| `~/.file-finder` 合计 | **203 MB** |
+| `bin.sqlite` | 197 MB（封面 / 缩略图，加密） |
+| `library.sqlite` | 2.7 MB · `works` 1016 · `work_tags` 5796 行 |
+| 其他 | `cache.sqlite` 0.25 MB · 两份 `*-before-*.sqlite` 2.9 MB · `assistant/` |
+
+### 4 标签判据：为什么把 `'[]'` 排除在外
+
+实测真库：`tags_json IS NOT NULL` = **1013**，其中 `'[]'` **16** 部、NULL 3 部，真正能投影出行的 = **997** = `work_tags` 里的作品数。
+若按字面「有 tags_json 的作品数」计数，差值恒 = 16 > 0 ⇒ **每次启动整体重算**。排除 `'[]'` 后 997 = 997，判据只在真缺口出现时才触发（`b63e2b9`）。
+⇒ 顺带更正：**当前没有缺口**，V4 上版写的「98.1%」是分母混进了 16 部空类型造成的假缺口。缺陷本身仍在（下次直连导入复发）。
+
+### 5 计划更正三条
+
+1. **P0-2 降级**：`/storage/inventory` 盘点与 §五「数据现场不再追」冲突 —— 盘完没人处置，只留上面的大小快照，**不跑接口**。
+2. **P2-2 删一条**：`videoExt` 的第三份（`index.vue` 里的 `VIDEO_EXT_RE`）**已经删了**，`index.vue:611` 现在 import `@/utils/videoExt`。只剩「服务端真相源 + 渲染层副本」两份 ⇒ 是一致性风险，不是重复实现，归 P5 记账。
+3. **底数更新**：测试 **111** 用例（新增 1）· 记忆 **14,449 B** ≤ 14,500 · eslint **151 warn / 0 error** 已上（`cb51a5e`）。
+
+### 6 还差两项，必须真机
+
+- **P0-3 六段耗时**、**P0-4 30 个动作巡检** —— 测的是他那台机器的体感，我不代跑。
