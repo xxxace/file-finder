@@ -16,12 +16,14 @@
    - `console` / `any` / 裸 `fetch` 的分布。
 2. **出报告**：`docs/AUDIT-BACKEND-YYYY-MM-DD.md`，每条必须带**文件:行号 + 判据**，并标证据等级（静态 / 推理 / 实测）。
 3. **排序**：按「复用次数 × 改动风险」排，写清每条的**收益**与**不做的话会怎样**。
-4. **分批改**：一批一提交；每批 `npm run typecheck` + `npm test` + `npm run lint` 全绿再下一批。
+4. **分批改**：一批一提交；每批 `npm run typecheck` + `npm test` 全绿再下一批。
+   ⚠️ `npm run lint` 现在**一条规则都没有**（只验语法能不能解析），它永远"绿"，**别把它当质量门**（见 `eslint.config.js` 文件头）。
 
 ## 二、判据（这几条是这两年被反复打回来的，照抄）
 
 - **护栏必须规定"报出来之后的正确动作"**。答不出正确动作的告警不要加（见 `eslint.config.js` 文件头）。
-- **零引用 ≠ 该删**。删之前先问"当初为什么留着"（例：`readExternalCache` 是主人那份 `searchCache.db` 备份的唯一读取路径）。
+- **零引用 ≠ 该删**。删之前先问"当初为什么留着"。
+  例：`readExternalCache`（`nedb.ts`）全仓零调用，但据 `.workbuddy/memory/MEMORY.md` 记，它是主人那份根目录 `searchCache.db` **主动备份**的读取入口 —— 这条**未实测**，删前必须实证它确实没用。
 - **同一件事有多条路径时必须共用一份实现**；但**不搬目录**（搬家的 diff 大、收益只是"看着整齐"）。
 - **判据落在事实上，不落在快照上**（曾因 `path.startsWith('#')` 判离线，盘插回来也打不开）。
 - **不许为凑指标删判据**；压不下去就如实报。
@@ -34,7 +36,14 @@
 - **不动**：`bin.sqlite` 内容、`library-backup-*.sqlite` / `*-before-*.sqlite` 快照、`CACHE_KEY` / `CACHE_IV` / `CACHE_VERSION`。
 - **不加 git hook、不装 prettier、不批量格式化、不批量改注释、不动 `docs/` 历史文档**。
 - 删除只走既有通道（`/storage/purge`，带防误删闸门），不自写删除脚本。
+- **备份只走 SQLite 在线备份**（`backup()` / `VACUUM INTO`），**禁止 `cp` 数据库文件** —— WAL 模式下复制会丢最近写入。
+- **写库只有一个入口**：`withWriteTx` / `runInTransaction`；事务里不要 `await` 与这次写入无关的东西（会长时间持锁，界面表现为卡住）。
 - 改主进程 ⇒ 必须重启 dev 才生效；改渲染层 ⇒ 刷新即可。
+
+### 怎么手工验一个接口（改完控制器基本都要用）
+- 端口：`~/.file-finder/server-port.json`（不是固定的 3060）。
+- 口令：URL 上必须带 `?t=<LOCAL_TOKEN>`，否则一律 403；token 是进程启动时生成的，渲染层通过 IPC `ff-token` 拿。
+- 姿势：`curl -s -D - -H "Origin: http://localhost:5173" "http://127.0.0.1:<port>/preview?k=...&t=..."` —— 带 `Origin` 才能同时看到 CORS 头（图片口现在固定 `ACAO: *` 且不带 `Vary`，别改回去）。
 
 ## 三·B、后端专用审视维度（七条，逐条给结论，不许合并成"整体还行"）
 
@@ -43,8 +52,8 @@
 
 ### 1. 分层：谁负责 HTTP、谁负责数据
 判据（一眼可查）：**控制器里出现 `conn.prepare` ⇒ 越层；仓储里出现 `res.` ⇒ 越层。**
-已知：`libraryRepo.ts` 有 128 处 `prepare`（✓ 数据访问集中）、`libraryRoutes.ts` 只有 2 处（要核实那两处为什么越出来）。
-待查：其它 controller（`assistant/`、`nedb.ts` 的调用方）是否也守这条线。
+已知（12-05 实测）：`libraryRepo.ts` **128** 处 `prepare`（✓ 数据访问集中）、`libraryRoutes.ts` 只有 **2** 处（要核实为什么越出来）、**`server/index.ts` 是 0 处**（✓ 那个 3084 行的文件里没有 SQL，全是 HTTP/编排）。
+待查：`assistant/` 那一批（`grab.ts` / `rules.ts` / `index.ts`）与 `nedb.ts` 的调用方是否也守这条线。
 
 ### 2. 响应契约：成功与失败各长什么样
 已知：`sendJson` 用了 180 次，裸 `res.writeHead(200)` 只剩 5 处（都在 `server/index.ts`）⇒ 方向是对的。
@@ -64,15 +73,21 @@
 要找的不是"同名函数"，而是**同一件语义**：分页参数解析、排序白名单、路径规范化、磁盘读取闸门、超时/重试、时间戳格式化。
 量化手法：同名函数跨文件清单（`prepare` 那类会在 `scripts/` 里，注意排除）；同一段 `try/catch` 形状出现次数；同一正则出现次数。
 
-### 6. 单一职责 / 内聚：`server/index.ts` 3084 行、60 个函数、32 条路由
-**判据不是行数**，是一句话题：它现在同时是"路由表"和"全部控制器"。
-建议的问法：**哪些 controller 只被一条路由用？** 那些可以**整块搬**到 `server/controllers/<域>.ts`（搬运，不改逻辑），搬完 `index.ts` 只剩路由表 + 中间件。
-⚠️ 不要顺手重写、不要改接口路径、不要"顺便优化"——搬完必须行为完全不变（同一组 curl 前后一致）。
+### 6. 单一职责 / 内聚：`server/index.ts` 3,084 行、60 个函数、32 条路由
+**判据不是行数**，是一句话题：它同时是"路由表"和"全部控制器"两个东西。
+
+⚠️ **先分清"拆"和"搬"**（本文两处说法看似矛盾，其实是两件事）：
+- **禁止"拆/重写"**：不许重排 API 边界、不许重写控制器逻辑、不许改接口路径 —— 这条是 §四 表格里"不要拆"的意思。
+- **允许"整块搬运"**：把某个 controller 连同它私有的小工具**原样剪到** `server/controllers/<域>.ts`，只加 export / import，逻辑一个字不改。搬完用同一组 curl 前后对比，行为必须完全一致。
+
+判断先做哪个：**哪些 controller 只被一条路由用？** 那些边界最干净、搬运风险最低；被多条路由共用的先别动。
 
 ### 7. 能不能被"下一个 Agent / 前端调用方"读懂
 - 命名一致：`xxxController` / `getXxx` 是否统一；同义不同名（`getDisks` vs `listDisks`）要收成一种。
 - 每个接口有没有**一句话契约**（入参、成功形状、失败码）—— 这就是前端 `api/` 层的依据。
-- 同名文件：`index.ts` 在 4 个目录里，说"改 index.ts"必须带路径。
+- 同名文件：`index.ts` 在 4 个目录里（`server/`、`server/assistant/`、`src/utils/`、`src/router/`），说"改 index.ts"必须带路径。
+- **类型是不是被前端直接 import**：`src/` 里有 `import type { WiredFileInfo } from '../../../electron/server/index'` 这类跨层引用。
+  这意味着 `server/index.ts` 里改一个导出类型会**直接改到渲染层的编译**。改接口返回结构时先 `grep` 前端有没有在 import 这个类型。
 
 ### 附：怎么识别"形式优化"（假清理）
 后来接手的 Agent 很容易做这几件事，看起来像重构、实际一条路也没少：
@@ -90,10 +105,11 @@
 
 | 线索 | 出处 | 怎么用 |
 |---|---|---|
-| `electron/server/index.ts` **3,065 行**（路由表 + 控制器集合） | 实测 12-05 | 只登记，**不要拆**（拆它等于重排全部 API 边界） |
+| `electron/server/index.ts` **3,084 行** / 60 个函数 / 32 条路由（路由表 + 控制器集合，**0 处 SQL**） | 实测 12-05 22:50 | 只登记：**不许重写/重排/改路径**；见 §三·B.6 的"可整块搬运" |
 | `libraryRepo.ts` 2,349 / `nedb.ts` 1,447 / `assistant/index.ts` 1,311 | 实测 | 同上，先看职责是否单一，别急着拆 |
-| **8 个零调用导出**：`setActorGenderApi` `clearAllActorAvatarsApi` `appendTombstone` `javdbCoverUrl` `toJavdbWorkInput` `migrateLegacyThumbs` `exportSnapshotPlain` `readExternalCache` | 前端扫尾时扫出 | 头两个是"端点有实现、界面无入口"；其余是历史迁移入口。**逐个问"为什么留着"，别一刀删** |
-| `console.*` 72 处 / `any` 19 处 | 实测 | 只登记分布，不修 |
+| **零调用导出 8 个**，其中 **6 个在这轮范围里（`electron/`）**：`appendTombstone`(assistant/hits) `javdbCoverUrl` `toJavdbWorkInput`(assistant/sources/javdb) `migrateLegacyThumbs` `exportSnapshotPlain` `readExternalCache`(nedb) | 全仓静态扫描 12-05 | 全是历史迁移/映射入口，**逐个问"为什么留着"，别一刀删**。真删前跑一遍 `npm test` |
+| 另外 2 个**不在后端**：`setActorGenderApi` / `clearAllActorAvatarsApi` 在 `src/views/Actors/libraryApi.ts`（渲染层 wrapper），是"服务端端点有实现、界面没有入口"。**别去 `electron/` 里找它们** | 同上 | 本轮只登记，不动前端 |
+| `console.*` 全仓 72 处（**其中 `electron/` 55 = server 39 + utils 16**，其余 17 在 `src/`）/ `any` 19 处 | 实测 12-05 | 只登记分布，不修。主进程里的 console 多为抓取/落库诊断，删之前先确认不是排障唯一线索 |
 | `/getDisks` 的响应形状已收口到 `src/api/disks.ts` | 12-05 `74b8150` | 但**其它接口是否统一包 `code/data`** 值得查（`/getAllCovers` 包了、`/getDisks` 没包，前端为此踩过两次） |
 | `videoExt` 服务端真相源 + 渲染层副本 | `tests/videoExt-parity.test.ts` | 已有漂移测试，别再造第三份 |
 
@@ -105,7 +121,10 @@
 
 ## 五、验收闸
 
-`npm run typecheck` 0 error → `npm test` **112/112** → `npm run lint`（现在是 0 规则，只验语法）→ `npm run doctor` 正常输出。
+顺序：`npm run typecheck` 0 error → `npm test` **全过**（12-05 基线 **112/112**，以实际输出为准，数字会随新增测试变）→ `npm run lint`（0 规则，只验语法，不构成质量门）→ `npm run doctor` 正常输出。
+
+**改了后端就先跑相关的这几个**（`tests/` 下 import 了 `electron/server` 的 12 个）：
+`stage4-library-routes` · `stage2-library-repo` · `stage3-grab-pipeline` · `stage3-rules-extract` · `stage2-backup-and-cleanup` · `stage5-tag-normalize` · `stage6-task-model` · `stage1-*` 三支 · `videoExt-parity`。
 
 UI 验证纪律：**先让主人 30 秒目视**，探针只在「静态全对、症状仍在」时用一次。
 
@@ -122,8 +141,10 @@ UI 验证纪律：**先让主人 30 秒目视**，探针只在「静态全对、
 任务：按 HANDOFF §三·B 的七条维度（分层 / 响应契约 / 错误边界 / 输入校验 / 重复实现 / 单一职责 / 可读性）逐条给结论；找出「同一件事在多个文件各写一遍、又没封装好」的地方。
 七条要逐条写，不许合并成"整体还行"；每条给出量化证据 + 反例。
 流程：只读扫描 → 出 docs/AUDIT-BACKEND-2026-12-06.md（每条带文件:行号 + 判据 + 证据等级）→ 按风险×收益排序 → 我点头后一批一提交。
-禁止：读移动盘、动 bin.sqlite/快照/CACHE_KEY、加 git hook、装 prettier、批量格式化、批量改注释、搬目录。
-每批改完必须：typecheck 0 + npm test 112 全过 + lint 干净。
+禁止：读移动盘、动 bin.sqlite/快照/CACHE_KEY、用 cp 备份数据库、加 git hook、装 prettier、批量格式化、批量改注释、搬目录。
+边界：只改 electron/；如果发现缺口需要前端配合（例如某个端点的 UI 没接），**只写建议，不动 src/**。
+每批改完必须：typecheck 0 + npm test 全过（12-05 基线 112，以实际为准）。lint 是 0 规则，不算质量门。
+手工验接口的方法见 HANDOFF §三 末尾（端口文件 + ?t= 口令 + 带 Origin 的 curl）。
 
 先只给报告，不要改代码。报告用表格，重点写「收益 / 不做的后果 / 风险等级」三列。
 ```
