@@ -157,6 +157,7 @@
 import { computed, h, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, toRaw, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { openInFiles } from '@/views/FileFinder/target';
+import { ipcRenderer } from 'electron';
 import { useDisks } from '@/hooks/useDisks';
 import useNotify from '@/hooks/useNotify';
 import useConfirm from '@/hooks/useConfirm';
@@ -417,7 +418,6 @@ const {
     // 本页自己的 `enterPage` 会在挂载/激活时取一次 ⇒ 钩子别再取一遍（否则首屏两个请求）
     autoLoad: false,
     onError: (err) => notify('error', '错误', `获取磁盘列表失败：${err}`),
-    reloadOnIpc: () => pageActive.value,
 });
 
 /** 删记录专用：改整库，不许并发。不复用 `loading`（那个翻页也会置位）。
@@ -878,12 +878,18 @@ onDeactivated(() => {
 });
 
 /**
- * 插拔盘：**本页在前台才重取**（判据交给 `useDisks({ reloadOnIpc })`）。
+ * 插拔盘：**本页在前台才重取**。后台页为一次看不见的刷新花一次请求没有意义；
+ * 原来靠文件页转发（页面拆开之后那条线没了），所以这里自己订阅 `ff-disks-changed`。
  *
- * ⚠️ 这里只重取**盘列表**（不碰盘）：主进程刚用 `getDrives(true)` 刷过盘表，
- * 再带 `?refresh=true` 等于拿 26 次 `stat` 换一次刚做过的事。
- * 表格列表不跟着重取 —— 插拔盘不改变"缓存里记着什么"。
+ * 走 `refreshList`（**不碰盘**）：主进程刚用 `getDrives(true)` 刷过盘表，
+ * 这里再带 `?refresh=true` 等于拿 26 次 `stat` 换一次刚做过的事。
+ * ⚠️ 必须连表格一起刷：插拔会改每一行的"在线/离线"列，只刷盘条会让两处状态打架。
  */
+const onDisksChangedIpc = () => {
+    if (pageActive.value) refreshList();
+};
+onMounted(() => ipcRenderer.on('ff-disks-changed', onDisksChangedIpc));
+onUnmounted(() => ipcRenderer.off('ff-disks-changed', onDisksChangedIpc));
 
 </script>
 

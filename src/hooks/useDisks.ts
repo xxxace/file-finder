@@ -5,23 +5,18 @@
  * "一个页面怎么用这份数据"：
  *   - 挂载即取一次（`autoLoad`，默认开）
  *   - 请求序号保证连点只认最后一次
- *   - `reloadOnIpc` 给了就在 `ff-disks-changed` 时重取（**不碰盘**：主进程刚刷过盘表）
+ *   - 插拔盘的订阅**不在这里**：各页收到 `ff-disks-changed` 之后要做的事不同
+ *     （缓存页要"盘列表 + 表格"一起刷，抽卡页要重排卡片），做成统一钩子只会逼着各页再补一遍
  *
  * ⚠️ 每个页面各持一份实例，**不做全局单例**：盘列表是"当前页面的视图数据"，
  * 共享一份反而会把"缓存页点刷新"变成"所有页一起重排"。
  */
-import { onMounted, onUnmounted, ref, type Ref } from 'vue';
-import { ipcRenderer } from 'electron';
+import { onMounted, ref, type Ref } from 'vue';
 import { fetchDisks, type DiskRow, type DiskStats } from '@/api/disks';
 
 export interface UseDisksOptions {
     /** 挂载后自动取一次。默认 true */
     autoLoad?: boolean;
-    /**
-     * 插拔盘（`ff-disks-changed`）时是否重取。返回 false 就不取 ——
-     * 后台页为一次看不见的刷新花一次请求没有意义。
-     */
-    reloadOnIpc?: () => boolean;
     /** 取数失败的处理；不给就只留在 `error` 里（调用方自己决定要不要弹） */
     onError?: (err: unknown) => void;
 }
@@ -37,7 +32,7 @@ export interface UseDisksReturn {
 }
 
 export function useDisks(options: UseDisksOptions = {}): UseDisksReturn {
-    const { autoLoad = true, reloadOnIpc, onError } = options;
+    const { autoLoad = true, onError } = options;
 
     const disks = ref<DiskRow[]>([]) as Ref<DiskRow[]>;
     const duplicated = ref<string[]>([]) as Ref<string[]>;
@@ -65,14 +60,6 @@ export function useDisks(options: UseDisksOptions = {}): UseDisksReturn {
             if (my === seq) loading.value = false;
         }
     };
-
-    if (reloadOnIpc) {
-        const handler = () => {
-            if (reloadOnIpc()) void reload();
-        };
-        onMounted(() => ipcRenderer.on('ff-disks-changed', handler));
-        onUnmounted(() => ipcRenderer.off('ff-disks-changed', handler));
-    }
 
     if (autoLoad) onMounted(() => void reload());
 

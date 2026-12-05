@@ -37,7 +37,8 @@
 
 ⚠️ **这个重复已经生过两次 bug**：`Tunnel` 照抄时读了 `res.data?.disks`（盘下拉一直是空的）；`usePool` 的注释记着同一坑让"全部卡被判离线"。
 
-✅ **已归一**（`74b8150`）：`src/api/disks.ts`（唯一知道响应形状、并在入口把 `letter`/`drive`、`name`/`label` 两套写法归一）+ `src/hooks/useDisks.ts`（状态 + 连点只认最后一次 + 可选"插拔后重取"）。8 处全部改为只看 `DiskRow`。
+✅ **已归一**（`74b8150`）：`src/api/disks.ts`（唯一知道响应形状、并在入口把 `letter`/`drive`、`name`/`label` 两套写法归一）+ `src/hooks/useDisks.ts`（状态 + 连点只认最后一次）。8 处全部改为只看 `DiskRow`。
+   插拔订阅**故意不放进钩子**：缓存页要"盘条 + 表格"一起刷、抽卡页要重排卡片，做成统一钩子只会逼各页再补一遍。
 
 ### 1.3 弹窗壳 —— 4 个 modal 的骨架各写一遍
 
