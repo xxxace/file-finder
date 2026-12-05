@@ -655,7 +655,7 @@ type WiredBase = Omit<FileInfo, 'sig' | 'srcMtime' | 'srcBytes' | 'thumb' | 'pre
  * ⚠️ `sig` / `srcMtime` / `srcBytes` 都**不下发**：它们只在服务端用来拼文件名与判"变没变"，
  * 前端一个都不需要（多给一个字段 = 多一处会被误用的状态）。
  */
-export function pickFileInfo(raw: FileInfo): WiredBase {
+function pickFileInfo(raw: FileInfo): WiredBase {
     const out: WiredBase = {
         dir: raw.dir,
         name: raw.name,
@@ -1031,7 +1031,7 @@ function sendJson(res: http.ServerResponse, body: unknown, status?: number) {
  *
  * @returns `[{ rel, changed, missing, dirs? }]`
  */
-export async function probeLayersController(req: Req, res: http.ServerResponse) {
+async function probeLayersController(req: Req, res: http.ServerResponse) {
     const body = (req.body || {}) as { serial?: string; mode?: OpenMode; rels?: string[] };
     const serial = body.serial || '';
     const mode = (body.mode || 'cover') as OpenMode;
@@ -1072,7 +1072,7 @@ export async function probeLayersController(req: Req, res: http.ServerResponse) 
  * 轻量探测某个文件夹地址是否已缓存（纯内存查 NeDB，不读目录内容）。
  * 只读锚点 / UNC / 离线盘返回 `cacheable: false`，交由正常打开流程处理。
  */
-export async function isFolderCachedController(req: Req, res: http.ServerResponse) {
+async function isFolderCachedController(req: Req, res: http.ServerResponse) {
     const raw = req.params?.get('path') || '';
     const mode = (req.params?.get('mode') || 'cover') as OpenMode;
     if (!raw || parseAnchor(raw)) {
@@ -1094,7 +1094,7 @@ export async function isFolderCachedController(req: Req, res: http.ServerRespons
  * 撤销单层目录缓存（浏览器式"撤销"toast 调用）。
  * 通过 `queueCacheWrite` 与 `scanAndCache` 串行在同一主键队列上，避免并发写完又留下一条记录。
  */
-export async function unCacheFolderController(req: Req, res: http.ServerResponse) {
+async function unCacheFolderController(req: Req, res: http.ServerResponse) {
     const body = (req.body || {}) as { path?: string; mode?: OpenMode };
     const raw = body.path || '';
     const mode = (body.mode || 'cover') as OpenMode;
@@ -1111,7 +1111,7 @@ export async function unCacheFolderController(req: Req, res: http.ServerResponse
     return sendJson(res, { removed: true });
 }
 
-export async function openFolderController(req: Req, res: http.ServerResponse) {
+async function openFolderController(req: Req, res: http.ServerResponse) {
     const raw = req.params?.get('path');
     const mode = (req.params?.get('mode') || 'folder') as OpenMode;
     const noCache = req.params?.get('noCache') === 'true';
@@ -1818,9 +1818,9 @@ export async function mergeAuxiliaryBackupData(
  *
  * ⚠️ 同一时刻只允许一份导入（`active` 即锁）：两个导入并发写 cache/bin 会互相覆盖。
  */
-export type ImportPhase = 'idle' | 'reading' | 'cache' | 'images' | 'library' | 'done' | 'error';
+type ImportPhase = 'idle' | 'reading' | 'cache' | 'images' | 'library' | 'done' | 'error';
 
-export interface ImportProgress {
+interface ImportProgress {
     active: boolean;
     phase: ImportPhase;
     /** 当前阶段已处理数（`images` 阶段 = 已读过的帧数，不是新增数） */
@@ -1831,7 +1831,7 @@ export interface ImportProgress {
 
 let importProgress: ImportProgress = { active: false, phase: 'idle', done: 0, total: 0 };
 
-export function getImportProgress(): ImportProgress {
+function getImportProgress(): ImportProgress {
     return { ...importProgress };
 }
 
@@ -2486,6 +2486,35 @@ async function renameItemController(req: Req, res: http.ServerResponse) {
     });
 }
 
+// ── 主服务路由表（每条附一句话契约：方法 · 入参 → 成功形状 / 失败码）────────
+//   GET  /getHistory          (?serial&path&pageNo&pageSize&sort&dir) → { records, total, current, size } / 500
+//   GET  /searchAll           (?q&limit&sort&order)                   → { code:200, items, total, truncated }
+//   POST /renameItem          ({ path, newName, kind, ... })          → { code:200, unchanged, ... } / 400|404|409
+//   GET  /isFolderCached      (?path&mode)                            → { cacheable, cached }
+//   POST /unCacheFolder       ({ path, mode })                        → { removed }
+//   GET  /openFolder          (?path&mode&noCache&noSave&flat...)     → WiredFileInfo[] / 500(+kind)
+//   POST /probeLayers         ({ serial, mode, rels })                → [{ rel, changed, missing, ... }]
+//   GET  /thumb               (?k=t-<sha1>.enc)                       → 二进制图片 / 400|404
+//   GET  /preview             (?k=p-<sha1>.enc&p?)                    → 二进制图片（按需懒生成）/ 400|404
+//   GET  /raw                 (?p=完整路径)                           → 原始文件流 / 400|404
+//   GET  /getDisks            (?refresh=true)                         → { disks, duplicated, stats }
+//   POST /setDiskLabel        ({ serial, label })                     → { code:200, serial, label } / 400
+//   GET|POST /serverPort      ({ port? })                             → { code:200, configuredPort, activePort, ... } / 400
+//   GET  /dataDir             ()                                      → { code:200, currentDir, defaultDir, isDefault }
+//   POST /migrateDataDir      ({ path })                              → { code:200, targetDir, cleanupWarnings } / 400|409|500
+//   GET  /getFileTree         (?path)                                 → CodeTree[]
+//   POST /removeHistoryBatch  ({ ids })                               → { code:200, message } / 400|500
+//   GET  /backup              ()                                      → { code:200, message } / 500
+//   POST /backupToFile        ({ path, includePreviews? })            → { code:200, message, bytes, images, manifest } / 400|500
+//   POST /restoreFromFile     ({ path })                              → { code:200, message, images, ... } / 400|409|500
+//   POST /mergeCache          ({ path })                              → { code:200, added, replaced, skipped, ... } / 400|409|500
+//   GET  /importProgress      ()                                      → { code:200, progress } / 405
+//   GET|POST /storage/inventory ()                                    → { code:200, orphanBins, coverBackups, leftovers, binTotal }
+//   GET  /storage/asset       (?cat=bin|backup&k)                     → 二进制图片 / 400|404
+//   POST /storage/purge       ({ orphanBins?, coverBackups?, leftovers? }) → { code:200, removed, freed }
+//   GET  /getAllCovers        (?serial)                               → { code:200, data:{ items, total } }
+//   GET  /resolveAnchor       (?path=#serial/rel)                     → { code:200, path } / 400|404(offline)
+//   GET  /anchorOf            (?path=H:/rel)                          → { anchor }
 route('/getHistory', getHistory);
 route('/searchAll', searchAllController);
 route('/renameItem', renameItemController);
