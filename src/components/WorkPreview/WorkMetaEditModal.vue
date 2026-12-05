@@ -84,6 +84,7 @@
  * 写过的字段会进 `manual_fields_json` ⇒ 之后「补全影片资料」不会覆盖它（要放开就点锁）。
  * ⚠️ 锁只保护资料字段；位置、演员关联、封面另有各自动作 —— 别把那些塞进这张表。
  */
+import { splitTags } from '@/utils/tags';
 import { computed, ref, watch } from 'vue';
 import { NButton, NIcon, NInput, NModal } from 'naive-ui';
 import { LockClosedOutline, LockOpenOutline } from '@vicons/ionicons5';
@@ -205,14 +206,6 @@ const hintText = computed(() => {
 });
 
 /** 类型输入：中英文逗号都认，去空、去重 */
-function splitTags(raw: string): string[] {
-    const out: string[] = [];
-    for (const part of raw.split(/[,，、]/)) {
-        const t = part.trim();
-        if (t && !out.includes(t)) out.push(t);
-    }
-    return out;
-}
 
 watch(() => props.show, (v) => {
     if (!v) return;

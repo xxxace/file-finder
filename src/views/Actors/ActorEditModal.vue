@@ -67,6 +67,7 @@
 </template>
 
 <script setup lang="ts">
+import { splitTags } from '@/utils/tags';
 import { computed, ref, watch } from 'vue';
 import { NButton, NInput, NModal } from 'naive-ui';
 import { FemaleOutline, MaleOutline } from '@vicons/ionicons5';
@@ -153,15 +154,6 @@ function parseBio(raw: string | null | undefined): Record<string, unknown> {
     } catch {
         return {};
     }
-}
-
-function splitTags(raw: string): string[] {
-    const out: string[] = [];
-    for (const part of raw.split(/[,，、]/)) {
-        const t = part.trim();
-        if (t && !out.includes(t)) out.push(t);
-    }
-    return out;
 }
 
 /** 只提交**改过的**项：新建 = 填了内容的；编辑 = 与库里不同的（清空 = 删除该项） */

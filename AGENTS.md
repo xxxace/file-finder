@@ -24,3 +24,17 @@
 - **禁止留存冗余文档与调试垃圾**：严禁在 `docs/`、根目录或业务目录下新建并提交一次性设计稿、评审稿、交接稿、调试探针（`probes/`）、临时日志或 `.bak` 备份；临时验证脚本与日志应放系统临时目录或验证完毕立即删除。
 - **及时清理死文件**：重构、合并或下线功能时，必须同步删除不再被引用的文件、样式和导出，禁止保留无人调用的死代码。
 - **提交前盘点**：`git commit` 前必须检查 `git status` 的修改与未跟踪文件，确保仅提交有实际作用的代码、测试与必要配置。
+
+## 6. 前端分层与文件归属（2026-12-05 立，判据来自代码实测）
+
+- **`src/api/`** —— **唯一知道服务端响应形状的地方**。例：`api/disks.ts` 把 `/getDisks` 的平铺响应、两套历史字段名（`letter`/`drive`、`name`/`label`）在入口归一。
+  页面里**不许**再自己拼 `${API_BASE}/xxx` 去解析 body——同一份响应的形状知识散出去一次，就漏一次（`Tunnel` 曾因照抄读成 `res.data.disks`，盘下拉一直是空的）。
+- **`src/hooks/`** —— 跨组件、带 Vue 生命周期的状态逻辑（`useDisks` / `useNotify` / `useConfirm`）。一个页面一份实例，**不做全局单例**。
+- **`src/utils/`** —— 纯函数，不依赖 Vue。**不要往 `utils/index.ts` 加新东西**：那是历史垃圾桶（里面仍有零调用导出），新工具按主题开新文件（`math.ts` / `tags.ts`）。
+- **`src/components/`** —— 里面混着三层，改之前先分清：
+  - **通用件**（被 App 或多页用）：`Overlay` / `FluidTip` / `DistortionWaves` / `SelectionFlower`
+  - **域组件**（跨页但只服务一件事）：`WorkPreview`
+  - **页面私有**（只服务一个页面）：`LuckyPack` / `LuckyDiscCard` / `AlbumCoverTunnel` / `DotField` / `GalaxyLoadingBar` / `FolderSelector` / `icons`
+    ⇒ 改这类只需跑那一页；**不要**因为它在 `components/` 就当成公共契约去改。
+- **`src/views/<域>/`** —— 一页一个目录。页面私有的子组件、composable 留在本目录（例：`views/FileFinder/assistant/`），**不要**提到 `components/` 去。
+- **同名文件**：全仓 14 个 `index.vue`。说"改 `index.vue`"必须带目录，否则等于没说。

@@ -6,7 +6,8 @@
 ## 零、结论先说
 
 1. **规范这一项基本达标**：0 个 Options API、0 处业务 `.vue` 里硬编码颜色、请求封装只有 `utils/request.ts` 一份、`v-for` 缺 key 经核为 0（key 写在下一行）。
-2. **真正的问题是"同一件事多处手写"**，按复用次数排：`clamp` ×9、盘列表 + `ff-disks-changed` ×4、弹窗壳 ×4、`oklabToSRGB`/`paletteAt` ×2。
+2. **真正的问题是"同一件事多处手写"**，按复用次数排：`clamp` ×9、`/getDisks` 取数 **×8**、弹窗壳 ×4、`splitTags` ×2。
+   （`oklabToSRGB`/`paletteAt` 那两条初判**错了**：它们是 GLSL 着色器片段，不是 TS 函数，见 §1.4。）
 3. **目录的主要误导点**：`src/components/` 12 个目录里只有 4 个是跨页通用件，其余 8 个是页面私有 —— 但目录名让 Agent（和人）以为"放进 components 就是公共组件，改它安全"。
 
 ## 一、重复实现（实测清单）
@@ -27,27 +28,34 @@
 
 判据：前 7 个逐字同义（`Math.min/max` 顺序不影响结果），第 8 个是"固定 0~1"的特例。
 
-### 1.2 盘列表 + `ff-disks-changed` —— 4 个页面各写一遍
+### 1.2 `/getDisks` 取数 —— **8 处**各写一遍（初版只数到 4，是 `head` 截断漏的）
 
-`Cache/index.vue:481` · `Tunnel/index.vue:125` · `FileFinder/AssistantCoverModal.vue:1069` · `FileFinder/index.vue`
+`Cache/index.vue` · `Tunnel/index.vue` · `views/FileFinder/useHomeDisks.ts` · `views/FileFinder/AssistantCoverModal.vue`
+· `views/FileFinder/assistant/driveContext.ts` · `views/FileFinder/useScanFlow.ts` · `views/Lucky/usePool.ts` · `views/Settings/FrameCacheBlock.vue`
 
-四处都是同一套：`getAction('/getDisks')` → 映射成各自的形状 → loading 标志 → 出错 notify；订阅也是各自 `ipcRenderer.on('ff-disks-changed')` + `off`。
+同一套：拼 URL（含 `?refresh=true` 分支）→ 记住"响应是平铺的、没有 code/data" → 映射成各自形状 → loading / 出错处理。
 
-⚠️ **这个重复已经生过 bug**：`Tunnel/index.vue:128` 那段注释记的就是"照抄时读成 `res.data?.disks`，而响应是平铺的 ⇒ 盘下拉一直是空的"。
+⚠️ **这个重复已经生过两次 bug**：`Tunnel` 照抄时读了 `res.data?.disks`（盘下拉一直是空的）；`usePool` 的注释记着同一坑让"全部卡被判离线"。
+
+✅ **已归一**（`74b8150`）：`src/api/disks.ts`（唯一知道响应形状、并在入口把 `letter`/`drive`、`name`/`label` 两套写法归一）+ `src/hooks/useDisks.ts`（状态 + 连点只认最后一次 + 可选"插拔后重取"）。8 处全部改为只看 `DiskRow`。
 
 ### 1.3 弹窗壳 —— 4 个 modal 的骨架各写一遍
 
 `Actors/ActorAliasModal.vue` · `Actors/ActorAssignModal.vue` · `Actors/ActorEditModal.vue` · `WorkPreview/WorkMetaEditModal.vue`
 各自实现：打开时重置状态、`onShow`、关闭、保存中禁用、ESC 处理。（模板无逐字重复，属"同构未抽"。）
 
-### 1.4 颜色工具 —— 两处逐字相同
+### 1.4 颜色工具 —— **初判错误，撤回**
 
-`components/DistortionWaves/renderer.ts:oklabToSRGB` / `paletteAt` == `components/WorkPreview/speedAuraShader.ts:oklabToSRGB` / `paletteAt`
-（10 行 + 6 行，逐字相同，判据：函数体归一化后完全相等。）
+初版把 `oklabToSRGB` / `paletteAt` 当成"两个逐字相同的 TS 函数"。实际它们出现在
+`components/DistortionWaves/renderer.ts` 与 `components/WorkPreview/speedAuraShader.ts` 里，
+**是 GLSL 着色器源码字符串**（`vec3 oklabToSRGB(vec3 c)`），我的归一化脚本把模板字面量里的着色器代码也当函数体比了。
 
-### 1.5 其它
+⇒ **不做**：抽公共 GLSL 片段要改着色器拼装，且唯一验证手段是看画面 —— 本轮已裁决不做真机目视，改了等于赌。
 
-- `splitTags`：`WorkPreview/WorkMetaEditModal.vue` == `Actors/ActorEditModal.vue`（6 行）
+### 1.5 `splitTags` —— 两个弹窗各写一遍
+
+`components/WorkPreview/WorkMetaEditModal.vue` == `views/Actors/ActorEditModal.vue`（8 行，去空去重、保留顺序）
+✅ **已归一**：`src/utils/tags.ts`。
 - 请求层**没有**重复：只有 `utils/request.ts` 的 `getAction` / `postAction`，`Cache/index.vue:485` 的注释记着它曾绕过封装、已改回。
 
 ## 二、前端规范
@@ -98,10 +106,11 @@
 
 | # | 做什么 | 风险 | 判据 |
 |---|---|---|---|
-| 1 | `clamp` 归一到一个 `utils/math.ts` | 极低（纯函数、无状态） | typecheck 0 + 测试全过；8 个文件各删一行 |
-| 2 | 盘列表 + `ff-disks-changed` 抽 `hooks/useDisks.ts` | 中（4 个消费者形状不同，需逐个对） | 四处行为逐项对齐；Tunnel 那个 bug 的判据（平铺响应）写进 hook |
-| 3 | 颜色工具抽 `utils/color.ts` | 低（逐字相同） | WebGL 两处调用后画面不变（需目视，本轮不做） |
-| 4 | 弹窗壳抽 `useModalShell` | 中高（4 个交互细节不同） | 不做，先记 |
-| 5 | 在 `AGENTS.md` 写清 components 三层 | 零 | 只加文字，不动代码 |
+| 1 | `clamp` 归一到一个 `utils/math.ts` | 极低 | ✅ 已做，`434011d` |
+| 2 | `/getDisks` 取数抽 `api/disks.ts` + `hooks/useDisks.ts` | 中（8 个消费者形状不同） | ✅ 已做，`74b8150`；响应形状与两套字段名只在入口认一次 |
+| 3 | GLSL 片段（原判"颜色工具"） | 高（只能靠目视验证） | ❌ **撤回，不做** |
+| 4 | 弹窗壳抽 `useModalShell` | 中高（4 个交互细节不同，无组件测试） | ❌ 先记不做 |
+| 5 | `AGENTS.md` 写清前端分层 | 零 | ✅ 已做（§6：api/hooks/utils/components 三层/views 归属） |
+| 6 | `splitTags` 归一 | 极低 | ✅ 已做，`utils/tags.ts` |
 
 **不做的**：`utils/index.ts` 三个零调用导出 —— 上一轮已判"零引用 ≠ 该删"，留。
