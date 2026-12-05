@@ -1087,29 +1087,21 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
     }
 
     async function avatarIndexStatus(_req: ReqLike, res: http.ServerResponse) {
-        try {
-            const index = await ensureGfriendsIndex(dataDir, false);
-            sendJson(res, {
-                code: 200,
-                updatedAt: index.updatedAt,
-                actorCount: Object.keys(index.actors || {}).length,
-            });
-        } catch (e) {
-            sendJson(res, { code: 500, error: String(e) });
-        }
+        const index = await ensureGfriendsIndex(dataDir, false);
+        sendJson(res, {
+            code: 200,
+            updatedAt: index.updatedAt,
+            actorCount: Object.keys(index.actors || {}).length,
+        });
     }
 
     async function avatarIndexUpdate(_req: ReqLike, res: http.ServerResponse) {
-        try {
-            const index = await ensureGfriendsIndex(dataDir, true);
-            sendJson(res, {
-                code: 200,
-                updatedAt: index.updatedAt,
-                actorCount: Object.keys(index.actors || {}).length,
-            });
-        } catch (e) {
-            sendJson(res, { code: 500, error: String(e) });
-        }
+        const index = await ensureGfriendsIndex(dataDir, true);
+        sendJson(res, {
+            code: 200,
+            updatedAt: index.updatedAt,
+            actorCount: Object.keys(index.actors || {}).length,
+        });
     }
 
     async function avatarScan(req: ReqLike, res: http.ServerResponse) {
@@ -1118,12 +1110,8 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             sendJson(res, { code: 400, error: '缺少 serial' });
             return;
         }
-        try {
-            const candidates = await scanActorFolders(serial, relPath || '');
-            sendJson(res, { code: 200, candidates });
-        } catch (e) {
-            sendJson(res, { code: 500, error: String(e) });
-        }
+        const candidates = await scanActorFolders(serial, relPath || '');
+        sendJson(res, { code: 200, candidates });
     }
 
     /**
@@ -1139,30 +1127,26 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             sendJson(res, { code: 400, error: '缺少 name' });
             return;
         }
-        try {
-            const rules = await loadRules(dataDir);
-            const hit = await matchActorAvatar({
-                name,
-                actorId: actorId || null,
-                dataDir,
-                rules,
-                // `source === 'gfriends'` = 用户点名只查本地索引（UI 上那两档来源开关）
-                onlySource: source === 'gfriends' ? 'gfriends' : null,
-            });
-            if (!hit) {
-                sendJson(res, { code: 200, matched: false });
-                return;
-            }
-            sendJson(res, {
-                code: 200,
-                matched: true,
-                matchedName: hit.matchedName,
-                avatarUrl: hit.avatarUrl,
-                source: hit.source,
-            });
-        } catch (e) {
-            sendJson(res, { code: 500, error: String(e) });
+        const rules = await loadRules(dataDir);
+        const hit = await matchActorAvatar({
+            name,
+            actorId: actorId || null,
+            dataDir,
+            rules,
+            // `source === 'gfriends'` = 用户点名只查本地索引（UI 上那两档来源开关）
+            onlySource: source === 'gfriends' ? 'gfriends' : null,
+        });
+        if (!hit) {
+            sendJson(res, { code: 200, matched: false });
+            return;
         }
+        sendJson(res, {
+            code: 200,
+            matched: true,
+            matchedName: hit.matchedName,
+            avatarUrl: hit.avatarUrl,
+            source: hit.source,
+        });
     }
 
     /** 补全资料的目标清单（零读盘：只读缓存 + 领域库） */

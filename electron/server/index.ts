@@ -1571,48 +1571,43 @@ async function getHistory(req: Req, res: http.ServerResponse) {
     const sortBy = (req.params?.get('sort') || 'create_at') as 'path' | 'count' | 'bytes' | 'create_at';
     const dir: 1 | -1 = req.params?.get('dir') === 'asc' ? 1 : -1;
 
-    try {
-        const drives = await getDrives();
-        const letterOf = new Map<string, string>(drives.map(d => [d.serial, d.drive]));
+    const drives = await getDrives();
+    const letterOf = new Map<string, string>(drives.map(d => [d.serial, d.drive]));
 
-        // withBytes：每行多一个 bytes（这一层的字节和）。纯内存，**不读盘**。
-        let metas = await loadMeta({ withBytes: true, sortBy, dir });
-        if (serial) metas = metas.filter(m => m.serial === serial);
-        // 关键词过滤。除了路径，**也允许直接按盘符搜**：`f` / `f:` = "那块盘上的全部记录"。
-        // 但要求**整词相等**、不做子串匹配 —— 否则搜一个含字母的词会把某块盘的记录整片捞进来，
-        // 用户看到一堆"路径里明明没有那个字母"的行，只会以为程序坏了。
-        // （只认盘符不认卷标：卷标至今全空，见 driveIdentity.ts 的 probe()。）
-        if (keyword) {
-            const diskHit = new Set(
-                [...letterOf.entries()]
-                    .filter(([, letter]) => {
-                        const l = letter.toLowerCase();
-                        return l === keyword || `${l}:` === keyword;
-                    })
-                    .map(([s]) => s),
-            );
-            metas = metas.filter(m => m.relPath.toLowerCase().includes(keyword) || diskHit.has(m.serial));
-        }
-
-        const records: HistoryRow[] = metas
-            .slice((pageNo - 1) * pageSize, pageNo * pageSize)
-            .map(m => {
-                const drive = letterOf.get(m.serial);
-                return {
-                    ...m,
-                    // 盘在线 → 实时路径；盘不在 → 只读锚点（`#serial/relPath`）。
-                    // 托盘符没有意义：`H:` 现在可能是另一块盘，拿它当地址等于在编造身份。
-                    // 锚点是 `(serial, relPath)`，正是这条缓存记录的主键 —— 唯一准确的地址。
-                    path: drive ? toFullPath(drive, m.relPath) : toAnchorPath(m.serial, m.relPath),
-                    online: !!drive,
-                };
-            });
-
-        sendJson(res, { records, total: metas.length, current: pageNo, size: pageSize });
-    } catch (e) {
-        console.error('[getHistory] 查询失败:', e);
-        sendJson(res, { code: 500, error: String(e) });
+    // withBytes：每行多一个 bytes（这一层的字节和）。纯内存，**不读盘**。
+    let metas = await loadMeta({ withBytes: true, sortBy, dir });
+    if (serial) metas = metas.filter(m => m.serial === serial);
+    // 关键词过滤。除了路径，**也允许直接按盘符搜**：`f` / `f:` = "那块盘上的全部记录"。
+    // 但要求**整词相等**、不做子串匹配 —— 否则搜一个含字母的词会把某块盘的记录整片捞进来，
+    // 用户看到一堆"路径里明明没有那个字母"的行，只会以为程序坏了。
+    // （只认盘符不认卷标：卷标至今全空，见 driveIdentity.ts 的 probe()。）
+    if (keyword) {
+        const diskHit = new Set(
+            [...letterOf.entries()]
+                .filter(([, letter]) => {
+                    const l = letter.toLowerCase();
+                    return l === keyword || `${l}:` === keyword;
+                })
+                .map(([s]) => s),
+        );
+        metas = metas.filter(m => m.relPath.toLowerCase().includes(keyword) || diskHit.has(m.serial));
     }
+
+    const records: HistoryRow[] = metas
+        .slice((pageNo - 1) * pageSize, pageNo * pageSize)
+        .map(m => {
+            const drive = letterOf.get(m.serial);
+            return {
+                ...m,
+                // 盘在线 → 实时路径；盘不在 → 只读锚点（`#serial/relPath`）。
+                // 托盘符没有意义：`H:` 现在可能是另一块盘，拿它当地址等于在编造身份。
+                // 锚点是 `(serial, relPath)`，正是这条缓存记录的主键 —— 唯一准确的地址。
+                path: drive ? toFullPath(drive, m.relPath) : toAnchorPath(m.serial, m.relPath),
+                online: !!drive,
+            };
+        });
+
+    sendJson(res, { records, total: metas.length, current: pageNo, size: pageSize });
 }
 
 async function removeHistoryBatch(req: Req, res: http.ServerResponse) {
@@ -1626,35 +1621,27 @@ async function removeHistoryBatch(req: Req, res: http.ServerResponse) {
         return sendJson(res, { code: 500, error: '参数 ids 不能为空' });
     }
 
-    try {
-        // 用户手里拿到的是 `_id`（表格行键），但**删除必须按主键 (serial, relPath, mode) 进各自的串行链**：
-        // `_id` 只是"这一份库内部的身份"，不是数据的身份；而链的键就是主键。
-        // 所以先只读地查一次元数据，把 _id 翻译成主键。
-        const metas = await loadMeta();
-        const byId = new Map(metas.map(m => [m._id ?? '', m]));
+    // 用户手里拿到的是 `_id`（表格行键），但**删除必须按主键 (serial, relPath, mode) 进各自的串行链**：
+    // `_id` 只是"这一份库内部的身份"，不是数据的身份；而链的键就是主键。
+    // 所以先只读地查一次元数据，把 _id 翻译成主键。
+    const metas = await loadMeta();
+    const byId = new Map(metas.map(m => [m._id ?? '', m]));
 
-        let numRemoved = 0;
-        for (const id of idList) {
-            const m = byId.get(id);
-            if (!m) continue;   // 已经被别处删掉了（比如上一次删除、或还原/合并）—— 跳过，不算失败
-            await queueCacheWrite(m.serial, m.relPath, m.mode, async () => {
-                numRemoved += await removeCache(m.serial, m.relPath, m.mode);
-            });
-        }
-
-        sendJson(res, { code: 200, message: `${numRemoved} 条数据已删除` });
-    } catch (e) {
-        sendJson(res, { code: 500, error: String(e) });
+    let numRemoved = 0;
+    for (const id of idList) {
+        const m = byId.get(id);
+        if (!m) continue;   // 已经被别处删掉了（比如上一次删除、或还原/合并）—— 跳过，不算失败
+        await queueCacheWrite(m.serial, m.relPath, m.mode, async () => {
+            numRemoved += await removeCache(m.serial, m.relPath, m.mode);
+        });
     }
+
+    sendJson(res, { code: 200, message: `${numRemoved} 条数据已删除` });
 }
 
 async function backup(_req: Req, res: http.ServerResponse) {
-    try {
-        await cacheBackup();
-        sendJson(res, { code: 200, message: 'backup success' });
-    } catch (e) {
-        sendJson(res, { code: 500, error: String(e) });
-    }
+    await cacheBackup();
+    sendJson(res, { code: 200, message: 'backup success' });
 }
 
 /** POST body 里取一个非空路径。取不到就抛 —— 由 route() 兜住变成 500 */
