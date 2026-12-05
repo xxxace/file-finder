@@ -12,9 +12,9 @@
 | 档 | 篇数 |
 |---|---|
 | 在用 | 26 |
-| 历史 | 90 |
+| 历史 | 92 |
 | 已失效 | 13 |
-| **合计** | **129** |
+| **合计** | **131** |
 
 ## 在用（26）
 
@@ -47,16 +47,18 @@
 | [UX-DESIGN-INPUT-2026-09-24.md](UX-DESIGN-INPUT-2026-09-24.md) | 交互设计输入（2026-09-24） |
 | [VERDICT-2026-10-03.md](VERDICT-2026-10-03.md) | 终版：值得做的 / 该删的 · 2026-10-03（三神技核查后） |
 
-## 历史（90）
+## 历史（92）
 
 | 文件 | 一句话 |
 |---|---|
 | [ANALYSIS-arrow-key-misalign-2026-10-04.md](ANALYSIS-arrow-key-misalign-2026-10-04.md) | 方向键导航错位 · 根因与修复（2026-10-04） |
 | [ANALYSIS-BACKUP-ZIP-COMPRESSION-2026-11-15.md](ANALYSIS-BACKUP-ZIP-COMPRESSION-2026-11-15.md) | 备份包（导出 zip）还能不能更小？—— 实测结论 2026-11-15 |
+| [ANALYSIS-COMMENT-STYLE-2026-12-05.md](ANALYSIS-COMMENT-STYLE-2026-12-05.md) | 注释风格、ESLint 阈值、以及"注释当记忆"到底对不对 |
 | [ANALYSIS-cover-blur-2026-10-02.md](ANALYSIS-cover-blur-2026-10-02.md) | 分析 · 「封面很模糊，但扫不出来」 |
 | [ANALYSIS-folder-size-2026-10-02.md](ANALYSIS-folder-size-2026-10-02.md) | 分析 · 文件夹条目为什么不显示大小（以及要修的话怎么修） |
 | [AUDIT-2026-09-24.md](AUDIT-2026-09-24.md) | file-finder 全面审计（2026-09-24） |
 | [AUDIT-BACKUP-RESTORE-2026-10-05.md](AUDIT-BACKUP-RESTORE-2026-10-05.md) | 备份 / 还原 商业级验收审计（2026-10-05） |
+| [AUDIT-FRONTEND-2026-12-05.md](AUDIT-FRONTEND-2026-12-05.md) | 前端体检 · 重复实现 / 规范 / 目录结构 / 是否会误导 Agent |
 | [AUDIT-UNSLOP-2026-11-09.md](AUDIT-UNSLOP-2026-11-09.md) | unslop 审计 · File Finder 主界面（2026-11-09） |
 | [BATCH2-ffprobe-2026-09-24.md](BATCH2-ffprobe-2026-09-24.md) | 第二批 · 任务 B：ffprobe 超时修复（2026-09-24） |
 | [BATCH2-p1-2026-09-24.md](BATCH2-p1-2026-09-24.md) | P1 批量扫描 + 重扫模式 —— 落地与验证（2026-09-24） |
