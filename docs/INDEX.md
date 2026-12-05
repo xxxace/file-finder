@@ -11,15 +11,16 @@
 
 | 档 | 篇数 |
 |---|---|
-| 在用 | 26 |
+| 在用 | 27 |
 | 历史 | 92 |
 | 已失效 | 13 |
-| **合计** | **131** |
+| **合计** | **132** |
 
-## 在用（26）
+## 在用（27）
 
 | 文件 | 一句话 |
 |---|---|
+| [ANALYSIS-COMMENT-STYLE-2026-12-05.md](ANALYSIS-COMMENT-STYLE-2026-12-05.md) | 注释风格、ESLint 阈值、以及"注释当记忆"到底对不对 |
 | [ANALYSIS-PRELOAD-SCREEN-2026-11-10.md](ANALYSIS-PRELOAD-SCREEN-2026-11-10.md) | 启动加载层（preload spinner）分析与去留建议（2026-11-10） |
 | [ANALYSIS-REFERENCE-PRODUCTS-2026-11-27.md](ANALYSIS-REFERENCE-PRODUCTS-2026-11-27.md) | 三个参照产品拆解 · 我们该学什么、不该学什么（2026-11-27） |
 | [DESIGN-ACTOR-WALL-HIDE-2026-12-02.md](DESIGN-ACTOR-WALL-HIDE-2026-12-02.md) | 演员墙「移出 / 恢复」双向化 · 设计调整方案（2026-12-02） |
@@ -53,7 +54,6 @@
 |---|---|
 | [ANALYSIS-arrow-key-misalign-2026-10-04.md](ANALYSIS-arrow-key-misalign-2026-10-04.md) | 方向键导航错位 · 根因与修复（2026-10-04） |
 | [ANALYSIS-BACKUP-ZIP-COMPRESSION-2026-11-15.md](ANALYSIS-BACKUP-ZIP-COMPRESSION-2026-11-15.md) | 备份包（导出 zip）还能不能更小？—— 实测结论 2026-11-15 |
-| [ANALYSIS-COMMENT-STYLE-2026-12-05.md](ANALYSIS-COMMENT-STYLE-2026-12-05.md) | 注释风格、ESLint 阈值、以及"注释当记忆"到底对不对 |
 | [ANALYSIS-cover-blur-2026-10-02.md](ANALYSIS-cover-blur-2026-10-02.md) | 分析 · 「封面很模糊，但扫不出来」 |
 | [ANALYSIS-folder-size-2026-10-02.md](ANALYSIS-folder-size-2026-10-02.md) | 分析 · 文件夹条目为什么不显示大小（以及要修的话怎么修） |
 | [AUDIT-2026-09-24.md](AUDIT-2026-09-24.md) | file-finder 全面审计（2026-09-24） |
@@ -108,6 +108,7 @@
 | [FIX-EXTRACT-LAZY-2026-10-22.md](FIX-EXTRACT-LAZY-2026-10-22.md) | 站点规则抽不到封面：CF 误判 / 懒加载 / 属性回退 / 现场证据（2026-10-22） |
 | [FIX-LUCKY-ENTRY-RIMS-2026-11-16.md](FIX-LUCKY-ENTRY-RIMS-2026-11-16.md) | 手气不错 · 入场掉帧：凶手是 18 条侧面的 clip-path |
 | [FIX-SEARCH-SLOT-MOTION-2026-11-08.md](FIX-SEARCH-SLOT-MOTION-2026-11-08.md) | 修 · 搜索框伸缩"突兀"（2026-11-08） |
+| [HANDOFF-2026-12-05-BACKEND.md](HANDOFF-2026-12-05-BACKEND.md) | 交接 · 后端体检（`electron/`） |
 | [HANDOVER-2026-10-03.md](HANDOVER-2026-10-03.md) | File Finder 评估交接件 · 2026-10-03 |
 | [IMPLEMENT-BACKUP-RESTORE-V2-2026-10-05.md](IMPLEMENT-BACKUP-RESTORE-V2-2026-10-05.md) | 备份 / 还原 完善实施记录（2026-10-05） |
 | [IMPLEMENT-manual-pick-2026-10-02.md](IMPLEMENT-manual-pick-2026-10-02.md) | 实现 · 补封面「换封面」（2026-10-02） |
