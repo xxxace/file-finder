@@ -51,6 +51,16 @@ type ComputedRefLike<T> = { readonly value: T };
 interface GridLayout {
     rows: string[][];
     rowTops: number[];
+    /**
+     * 每行**第一格**的元素引用 —— 组 `rows` 时顺手存，不为它多查一遍 DOM。
+     *
+     * 存它的唯一目的：滚动只作废 `rowTops` 时，重取视口坐标**只读这些元素的 `rect.top`**，
+     * 不必再 `querySelectorAll` + 逐个 `offsetTop`（长按时每按一次键都会滚一次，这条路径
+     * 就是长按手感的全部差别）。
+     *
+     * `null` = 那一格没拿到元素（理论不可达）⇒ 一律视为失效、退回整块重算。
+     */
+    rowFirstEls: (HTMLElement | null)[];
 }
 
 export function useGridCursor(deps: {
@@ -214,12 +224,29 @@ export function useGridCursor(deps: {
      * ⇒ 懒加载的图没到也不会改变行高（实测图片到达前后 `offsetTop` 漂移 **0.000px**）。
      */
     const probeLayout = (): GridLayout => {
-        // `rowTops` 空 ⇒ 滚动把它作废了（见 invalidateRowTops）⇒ 必须重新探测。
-        // ⚠️ 重新探测会**连`rows` 一起重算**（它们在同一个对象里）——
-        //    修复前这正是"滚动一次就永久变脏"的机制；换成 `offsetTop` 后重算也不再产生脏数据。
+        // `rowTops` 空 ⇒ 滚动把它作废了（见 invalidateRowTops）⇒ 必须重取视口坐标。
+        // ⚠️ 滚动**不该**连 `rows` 一起重算：`rows` 在文档坐标系里（`offsetTop`），与滚动无关。
+        //    旧实现把两个量绑在同一个"全有/全无"判据上 ⇒ 每滚一次就整块重算。
         if (layoutCache && layoutCache.rowTops.length) return layoutCache;
+        /**
+         * 滚动只作废了 `rowTops` ⇒ 这里只按行重读 `rect.top`：
+         * **不 querySelectorAll、不读 offsetTop、不重建 Map**。
+         *
+         * ⚠️ 元素引用可能已被 Vue 换掉（v-for 重建）⇒ `isConnected` 为假。
+         * 脱落的节点量不出视口坐标 ⇒ 这一格判失效，退回整块重算。
+         * **宁可慢一帧，不许用脱落的节点算落点**（那会落到视口外那一行）。
+         */
+        if (layoutCache && layoutCache.rows.length) {
+            const tops: number[] = [];
+            let alive = true;
+            for (const el of layoutCache.rowFirstEls) {
+                if (!el || !el.isConnected) { alive = false; break; }
+                tops.push(el.getBoundingClientRect().top);
+            }
+            if (alive) { layoutCache.rowTops = tops; return layoutCache; }
+        }
         const box = imageBox.value;
-        if (!box) return { rows: [], rowTops: [] };
+        if (!box) return { rows: [], rowTops: [], rowFirstEls: [] };
 
         // 第一趟只读 `offsetTop`（分行用；同一容器内可比，且不建对象）
         const cells: CellBox[] = [];
@@ -234,8 +261,15 @@ export function useGridCursor(deps: {
         // 第二趟只对**每行第一格**读视口坐标 —— `firstVisibleKey` 只用得到这些值。
         // ⚠️ 原来对全部格子逐个 `getBoundingClientRect()`（每个调用都新建一个 DOMRect），
         //    而滚动后重算时这一趟正是大头，其中 531 个结果从头到尾没人用。
-        const rowTops = rows.map(r => elByKey.get(r[0]!)?.getBoundingClientRect().top ?? Number.NaN);
-        layoutCache = { rows, rowTops };
+        // ⚠️ 元素引用与 top 在**同一趟**里一起收（`rowFirstEls`）—— 下一趟滚动重算只读它。
+        const rowFirstEls: (HTMLElement | null)[] = [];
+        const rowTops: number[] = [];
+        for (const r of rows) {
+            const el = elByKey.get(r[0]!) ?? null;
+            rowFirstEls.push(el);
+            rowTops.push(el?.getBoundingClientRect().top ?? Number.NaN);
+        }
+        layoutCache = { rows, rowTops, rowFirstEls };
         return layoutCache;
     };
 
