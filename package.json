@@ -9,6 +9,8 @@
   "scripts": {
     "dev": "chcp 65001 && vite",
     "test": "node scripts/run-tests.mjs",
+    "doctor": "node scripts/doctor.mjs",
+    "docs:index": "node scripts/docs-index.mjs",
     "lint": "eslint src electron --ext .ts,.vue",
     "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.electron.json",
     "build": "npm run typecheck && vite build && electron-builder",
