@@ -1,0 +1,39 @@
+/**
+ * 规则编辑器里「一行」的共用样式（步骤行 / 封面行 / 站点行）。
+ *
+ * 2026-12-05：`.step-row/.in-lbl/.row-btns/.del-btn` 在 `RuleStepList.vue` 与
+ * `RuleCoverList.vue` 里逐字各写了一遍（`RuleSiteList.vue` 的注释里也写着"同 RuleSiteList"）。
+ * 三处的行结构与按钮位完全一样，只有行内具体控件不同 —— 所以共用的是**样式**，不是组件。
+ *
+ * 用法：在 `<style lang="less" scoped>` 里 `@import './ruleRow.less';`
+ * （scoped 会给导入的规则同样加上作用域属性，不会漏到别的组件）
+ */
+.step-row {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+
+.step-row .n-input { min-width: 0; }
+
+.in-lbl {
+    font-size: 12px;
+    color: var(--ff-text-2);
+    margin-right: 4px;
+}
+
+.row-btns {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    flex: 0 0 auto;
+}
+
+.del-btn {
+    /* ⚠️ 不是 `color:` —— naive 的 `:hover` 会把它盖掉 */
+    --n-text-color: var(--ff-danger) !important;
+    --n-text-color-hover: var(--ff-danger) !important;
+    --n-text-color-pressed: var(--ff-danger) !important;
+    --n-text-color-focus: var(--ff-danger) !important;
+}

@@ -76,33 +76,5 @@ function move(i: number, d: number) {
 </script>
 
 <style lang="less" scoped>
-.step-row {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: 8px;
-}
-
-.step-row .n-input { min-width: 0; }
-
-.in-lbl {
-    font-size: 12px;
-    color: var(--ff-text-2);
-    margin-right: 4px;
-}
-
-.row-btns {
-    display: flex;
-    align-items: center;
-    gap: 2px;
-    flex: 0 0 auto;
-}
-
-.del-btn {
-    /* 同 RuleSiteList：not a `color:` —— naive 的 `:hover` 会把它盖掉 */
-    --n-text-color: var(--ff-danger) !important;
-    --n-text-color-hover: var(--ff-danger) !important;
-    --n-text-color-pressed: var(--ff-danger) !important;
-    --n-text-color-focus: var(--ff-danger) !important;
-}
+@import './ruleRow.less';
 </style>
