@@ -2286,10 +2286,10 @@ async function resolveAnchorController(req: Req, res: http.ServerResponse) {
  */
 function route(path: string, handler: (req: Req, res: http.ServerResponse) => unknown) {
     event.on(path, (req: Req, res: http.ServerResponse) => {
-        Promise.resolve(handler(req, res)).catch((e: unknown) => {
+        Promise.resolve().then(() => handler(req, res)).catch((e: unknown) => {
             console.error(`[route] ${path} 处理失败:`, e);
             if (res.headersSent) {
-                res.end();
+                if (!res.writableEnded) res.end();
                 return;
             }
             sendJson(res, {
@@ -2779,9 +2779,11 @@ function cors(req: Req, res: http.ServerResponse) {
         res.setHeader('Access-Control-Allow-Origin', origin || '*');
         res.setHeader('Vary', 'Origin');
     }
-    res.setHeader('Access-Control-Allow-Methods', 'OPTIONS, GET, POST, PUT, DELETE');
+    res.setHeader('Access-Control-Allow-Methods', 'OPTIONS, GET, POST, DELETE');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, token');
 }
+
+const MAX_JSON_BODY_BYTES = 16 * 1024 * 1024;
 
 const app = http.createServer((req: Req, res) => {
     const parsedUrl = new URL(req.url || '/', 'http://127.0.0.1');
@@ -2812,28 +2814,59 @@ const app = http.createServer((req: Req, res) => {
      * 代价是口令会出现在 URL 上 —— 本地服务、没有任何对外跳转，这个暴露面是零。
      */
     if (req.params.get('t') !== LOCAL_TOKEN) {
-        res.writeHead(403, { 'Content-Type': 'text/plain' });
-        return res.end('forbidden\n');
+        return sendJson(res, { code: 403, error: 'forbidden' }, 403);
     }
 
     const next = () => {
         if (events.getEventListeners(event, route).length) {
             event.emit(route, req, res);
         } else {
-            res.writeHead(404, { 'Content-Type': 'text/plain' });
-            res.end('404 Not Found\n');
+            sendJson(res, { code: 404, error: 'Not Found' }, 404);
         }
     };
 
     if (method === 'POST') {
-        let body = '';
-        req.on('data', chunk => { body += chunk; });
+        const chunks: Buffer[] = [];
+        let totalBytes = 0;
+        let tooLarge = false;
+        let errored = false;
+
+        req.on('error', () => {
+            errored = true;
+            if (!res.writableEnded) {
+                if (res.headersSent) res.end();
+                else sendJson(res, { code: 400, error: '读取请求体失败' }, 400);
+            }
+        });
+        req.on('data', (chunk: Buffer | string) => {
+            if (tooLarge || errored) return;
+            const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+            totalBytes += buf.length;
+            if (totalBytes > MAX_JSON_BODY_BYTES) {
+                tooLarge = true;
+                chunks.length = 0;
+                return;
+            }
+            chunks.push(buf);
+        });
         req.on('end', () => {
-            // 空 body 的 POST 原来会让 JSON.parse 抛出去，直接把主进程带崩
-            try {
-                req.body = body ? JSON.parse(body) : {};
-            } catch {
+            if (errored) return;
+            if (tooLarge) {
+                return sendJson(res, { code: 413, error: '请求体过大' }, 413);
+            }
+            const raw = Buffer.concat(chunks).toString('utf8').trim();
+            if (!raw) {
                 req.body = {};
+                return next();
+            }
+            try {
+                const parsed: unknown = JSON.parse(raw);
+                if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+                    return sendJson(res, { code: 400, error: '请求体必须是 JSON 对象' }, 400);
+                }
+                req.body = parsed;
+            } catch {
+                return sendJson(res, { code: 400, error: '请求体不是有效的 JSON' }, 400);
             }
             next();
         });
@@ -2842,8 +2875,7 @@ const app = http.createServer((req: Req, res) => {
 
     if (method === 'GET' || method === 'DELETE') return next();
 
-    res.writeHead(405, { 'Content-Type': 'text/plain' });
-    res.end('405 Method Not Allowed\n');
+    sendJson(res, { code: 405, error: 'method not allowed' }, 405);
 });
 
 const SERVER_PORT_FILE = path.join(config.userBasePath, 'server-port.json');
