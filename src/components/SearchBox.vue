@@ -1,0 +1,107 @@
+<!--
+  搜索框 —— 220×30、放大镜、有内容才出清除钮。
+
+  2026-12-05：`Actors/index.vue` 与 `ActorProfileView.vue` 各写了一套，
+  `.search-box/.search-ico/.search-input/.search-clear` 四段样式逐字相同 ——
+  连 `:focus-within` 的高亮线也一样。抽出来之后外观只改这一处。
+-->
+<template>
+    <div class="search-box">
+        <n-icon :component="SearchOutline" :size="14" class="search-ico" />
+        <input
+            :value="modelValue"
+            type="text"
+            class="search-input"
+            :placeholder="placeholder"
+            @input="onInput"
+        />
+        <button
+            v-if="modelValue"
+            type="button"
+            class="search-clear"
+            title="清空"
+            :aria-label="clearAria || '清空搜索'"
+            @click="emit('update:modelValue', '')"
+        >
+            <n-icon :component="CloseOutline" :size="13" />
+        </button>
+    </div>
+</template>
+
+<script setup lang="ts">
+import { NIcon } from 'naive-ui';
+import { CloseOutline, SearchOutline } from '@vicons/ionicons5';
+
+withDefaults(defineProps<{
+    modelValue: string;
+    placeholder?: string;
+    /** 清除钮给读屏的名字；默认「清空搜索」 */
+    clearAria?: string;
+}>(), { placeholder: '', clearAria: '' });
+
+const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
+
+const onInput = (e: Event) => emit('update:modelValue', (e.target as HTMLInputElement).value);
+</script>
+
+<style scoped>
+.search-box {
+    position: relative;
+    display: flex;
+    align-items: center;
+    width: 220px;
+    height: 30px;
+    padding: 0 10px;
+    box-sizing: border-box;
+    border-radius: var(--ff-radius-ctl);
+    background: var(--ff-field);
+    border: 1px solid transparent;
+    transition: border-color 140ms var(--ff-ease-move);
+}
+
+/* ⚠️ 不用 Less 的 `&:focus-within` 嵌套：本仓踩过「嵌套编译成祖先顺序反、静默失效」的坑 */
+.search-box:focus-within {
+    border-color: var(--ff-highlight-line);
+}
+
+.search-ico {
+    flex: 0 0 auto;
+    color: var(--ff-text-2);
+    margin-right: 6px;
+}
+
+.search-input {
+    flex: 1 1 auto;
+    min-width: 0;
+    border: 0;
+    outline: 0;
+    background: transparent;
+    color: var(--ff-text-1);
+    font-family: var(--ff-font);
+    font-size: var(--ff-fs-meta);
+}
+
+.search-input::placeholder {
+    color: var(--ff-text-2);
+}
+
+.search-clear {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: transparent;
+    color: var(--ff-text-2);
+    cursor: pointer;
+}
+
+.search-clear:hover {
+    background: var(--ff-ctl-hover);
+    color: var(--ff-text-1);
+}
+</style>

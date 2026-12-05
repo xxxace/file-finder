@@ -155,14 +155,12 @@
                                 {{ trimmedWorkQuery ? `${filteredWorks.length} / ${actor.works.length} 部` : `${actor.works.length} 部` }}
                             </span>
                         </div>
-                        <div v-if="actor.works.length > 1" class="search-box">
-                            <n-icon :component="SearchOutline" :size="14" class="search-ico" />
-                            <input v-model="workQuery" type="text" class="search-input" placeholder="搜番号或标题" />
-                            <button v-if="workQuery" type="button" class="search-clear" title="清空" aria-label="清空搜索"
-                                @click="workQuery = ''">
-                                <n-icon :component="CloseOutline" :size="13" />
-                            </button>
-                        </div>
+                        <SearchBox
+                            v-if="actor.works.length > 1"
+                            v-model="workQuery"
+                            placeholder="搜番号或标题"
+                            clear-aria="清空搜索"
+                        />
                     </div>
 
                     <EmptyState
@@ -371,6 +369,7 @@
 </template>
 
 <script setup lang="ts">
+import SearchBox from '@/components/SearchBox.vue';
 import EmptyState from '@/components/EmptyState.vue';
 import { computed, onActivated, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
@@ -378,8 +377,8 @@ import { ipcRenderer, webUtils } from 'electron';
 import { NButton, NDropdown, NIcon, NInput, NModal, NPopconfirm } from 'naive-ui';
 import type { DropdownOption } from 'naive-ui';
 import {
-    ArrowBackOutline, CloseOutline, CreateOutline, EllipsisHorizontal, FilmOutline, FolderOpenOutline,
-    ImageOutline, LocateOutline, PlayOutline, SearchOutline, SparklesOutline, TrashOutline, UnlinkOutline,
+    ArrowBackOutline, CreateOutline, EllipsisHorizontal, FilmOutline, FolderOpenOutline,
+    ImageOutline, LocateOutline, PlayOutline, SparklesOutline, TrashOutline, UnlinkOutline,
 } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
 import useProgressiveList from '@/hooks/useProgressiveList';
@@ -1522,60 +1521,9 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     color: var(--ff-text-2);
 }
 
-.search-box {
-    position: relative;
-    display: flex;
-    align-items: center;
-    width: 220px;
-    height: 30px;
-    padding: 0 10px;
-    box-sizing: border-box;
-    border-radius: var(--ff-radius-ctl);
-    background: var(--ff-field);
-    border: 1px solid transparent;
-    transition: border-color 140ms var(--ff-ease-move);
 
-    &:focus-within { border-color: var(--ff-highlight-line); }
-}
 
-.search-ico {
-    flex: 0 0 auto;
-    color: var(--ff-text-2);
-    margin-right: 6px;
-}
 
-.search-input {
-    flex: 1 1 auto;
-    min-width: 0;
-    border: 0;
-    outline: 0;
-    background: transparent;
-    color: var(--ff-text-1);
-    font-family: var(--ff-font);
-    font-size: var(--ff-fs-meta);
-
-    &::placeholder { color: var(--ff-text-2); }
-}
-
-.search-clear {
-    flex: 0 0 auto;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 18px;
-    height: 18px;
-    padding: 0;
-    border: 0;
-    border-radius: 50%;
-    background: transparent;
-    color: var(--ff-text-2);
-    cursor: pointer;
-
-    &:hover {
-        background: var(--ff-ctl-hover);
-        color: var(--ff-text-1);
-    }
-}
 
 .works-grid {
     display: grid;

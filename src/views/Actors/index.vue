@@ -24,13 +24,7 @@
                         <span class="job-text">{{ jobText }}</span>
                     </button>
 
-                    <div class="search-box">
-                        <n-icon :component="SearchOutline" :size="14" class="search-ico" />
-                        <input v-model="query" type="text" class="search-input" placeholder="搜名字、别名或拼音" />
-                        <button v-if="query" type="button" class="search-clear" title="清空" @click="query = ''">
-                            <n-icon :component="CloseOutline" :size="13" />
-                        </button>
-                    </div>
+                    <SearchBox v-model="query" placeholder="搜名字、别名或拼音" />
 
                     <!-- 新建演员：手建的人（素人 / 站点没有的）也上墙（2026-12-02） -->
                     <button v-if="tab === 'actors'" type="button" class="icon-menu-btn"
@@ -235,13 +229,14 @@
  * 演员墙 / 已移出 / 待分配 / 未入库 统一走 `/library/*`，**零读盘**：
  * 拔着盘也能把人物关系与资料整理完。
  */
+import SearchBox from '@/components/SearchBox.vue';
 import EmptyState from '@/components/EmptyState.vue';
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { NDropdown, NIcon } from 'naive-ui';
 import {
-    AddOutline, CheckmarkCircleOutline, CloseOutline, EllipsisHorizontal, EyeOffOutline, FemaleOutline, FilmOutline,
-    MaleOutline, PeopleOutline, SearchOutline, SparklesOutline,
+    AddOutline, CheckmarkCircleOutline, EllipsisHorizontal, EyeOffOutline, FemaleOutline, FilmOutline,
+    MaleOutline, PeopleOutline, SparklesOutline,
 } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
 import useProgressiveList from '@/hooks/useProgressiveList';
@@ -779,60 +774,9 @@ onActivated(enterPage);
     animation: actor-pulse 1.2s ease-in-out infinite;
 }
 
-.search-box {
-    position: relative;
-    display: flex;
-    align-items: center;
-    width: 220px;
-    height: 30px;
-    padding: 0 10px;
-    box-sizing: border-box;
-    border-radius: var(--ff-radius-ctl);
-    background: var(--ff-field);
-    border: 1px solid transparent;
-    transition: border-color 140ms var(--ff-ease-move);
 
-    &:focus-within { border-color: var(--ff-highlight-line); }
-}
 
-.search-ico {
-    flex: 0 0 auto;
-    color: var(--ff-text-2);
-    margin-right: 6px;
-}
 
-.search-input {
-    flex: 1 1 auto;
-    min-width: 0;
-    border: 0;
-    outline: 0;
-    background: transparent;
-    color: var(--ff-text-1);
-    font-family: var(--ff-font);
-    font-size: var(--ff-fs-meta);
-
-    &::placeholder { color: var(--ff-text-2); }
-}
-
-.search-clear {
-    flex: 0 0 auto;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 18px;
-    height: 18px;
-    padding: 0;
-    border: 0;
-    border-radius: 50%;
-    background: transparent;
-    color: var(--ff-text-2);
-    cursor: pointer;
-
-    &:hover {
-        background: var(--ff-ctl-hover);
-        color: var(--ff-text-1);
-    }
-}
 
 /* 任务胶囊：进行中/有未读结果才出现（补头像入口已收进 ⋯ 菜单）。
    底用 --ff-highlight-weak（高亮弱底是"有活动任务"的既有语义），hover 抬一档。 */
