@@ -82,7 +82,7 @@ import { scanMissingCovers, scanMissingMetadata, deepScanMissingCovers, collectF
 import type { ScanTarget, FacePick } from './scan';
 import { runFrameJob, readFrameIndex, framePath, inventoryFrames, purgeFrames } from './frame';
 import type { FrameRow } from './frame';
-import { getDrives, parseAnchor } from '../../utils/driveIdentity';
+import { findDriveBySerial, getDrives, parseAnchor } from '../../utils/driveIdentity';
 import { ensureGfriendsIndex } from './gfriends';
 import { scanActorFolders } from './avatarScan';
 import { relOfPath } from './textNormalize';
@@ -530,7 +530,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
      * 只会漂成三种口径，而漂错的那一种的表现是"点了没反应"。
      */
     async function onlineRoot(serial: string): Promise<{ why: string; root: string }> {
-        const drive = (await getDrives(true)).find(d => d.serial === serial);
+        const drive = await findDriveBySerial(serial);
         if (!drive) return { why: '这块盘现在不在线，插上盘再操作', root: '' };
         const root = drive.root.endsWith('/') || drive.root.endsWith('\\') ? drive.root : `${drive.root}/`;
         return { why: '', root };

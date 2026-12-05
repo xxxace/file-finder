@@ -16,7 +16,7 @@ import * as fsasync from 'node:fs/promises';
 import path from 'node:path';
 import { nativeImage } from 'electron';
 import { atomicWrite } from '../../utils/fileAtomic';
-import { getDrives } from '../../utils/driveIdentity';
+import { findDriveBySerial, getDrives } from '../../utils/driveIdentity';
 import { frameJpegAt, probeVideoSeconds, secondsOf } from '../../utils/thumbnail';
 import { cardKeyOf, key16Of } from './cardKey';
 import { FLAT_RATIO, FLAT_SAMPLE, PCT_LADDER, flatRatio, pctOf } from './frameMath';
@@ -182,7 +182,7 @@ export async function runFrameJob(
 ): Promise<void> {
     let root = rootHint ?? '';
     if (!root) {
-        const drive = (await getDrives(true)).find(d => d.serial === serial);
+        const drive = await findDriveBySerial(serial);
         if (!drive) {
             finishJob(job, 'error', '这块盘现在不在线，插上盘再抽帧');
             return;
@@ -479,7 +479,8 @@ export async function inventoryFrames(
     const knownSerials = async () => (known ??= new Set((await loadMeta()).map(m => m.serial)));
 
     const out: FrameInventory = { total: 0, bytes: 0, orphans: [], live: 0, offlineSkipped: 0, checked: 0 };
-    const drives = verify ? await getDrives(true) : [];
+    let drives = verify ? await getDrives() : [];
+    let refreshedOnce = false;
 
     for (const serial of serials) {
         const dir = frameDirOf(dataDir, serial);
@@ -498,7 +499,12 @@ export async function inventoryFrames(
         if (canJudge) {
             for (const [k, v] of await liveKeysOf(serial)) liveByKey16.set(key16Of(k), v);
         }
-        const drive = drives.find(d => d.serial === serial);
+        let drive = drives.find(d => d.serial === serial);
+        if (verify && !drive && !refreshedOnce) {
+            refreshedOnce = true;
+            drives = await getDrives(true);
+            drive = drives.find(d => d.serial === serial);
+        }
         const root = drive ? (drive.root.endsWith('/') || drive.root.endsWith('\\') ? drive.root : `${drive.root}/`) : '';
 
         for (const file of jpgs) {

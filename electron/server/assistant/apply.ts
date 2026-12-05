@@ -41,7 +41,7 @@ import * as fsasync from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { atomicWrite } from '../../utils/fileAtomic';
-import { getDrives } from '../../utils/driveIdentity';
+import { findDriveBySerial } from '../../utils/driveIdentity';
 import { findCache, removeCache } from '../nedb';
 import type { OpenMode } from '../nedb';
 import { patchItemByLocation } from '../playlistStore';
@@ -265,7 +265,7 @@ export async function runApply(
 ): Promise<void> {
     // 盘必须在线：写盘的路径从「卷序列号 → 当前盘符」现场反查。
     // 盘符不是身份、序列号才是 —— 拿缓存里冻过的盘符写盘等于往别的盘上写。
-    const drive = (await getDrives(true)).find(d => d.serial === serial);
+    const drive = await findDriveBySerial(serial);
     if (!drive) {
         finishJob(job, 'error', '这块盘现在不在线，插上盘再写入');
         return;

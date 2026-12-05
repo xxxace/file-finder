@@ -17,7 +17,7 @@ import {
 } from '../utils/ffbak';
 import type { FfbakImageInput } from '../utils/ffbak';
 import {
-    findDriveByLetter, findDuplicatedSerials, getDrives, offlineSerials,
+    findDriveByLetter, findDriveBySerial, findDuplicatedSerials, getDrives, offlineSerials,
     parseAnchor, readRegistry, serialOfDrive, setDiskLabel, splitPath, syncRegistry,
     toAnchorPath, toFullPath, writeRegistry,
 } from '../utils/driveIdentity';
@@ -2230,10 +2230,7 @@ async function resolveAnchorController(req: Req, res: http.ServerResponse) {
     }
 
     // 先查进程内缓存（不扫盘）；查不到再强制扫一次 —— 覆盖"启动之后才把盘插上"这个场景
-    let drive = (await getDrives()).find(d => d.serial === parsed.serial)?.drive;
-    if (!drive) {
-        drive = (await getDrives(true)).find(d => d.serial === parsed.serial)?.drive;
-    }
+    const drive = (await findDriveBySerial(parsed.serial))?.drive;
     if (!drive) {
         // 盘确实不在。`kind` 让前端能把它和"这个文件本身有问题"分开（不要靠 match 文案）
         return sendJson(res, { code: 404, kind: 'offline', error: '这块盘现在不在（没插或还没就绪）' }, 404);

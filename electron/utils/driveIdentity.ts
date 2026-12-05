@@ -157,6 +157,22 @@ export async function findDriveByLetter(letter: string): Promise<DriveInfo | nul
 }
 
 /**
+ * 按卷序列号找盘（先查进程内缓存，未命中再强制重扫一次）。
+ *
+ * 用于需要确认盘根的动作（解析锚点 / 写盘 / 抽帧）：
+ *   · 盘已在缓存中 ⇒ 直接命中（零扫盘）；
+ *   · 缓存未命中（例如启动后才插盘）⇒ 再调一次 `getDrives(true)` 补探。
+ */
+export async function findDriveBySerial(serial: string): Promise<DriveInfo | null> {
+    const up = (serial || '').toUpperCase();
+    if (!up) return null;
+    const hit = (await getDrives()).find(d => d.serial.toUpperCase() === up);
+    if (hit) return hit;
+    const refreshed = await getDrives(true);
+    return refreshed.find(d => d.serial.toUpperCase() === up) ?? null;
+}
+
+/**
  * 把完整路径拆成「盘符 + 盘内相对路径」。
  *   'H:\新建文件夹/x'  →  { drive: 'H', relPath: '新建文件夹/x' }
  *   'H:/'              →  { drive: 'H', relPath: '' }

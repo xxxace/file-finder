@@ -10,7 +10,7 @@ import { findCache, loadMeta } from '../nedb';
 import { VIDEO_EXT } from '../videoExt';
 import { DIR_COVER_FILES, classifyDirCoverName, isDirCover } from '../dirCover';
 import { evaluateWorkDir } from '../folderClassify';
-import { getDrives } from '../../utils/driveIdentity';
+import { findDriveBySerial } from '../../utils/driveIdentity';
 import { parseTitle } from './match';
 import { relOfPath } from './textNormalize';
 import { listWorkMetaStates } from '../libraryRepo';
@@ -426,7 +426,7 @@ export async function deepScanMissingCovers(
 
     let refreshed = 0;
     if (dirs.length) {
-        const drive = (await getDrives()).find(d => d.serial === serial);
+        const drive = await findDriveBySerial(serial);
         if (drive) {
             for (const rel of dirs) {
                 if (!inScope(rel, scope)) continue;
