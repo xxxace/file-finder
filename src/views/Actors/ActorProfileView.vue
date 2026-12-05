@@ -441,7 +441,6 @@ const { bursting, burstChain, burstDir, stepSeq, noteStep, resetBurst } = useBur
 let burstWorkDirty = false;
 const {
     sharpKey,
-    sharpSrc,
     schedule: scheduleSharp,
     cancel: cancelSharp,
     reset: resetSharp,
@@ -454,8 +453,7 @@ function scheduleSharpUpgrade(item: ActorWorkRow) {
 const previewSrc = computed(() => {
     const item = previewItem.value;
     if (!item) return '';
-    // 高清版是加载器下的 blob（一张图只请求一次），见 `useSharpLoader` 文件头
-    if (item.coverPreview && sharpKey.value === item.workKey && sharpSrc.value) return sharpSrc.value;
+    if (item.coverPreview && sharpKey.value === item.workKey) return previewUrl(item.coverPreview);
     return thumbUrl(item.coverThumb ?? undefined);
 });
 

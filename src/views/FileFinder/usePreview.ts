@@ -59,7 +59,6 @@ export function usePreview(deps: {
     const previewKey = ref('');
     const {
         sharpKey,
-        sharpSrc,
         schedule: scheduleSharp,
         cancel: cancelSharpTimer,
         abort: abortSharp,
@@ -150,16 +149,11 @@ export function usePreview(deps: {
         scheduleSharp(previewKey.value, big, delay);
     };
 
-    /**
-     * 当前该显示的大图地址（没有清晰版就回落缩略图）。
-     *
-     * 高清版是加载器发的 `blob:` 地址，**不是** `previewUrlOf(f)`：
-     * 那张图只该下一次，四个消费者（本浮层 / 详情 / 放大 / 氛围层纹理）共用同一个 blob。
-     */
+    /** 当前该显示的大图地址（没有清晰版就回落缩略图） */
     const currentSrc = computed(() => {
         const f = previewFile.value;
         if (!f) return '';
-        if (keyOf(f) === sharpKey.value && sharpSrc.value) return sharpSrc.value;
+        if (keyOf(f) === sharpKey.value) return previewUrlOf(f) || displaySrcOf(f);
         return displaySrcOf(f);
     });
 

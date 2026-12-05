@@ -46,16 +46,10 @@ const posterRect: [number, number, number, number] = [0.25, 0.05, 0.5, 0.85];
 let scrim: RGB = [6, 7, 9];
 let palette: Palette = readThemeWavePalette(['--ff-glow-1', '--ff-glow-2', '--ff-glow-3']);
 
-/**
- * 独立离屏 Image，用来把海报图抠成 WebGL 纹理。
- *
- * ⚠️ `crossOrigin` **只在 http(s) 地址上设**：2026-12-05 起海报可能是一个 `blob:` 地址
- * （高清图由 `useSharpLoader` 只下一次、四个消费者共用同一个 blob）。对 `blob:` 设
- * `crossOrigin` 会让请求走 CORS 模式，而 blob 本身已是同源，多这一步只有坏处。
- */
+/** 独立离屏 Image，带 crossOrigin='anonymous' 以安全上传 WebGL 纹理，不污染主界面 img 缓存 */
 const texImg = new Image();
+texImg.crossOrigin = 'anonymous';
 texImg.decoding = 'async';
-const isHttpUrl = (s: string) => /^https?:/i.test(s);
 let loadedSrc = '';
 let texSeq = 0;
 let rectDirty = true;
@@ -120,13 +114,6 @@ function syncPosterTexture(src: string) {
         return;
     }
     if (src === loadedSrc && texImg.complete && texImg.naturalWidth > 0) return;
-    // 换地址前把 CORS 模式调对（blob 走默认，http 走 anonymous）—— 只在真正要换源时做
-    const wishCross = isHttpUrl(src) ? 'anonymous' : '';
-    if ((texImg.getAttribute('crossorigin') ?? '') !== wishCross) {
-        texImg.removeAttribute('src');
-        if (wishCross) texImg.setAttribute('crossorigin', wishCross);
-        else texImg.removeAttribute('crossorigin');
-    }
     const seq = ++texSeq;
     texImg.onload = () => {
         if (seq !== texSeq || !aura) return;
