@@ -12,9 +12,9 @@
 | 档 | 篇数 |
 |---|---|
 | 在用 | 27 |
-| 历史 | 92 |
+| 历史 | 93 |
 | 已失效 | 13 |
-| **合计** | **132** |
+| **合计** | **133** |
 
 ## 在用（27）
 
@@ -48,7 +48,7 @@
 | [UX-DESIGN-INPUT-2026-09-24.md](UX-DESIGN-INPUT-2026-09-24.md) | 交互设计输入（2026-09-24） |
 | [VERDICT-2026-10-03.md](VERDICT-2026-10-03.md) | 终版：值得做的 / 该删的 · 2026-10-03（三神技核查后） |
 
-## 历史（92）
+## 历史（93）
 
 | 文件 | 一句话 |
 |---|---|
@@ -57,6 +57,7 @@
 | [ANALYSIS-cover-blur-2026-10-02.md](ANALYSIS-cover-blur-2026-10-02.md) | 分析 · 「封面很模糊，但扫不出来」 |
 | [ANALYSIS-folder-size-2026-10-02.md](ANALYSIS-folder-size-2026-10-02.md) | 分析 · 文件夹条目为什么不显示大小（以及要修的话怎么修） |
 | [AUDIT-2026-09-24.md](AUDIT-2026-09-24.md) | file-finder 全面审计（2026-09-24） |
+| [AUDIT-BACKEND-2026-12-06.md](AUDIT-BACKEND-2026-12-06.md) | 后端体检报告（`electron/`） |
 | [AUDIT-BACKUP-RESTORE-2026-10-05.md](AUDIT-BACKUP-RESTORE-2026-10-05.md) | 备份 / 还原 商业级验收审计（2026-10-05） |
 | [AUDIT-FRONTEND-2026-12-05.md](AUDIT-FRONTEND-2026-12-05.md) | 前端体检 · 重复实现 / 规范 / 目录结构 / 是否会误导 Agent |
 | [AUDIT-UNSLOP-2026-11-09.md](AUDIT-UNSLOP-2026-11-09.md) | unslop 审计 · File Finder 主界面（2026-11-09） |
