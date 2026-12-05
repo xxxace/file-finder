@@ -229,7 +229,7 @@
  * 演员墙 / 已移出 / 待分配 / 未入库 统一走 `/library/*`，**零读盘**：
  * 拔着盘也能把人物关系与资料整理完。
  */
-import SearchBox from '@/components/SearchBox.vue';
+import SearchBox from './SearchBox.vue';
 import EmptyState from '@/components/EmptyState.vue';
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';

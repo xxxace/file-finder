@@ -369,7 +369,7 @@
 </template>
 
 <script setup lang="ts">
-import SearchBox from '@/components/SearchBox.vue';
+import SearchBox from './SearchBox.vue';
 import EmptyState from '@/components/EmptyState.vue';
 import { computed, onActivated, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
