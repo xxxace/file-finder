@@ -22,7 +22,7 @@ const EXPECTED_TABLES = [
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-test('initLibraryDb creates 6 tables, seeds ALIAS_MAP, migrates legacy files idempotently', async () => {
+test('initLibraryDb creates 6 tables, migrates legacy files idempotently (别名表不再入库)', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-library-mig-'));
     try {
         const hitsLines = [
@@ -135,15 +135,12 @@ test('initLibraryDb creates 6 tables, seeds ALIAS_MAP, migrates legacy files ide
         assert.equal(scrapedAlias.actor_id, actorRow.actor_id);
         assert.equal(scrapedAlias.source, 'scraped');
 
-        const seedAlias = db.prepare(
-            'SELECT a.canonical_name, al.source FROM actor_aliases al JOIN actors a ON a.actor_id = al.actor_id WHERE al.alias_norm = ?'
-        ).get(normalizeActorName('河北彩伽')) as {
-            canonical_name: string;
-            source: string;
-        } | undefined;
-        assert.ok(seedAlias, 'Expected seed alias 河北彩伽');
-        assert.equal(seedAlias.canonical_name, '河北彩花');
-        assert.equal(seedAlias.source, 'seed');
+        // 5. 别名表**不再**被种进库（2026-12-04 主人裁定）
+        //    ALIAS_MAP 仍活在代码里（头像候选展开 / 演员等价组），只是不再占 actors 行
+        const seededCount = db.prepare(
+            "SELECT COUNT(*) AS n FROM actor_aliases WHERE source = 'seed'"
+        ).get() as { n: number };
+        assert.equal(seededCount.n, 0, '不应再把 ALIAS_MAP 写成 actor_aliases');
 
         // 6. Migrated files renamed, originals gone
         assert.equal(fs.existsSync(path.join(tmpDir, 'assistant-hits.jsonl')), false);

@@ -1740,14 +1740,6 @@ export interface LibraryWorkRow {
     manual_fields_json: string | null;
 }
 
-export interface LibraryWorkLocationRow {
-    serial: string;
-    rel_path: string;
-    work_key: string;
-    kind: string;
-    last_seen_at: number | null;
-}
-
 export interface LibraryActorRow {
     actor_id: string;
     canonical_name: string;
@@ -1756,6 +1748,12 @@ export interface LibraryActorRow {
     avatar_source: string | null;
     bio_json: string | null;
     updated_at: number | null;
+    /** 事实：站点给的性别。合并时"已知值优先"，别让兜底值 unknown 盖掉真值 */
+    gender?: string | null;
+    /** 裁定：抓不到头像，别再自动补 */
+    avatar_skip?: number | null;
+    /** 裁定：手动移出演员墙 */
+    wall_hidden?: number | null;
 }
 
 export interface LibraryActorAliasRow {
@@ -1789,15 +1787,46 @@ export interface LibraryScrapeHitRow {
     updated_at: number | null;
 }
 
+/** 解绑账：手动从一部片移除的演员（主人裁定，不可再生） */
+export interface LibraryWorkActorExclusionRow {
+    work_key: string;
+    actor_id: string;
+    created_at: number;
+}
+
+/** 合并账：合并搬走了什么（拆出时的唯一依据，不可再生）。`merge_id` 是自增主键，合并时让库自己生成 */
+export interface LibraryActorMergeRow {
+    merge_id?: number;
+    to_actor_id: string;
+    from_name: string;
+    from_alias_norm: string;
+    work_keys_json: string;
+    alias_norms_json: string;
+    created_at: number | null;
+}
+
+/** 用过的头像（换头像/合并时把旧的那张记下来，否则 sig 一丢线索就断） */
+export interface LibraryActorAvatarCandidateRow {
+    actor_id: string;
+    sig: string;
+    source: string | null;
+    created_at: number | null;
+}
+
 export interface LibraryBackupSnapshot {
     works: LibraryWorkRow[];
-    /** 老版 .ffbak 里还有它；新导出不再包含（位置从缓存派生），合并时忽略 */
-    workLocations?: LibraryWorkLocationRow[];
     actors: LibraryActorRow[];
     actorAliases: LibraryActorAliasRow[];
     actorSiteRefs: LibraryActorSiteRefRow[];
     workActors: LibraryWorkActorRow[];
     scrapeHits: LibraryScrapeHitRow[];
+    /**
+     * 三张「账」，不是缓存：解绑 / 合并 / 旧头像。
+     * 2026-12-04 补：之前它们不在快照里，换机后主人的裁定全丢（合并过的拆不开、解绑的会被重抓加回来）。
+     */
+    workActorExclusions: LibraryWorkActorExclusionRow[];
+    actorMerges: LibraryActorMergeRow[];
+    actorAvatarCandidates: LibraryActorAvatarCandidateRow[];
 }
 
 const SIG_HEX_RE = /^[0-9a-f]{40}$/i;
@@ -1822,29 +1851,85 @@ export function collectActorAvatarSigs(): Set<string> {
     return sigs;
 }
 
-/** 导出领域库全量逻辑快照（用于 .ffbak 备份） */
+/**
+ * 收集 `actor_avatar_candidates` 里所有历史头像签名，供备份打包与孤儿清理保护使用。
+ * 与 `collectActorAvatarSigs` 的区别：那份是**当前**用的头像，这份是**用过的**。
+ * 备份时两者都要带上 —— 只导表不导字节，恢复后候选行会指向不存在的图。
+ */
+export function collectActorAvatarCandidateSigs(): Set<string> {
+    const sigs = new Set<string>();
+    try {
+        const conn = getLibraryDb();
+        const rows = conn.prepare('SELECT sig FROM actor_avatar_candidates').all() as Array<{ sig: string }>;
+        for (const r of rows) {
+            const norm = (r.sig || '').trim().toLowerCase();
+            if (SIG_HEX_RE.test(norm)) {
+                sigs.add(norm);
+            }
+        }
+    } catch {
+        // 领域库尚未初始化或不可用时返回空集
+    }
+    return sigs;
+}
+
+/**
+ * 导出领域库全量逻辑快照（用于 .ffbak 备份）。
+ *
+ * ⚠️ 这里**一律 `SELECT *`**：包的结构要跟着表结构走，不能手写列清单。
+ *    与其对称的另一半（`mergeLibrarySnapshot`）也是列驱动的 —— 两边任何一边手写，
+ *    新增字段就会被静默丢弃（2026-12-04 实测：actors 加了 gender/avatar_skip/wall_hidden
+ *    三列，导入端还写死 7 列，换机后 54 个已移出的演员全部回墙）。
+ */
 export function exportLibrarySnapshot(): LibraryBackupSnapshot {
     const conn = getLibraryDb();
     return {
         works: conn.prepare('SELECT * FROM works').all() as unknown as LibraryWorkRow[],
-        // ⚠️ 位置**不在快照里**（2026-12-02）：它从扫描缓存派生，不是"跨机器要同步的资料"。
-        //    快照字段 `workLocations` 保留（老 .ffbak 里还有它），合并时直接忽略。
+        // 位置**不在快照里**：它从扫描缓存派生，不是"跨机器要同步的资料"（work_locations 表已删）。
         actors: conn.prepare('SELECT * FROM actors').all() as unknown as LibraryActorRow[],
         actorAliases: conn.prepare('SELECT * FROM actor_aliases').all() as unknown as LibraryActorAliasRow[],
         actorSiteRefs: conn.prepare('SELECT * FROM actor_site_refs').all() as unknown as LibraryActorSiteRefRow[],
         workActors: conn.prepare('SELECT * FROM work_actors').all() as unknown as LibraryWorkActorRow[],
         scrapeHits: conn.prepare('SELECT * FROM scrape_hits').all() as unknown as LibraryScrapeHitRow[],
+        workActorExclusions: conn
+            .prepare('SELECT * FROM work_actor_exclusions')
+            .all() as unknown as LibraryWorkActorExclusionRow[],
+        actorMerges: conn.prepare('SELECT * FROM actor_merges').all() as unknown as LibraryActorMergeRow[],
+        actorAvatarCandidates: conn
+            .prepare('SELECT * FROM actor_avatar_candidates')
+            .all() as unknown as LibraryActorAvatarCandidateRow[],
     };
+}
+
+/** 合并结果计数（供备份/还原的返回体与日志使用） */
+export interface LibraryMergeResult {
+    works: number;
+    actors: number;
+    aliases: number;
+    workActors: number;
+    hits: number;
+    exclusions: number;
+    merges: number;
+    avatarCandidates: number;
 }
 
 /**
  * 增量合并领域库快照（不删除本地数据，保留 manual 来源与较新时间戳，跨机器对齐 actor_id）。
+ *
+ * ⚠️ 列清单**一律从 `PRAGMA table_info` 取**，不手写。手写就等于把"以后新增字段"写死成"以后一定会丢"。
  */
-export function mergeLibrarySnapshot(
-    incoming: LibraryBackupSnapshot,
-): Promise<{ works: number; actors: number; aliases: number; workActors: number; hits: number }> {
+export function mergeLibrarySnapshot(incoming: LibraryBackupSnapshot): Promise<LibraryMergeResult> {
     if (!incoming || typeof incoming !== 'object') {
-        return Promise.resolve({ works: 0, actors: 0, aliases: 0, workActors: 0, hits: 0 });
+        return Promise.resolve({
+            works: 0,
+            actors: 0,
+            aliases: 0,
+            workActors: 0,
+            hits: 0,
+            exclusions: 0,
+            merges: 0,
+            avatarCandidates: 0,
+        });
     }
 
     return withWriteTx((conn) => {
@@ -1853,69 +1938,120 @@ export function mergeLibrarySnapshot(
         let aliasesCount = 0;
         let workActorsCount = 0;
         let hitsCount = 0;
+        let exclusionsCount = 0;
+        let mergesCount = 0;
+        let candidatesCount = 0;
+
+        type Stmt = ReturnType<DatabaseSync['prepare']>;
+
+        /** 真实列名。**schema 是唯一真相源** —— 手写列清单必然漏掉后来新增的字段（2026-12-04 实测） */
+        const tableColumns = (table: string): string[] =>
+            (conn.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map((c) => c.name);
+
+        /**
+         * 按"这一行实际带了哪些列"生成 INSERT / UPDATE，列组合不同就重新预备（缓存住）。
+         * 列名只从 `tableColumns()` 来，不接受外部输入 ⇒ 不存在拼接注入。
+         */
+        const rowWriters = new Map<string, { insert: Stmt; update: Stmt | null }>();
+        const rowWriter = (table: string, pk: string, cols: string[]) => {
+            const cacheKey = `${table}|${cols.join(',')}`;
+            const cached = rowWriters.get(cacheKey);
+            if (cached) return cached;
+            const nonPk = cols.filter((c) => c !== pk);
+            const made: { insert: Stmt; update: Stmt | null } = {
+                insert: conn.prepare(
+                    `INSERT INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`,
+                ),
+                update: nonPk.length
+                    ? conn.prepare(
+                          `UPDATE ${table} SET ${nonPk.map((c) => `${c} = ?`).join(', ')} WHERE ${pk} = ?`,
+                      )
+                    : null,
+            };
+            rowWriters.set(cacheKey, made);
+            return made;
+        };
+
+        /** 把快照里的任意值收窄成 SQLite 能绑的类型（JSON 里只会出现这几种） */
+        const toSqlValue = (v: unknown): string | number | bigint | null => {
+            if (v === undefined || v === null) return null;
+            if (typeof v === 'string' || typeof v === 'number' || typeof v === 'bigint') return v;
+            if (typeof v === 'boolean') return v ? 1 : 0;
+            return JSON.stringify(v);
+        };
+
+        /**
+         * `works` 的字段合并策略。默认"包里较新就用包里的、否则保留本地非空值"；
+         * 只有两个字段有额外语义，单独列出 —— 新增字段会自动走默认，**不会再被漏掉**。
+         */
+        const mergeWorkColumn = (col: string, cur: unknown, inc: unknown, incomingNewer: boolean): unknown => {
+            switch (col) {
+                case 'created_at': {
+                    // 谁先建的就按谁，别让一次恢复把作品年龄刷成今天
+                    if (cur != null && inc != null) return Math.min(Number(cur), Number(inc));
+                    return cur ?? inc;
+                }
+                case 'manual_fields_json':
+                    // 两台机器各自手改过不同字段 ⇒ 取并集，谁改的都保住
+                    return unionManualFields(cur as string | null, inc as string | null);
+                default:
+                    return incomingNewer ? (inc ?? cur) : (cur ?? inc);
+            }
+        };
+
+        /**
+         * `actors` 的字段合并策略。三列有专属语义：
+         * - `gender`：**事实**。unknown 是"还没识别"，不是结论 ⇒ 已知值永远压过 unknown。
+         * - `avatar_skip` / `wall_hidden`：**主人的裁定**，语义是累积（标过就是标过）⇒ 取并集。
+         *   用本地值覆盖包里的值会丢掉换机前的标；反过来用包里的 0 抹掉本地的 1 更糟。
+         * ⚠️ 以后再加"裁定类"布尔列，必须加到下面这两个 case 里，否则恢复时会被包里的 0 抹掉。
+         */
+        const mergeActorColumn = (col: string, cur: unknown, inc: unknown, incomingNewer: boolean): unknown => {
+            switch (col) {
+                case 'gender': {
+                    const known = (v: unknown): boolean => typeof v === 'string' && v !== '' && v !== 'unknown';
+                    if (known(inc) && !known(cur)) return inc;
+                    if (known(cur) && !known(inc)) return cur;
+                    return incomingNewer ? (inc ?? cur) : (cur ?? inc);
+                }
+                case 'avatar_skip':
+                case 'wall_hidden':
+                    return Math.max(Number(cur) || 0, Number(inc) || 0);
+                case 'canonical_name':
+                    return incomingNewer && inc ? inc : (cur ?? inc);
+                default:
+                    return incomingNewer ? (inc ?? cur) : (cur ?? inc);
+            }
+        };
+
+        const workColumns = tableColumns('works');
+        const actorColumns = tableColumns('actors');
 
         // 1. 合并 works
         const findWorkStmt = conn.prepare('SELECT * FROM works WHERE work_key = ?');
-        const insertWorkStmt = conn.prepare(`
-            INSERT INTO works (
-                work_key, title, release_date, duration, director, studio, series,
-                tags_json, summary, meta_source, meta_updated_at, created_at, manual_fields_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `);
-        const updateWorkStmt = conn.prepare(`
-            UPDATE works SET
-                title = ?, release_date = ?, duration = ?, director = ?, studio = ?,
-                series = ?, tags_json = ?, summary = ?, meta_source = ?, meta_updated_at = ?, created_at = ?, manual_fields_json = ?
-            WHERE work_key = ?
-        `);
         const touchedWorks = new Set<string>();
 
         for (const w of Array.isArray(incoming.works) ? incoming.works : []) {
             if (!w?.work_key) continue;
-            const existing = findWorkStmt.get(w.work_key) as LibraryWorkRow | undefined;
+            const row = w as unknown as Record<string, unknown>;
+            const present = workColumns.filter((c) => row[c] !== undefined);
+            const existing = findWorkStmt.get(w.work_key) as unknown as Record<string, unknown> | undefined;
             if (!existing) {
-                insertWorkStmt.run(
-                    w.work_key,
-                    w.title ?? null,
-                    w.release_date ?? null,
-                    w.duration ?? null,
-                    w.director ?? null,
-                    w.studio ?? null,
-                    w.series ?? null,
-                    w.tags_json ?? null,
-                    w.summary ?? null,
-                    w.meta_source ?? null,
-                    w.meta_updated_at ?? null,
-                    w.created_at ?? null,
-                    w.manual_fields_json ?? null,
-                );
-                worksCount += 1;
-                touchedWorks.add(w.work_key);
+                const cols = present.includes('work_key') ? present : ['work_key', ...present];
+                rowWriter('works', 'work_key', cols).insert.run(...cols.map((c) => toSqlValue(row[c])));
             } else {
-                const incomingNewer = (w.meta_updated_at ?? 0) > (existing.meta_updated_at ?? 0);                const pick = <T>(cur: T | null, inc: T | null): T | null =>
-                    incomingNewer ? (inc ?? cur) : (cur ?? inc);
-                const minCreated =
-                    existing.created_at != null && w.created_at != null
-                        ? Math.min(existing.created_at, w.created_at)
-                        : (existing.created_at ?? w.created_at ?? null);
-                updateWorkStmt.run(
-                    pick(existing.title, w.title ?? null),
-                    pick(existing.release_date, w.release_date ?? null),
-                    pick(existing.duration, w.duration ?? null),
-                    pick(existing.director, w.director ?? null),
-                    pick(existing.studio, w.studio ?? null),
-                    pick(existing.series, w.series ?? null),
-                    pick(existing.tags_json, w.tags_json ?? null),
-                    pick(existing.summary, w.summary ?? null),
-                    incomingNewer ? (w.meta_source ?? existing.meta_source) : (existing.meta_source ?? w.meta_source ?? null),
-                    incomingNewer ? (w.meta_updated_at ?? existing.meta_updated_at) : (existing.meta_updated_at ?? w.meta_updated_at ?? null),
-                    minCreated,
-                    unionManualFields(existing.manual_fields_json, w.manual_fields_json),
-                    w.work_key,
-                );
-                worksCount += 1;
-                touchedWorks.add(w.work_key);
+                const incomingNewer = ((row.meta_updated_at as number) ?? 0) > ((existing.meta_updated_at as number) ?? 0);
+                const cols = present.filter((c) => c !== 'work_key');
+                const writer = rowWriter('works', 'work_key', present);
+                if (writer.update && cols.length) {
+                    writer.update.run(
+                        ...cols.map((c) => toSqlValue(mergeWorkColumn(c, existing[c], row[c], incomingNewer))),
+                        w.work_key,
+                    );
+                }
             }
+            worksCount += 1;
+            touchedWorks.add(w.work_key);
         }
 
         // 1.5 归一后的类型跟着 tags_json 重算：`work_tags` 只在这一个写入点产生，
@@ -1954,17 +2090,10 @@ export function mergeLibrarySnapshot(
         const findByAliasStmt = conn.prepare('SELECT actor_id FROM actor_aliases WHERE alias_norm = ?');
         const findActorByIdStmt = conn.prepare('SELECT * FROM actors WHERE actor_id = ?');
         const findActorByNameStmt = conn.prepare('SELECT actor_id FROM actors WHERE canonical_name = ?');
-        const insertActorStmt = conn.prepare(`
-            INSERT INTO actors (actor_id, canonical_name, avatar_url, avatar_sig, avatar_source, bio_json, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
-        `);
-        const updateActorStmt = conn.prepare(`
-            UPDATE actors SET
-                canonical_name = ?, avatar_url = ?, avatar_sig = ?, avatar_source = ?, bio_json = ?, updated_at = ?
-            WHERE actor_id = ?
-        `);
 
         const actorIdMap = new Map<string, string>();
+        /** 本次合并中新建出来的 localId，用于「名字兜底别命中自己刚插的那条」 */
+        const insertedThisRun = new Set<string>();
 
         for (const a of Array.isArray(incoming.actors) ? incoming.actors : []) {
             if (!a?.actor_id) continue;
@@ -2010,36 +2139,42 @@ export function mergeLibrarySnapshot(
                     const hit = findActorByNameStmt.get(a.canonical_name) as { actor_id: string } | undefined;
                     localId = hit?.actor_id;
                 }
+                /**
+                 * ⚠️ 名字兜底的**本意是认出本地早就存在的同一个人**（种子表、之前抓过的），
+                 * 不是把"名字恰好相同的两条"并成一条 —— 库里有两条 `???`（抓取失败的占位名），
+                 * 按名兜底会把两个不同的人合成一条，作品归属跟着错乱（2026-12-04 实测 476→475）。
+                 * 判据：命中的那条如果是**本次刚插进来的**，说明它来自另一条快照记录，必须新建。
+                 */
+                if (localId && insertedThisRun.has(localId)) {
+                    localId = undefined;
+                }
             }
+
+            const row = a as unknown as Record<string, unknown>;
+            const present = actorColumns.filter((c) => row[c] !== undefined);
 
             if (localId) {
                 actorIdMap.set(a.actor_id, localId);
-                const existing = findActorByIdStmt.get(localId) as LibraryActorRow | undefined;
+                const existing = findActorByIdStmt.get(localId) as unknown as Record<string, unknown> | undefined;
                 if (existing) {
-                    const incomingNewer = (a.updated_at ?? 0) > (existing.updated_at ?? 0);
-                    const pick = <T>(cur: T | null, inc: T | null): T | null =>
-                        incomingNewer ? (inc ?? cur) : (cur ?? inc);
-                    updateActorStmt.run(
-                        incomingNewer && a.canonical_name ? a.canonical_name : existing.canonical_name,
-                        pick(existing.avatar_url, a.avatar_url ?? null),
-                        pick(existing.avatar_sig, a.avatar_sig ?? null),
-                        pick(existing.avatar_source, a.avatar_source ?? null),
-                        pick(existing.bio_json, a.bio_json ?? null),
-                        incomingNewer ? (a.updated_at ?? existing.updated_at) : (existing.updated_at ?? a.updated_at ?? null),
-                        localId,
-                    );
+                    const incomingNewer = ((row.updated_at as number) ?? 0) > ((existing.updated_at as number) ?? 0);
+                    const cols = present.filter((c) => c !== 'actor_id');
+                    const writer = rowWriter('actors', 'actor_id', present);
+                    if (writer.update && cols.length) {
+                        writer.update.run(
+                            ...cols.map((c) => toSqlValue(mergeActorColumn(c, existing[c], row[c], incomingNewer))),
+                            localId,
+                        );
+                    }
                 }
             } else {
-                insertActorStmt.run(
-                    a.actor_id,
-                    a.canonical_name || 'Unknown',
-                    a.avatar_url ?? null,
-                    a.avatar_sig ?? null,
-                    a.avatar_source ?? null,
-                    a.bio_json ?? null,
-                    a.updated_at ?? null,
+                // `canonical_name` 是 NOT NULL 且无默认值：坏包缺这一列时兜一个占位，别让整次合并回滚
+                const cols = present.includes('canonical_name') ? present : [...present, 'canonical_name'];
+                rowWriter('actors', 'actor_id', cols).insert.run(
+                    ...cols.map((c) => toSqlValue(c === 'canonical_name' ? row[c] || 'Unknown' : row[c])),
                 );
                 actorIdMap.set(a.actor_id, a.actor_id);
+                insertedThisRun.add(a.actor_id);
                 actorsCount += 1;
             }
         }
@@ -2152,12 +2287,63 @@ export function mergeLibrarySnapshot(
             }
         }
 
+        // 8. 解绑账：主人的裁定（"这个人不该在这部片里"）。只增不删 —— 本地已有的解绑不被包里的绑定抹掉。
+        const insertExclusionStmt = conn.prepare(
+            'INSERT OR IGNORE INTO work_actor_exclusions (work_key, actor_id, created_at) VALUES (?, ?, ?)',
+        );
+        for (const ex of Array.isArray(incoming.workActorExclusions) ? incoming.workActorExclusions : []) {
+            if (!ex?.work_key || !ex?.actor_id) continue;
+            const targetActorId = actorIdMap.get(ex.actor_id) ?? ex.actor_id;
+            if (!findActorByIdStmt.get(targetActorId)) continue;
+            const res = insertExclusionStmt.run(ex.work_key, targetActorId, ex.created_at ?? Date.now());
+            if (Number(res.changes) > 0) exclusionsCount += 1;
+        }
+
+        // 9. 合并账：拆出时唯一的依据。`merge_id` 是自增主键 ⇒ 不搬主键，按 (目标人, 来源别名, 时间) 查重。
+        const findMergeStmt = conn.prepare(
+            'SELECT 1 AS hit FROM actor_merges WHERE to_actor_id = ? AND from_alias_norm = ? AND created_at IS ?',
+        );
+        const insertMergeStmt = conn.prepare(`
+            INSERT INTO actor_merges (to_actor_id, from_name, from_alias_norm, work_keys_json, alias_norms_json, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+        `);
+        for (const m of Array.isArray(incoming.actorMerges) ? incoming.actorMerges : []) {
+            if (!m?.to_actor_id || !m?.from_alias_norm) continue;
+            const targetActorId = actorIdMap.get(m.to_actor_id) ?? m.to_actor_id;
+            if (!findActorByIdStmt.get(targetActorId)) continue;
+            if (findMergeStmt.get(targetActorId, m.from_alias_norm, m.created_at ?? null)) continue;
+            insertMergeStmt.run(
+                targetActorId,
+                m.from_name || m.from_alias_norm,
+                m.from_alias_norm,
+                m.work_keys_json || '[]',
+                m.alias_norms_json || '[]',
+                m.created_at ?? null,
+            );
+            mergesCount += 1;
+        }
+
+        // 10. 旧头像线索：sig 已在包里带了字节（`collectActorAvatarCandidateSigs`），这里只补行。
+        const insertCandidateStmt = conn.prepare(
+            'INSERT OR IGNORE INTO actor_avatar_candidates (actor_id, sig, source, created_at) VALUES (?, ?, ?, ?)',
+        );
+        for (const c of Array.isArray(incoming.actorAvatarCandidates) ? incoming.actorAvatarCandidates : []) {
+            if (!c?.actor_id || !c?.sig) continue;
+            const targetActorId = actorIdMap.get(c.actor_id) ?? c.actor_id;
+            if (!findActorByIdStmt.get(targetActorId)) continue;
+            const res = insertCandidateStmt.run(targetActorId, c.sig, c.source ?? null, c.created_at ?? null);
+            if (Number(res.changes) > 0) candidatesCount += 1;
+        }
+
         return {
             works: worksCount,
             actors: actorsCount,
             aliases: aliasesCount,
             workActors: workActorsCount,
             hits: hitsCount,
+            exclusions: exclusionsCount,
+            merges: mergesCount,
+            avatarCandidates: candidatesCount,
         };
     });
 }

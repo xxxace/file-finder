@@ -3,7 +3,6 @@ import crypto from 'node:crypto';
 import * as fsasync from 'node:fs/promises';
 import path from 'node:path';
 import config from '../config';
-import { ALIAS_MAP } from './assistant/gfriends';
 import type { HitRecord } from './assistant/hits';
 import { normalizeActorName } from './assistant/textNormalize';
 import { rebuildWorkTagsInConn } from './libraryTags';
@@ -268,47 +267,42 @@ export function enqueueLibraryWrite<T>(fn: () => T | Promise<T>): Promise<T> {
     return next;
 }
 
-/** 将 gfriends.ts 的 ALIAS_MAP 幂等写入 actors + actor_aliases (source = 'seed') */
-function seedAliasMap(conn: DatabaseSync): void {
-    const now = Date.now();
-    const findAliasStmt = conn.prepare('SELECT actor_id FROM actor_aliases WHERE alias_norm = ?');
-    const findActorByNameStmt = conn.prepare('SELECT actor_id FROM actors WHERE canonical_name = ?');
-    const insertActorStmt = conn.prepare(
-        'INSERT INTO actors (actor_id, canonical_name, updated_at) VALUES (?, ?, ?)'
-    );
-    const insertAliasStmt = conn.prepare(
-        "INSERT OR IGNORE INTO actor_aliases (alias_norm, alias_raw, actor_id, source, created_at) VALUES (?, ?, ?, 'seed', ?)"
-    );
+/**
+ * 清掉「只由别名表种下、没有任何作品」的演员。
+ *
+ * 背景（2026-12-04 主人裁定）：`initLibraryDb` 曾把 `ALIAS_MAP` 的 11 个标准名直接写进
+ * `actors` + `actor_aliases` 当占位锚点。结果是**空库打开时也躺着 11 个没有作品的演员** ——
+ * 主人要的是"第一次打开就是白纸"，不要这种占位。
+ *
+ * 别名归并**不受影响**：`ALIAS_MAP` 仍然在代码里，`matchGfriends`（头像候选展开）和
+ * `actorMatch`（等价组）都直接用它，两者都不读库里的 seed 行。
+ *
+ * 判据（四条全部满足才删，宁可留也不误删）：
+ * ① 没有任何作品；② 没有任何站点引用；③ 别名全部来自 `seed`；
+ * ④ 没有被解绑账 / 合并账 / 旧头像引用。
+ * **有作品的种子演员保留** —— 它们已经是真实数据，删了会让作品挂空。
+ */
+function purgeSeedOnlyActors(conn: DatabaseSync): void {
+    const rows = conn
+        .prepare(`
+            SELECT a.actor_id FROM actors a
+            WHERE NOT EXISTS (SELECT 1 FROM work_actors w WHERE w.actor_id = a.actor_id)
+              AND NOT EXISTS (SELECT 1 FROM actor_site_refs r WHERE r.actor_id = a.actor_id)
+              AND NOT EXISTS (SELECT 1 FROM work_actor_exclusions e WHERE e.actor_id = a.actor_id)
+              AND NOT EXISTS (SELECT 1 FROM actor_merges m WHERE m.to_actor_id = a.actor_id)
+              AND NOT EXISTS (SELECT 1 FROM actor_avatar_candidates c WHERE c.actor_id = a.actor_id)
+              AND EXISTS (SELECT 1 FROM actor_aliases al WHERE al.actor_id = a.actor_id AND al.source = 'seed')
+              AND NOT EXISTS (SELECT 1 FROM actor_aliases al WHERE al.actor_id = a.actor_id AND al.source != 'seed')
+        `)
+        .all() as Array<{ actor_id: string }>;
+    if (!rows.length) return;
 
+    const delAlias = conn.prepare('DELETE FROM actor_aliases WHERE actor_id = ?');
+    const delActor = conn.prepare('DELETE FROM actors WHERE actor_id = ?');
     runInTransaction(conn, () => {
-        for (const [aliasRaw, canonicalName] of Object.entries(ALIAS_MAP)) {
-            const canonTrimmed = canonicalName.trim();
-            const aliasTrimmed = aliasRaw.trim();
-            if (!canonTrimmed) continue;
-
-            const canonNorm = normalizeActorName(canonTrimmed);
-            const aliasNorm = normalizeActorName(aliasTrimmed);
-
-            let actorId: string | undefined;
-            if (canonNorm) {
-                const byAlias = findAliasStmt.get(canonNorm) as { actor_id: string } | undefined;
-                actorId = byAlias?.actor_id;
-            }
-            if (!actorId) {
-                const byName = findActorByNameStmt.get(canonTrimmed) as { actor_id: string } | undefined;
-                actorId = byName?.actor_id;
-            }
-            if (!actorId) {
-                actorId = crypto.randomUUID();
-                insertActorStmt.run(actorId, canonTrimmed, now);
-            }
-
-            if (canonNorm) {
-                insertAliasStmt.run(canonNorm, canonTrimmed, actorId, now);
-            }
-            if (aliasNorm) {
-                insertAliasStmt.run(aliasNorm, aliasTrimmed, actorId, now);
-            }
+        for (const r of rows) {
+            delAlias.run(r.actor_id);
+            delActor.run(r.actor_id);
         }
     });
 }
@@ -500,7 +494,9 @@ export async function initLibraryDb(dataDir?: string): Promise<void> {
         const conn = openSqliteConnection(LIBRARY_DB_PATH);
         db = conn;
 
-        seedAliasMap(conn);
+        // 别名表**不再种进库**（2026-12-04 主人裁定：空库打开就该是白纸）；
+        // 顺手清掉旧版本留下的、没有任何作品的占位演员。
+        purgeSeedOnlyActors(conn);
         await migrateLegacyAssistantHits(targetDir, conn);
         await migrateLegacyJavbusActresses(targetDir, conn);
 

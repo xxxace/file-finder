@@ -198,6 +198,7 @@ import { anchorOf, openCover, pickFileName } from '@/views/FileFinder/openCover'
 import { sleepVoices, voices } from './voices';
 import useNotify from '@/hooks/useNotify';
 import { thumbUrl } from '@/utils/thumb';
+import { useDataStamp } from '@/utils/dataFresh';
 import { extractDominantHue, generatePaperStyle } from './extractColor';
 import type { PaperStyle } from './extractColor';
 
@@ -842,6 +843,11 @@ let idleTimer: number | null = null;
 let disposed = false;
 let loaded = false;
 
+/** 数据版本信号：导入/还原后 +1，见 `utils/dataFresh.ts` */
+const dataStamp = useDataStamp();
+/** 我这份池子是在哪个版本下取的 */
+let loadedStamp = dataStamp.value;
+
 function disposeIdle() {
     closeInspect();
     idleTimer = null;
@@ -888,13 +894,26 @@ onActivated(() => {
         window.clearTimeout(idleTimer);
         idleTimer = null;
     }
+    /**
+     * 导入 / 还原 / 合并把缓存整体换过 ⇒ 整包重来（不是只换池子）。
+     * 原来这里只走 `syncPool()`，换了池子但**屏幕上这一包的卡片还是旧的**，
+     * 用户就会觉得"拆出来的还是原来那些"，非得重启应用（2026-12-04 报的问题）。
+     */
+    if (dataStamp.value !== loadedStamp) {
+        loadedStamp = dataStamp.value;
+        disposed = false;
+        void load();
+        return;
+    }
     if (disposed) {
         disposed = false;
+        loadedStamp = dataStamp.value;
         void load();
         return;
     }
     if (!loaded) {
         loaded = true;
+        loadedStamp = dataStamp.value;
         void load();
         return;
     }

@@ -53,6 +53,23 @@
             </span>
         </button>
     </div>
+
+    <!-- 导入进度：导入期间盖住整屏、不许误触（还原是整份替换缓存，中途再点一次会打架）。
+         z-index 明确压过 naive 的 dialog（默认 2000）—— 确认框虽然已经关掉，
+         但保险起见别让它再有翻上来的机会。 -->
+    <n-modal
+        :show="showProgress"
+        :mask-closable="false"
+        :close-on-esc="false"
+        :z-index="4000"
+        transform-origin="center"
+    >
+        <n-card size="small" :bordered="false" class="ip-card">
+            <div class="ip-title">{{ progressTitle }}</div>
+            <n-progress type="line" :percentage="progressPct" :show-indicator="false" :height="4" />
+            <div class="ip-detail">{{ progressDetail }}</div>
+        </n-card>
+    </n-modal>
 </template>
 
 <script setup lang="ts">
@@ -65,14 +82,15 @@
  * 宿主的整页 spin 不再被这些动作点亮：按钮自己的 loading 转圈已经足够表达"在做"，
  * 且防止了「转着圈还能再点一次」。
  */
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { ipcRenderer } from 'electron';
-import { NIcon, NSpin, NSwitch } from 'naive-ui';
+import { NIcon, NCard, NModal, NProgress, NSpin, NSwitch } from 'naive-ui';
 import { ArchiveOutline, CloudDownloadOutline, FolderOpenOutline, GitMergeOutline } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
 import useConfirm from '@/hooks/useConfirm';
 import { refreshIndex } from '@/views/FileFinder/playlist';
-import { API_BASE, postAction } from '@/utils/request';
+import { API_BASE, getAction, postAction } from '@/utils/request';
+import { markDataChanged } from '@/utils/dataFresh';
 
 const emit = defineEmits<{ migrated: [] }>();
 
@@ -84,6 +102,75 @@ const bulkLoading = ref(false);
 const includePreviews = ref(true);
 /** 还原/合并期间的本地忙碌位（原来点亮宿主页的整页 spin，抽离后自己管自己） */
 const busy = ref(false);
+
+/**
+ * 导入进度。
+ *
+ * 为什么要它：一份全量包有几千张图，逐帧写进 bin 要几十秒。原来界面上只有按钮里一个小转圈，
+ * 用户分不清"在干活"和"卡死了"。进度来自服务端 `/importProgress`，**是真数字不是假动画**。
+ */
+interface ImportProgress {
+    active: boolean;
+    phase: string;
+    done: number;
+    total: number;
+    message?: string;
+}
+const importProgress = ref<ImportProgress | null>(null);
+const showProgress = computed(() => importProgress.value?.active === true);
+
+const PHASE_LABEL: Record<string, string> = {
+    reading: '正在校验备份包',
+    cache: '正在替换扫描缓存',
+    images: '正在导入封面',
+    library: '正在并入作品与演员资料',
+};
+
+const progressTitle = computed(() => {
+    const phase = importProgress.value?.phase ?? '';
+    return PHASE_LABEL[phase] ?? '正在导入';
+});
+
+const progressDetail = computed(() => {
+    const p = importProgress.value;
+    if (!p) return '';
+    if (p.phase === 'images' && p.total) return `${p.done} / ${p.total} 张`;
+    if (p.phase === 'cache' && p.total) return `${p.total} 个目录`;
+    return '完成后会自动继续下一步';
+});
+
+const progressPct = computed(() => {
+    const p = importProgress.value;
+    if (!p) return 0;
+    if (p.phase === 'library') return 100;
+    if (!p.total) return 0;
+    // 留 1% 给最后一步，避免进度条先跑满再干等
+    return Math.min(99, Math.round((p.done / p.total) * 100));
+});
+
+let pollTimer: number | null = null;
+
+const stopPolling = () => {
+    if (pollTimer !== null) {
+        window.clearInterval(pollTimer);
+        pollTimer = null;
+    }
+};
+
+const pollProgress = async () => {
+    try {
+        const res = await getAction(API_BASE + '/importProgress') as { progress?: ImportProgress };
+        if (res?.progress) importProgress.value = res.progress;
+    } catch {
+        // 轮询失败不该打断导入本身；下一拍再试
+    }
+};
+
+const startPolling = () => {
+    stopPolling();
+    void pollProgress();
+    pollTimer = window.setInterval(() => void pollProgress(), 300);
+};
 
 /** 主进程两个「选路径」通道的返回约定（见 electron/main/index.ts） */
 type PickResult = { canceled: boolean; filePath: string };
@@ -108,10 +195,18 @@ const handleBackupToFile = async () => {
     // n-button 的 `loading` 自带禁用 ⇒ 不用另写 `:disabled`，也就不会出现「转着圈还能再点一次」
     backupLoading.value = true;
     try {
-        await postAction(API_BASE + '/backupToFile', { path: file, includePreviews: includePreviews.value });
-        notify('success', '成功', `已备份到 ${file}`)
+        const res = await postAction(API_BASE + '/backupToFile', { path: file, includePreviews: includePreviews.value }) as {
+            manifest?: { warnings?: string[] };
+        };
+        // 附属数据容错时包里会缺东西 ⇒ 必须说出来，不能只报"已备份"（否则用户以为完整）
+        const warnings = res?.manifest?.warnings ?? [];
+        if (warnings.length) {
+            notify('warning', '已备份，但不完整', warnings.join('；'));
+        } else {
+            notify('success', '成功', `已备份到 ${file}`);
+        }
     } catch (err) {
-        notify('error', '错误', `备份失败：${err}`)
+        notify('error', '错误', `备份失败：${err}`);
     } finally {
         backupLoading.value = false;
     }
@@ -121,43 +216,57 @@ const handleBackupToFile = async () => {
  * 「从文件还原…」—— **整份顶掉**当前缓存，和「合并」是两件事。
  * （合并只增不删，所以它不弹确认；这一条是唯一会让记录消失的，必须问。）
  *
- * ⚠️ 文案的语气在这一版改了 —— 这是整份方案里最该改的一处：
- * 原来写的是"现在这些记录会不见"，那是**数据安全**的语言，会让人以为要丢东西。
- * 但缓存是**可重建的派生物**：丢了重扫一遍就回来了（苏格拉底那一问："缓存丢了会怎样？"）。
+ * ⚠️ 顺序：**先选文件，再确认**。反过来的话，用户在文件选择器里点了取消，
+ *    确认框已经没了、什么也没发生 —— 看起来就像"点了没反应"（2026-12-04 反馈）。
+ *
+ * ⚠️ 确认框**不能等导入结束**（那正是上一版被压住的原因）：
+ *    把导入的 Promise 交给 `onPositiveClick` 会让 naive 一直把确认框压在最上层，
+ *    我们自己的进度遮罩就被它盖住了。这里点确认 = 放行并关框，进度交给遮罩表达。
+ *
+ * 文案的语气在这一版改过 —— 原来写的是"现在这些记录会不见"，那是**数据安全**的语言，
+ * 会让人以为要丢东西。但缓存是**可重建的派生物**：丢了重扫一遍就回来了。
  * 所以真正的代价不是"丢数据"，是**你花在读移动硬盘上的时间**。
- * 把代价说成"要重新读多少"，用户才能判断"值不值得点"，
- * 也才和他最在意的最高优先级（减少对移动硬盘的读写）接得上。
  */
-const handleRestoreFromFile = () => {
+const handleRestoreFromFile = async () => {
+    const file = await pickPath('pickCacheOpenPath');
+    if (!file) return;
+
+    const confirmText = `这份备份会整体替换当前缓存库：${file}`
+        + '。替换后，本机独有的目录记录要重新读一遍移动硬盘才能回来。'
+        + '还原前会自动留一份快照（数据目录里的 cache-before-restore.sqlite），还原后立即生效、不用重启。'
+        + '备份包里的图片、作品与演员资料（含类型归一、移出演员墙的标记）、收藏夹、刮削命中记录与站点规则会增量并入（只补不删）。';
+
     dialog.warning({
-        title: '从文件还原（选那个 .ffbak 备份包）',
-        content: '会用你选中的备份文件整体替换当前缓存库。替换后，本机独有的目录记录要重新读一遍移动硬盘才能回来。'
-            + '还原前会自动留一份快照（数据目录里的 cache-before-restore.sqlite），还原后立即生效、不用重启。'
-            + '备份包里的图片、收藏夹、刮削命中记录与站点规则会只增不删地并进来（本地已有的不动）。',
-        positiveText: '选择文件并还原',
+        title: '从文件还原',
+        content: confirmText,
+        positiveText: '开始还原',
         negativeText: '取消',
         maskClosable: false,
-        // 返回 Promise 让 naive-ui 把按钮切成 loading 状态 ——
-        // 还原要复制一份十几 MB 的库再整库重读，一两秒是常态，
-        // 不返回的话按钮点完就像没反应，用户会再点一次
         onPositiveClick() {
-            return onRestoreFromFile()
+            void onRestoreFromFile(file);
         }
     })
 }
 
-const onRestoreFromFile = async () => {
-    const file = await pickPath('pickCacheOpenPath');
-    if (!file) return;
+const onRestoreFromFile = async (file: string) => {
 
     busy.value = true;
     let ok = false;
     let merged = '';
+    let libraryError = '';
+    // 立刻把遮罩立起来：等第一个轮询回来（约 300ms）才显示，用户会以为"点了没反应"
+    importProgress.value = { active: true, phase: 'reading', done: 0, total: 0 };
+    startPolling();
     try {
         const r = await postAction(API_BASE + '/restoreFromFile', { path: file }) as {
             playlists?: number; playlistItems?: number; siteRules?: number;
+            library?: { works: number; actors: number };
+            libraryError?: string;
         };
         const parts: string[] = [];
+        if (r?.library) {
+            parts.push(`并入 ${r.library.works} 部作品 / ${r.library.actors} 个演员`);
+        }
         if (r?.playlists || r?.playlistItems) {
             parts.push(`并入 ${r.playlists ?? 0} 个收藏夹 / ${r.playlistItems ?? 0} 个条目`);
         }
@@ -165,16 +274,26 @@ const onRestoreFromFile = async () => {
             parts.push(`并入 ${r.siteRules} 条站点规则`);
         }
         merged = parts.length ? `；${parts.join('，')}` : '';
+        libraryError = r?.libraryError ?? '';
         ok = true;
     } catch (err) {
         // 服务端在还原失败时已经尽力回滚过了，错误文案里会写明"已回滚"还是"回滚也失败"
         notify('error', '还原失败', `${err}`)
     } finally {
+        stopPolling();
+        importProgress.value = null;
         busy.value = false;
     }
 
     if (!ok) return;
-    notify('success', '已还原', `缓存已整份替换${merged}`)
+    // 缓存与资料都换了 ⇒ 所有在内存里存着快照的页面（3D 漫游 / 拆卡包 / …）必须作废旧数据
+    markDataChanged();
+    if (libraryError) {
+        // 缓存换成功了但资料库没进来 —— 这必须说，否则"已还原"是假话
+        notify('warning', '缓存已还原，资料库未并入', libraryError)
+    } else {
+        notify('success', '已还原', `缓存已整份替换${merged}`)
+    }
     // 还原换的是库内容，没换"插着哪些盘" ⇒ 宿主重取列表时**不重探盘符**。
     // 收藏夹也可能被并进来了 ⇒ 重取索引（星标 / 货架的数字都读它）
     void refreshIndex().catch(() => undefined);
@@ -191,20 +310,34 @@ const handleMergeCache = async () => {
 
     busy.value = true;
     bulkLoading.value = true;
-    let result: { added: number; replaced: number; skipped: number; siteRules?: number } | null = null;
+    let result: {
+        added: number; replaced: number; skipped: number; siteRules?: number;
+        library?: { works: number; actors: number };
+        libraryError?: string;
+    } | null = null;
+    importProgress.value = { active: true, phase: 'reading', done: 0, total: 0 };
+    startPolling();
     try {
         result = await postAction(API_BASE + '/mergeCache', { path: file });
     } catch (err) {
         notify('error', '合并失败', `${err}`)
     } finally {
+        stopPolling();
+        importProgress.value = null;
         busy.value = false;
         bulkLoading.value = false;
     }
 
     if (!result) return;
+    markDataChanged();
     const ruleTip = result.siteRules ? `，并入 ${result.siteRules} 条站点规则` : '';
-    notify('success', '合并完成',
-        `新增 ${result.added} 条、覆盖 ${result.replaced} 条、跳过 ${result.skipped} 条${ruleTip}`)
+    const libTip = result.library ? `，并入 ${result.library.works} 部作品 / ${result.library.actors} 个演员` : '';
+    if (result.libraryError) {
+        notify('warning', '缓存已合并，资料库未并入', result.libraryError)
+    } else {
+        notify('success', '合并完成',
+            `新增 ${result.added} 条、覆盖 ${result.replaced} 条、跳过 ${result.skipped} 条${ruleTip}${libTip}`)
+    }
     emit('migrated');
 }
 
@@ -284,5 +417,25 @@ const openDataDir = async () => {
 .mi-desc {
     font-size: var(--ff-fs-meta);
     color: var(--ff-text-2);
+}
+</style>
+
+<style>
+/* n-modal 的内容 teleport 到 body ⇒ 拿不到 scoped 作用域，所以这段不带 scoped，
+   靠 .ip-* 前缀隔离（同项目其他浮层的处理方式）。颜色一律继承，不写色值。 */
+.ip-card {
+    width: 300px;
+}
+
+.ip-title {
+    font-size: 14px;
+    font-weight: 500;
+    margin-bottom: 12px;
+}
+
+.ip-detail {
+    margin-top: 10px;
+    font-size: 12px;
+    opacity: 0.6;
 }
 </style>

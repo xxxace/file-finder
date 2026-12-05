@@ -78,6 +78,7 @@ import { assetUrl } from '@/utils/thumb';
 import { openInFiles } from '@/views/FileFinder/target';
 import { openCover } from '@/views/FileFinder/openCover';
 import useNotify from '@/hooks/useNotify';
+import { useDataStamp } from '@/utils/dataFresh';
 
 const router = useRouter();
 const notify = useNotify();
@@ -106,6 +107,11 @@ let idleTimer: ReturnType<typeof setTimeout> | null = null;
 let disposed = false;
 /** 在途请求序号：注销后必须作废旧请求，否则它晚一步回来会把 covers 填回去、在后台偷偷重建 WebGL */
 let loadSeq = 0;
+
+/** 数据版本信号：导入/还原后 +1，见 `utils/dataFresh.ts` */
+const dataStamp = useDataStamp();
+/** 我这份 covers 是在哪个版本下加载的 */
+let loadedStamp = dataStamp.value;
 
 function shuffle<T>(arr: T[]): T[] {
     const res = [...arr];
@@ -245,6 +251,8 @@ function disposeIdle() {
 onMounted(() => {
     void loadDisks();
     void loadAllCovers();
+    // 首次加载拿到的就是当时最新的数据 ⇒ 游标对齐，避免切页回来白重拉一次
+    loadedStamp = dataStamp.value;
 });
 
 onDeactivated(() => {
@@ -256,6 +264,18 @@ onActivated(() => {
     if (idleTimer) {
         clearTimeout(idleTimer);
         idleTimer = null;
+    }
+    /**
+     * 导入 / 还原 / 合并把缓存整体换过 ⇒ **不管有没有被回收都要重拉**。
+     * 原来只在 `disposed` 时重拉，于是"导入完切过来看"还是旧封面，得关掉应用再开
+     * （2026-12-04 报的问题）。判据是版本号变了，不是"隔了多久"。
+     */
+    if (dataStamp.value !== loadedStamp) {
+        loadedStamp = dataStamp.value;
+        disposed = false;
+        void loadDisks();
+        void loadAllCovers(selectedSerial.value || undefined);
+        return;
     }
     // 首次进入也会触发 onActivated：那时 disposed=false，不会重复拉一次数据
     if (disposed) {

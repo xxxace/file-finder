@@ -16,8 +16,13 @@ import {
     listActors,
     getActorDetail,
     collectActorAvatarSigs,
+    collectActorAvatarCandidateSigs,
     exportLibrarySnapshot,
     mergeLibrarySnapshot,
+    setActorGender,
+    setActorWallHidden,
+    setActorAvatarSkip,
+    unlinkWorkActor,
     type LibraryBackupSnapshot,
 } from '../electron/server/libraryRepo';
 import { inventoryRedundantStorage, purgeRedundantStorage } from '../electron/server/storageCleanup';
@@ -195,7 +200,16 @@ test('3. mergeAuxiliaryBackupData and mergeLibrarySnapshot safely handle absent 
         assert.equal(auxRes.playlists, 0);
 
         const emptyMerge = await mergeLibrarySnapshot(undefined as unknown as LibraryBackupSnapshot);
-        assert.deepEqual(emptyMerge, { works: 0, actors: 0, aliases: 0, workActors: 0, hits: 0 });
+        assert.deepEqual(emptyMerge, {
+            works: 0,
+            actors: 0,
+            aliases: 0,
+            workActors: 0,
+            hits: 0,
+            exclusions: 0,
+            merges: 0,
+            avatarCandidates: 0,
+        });
     } finally {
         await closeLibraryDb();
         await fs.rm(dir, { recursive: true, force: true });
@@ -273,5 +287,87 @@ test('4. .ffbak backup, restoreFromFile, and mergeCache preserve library.sqlite 
         await closeCacheDb();
         await fs.rm(dirSrc, { recursive: true, force: true }).catch(() => {});
         await fs.rm(dirDst, { recursive: true, force: true }).catch(() => {});
+    }
+});
+
+test('5. 换机恢复保住 actors 的三列（性别/移出/跳过头像）与三张账（解绑/合并/旧头像）', async () => {
+    const dirA = await fs.mkdtemp(path.join(os.tmpdir(), 'ff-stage2-take-a-'));
+    const dirB = await fs.mkdtemp(path.join(os.tmpdir(), 'ff-stage2-take-b-'));
+    const countRows = (sql: string): number =>
+        (getLibraryDb().prepare(sql).get() as { n: number }).n;
+    try {
+        await initLibraryDb(dirA);
+        await upsertWorkAndActors({
+            workKey: 'TAKE-001',
+            title: 'Take 001',
+            actors: [{ name: '甲' }, { name: '乙' }],
+            metaSource: 'javbus',
+            markMetaComplete: true,
+        });
+        const jia = listActors().find((a) => a.canonicalName === '甲');
+        const yi = listActors().find((a) => a.canonicalName === '乙');
+        assert.ok(jia && yi);
+
+        // 换两次头像 ⇒ 第一张进「用过的头像」；之后才标"别抓"，否则设头像会把 skip 清掉
+        await updateActorAvatar(jia.actorId, { avatarSig: makeSig('jia-old'), avatarSource: 'disk' });
+        await updateActorAvatar(jia.actorId, { avatarSig: makeSig('jia-new'), avatarSource: 'disk' });
+        await setActorAvatarSkip(jia.actorId, true);
+        await setActorGender(jia.actorId, 'female');
+        await setActorWallHidden(jia.actorId, true);
+
+        // 解绑账：乙不该在这部片里
+        await unlinkWorkActor('TAKE-001', yi.actorId);
+
+        // 合并账：丙合并进甲
+        await upsertWorkAndActors({
+            workKey: 'TAKE-002',
+            title: 'Take 002',
+            actors: [{ name: '丙' }],
+            metaSource: 'javbus',
+            markMetaComplete: true,
+        });
+        const bing = listActors().find((a) => a.canonicalName === '丙');
+        assert.ok(bing);
+        await mergeActors(bing.actorId, jia.actorId);
+
+        const before = {
+            exclusions: countRows('SELECT COUNT(*) n FROM work_actor_exclusions'),
+            merges: countRows('SELECT COUNT(*) n FROM actor_merges'),
+            candidates: countRows('SELECT COUNT(*) n FROM actor_avatar_candidates'),
+        };
+        assert.ok(before.exclusions >= 1, '解绑账必须产生');
+        assert.ok(before.merges >= 1, '合并账必须产生');
+        assert.ok(before.candidates >= 1, '旧头像必须记下来');
+
+        const snapshot = exportLibrarySnapshot();
+        assert.ok(snapshot.workActorExclusions.length >= 1);
+        assert.ok(snapshot.actorMerges.length >= 1);
+        assert.ok(snapshot.actorAvatarCandidates.length >= 1);
+        assert.ok(collectActorAvatarCandidateSigs().size >= 1, '旧头像的字节也要进包');
+
+        await closeLibraryDb();
+
+        // B 机：全新空库
+        await initLibraryDb(dirB);
+        const res = await mergeLibrarySnapshot(snapshot);
+        assert.equal(res.exclusions, before.exclusions);
+        assert.equal(res.merges, before.merges);
+        assert.equal(res.avatarCandidates, before.candidates);
+
+        const restored = getLibraryDb()
+            .prepare("SELECT gender, wall_hidden, avatar_skip FROM actors WHERE canonical_name = '甲'")
+            .get() as { gender: string; wall_hidden: number; avatar_skip: number } | undefined;
+        assert.ok(restored, '甲必须被恢复');
+        assert.equal(restored.gender, 'female', '性别不能退回 unknown（否则男演员会跑上墙）');
+        assert.equal(restored.wall_hidden, 1, '移出演员墙的裁定不能丢');
+        assert.equal(restored.avatar_skip, 1, '跳过抓头像的裁定不能丢');
+
+        assert.equal(countRows('SELECT COUNT(*) n FROM work_actor_exclusions'), before.exclusions);
+        assert.equal(countRows('SELECT COUNT(*) n FROM actor_merges'), before.merges);
+        assert.equal(countRows('SELECT COUNT(*) n FROM actor_avatar_candidates'), before.candidates);
+    } finally {
+        await closeLibraryDb();
+        await fs.rm(dirA, { recursive: true, force: true }).catch(() => {});
+        await fs.rm(dirB, { recursive: true, force: true }).catch(() => {});
     }
 });

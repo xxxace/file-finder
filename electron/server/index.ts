@@ -39,6 +39,7 @@ import {
 } from './nedb';
 import { BEFORE_RESTORE_LIBRARY_PATH, closeLibraryDb, initLibraryDb, snapshotLibraryTo } from './libraryDb';
 import {
+    collectActorAvatarCandidateSigs,
     collectActorAvatarSigs,
     exportLibrarySnapshot,
     mergeLibrarySnapshot,
@@ -1686,6 +1687,8 @@ export async function runBackupToFile(
         siteRules: number;
         libraryWorks?: number;
         libraryActors?: number;
+        /** 有哪一项没导出来。非空 = 这份包不完整，界面必须显示出来 */
+        warnings?: string[];
     };
 }> {
     if (binStoreFailed()) {
@@ -1699,30 +1702,53 @@ export async function runBackupToFile(
 
     const cacheEntries = await exportAllCacheDocs();
 
+    /**
+     * 附属数据是"顺带搬"的，缺了不该让整次备份失败；但**不能静默** —— 否则用户以为备份完整。
+     * 收集成 warning 一起回给界面，让缺口看得见。
+     */
+    const warnings: string[] = [];
+    const softFail = (what: string, e: unknown) => {
+        warnings.push(`${what}未能导出（${e instanceof Error ? e.message : String(e)}）`);
+    };
+
     let disks: Record<string, unknown> = {};
     try {
         disks = await readRegistry();
-    } catch { /* 保持空对象 */ }
+    } catch (e) {
+        softFail('盘注册表', e);
+    }
 
     let playlists: Playlist[] = [];
     try {
         playlists = await loadPlaylists(dataDir);
-    } catch { /* 保持空数组 */ }
+    } catch (e) {
+        softFail('收藏夹', e);
+    }
 
     let hits: HitRecord[] = [];
     try {
         hits = await exportActiveHits(dataDir);
-    } catch { /* 保持空数组 */ }
+    } catch (e) {
+        softFail('命中记录', e);
+    }
 
     let siteRules: SiteRule[] = [];
     try {
         siteRules = await loadRules(dataDir);
-    } catch { /* 保持空数组 */ }
+    } catch (e) {
+        softFail('站点规则', e);
+    }
 
     let librarySnapshot: LibraryBackupSnapshot | undefined;
     try {
         librarySnapshot = exportLibrarySnapshot();
-    } catch { /* 领域库未就绪时忽略 */ }
+    } catch (e) {
+        // 拒绝打包：库是唯一不可再生的资产，导出一个不含资料的备份比导出失败更危险
+        // （和上面 binStoreFailed 同一个判据 —— "文件写出来了"不等于"数据都在"）
+        throw new Error(
+            `领域库快照失败，拒绝打包：否则会导出一个不含作品/演员/类型的备份。${e instanceof Error ? e.message : String(e)}`,
+        );
+    }
 
     const activeSigs = new Set<string>(cacheRefs.sigs);
     for (const pl of playlists) {
@@ -1731,6 +1757,10 @@ export async function runBackupToFile(
         }
     }
     for (const sig of collectActorAvatarSigs()) {
+        activeSigs.add(sig);
+    }
+    // 历史头像（换过的旧图）：只导候选表不导字节，恢复后那些行会指向不存在的图
+    for (const sig of collectActorAvatarCandidateSigs()) {
         activeSigs.add(sig);
     }
 
@@ -1757,6 +1787,7 @@ export async function runBackupToFile(
         siteRules: siteRules.length,
         libraryWorks: librarySnapshot?.works.length ?? 0,
         libraryActors: librarySnapshot?.actors.length ?? 0,
+        ...(warnings.length ? { warnings: [...warnings] } : {}),
     };
 
     async function* streamActiveImages(): AsyncGenerator<FfbakImageInput> {
@@ -1803,10 +1834,17 @@ async function backupToFile(req: Req, res: http.ServerResponse) {
 }
 
 /** 从 `.ffbak` 流式导入缺失图片到 `bin.sqlite`（批量事务写入，已有的跳过） */
-async function importFfbakBins(filePath: string, imagesOffset: number, binCount: number): Promise<number> {
+async function importFfbakBins(
+    filePath: string,
+    imagesOffset: number,
+    binCount: number,
+    onProgress?: (seen: number) => void,
+): Promise<number> {
     let added = 0;
+    let seen = 0;
     let batch: { name: string; buf: Buffer }[] = [];
     await streamFfbakImages(filePath, imagesOffset, binCount, async (entry) => {
+        seen += 1;
         const name = entry.kind === 't' ? thumbNameOf(entry.sigHex) : previewNameOf(entry.sigHex);
         if (!name || hasBin(name)) return;
         batch.push({ name, buf: entry.data });
@@ -1814,15 +1852,22 @@ async function importFfbakBins(filePath: string, imagesOffset: number, binCount:
         if (batch.length >= BIN_IMPORT_BATCH_SIZE) {
             await putBinsBatch(batch);
             batch = [];
+            onProgress?.(seen);
         }
     });
     if (batch.length > 0) {
         await putBinsBatch(batch);
     }
+    onProgress?.(seen);
     return added;
 }
 
-/** 并入附属元数据：盘注册表（只补缺）、收藏夹（只增不删）、命中记录（只增不删）、站点规则（只增不删）、领域库（增量合并） */
+/**
+ * 并入附属元数据：盘注册表（只补缺）、收藏夹（只增不删）、命中记录（只增不删）、站点规则（只增不删）、领域库（增量合并）。
+ *
+ * 领域库失败**不抛**（缓存已经替换完了，抛错会让用户以为整体失败），但把错误回传出去 —— 静默才是真问题：
+ * "还原完成"四个字下面资料其实是空的，用户永远不会发现。
+ */
 export async function mergeAuxiliaryBackupData(
     dataDir: string,
     opts: {
@@ -1833,7 +1878,15 @@ export async function mergeAuxiliaryBackupData(
         library?: unknown;
         snapshotBeforeLibraryMerge?: boolean;
     },
-): Promise<{ playlists: number; playlistItems: number; hitsAdded: number; hitsUpdated: number; siteRules: number }> {
+): Promise<{
+    playlists: number;
+    playlistItems: number;
+    hitsAdded: number;
+    hitsUpdated: number;
+    siteRules: number;
+    library?: { works: number; actors: number; exclusions: number; merges: number; avatarCandidates: number };
+    libraryError?: string;
+}> {
     if (opts.disks) {
         await mergeRegistryMissing(opts.disks);
     }
@@ -1865,6 +1918,8 @@ export async function mergeAuxiliaryBackupData(
         }
     }
 
+    let libraryResult: { works: number; actors: number; exclusions: number; merges: number; avatarCandidates: number } | undefined;
+    let libraryError: string | undefined;
     if (opts.library && typeof opts.library === 'object') {
         if (opts.snapshotBeforeLibraryMerge) {
             try {
@@ -1874,8 +1929,16 @@ export async function mergeAuxiliaryBackupData(
             }
         }
         try {
-            await mergeLibrarySnapshot(opts.library as LibraryBackupSnapshot);
+            const merged = await mergeLibrarySnapshot(opts.library as LibraryBackupSnapshot);
+            libraryResult = {
+                works: merged.works,
+                actors: merged.actors,
+                exclusions: merged.exclusions,
+                merges: merged.merges,
+                avatarCandidates: merged.avatarCandidates,
+            };
         } catch (e) {
+            libraryError = e instanceof Error ? e.message : String(e);
             console.error('[backup] 领域库增量合并失败（缓存库已处理）:', e);
         }
     }
@@ -1886,13 +1949,72 @@ export async function mergeAuxiliaryBackupData(
         hitsAdded: hitMerge.added,
         hitsUpdated: hitMerge.updated,
         siteRules: siteRulesAdded,
+        ...(libraryResult ? { library: libraryResult } : {}),
+        ...(libraryError ? { libraryError } : {}),
     };
+}
+
+/**
+ * 导入进度（「从文件还原」与「合并缓存」共用一份）。
+ *
+ * 为什么需要它：导入一份全量包要几十秒（3257 张图要逐帧写进 bin），
+ * 原来这个函数一条 await 到底、界面只有按钮上一个小转圈 —— 用户不知道是在干活还是卡死。
+ * 这里把阶段和已处理张数暴露出去，界面轮询着显示，**进度是真的，不是假动画**。
+ *
+ * ⚠️ 同一时刻只允许一份导入（`active` 即锁）：两个导入并发写 cache/bin 会互相覆盖。
+ */
+export type ImportPhase = 'idle' | 'reading' | 'cache' | 'images' | 'library' | 'done' | 'error';
+
+export interface ImportProgress {
+    active: boolean;
+    phase: ImportPhase;
+    /** 当前阶段已处理数（`images` 阶段 = 已读过的帧数，不是新增数） */
+    done: number;
+    total: number;
+    message?: string;
+}
+
+let importProgress: ImportProgress = { active: false, phase: 'idle', done: 0, total: 0 };
+
+export function getImportProgress(): ImportProgress {
+    return { ...importProgress };
+}
+
+function setImportProgress(patch: Partial<ImportProgress>): void {
+    importProgress = { ...importProgress, ...patch };
+}
+
+function assertNoImportInFlight(): void {
+    if (importProgress.active) {
+        throw new Error('已经有一份备份正在导入，等它结束再试（进度见备份面板）');
+    }
+}
+
+/**
+ * 包一层导入进度：进入即上锁、退出必解锁（成功或失败都要解，否则一次报错就再也不能导入）。
+ * 业务本体保持原样，只有阶段标记散落在里面 —— 这样不用为了加进度把整段代码重新缩进一遍。
+ */
+async function withImportProgress<T>(fn: () => Promise<T>): Promise<T> {
+    assertNoImportInFlight();
+    setImportProgress({ active: true, phase: 'reading', done: 0, total: 0, message: undefined });
+    try {
+        const result = await fn();
+        setImportProgress({ active: false, phase: 'done' });
+        return result;
+    } catch (e) {
+        setImportProgress({ active: false, phase: 'error', message: e instanceof Error ? e.message : String(e) });
+        throw e;
+    }
 }
 
 /**
  * 「从文件还原…」核心逻辑（仅支持 `.ffbak`）。
  */
 export async function runRestoreFromFile(dataDir: string, source: string) {
+    return withImportProgress(() => runRestoreFromFileInner(dataDir, source));
+}
+
+async function runRestoreFromFileInner(dataDir: string, source: string) {
     const format = await detectBackupFormat(source);
     if (format !== 'ffbak') {
         throw new Error('不是一份可用的备份包：仅支持 .ffbak 格式');
@@ -1916,6 +2038,7 @@ export async function runRestoreFromFile(dataDir: string, source: string) {
         throw new Error(`还原未开始：快照失败（${e}）。主库未被改动。`);
     }
 
+    setImportProgress({ phase: 'cache', done: 0, total: cacheEntries.length });
     try {
         await replaceAllCacheDocs(cacheEntries);
     } catch (e) {
@@ -1932,7 +2055,15 @@ export async function runRestoreFromFile(dataDir: string, source: string) {
         throw new Error(`还原失败，选中的文件不是一份可用的缓存库。${note}`);
     }
 
-    const addedImages = await importFfbakBins(source, ffbakVerified.imagesOffset, ffbakVerified.binCount);
+    setImportProgress({ phase: 'images', done: 0, total: ffbakVerified.binCount });
+    const addedImages = await importFfbakBins(
+        source,
+        ffbakVerified.imagesOffset,
+        ffbakVerified.binCount,
+        (seen) => setImportProgress({ done: seen }),
+    );
+
+    setImportProgress({ phase: 'library' });
 
     const aux = await mergeAuxiliaryBackupData(dataDir, {
         disks,
@@ -1952,6 +2083,8 @@ export async function runRestoreFromFile(dataDir: string, source: string) {
         hitsAdded: aux.hitsAdded,
         hitsUpdated: aux.hitsUpdated,
         siteRules: aux.siteRules,
+        library: aux.library,
+        libraryError: aux.libraryError,
     };
 }
 
@@ -2021,6 +2154,10 @@ async function mergeCacheDocList(incoming: SearchCache[]): Promise<{ added: numb
  * 「合并缓存…」核心逻辑（仅支持 `.ffbak`）。
  */
 export async function runMergeCache(dataDir: string, source: string) {
+    return withImportProgress(() => runMergeCacheInner(dataDir, source));
+}
+
+async function runMergeCacheInner(dataDir: string, source: string) {
     const format = await detectBackupFormat(source);
     if (format !== 'ffbak') {
         throw new Error('不是一份可用的备份包：仅支持 .ffbak 格式');
@@ -2038,9 +2175,18 @@ export async function runMergeCache(dataDir: string, source: string) {
     const hitsInPkg = ffbakVerified.meta.hits;
     const siteRulesInPkg = ffbakVerified.meta.siteRules;
 
+    setImportProgress({ phase: 'cache', done: 0, total: incoming.length });
     const { added, replaced, skipped } = await mergeCacheDocList(incoming);
-    const images = await importFfbakBins(source, ffbakVerified.imagesOffset, ffbakVerified.binCount);
 
+    setImportProgress({ phase: 'images', done: 0, total: ffbakVerified.binCount });
+    const images = await importFfbakBins(
+        source,
+        ffbakVerified.imagesOffset,
+        ffbakVerified.binCount,
+        (seen) => setImportProgress({ done: seen }),
+    );
+
+    setImportProgress({ phase: 'library' });
     const aux = await mergeAuxiliaryBackupData(dataDir, {
         disks,
         playlists: playlistsInPkg,
@@ -2061,6 +2207,8 @@ export async function runMergeCache(dataDir: string, source: string) {
         hitsAdded: aux.hitsAdded,
         hitsUpdated: aux.hitsUpdated,
         siteRules: aux.siteRules,
+        library: aux.library,
+        libraryError: aux.libraryError,
     };
 }
 
@@ -2516,6 +2664,11 @@ route('/backup', backup);
 route('/backupToFile', backupToFile);
 route('/restoreFromFile', restoreFromFile);
 route('/mergeCache', mergeCache);
+// 导入进度：界面在导入期间轮询它（`active` 同时充当并发锁）
+route('/importProgress', (req: Req, res: http.ServerResponse) => {
+    if (req.method?.toUpperCase() !== 'GET') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
+    return sendJson(res, { code: 200, progress: getImportProgress() });
+});
 route('/storage/inventory', async (_req: Req, res: http.ServerResponse) => {
     const inv = await inventoryRedundantStorage(config.userBasePath);
     sendJson(res, { code: 200, ...inv });

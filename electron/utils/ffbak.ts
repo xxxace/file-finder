@@ -27,6 +27,8 @@ export interface FfbakManifest {
     siteRules?: number;
     libraryWorks?: number;
     libraryActors?: number;
+    /** 有哪一项没导出来（附属数据容错时记录）。非空 = 这份包不完整 */
+    warnings?: string[];
 }
 
 export interface FfbakMetaBundle {

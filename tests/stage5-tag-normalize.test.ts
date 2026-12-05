@@ -178,12 +178,14 @@ test('快照合并：tags_json 变了，work_tags 跟着重算（唯一写入点
                     created_at: Date.now(),
                 },
             ],
-            workLocations: [],
             actors: [],
             actorAliases: [],
             actorSiteRefs: [],
             workActors: [],
             scrapeHits: [],
+            workActorExclusions: [],
+            actorMerges: [],
+            actorAvatarCandidates: [],
         } as unknown as LibraryBackupSnapshot;
 
         await mergeLibrarySnapshot(snapshot);
