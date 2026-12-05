@@ -35,11 +35,15 @@
                 </div>
             </div>
 
-            <div v-else-if="!actor" class="empty-card">
-                <div class="empty-title">找不到这位演员的资料</div>
-                <div class="empty-desc">可能已被合并或移除，返回演员墙查看最新列表。</div>
-                <button type="button" class="nav-btn" @click="emit('back')">返回演员墙</button>
-            </div>
+            <EmptyState
+                v-else-if="!actor"
+                title="找不到这位演员的资料"
+                desc="可能已被合并或移除，返回演员墙查看最新列表。"
+            >
+                <template #actions>
+                    <button type="button" class="nav-btn" @click="emit('back')">返回演员墙</button>
+                </template>
+            </EmptyState>
 
             <template v-else>
                 <section class="hero">
@@ -161,16 +165,21 @@
                         </div>
                     </div>
 
-                    <div v-if="!actor.works.length" class="empty-card">
-                        <div class="empty-title">暂无入库作品</div>
-                        <div class="empty-desc">当包含该演员的作品写入资料库后，会自动出现在这里。</div>
-                    </div>
+                    <EmptyState
+                        v-if="!actor.works.length"
+                        title="暂无入库作品"
+                        desc="当包含该演员的作品写入资料库后，会自动出现在这里。"
+                    />
 
-                    <div v-else-if="!filteredWorks.length" class="empty-card">
-                        <div class="empty-title">没有匹配的作品</div>
-                        <div class="empty-desc">试试换个番号或标题关键词，或者清空搜索查看全部关联作品。</div>
-                        <button type="button" class="nav-btn" @click="workQuery = ''">清空搜索</button>
-                    </div>
+                    <EmptyState
+                        v-else-if="!filteredWorks.length"
+                        title="没有匹配的作品"
+                        desc="试试换个番号或标题关键词，或者清空搜索查看全部关联作品。"
+                    >
+                        <template #actions>
+                            <button type="button" class="nav-btn" @click="workQuery = ''">清空搜索</button>
+                        </template>
+                    </EmptyState>
 
                     <div v-else class="works-grid">
                         <article v-for="w in filteredWorks.slice(0, workLimit)" :key="w.workKey" class="work-card">
@@ -362,6 +371,7 @@
 </template>
 
 <script setup lang="ts">
+import EmptyState from '@/components/EmptyState.vue';
 import { computed, onActivated, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ipcRenderer, webUtils } from 'electron';
@@ -1743,28 +1753,6 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     }
 }
 
-.empty-card {
-    padding: var(--ff-sp-6);
-    border-radius: var(--ff-radius-card);
-    background: var(--ff-panel);
-    box-shadow: inset 0 0 0 1px var(--ff-card-outline);
-    text-align: center;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: var(--ff-sp-2);
-}
-
-.empty-title {
-    font-size: var(--ff-fs-title);
-    font-weight: 500;
-    color: var(--ff-text-1);
-}
-
-.empty-desc {
-    font-size: var(--ff-fs-meta);
-    color: var(--ff-text-2);
-}
 
 .mono { font-family: ui-monospace, 'Cascadia Mono', Consolas, monospace; }
 

@@ -65,15 +65,14 @@
                             </div>
                         </div>
 
-                        <div v-else-if="!shownActors.length" class="empty-card">
-                            <div class="empty-ico">
-                                <n-icon :component="PeopleOutline" :size="28" />
-                            </div>
-                            <div class="empty-title">{{ query ? '没有匹配的演员' : '还没有入库演员' }}</div>
-                            <div class="empty-desc">
-                                {{ query ? '试试换个关键词，或者清空搜索查看全部演员。' : '在文件页运行「补封面」或「补全影片资料」后，演员会自动聚合到这里。' }}
-                            </div>
-                        </div>
+                        <EmptyState
+                            v-else-if="!shownActors.length"
+                            class="empty-center"
+                            :title="query ? '没有匹配的演员' : '还没有入库演员'"
+                            :desc="query ? '试试换个关键词，或者清空搜索查看全部演员。' : '在文件页运行「补封面」或「补全影片资料」后，演员会自动聚合到这里。'"
+                        >
+                            <template #icon><n-icon :component="PeopleOutline" :size="28" /></template>
+                        </EmptyState>
 
                         <div v-else class="actor-grid">
                             <button v-for="a in shownActors.slice(0, actorLimit)" :key="a.actorId" type="button" class="actor-card" @click="openActor(a)">
@@ -103,17 +102,16 @@
                              没回来之前不画空态 —— 否则会先闪一行「没有移出的演员」再变出人。 -->
                         <div v-if="!hiddenLoaded" class="hide-none">正在读取…</div>
 
-                        <div v-else-if="!hidden.length" class="empty-card">
-                            <div class="empty-ico">
-                                <n-icon :component="EyeOffOutline" :size="28" />
-                            </div>
-                            <div class="empty-title">{{ query ? '没有匹配的演员' : '没有移出的演员' }}</div>
-                            <div class="empty-desc">
-                                {{ query
-                                    ? '试试换个关键词，或者清空搜索查看全部已移出的演员。'
-                                    : '在演员主页的 ⋯ 菜单里可以把人「移出墙外」，之后都会出现在这里，随时能恢复。' }}
-                            </div>
-                        </div>
+                        <EmptyState
+                            v-else-if="!hidden.length"
+                            class="empty-center"
+                            :title="query ? '没有匹配的演员' : '没有移出的演员'"
+                            :desc="query
+                                ? '试试换个关键词，或者清空搜索查看全部已移出的演员。'
+                                : '在演员主页的 ⋯ 菜单里可以把人「移出墙外」，之后都会出现在这里，随时能恢复。'"
+                        >
+                            <template #icon><n-icon :component="EyeOffOutline" :size="28" /></template>
+                        </EmptyState>
 
                         <template v-else>
                             <!-- 性别过滤：两枚等价开关，再点当前这枚 = 取消（回到全部）。
@@ -237,6 +235,7 @@
  * 演员墙 / 已移出 / 待分配 / 未入库 统一走 `/library/*`，**零读盘**：
  * 拔着盘也能把人物关系与资料整理完。
  */
+import EmptyState from '@/components/EmptyState.vue';
 import { computed, nextTick, onActivated, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { NDropdown, NIcon } from 'naive-ui';
@@ -877,42 +876,11 @@ onActivated(enterPage);
 .seg-pane-enter-active { transition: opacity var(--ff-dur-enter) linear; }
 .seg-pane-enter-from { opacity: 0; }
 
-.empty-card {
+/* 空态卡本体在 `components/EmptyState.vue`；这里只管"在这一页摆哪儿、多宽" */
+.empty-center {
+    width: 100%;
     max-width: 440px;
     margin: 48px auto;
-    padding: var(--ff-sp-6);
-    border-radius: var(--ff-radius-card);
-    background: var(--ff-panel);
-    box-shadow: inset 0 0 0 1px var(--ff-card-outline);
-    text-align: center;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: var(--ff-sp-2);
-}
-
-.empty-ico {
-    width: 48px;
-    height: 48px;
-    border-radius: 50%;
-    background: var(--ff-raised);
-    color: var(--ff-text-2);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    margin-bottom: var(--ff-sp-1);
-}
-
-.empty-title {
-    font-size: var(--ff-fs-title);
-    font-weight: 500;
-    color: var(--ff-text-1);
-}
-
-.empty-desc {
-    font-size: var(--ff-fs-meta);
-    color: var(--ff-text-2);
-    line-height: 1.6;
 }
 
 /* 一行**最多 8 个**（主人 2026-12-01 从 6 改 8；2026-11-30 的 6 档作废）。

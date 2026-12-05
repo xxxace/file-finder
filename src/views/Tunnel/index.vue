@@ -10,24 +10,26 @@
             <div class="loading-text">正在汇聚全库已缓存封面…</div>
         </div>
 
-        <!-- 封面空状态（结构与演员墙空状态同一套：面板 + 48px 圆底图标 + 标题/说明 + 28px 按钮） -->
+        <!-- 空态本体在 `components/EmptyState.vue`（与演员墙同一套）；这里只给图标与动作 -->
         <div v-else-if="covers.length === 0" class="tunnel-empty">
-            <div class="empty-card">
-                <div class="empty-ico">
+            <EmptyState
+                class="empty-full"
+                :title="selectedSerial ? '当前磁盘暂无已缓存的封面' : '暂无已缓存的封面'"
+            >
+                <template #icon>
                     <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true">
                         <path fill="currentColor" d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V5h14v14zm-5-7l-3 3.72L9 13l-3 4h12l-4-5z" />
                     </svg>
-                </div>
-                <div class="empty-title">{{ selectedSerial ? '当前磁盘暂无已缓存的封面' : '暂无已缓存的封面' }}</div>
-                <div class="empty-desc">
+                </template>
+                <template #desc>
                     <template v-if="selectedSerial">
                         「{{ selectedDiskName }}」下还没有已缓存的作品封面，可切换回全部磁盘、改选其他磁盘，或前往「文件」扫描该磁盘目录。
                     </template>
                     <template v-else>
                         请先在「文件」中浏览移动硬盘或本地磁盘，扫描包含作品封面的目录。
                     </template>
-                </div>
-                <div class="empty-actions">
+                </template>
+                <template #actions>
                     <template v-if="selectedSerial">
                         <button type="button" class="empty-btn empty-btn--ghost" @click="handleSerialChange('')">
                             返回全部磁盘
@@ -46,8 +48,8 @@
                     <button type="button" class="empty-btn empty-btn--primary" @click="goHome">
                         前往文件浏览
                     </button>
-                </div>
-            </div>
+                </template>
+            </EmptyState>
         </div>
 
         <!-- 3D 封面漫游画廊主体（场景恒定暗房，不随主题变；跟着主题走的只有上面那两种状态） -->
@@ -70,6 +72,7 @@ import { computed, ref, onMounted, onActivated, onDeactivated, onBeforeUnmount }
 import { useRouter } from 'vue-router';
 import { NSpin } from 'naive-ui';
 import AlbumCoverTunnel from '@/components/AlbumCoverTunnel/AlbumCoverTunnel.vue';
+import EmptyState from '@/components/EmptyState.vue';
 import { dedupeCovers } from '@/components/AlbumCoverTunnel/types';
 import type { TunnelCover } from '@/components/AlbumCoverTunnel/types';
 import { formatDiskDisplay } from '@/utils';
@@ -319,53 +322,10 @@ onBeforeUnmount(() => {
     background: var(--ff-canvas);
 }
 
-/* 与 `Actors/index.vue` 的 `.empty-card` 同一套：面板底 + 10px 圆角 + 发丝内描边 + 48px 圆底图标 */
-.empty-card {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    gap: var(--ff-sp-2);
+/* 空态卡本体在 `components/EmptyState.vue`；这里只管"在这一页多宽"（图标/按钮样式仍归本页） */
+.empty-full {
     width: 100%;
     max-width: 440px;
-    padding: var(--ff-sp-6);
-    border-radius: var(--ff-r-card);
-    box-sizing: border-box;
-    background: var(--ff-panel);
-    box-shadow: inset 0 0 0 1px var(--ff-card-outline);
-    text-align: center;
-}
-
-.empty-ico {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 48px;
-    height: 48px;
-    margin-bottom: var(--ff-sp-1);
-    border-radius: 50%;
-    background: var(--ff-raised);
-    color: var(--ff-text-2);
-}
-
-.empty-title {
-    font-size: var(--ff-fs-title);
-    font-weight: 500;
-    color: var(--ff-text-1);
-}
-
-.empty-desc {
-    font-size: var(--ff-fs-meta);
-    line-height: 1.6;
-    color: var(--ff-text-2);
-}
-
-.empty-actions {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: center;
-    gap: var(--ff-sp-2);
-    margin-top: var(--ff-sp-1);
 }
 
 /* 按钮 = 全局那一套（`Overlay/overlay.css` 的 `.ffo-btn`）：28px 高 / 8px 圆角 / 主操作反色。
