@@ -1243,6 +1243,7 @@ async function thumbController(req: Req, res: http.ServerResponse) {
         return res.end('thumb not found');
     }
 
+    imageCors(res);
     res.writeHead(200, {
         'Content-Type': entry.contentType,
         'Content-Length': entry.buf.length,
@@ -1251,6 +1252,22 @@ async function thumbController(req: Req, res: http.ServerResponse) {
         'Cache-Control': 'private, max-age=31536000, immutable',
     });
     res.end(entry.buf);
+}
+
+/**
+ * 图片出口专用 CORS：`ACAO: *`，且**不留 `Vary: Origin`**。
+ *
+ * 为什么必须单独处理（2026-12-05 实测）：同一张图有两类消费者 ——
+ * 界面 `<img>`（no-cors，不带 Origin）和 WebGL 纹理 `crossOrigin='anonymous'`（cors，带 Origin）。
+ * 通用 `cors()` 按 Origin 回显又带 `Vary: Origin` ⇒ 两类请求落在**两个缓存条目**里，
+ * 浏览器永远合并不了：实测同一张缩略图发两次、同一张高清发三次。
+ *
+ * 图片本体靠 URL 上的 `?t=` 口令保护（口令才是凭证，Origin 谁都能伪造），
+ * 所以这里把 ACAO 固定成 `*` 并删掉 Vary：两种模式共用一条缓存，一次请求就够。
+ */
+function imageCors(res: http.ServerResponse) {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.removeHeader('Vary');
 }
 
 /**
@@ -1274,6 +1291,7 @@ async function previewController(req: Req, res: http.ServerResponse) {
 
     const cached = getBin(name);
     if (cached) {
+        imageCors(res);
         res.writeHead(200, {
             'Content-Type': cached.contentType,
             'Content-Length': cached.buf.length,
@@ -1331,6 +1349,7 @@ async function previewController(req: Req, res: http.ServerResponse) {
     //     多付一个持久化字段 + 一处迁移 —— 不划算（这一条是知情取舍，不是没看见）。
     if (!tooBig) await putBin(name, buf);
 
+    imageCors(res);
     res.writeHead(200, {
         'Content-Type': detectImageFmt(buf) === 2 ? 'image/webp' : 'image/jpeg',
         'Content-Length': buf.length,
