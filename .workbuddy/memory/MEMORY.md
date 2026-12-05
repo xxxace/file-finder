@@ -31,7 +31,7 @@
 ## 四、文档索引
 - ⚠️ **`docs/` 结论可能是错的**（含标"真根因"的）⇒ 引用前问「有没有被后来的实测推翻过」。**权威 = `VERDICT-2026-10-03.md`（第四版）**
 - **开工先读**：`PROJECT-MEMO-2026-09-24.md` · `DESIGN-CONVERGED-2026-09-24.md` §六 · `UX-DESIGN-INPUT-2026-09-24.md`（**§二事实不许推翻／§四神圣清单**）
-- **没有测试框架** ⇒ 验证三件套：`typecheck` 0 error + `docs/probes/` 只读探针 + 真机目视（**别写 TDD 式假测试**）；证据**必须 `.txt`**；`@media (max-width)` 看 viewport ⇒ 须 `win.setSize()`
+- **没有 UI 组件测试**（`tests/` 有 **22 文件 / 110 用例**，全是纯逻辑；`src/` 下测试文件 0 个，`.vue` 零覆盖） ⇒ 验证三件套：`typecheck` 0 error + `docs/probes/` 只读探针 + 真机目视（**别写 TDD 式假测试**）；证据**必须 `.txt`**；`@media (max-width)` 看 viewport ⇒ 须 `win.setSize()`
 
 ## 五、当前状态
 
@@ -45,7 +45,7 @@ identified as abnormal data scraping」。现约 15s/请求 + 每部再停 8s + 
 库 116 部八字段齐（javbus 106 + javdb 10）。下一步：类型归一 → 详情浮层 → 筛选条。**javbus 规则曾是 4 字段老版本（PRESET 已 10 字段）**、`a.genre` 与 `.movie-information` 双失效 —— 别再把"抓不全"当站的问题。
 
 ### ⚠️ 11-30 分支收口：**只剩 master**
-`feat/vertical-workbench` 与 `feat/site-action-v2` 已合进 master（`941df00`，双亲合并），两条分支已删、本地只有 master。合并要点：`grab.ts` 主路径接的是 `prepareRun + runFlows`（卡口生效），javdb 两步解析保留并覆盖计划起点；`prepareRun.extractScript` **必须**走 `buildRuleScript`（否则 javdb 的 `rule.script` 被字段选择器顶掉、字段全空）。验证：typecheck 0 / 单测 83 / 卡口探针 16。⚠️ origin/master 落后 40 个提交（未推送）。
+`feat/vertical-workbench` 与 `feat/site-action-v2` 已合进 master（`941df00`，双亲合并），两条分支已删、本地只有 master。合并要点：`grab.ts` 主路径接的是 `prepareRun + runFlows`（卡口生效），javdb 两步解析保留并覆盖计划起点；`prepareRun.extractScript` **必须**走 `buildRuleScript`（否则 javdb 的 `rule.script` 被字段选择器顶掉、字段全空）。验证：typecheck 0 / 单测 83 / 卡口探针 16。⚠️ 同步状态以 `git rev-list origin/master..master` 为准（12-04 实测 **0**；旧记的「落后 40 提交」已失效）。
 
 ### ⚠️ 11-27 产品转向（已拍，最高优先）
 - **界面中心 = 库 + 待补清单**；规则编辑器沉「高级设置 → 数据源」（gates 保、flows 只留数据结构、接管窗保）
