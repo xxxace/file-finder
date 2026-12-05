@@ -128,6 +128,7 @@ import { PACK_SKINS, buildRims, paintLight } from '@/views/Lucky/packSkin';
 import type { PackRim } from '@/views/Lucky/packSkin';
 import { voices, wakeVoices } from '@/views/Lucky/voices';
 import { hideTip } from '@/components/FluidTip/fluidTip';
+import { clamp } from '@/utils/math';
 
 const props = defineProps<{
     phase: 'sealed' | 'opening' | 'open';
@@ -289,10 +290,6 @@ const last = { tf: '', gx: '', gl: '', gt: '', gm: '', sh: '' };
 const pointer = { x: 0, y: 0, nx: 0, ny: 0, in: false };
 interface DragState { id: number; x0: number; y0: number; p0: number; moved: boolean; dy: number }
 let drag: DragState | null = null;
-
-function clamp(v: number, a: number, b: number): number {
-    return Math.min(b, Math.max(a, v));
-}
 
 function setPly(index: number, el: unknown): void {
     if (el instanceof HTMLElement) plyEls[index] = el;

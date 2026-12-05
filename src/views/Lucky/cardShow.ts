@@ -14,7 +14,8 @@
  */
 import { Spring, pose } from './spring';
 import type { Springs } from './spring';
-import { ORBIT, clamp, fanSpot, orbitAt, planOrbit } from './cardStage';
+import { ORBIT, fanSpot, orbitAt, planOrbit } from './cardStage';
+import { clamp } from '@/utils/math';
 import type { FanSpot, OrbitPlan } from './cardStage';
 
 export interface PackPose {

@@ -14,6 +14,8 @@
  */
 
 /** 撕口中心线在包装高度的百分比位置 */
+import { clamp } from '@/utils/math';
+
 export const TEAR_Y = 10.5;
 /** 撕口由 96 段组成 */
 export const SEGMENTS = 96;
@@ -110,10 +112,6 @@ export function yAt(jag: readonly JagPoint[], x: number): number {
     const f = (clamp(x, 0, 100) / 100) * n;
     const i = Math.min(n - 1, Math.floor(f));
     return jag[i].y + (jag[i + 1].y - jag[i].y) * (f - i);
-}
-
-function clamp(v: number, a: number, b: number): number {
-    return Math.min(b, Math.max(a, v));
 }
 
 export function toPolygon(points: readonly Pt[]): string {

@@ -15,11 +15,9 @@
  * 全部是纯函数，`docs/probes/lucky-draw/` 可以直接断言。
  */
 
-export const ORBIT = 1.25;
+import { clamp } from '@/utils/math';
 
-export function clamp(v: number, a: number, b: number): number {
-    return Math.min(b, Math.max(a, v));
-}
+export const ORBIT = 1.25;
 
 /** 平滑阶跃（smoothstep） */
 export function ease(a: number, b: number, x: number): number {

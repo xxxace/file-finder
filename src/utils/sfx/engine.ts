@@ -10,6 +10,8 @@
  *    重排会让下次对照上游 diff 变成整文件重写。配方表在同目录 `recipes.ts`。
  */
 
+import { clamp } from '@/utils/math';
+
 export type Wave = 'sine' | 'triangle' | 'square' | 'sawtooth';
 
 export type Ramp =
@@ -149,7 +151,6 @@ export interface RenderOptions {
 }
 
 const TAU = Math.PI * 2;
-const clamp = (value: number, min: number, max: number) => Math.min(max, Math.max(min, value));
 const db = (value: number) => Math.pow(10, value / 20);
 
 const random = (seed: number) => {

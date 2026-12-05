@@ -18,6 +18,7 @@ import {
 } from './model';
 import { WaveRenderer, type DotBuffer } from './renderer';
 import { readThemeWavePalette } from './theme';
+import { clamp } from '@/utils/math';
 
 export interface UseWaveOverlayOptions {
     rootEl: Ref<HTMLElement | null>;
@@ -47,7 +48,6 @@ const LENS_IN_MS = 180;
 const PHONE_AREA = 393 * 852;
 const MAX_PIXELS = 9_000_000;
 
-const clamp = (v: number, lo: number, hi: number) => Math.min(Math.max(v, lo), hi);
 
 function findClearAt(src: Rect, vw: number, vh: number, style: WaveStyle, launchAt: number): number {
     const probe = newFront();

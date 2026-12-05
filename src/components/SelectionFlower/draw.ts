@@ -6,7 +6,10 @@
  */
 import type { Flower, Palette } from './shape';
 
-const clamp = (v: number) => Math.max(0, Math.min(1, v));
+import { clamp } from '@/utils/math';
+
+/** 这一层只关心 0~1 的进度 */
+const clamp01 = (v: number) => clamp(v, 0, 1);
 
 /** 贝塞尔上的点（t = 0 在出生点，1 在花头） */
 function point(f: Flower, t: number) {
@@ -48,7 +51,7 @@ export function drawFlower(
     const g = f.progress;
     /* 没花头（草）时茎要一直画到头；有花头的只画到 62%，剩下 38% 是留给花瓣顶出来的行程。
        ⚠️ 这两个进度不能共用 —— 共用的话草会短一截，顶端凭空断掉。 */
-    const s = clamp(f.head === 'none' ? g : g / 0.62);
+    const s = clamp01(f.head === 'none' ? g : g / 0.62);
     if (s <= 0) return;
 
     // 茎：深底笔 + 亮面笔，两笔同一条路径 ⇒ 一根有体积的细茎
@@ -65,14 +68,14 @@ export function drawFlower(
     ctx.strokeStyle = palette.stemHi;
     ctx.stroke();
 
-    if (f.leaves[0]) leafShape(ctx, f, 0.42, f.side, clamp((g - 0.22) / 0.34), palette);
-    if (f.leaves[1]) leafShape(ctx, f, 0.7, -f.side, clamp((g - 0.34) / 0.34), palette);
+    if (f.leaves[0]) leafShape(ctx, f, 0.42, f.side, clamp01((g - 0.22) / 0.34), palette);
+    if (f.leaves[1]) leafShape(ctx, f, 0.7, -f.side, clamp01((g - 0.34) / 0.34), palette);
 
     // 草形态到这里就结束：只有茎和叶，顶端不画任何花头
     if (f.head === 'none') return;
 
     const p = point(f, s);
-    const wobble = sway ? Math.sin(time * 9e-3 + f.rotation) * 1.25 * clamp((g - 0.5) * 2) : 0;
+    const wobble = sway ? Math.sin(time * 9e-3 + f.rotation) * 1.25 * clamp01((g - 0.5) * 2) : 0;
 
     ctx.save();
     ctx.translate(p.x + wobble, p.y);
@@ -81,7 +84,7 @@ export function drawFlower(
     ctx.strokeStyle = palette.ink;
 
     // 花苞：先冒一个实心小点，花瓣从它里面顶出来
-    const bud = clamp((g - 0.25) / 0.22) * Math.min(f.radius * 0.24, 3.5);
+    const bud = clamp01((g - 0.25) / 0.22) * Math.min(f.radius * 0.24, 3.5);
     if (bud > 0.05) {
         ctx.beginPath();
         ctx.ellipse(0, 0, bud, bud * 1.25, 0, 0, Math.PI * 2);
@@ -91,7 +94,7 @@ export function drawFlower(
     }
 
     for (let k = 0; k < f.petals; k++) {
-        const t = clamp((g - 0.42 - k * 0.027) / 0.32);
+        const t = clamp01((g - 0.42 - k * 0.027) / 0.32);
         if (!t) continue;
         // 花瓣不是线性张开：先慢后快，张到边缘会"翻"一下（三次项就是那下翻）
         const a = t - 1;
@@ -114,7 +117,7 @@ export function drawFlower(
         ctx.restore();
     }
 
-    const core = f.petals ? clamp((g - 0.54) / 0.3) * f.radius * 0.25 : 0;
+    const core = f.petals ? clamp01((g - 0.54) / 0.3) * f.radius * 0.25 : 0;
     if (core > 0.05) {
         ctx.beginPath();
         ctx.arc(0, 0, core, 0, Math.PI * 2);

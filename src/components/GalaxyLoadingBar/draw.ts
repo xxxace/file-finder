@@ -14,6 +14,8 @@
  *      否则是一坨"死紫"（主人原话）。
  */
 
+import { clamp } from '@/utils/math';
+
 export type GalaxyBarOptions = {
     /** 已填充宽度（CSS px）—— 由 naive 的 `max-width` 动画决定 */
     width: number;
@@ -67,7 +69,6 @@ function hash(n: number): number {
     return value - Math.floor(value);
 }
 
-const clamp = (v: number, min: number, max: number) => Math.max(min, Math.min(max, v));
 
 /** 轨道像素：逐格照抄 `drawPixels()`，只把 49×5×8px 换成按高度换算的 N×M×格宽 */
 function drawPixels(ctx: CanvasRenderingContext2D, o: GalaxyBarOptions): void {

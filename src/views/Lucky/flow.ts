@@ -1,5 +1,6 @@
 import { rainbow } from './rainbow';
 import { Spring } from './spring';
+import { clamp } from '@/utils/math';
 
 /**
  * 彩虹光流 —— 移植自 `holo-reverse/src/app.js` 的 `sprout / fit / pour`。
@@ -85,10 +86,6 @@ export interface FlowState {
     openedAt: number;
     /** 包装此刻的倾斜：光流在包落下前跟着它一起转 */
     anchorRz: number;
-}
-
-function clamp(v: number, a: number, b: number): number {
-    return Math.min(b, Math.max(a, v));
 }
 
 function rand(a: number, b: number): number {
