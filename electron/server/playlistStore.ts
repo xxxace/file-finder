@@ -16,6 +16,7 @@ import fs from 'node:fs';
 import * as fsp from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { atomicWrite, createKeyedQueue } from '../utils/fileAtomic';
 import type { FolderRole } from './index';
 
 /** 清单里的一个条目 = 一份快照 + 身份。快照字段与网格卡片一一对应（加入时从卡片原样带来） */
@@ -51,27 +52,12 @@ export interface Playlist {
 export const DEFAULT_PLAYLIST_NAME = '收藏';
 
 const FILE_STORE = new Map<string, Playlist[]>();
-const WRITE_CHAINS = new Map<string, Promise<unknown>>();
+const queueWrite = createKeyedQueue();
 
 const newId = (prefix: string) => `${prefix}_${Date.now().toString(36)}${crypto.randomBytes(3).toString('hex')}`;
 
 function playlistsPath(dataDir: string): string {
     return path.join(dataDir, 'playlists.json');
-}
-
-/** 串行写：同一文件的写操作排队执行，后来的等前一个落盘才动（rules.ts 同款） */
-function queueWrite(file: string, task: () => Promise<void>): Promise<void> {
-    const prev = WRITE_CHAINS.get(file) ?? Promise.resolve();
-    const next = prev.then(task, task);
-    WRITE_CHAINS.set(file, next.catch(() => undefined));
-    return next;
-}
-
-async function atomicWrite(file: string, text: string): Promise<void> {
-    await fsp.mkdir(path.dirname(file), { recursive: true });
-    const tmp = `${file}.tmp`;
-    await fsp.writeFile(tmp, text, 'utf8');
-    await fsp.rename(tmp, file);
 }
 
 function persist(dataDir: string, list: Playlist[]): Promise<void> {

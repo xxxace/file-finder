@@ -13,6 +13,9 @@ import type { FileInfo } from '../index';
 import { findCache } from '../nedb';
 import { parseTitle } from './match';
 import { cleanActressName } from './gfriends';
+import { relOfPath } from './textNormalize';
+
+export { relOfPath };
 
 export interface AvatarFolder {
     /** 目标子目录在盘内的相对路径（如 "人物/样本甲"） */
@@ -21,19 +24,6 @@ export interface AvatarFolder {
     folderName: string;
     /** 清洗后提取出的名字，匹配时拿它去查 */
     cleanName: string;
-}
-
-/** 归一化盘内相对路径 */
-export function relOfPath(dir: string): string {
-    let s = dir;
-    if (s.startsWith('#')) {
-        const rest = s.slice(1);
-        const cut = rest.indexOf('/');
-        s = cut === -1 ? '' : rest.slice(cut + 1);
-    } else {
-        s = s.replace(/^[A-Za-z]:[\\/]?/, '');
-    }
-    return s.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
 }
 
 /** 拼出条目在盘上的真实显示名 */

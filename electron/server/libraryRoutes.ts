@@ -15,7 +15,7 @@
  */
 import type http from 'node:http';
 import * as fsp from 'node:fs/promises';
-import { getDrives, readRegistry, splitPath } from '../utils/driveIdentity';
+import { getDrives, parseAnchor, readRegistry, splitPath, toAnchorPath } from '../utils/driveIdentity';
 import { hasBin, previewNameOf, thumbNameOf } from '../utils/binStore';
 import { findCache } from './nedb';
 import { isSubtitleFile } from './subtitleExt';
@@ -64,7 +64,7 @@ export function locationPath(
 ): { path: string; online: boolean } {
     const root = roots.get(loc.serial.toUpperCase());
     if (root) return { path: `${withSlash(root)}${loc.relPath}`, online: true };
-    return { path: `#${loc.serial}/${loc.relPath}`, online: false };
+    return { path: toAnchorPath(loc.serial, loc.relPath), online: false };
 }
 
 /** 头像缩略图的 bin 键（离线可见的那张）；没有就 null，前端回落首字占位 */
@@ -838,12 +838,11 @@ async function findWorkKeyByDiskPath(
     if (!p) return NOT_FOUND;
 
     // 锚点自带 serial，逐级试就等价于对 rest 逐级试
-    if (p.startsWith('#')) {
-        const cut = p.indexOf('/', 1);
-        const serial = (cut === -1 ? p.slice(1) : p.slice(1, cut)).toUpperCase();
+    const parsedAnchor = parseAnchor(p);
+    if (parsedAnchor) {
+        const serial = parsedAnchor.serial.toUpperCase();
         if (!serial) return NOT_FOUND;
-        const rest = cut === -1 ? '' : p.slice(cut + 1);
-        return findWorkKeyUnderSerial(serial, rest);
+        return findWorkKeyUnderSerial(serial, parsedAnchor.relPath);
     }
 
     const roots = await readRoots();
@@ -927,7 +926,7 @@ async function resolveWorkMediaFromCache(
         let playPath: string | null = null;
 
         for (const loc of locs) {
-            const norm = loc.relPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+            const norm = relOfPath(loc.relPath);
             const cut = norm.lastIndexOf('/');
             const parentRel = cut === -1 ? '' : norm.slice(0, cut);
             const items = await loadParent(loc.serial, parentRel);

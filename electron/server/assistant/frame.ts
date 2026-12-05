@@ -15,6 +15,7 @@
 import * as fsasync from 'node:fs/promises';
 import path from 'node:path';
 import { nativeImage } from 'electron';
+import { atomicWrite } from '../../utils/fileAtomic';
 import { getDrives } from '../../utils/driveIdentity';
 import { frameJpegAt, probeVideoSeconds, secondsOf } from '../../utils/thumbnail';
 import { cardKeyOf, key16Of } from './cardKey';
@@ -311,9 +312,7 @@ export async function runFrameJob(
                 } else {
                     const nonce = Date.now().toString(36);
                     const file = frameFileName(k16, got.attempt, got.pct, got.skipped, nonce);
-                    const tmp = path.join(dir, `${file}.tmp`);
-                    await fsasync.writeFile(tmp, got.jpg);
-                    await fsasync.rename(tmp, path.join(dir, file)); // 原子落位：读不到写一半的图
+                    await atomicWrite(path.join(dir, file), got.jpg); // 原子落位：读不到写一半的图
                     // 同一条逻辑对象的替换：同卡旧帧删掉，只留最新这一张
                     if (prevHit && prevHit.file !== file) {
                         await fsasync.unlink(path.join(dir, prevHit.file)).catch(() => { });

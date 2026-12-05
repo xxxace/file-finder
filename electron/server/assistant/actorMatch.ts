@@ -18,7 +18,7 @@ import { getVerifiedCover, toJpeg } from './coverImage';
 import { ALIAS_MAP, ensureGfriendsIndex, getAvatarUrl, matchGfriends } from './gfriends';
 import type { GfriendsIndex } from './gfriends';
 import { buildActorListExtractScript, buildExtractScript, hasCapability, loadRules } from './rules';
-import { actorNameTokens, normalizeActorName, toKanjiVariant } from './textNormalize';
+import { actorNameTokens, normalizeActorName, relOfPath, toKanjiVariant } from './textNormalize';
 import type { ActorListFields, ActorSearchSpec, SiteRule } from './rules';
 import { getActorDetail, importActorAliases, listLocationsFor, resolveOrCreateActor, updateActorAvatar } from '../libraryRepo';
 import type { ActorDetail } from '../libraryRepo';
@@ -343,7 +343,7 @@ function findInLocalCache(detail: ActorDetail, index: LocalPersonCacheIndex): { 
         const votes = new Map<string, { count: number; name: string }>();
         for (const locs of locsByWork.values()) {
             for (const loc of locs) {
-                let cur = loc.relPath.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
+                let cur = relOfPath(loc.relPath).toLowerCase();
                 for (let depth = 0; depth < 3; depth++) {
                     const cut = cur.lastIndexOf('/');
                     if (cut <= 0) break;

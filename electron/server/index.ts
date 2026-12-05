@@ -18,8 +18,10 @@ import {
 import type { FfbakImageInput } from '../utils/ffbak';
 import {
     findDriveByLetter, findDuplicatedSerials, getDrives, offlineSerials,
-    readRegistry, serialOfDrive, setDiskLabel, splitPath, syncRegistry, toFullPath, writeRegistry,
+    parseAnchor, readRegistry, serialOfDrive, setDiskLabel, splitPath, syncRegistry,
+    toAnchorPath, toFullPath, writeRegistry,
 } from '../utils/driveIdentity';
+import { atomicWrite, createKeyedQueue } from '../utils/fileAtomic';
 import type { DiskRegistry } from '../utils/driveIdentity';
 import {
     DIR_COVER_FILES,
@@ -808,21 +810,6 @@ function anchorOfController(req: Req, res: http.ServerResponse) {
     sendJson(res, { anchor: toAnchorPath(serial, parts.relPath) });
 }
 
-const ANCHOR_PREFIX = '#';
-
-function parseAnchor(raw: string): { serial: string; relPath: string } | null {
-    if (!raw.startsWith(ANCHOR_PREFIX)) return null;
-    const rest = raw.slice(ANCHOR_PREFIX.length);
-    const cut = rest.indexOf('/');
-    if (cut === -1) return { serial: rest, relPath: '' };
-    return { serial: rest.slice(0, cut), relPath: rest.slice(cut + 1) };
-}
-
-/** 和 `toFullPath` 同构：relPath 为空表示那块盘的根，此时不留尾斜杠 */
-function toAnchorPath(serial: string, relPath: string): string {
-    return relPath ? `${ANCHOR_PREFIX}${serial}/${relPath}` : `${ANCHOR_PREFIX}${serial}`;
-}
-
 /**
  * 存储态 → 只读下发态。和 `toWire` 逐字同构，只是把盘符换成锚点。
  *
@@ -855,24 +842,13 @@ async function toAnchor(items: FileInfo[], serial: string, relPath: string): Pro
  * 成"全库串行"。同一个键上一条链，前一个任务失败也照样接着跑（`then(task, task)`），
  * 一条链被一次失败卡死的话，那个目录之后就再也写不进缓存了。
  */
-const writeChains = new Map<string, Promise<void>>();
+const cacheWriteQueue = createKeyedQueue();
 
 export function queueCacheWrite<T>(serial: string, relPath: string, mode: OpenMode, task: () => Promise<T>): Promise<T> {
     // 分隔符用 \u0000：Windows 文件名里不可能出现，不会有 A|B 和 A|B 撞键的歧义
     // 归一化为小写：确保 Windows 下不同大小写的写入串行在同一条链上
     const key = `${serial}\u0000${relPath.toLowerCase()}\u0000${mode}`;
-    const prev = writeChains.get(key) ?? Promise.resolve();
-    const run = prev.then(task, task);
-
-    // 链上挂的必须是**不会 reject** 的尾巴：否则一次失败会让后面每个 then(task, task) 都走 onRejected
-    const tail = run.then(() => undefined, () => undefined);
-    writeChains.set(key, tail);
-    // 链跑空就把槽位收掉，不然这个 Map 会随浏览过的目录数一直长
-    void tail.then(() => {
-        if (writeChains.get(key) === tail) writeChains.delete(key);
-    });
-
-    return run;
+    return cacheWriteQueue(key, task);
 }
 
 /**
@@ -2909,10 +2885,7 @@ async function readConfiguredPort(): Promise<number | null> {
 }
 
 async function writeConfiguredPort(port: number | null): Promise<void> {
-    await fsasync.mkdir(config.userBasePath, { recursive: true });
-    const tmp = `${SERVER_PORT_FILE}.tmp`;
-    await fsasync.writeFile(tmp, JSON.stringify({ port }, null, 2), 'utf8');
-    await fsasync.rename(tmp, SERVER_PORT_FILE);
+    await atomicWrite(SERVER_PORT_FILE, JSON.stringify({ port }, null, 2));
 }
 
 async function serverPortController(req: Req, res: http.ServerResponse) {
@@ -3019,10 +2992,7 @@ async function migrateDataDirController(req: Req, res: http.ServerResponse) {
         if (sameFsPath(dest, defaultDir)) {
             await fsasync.rm(DATA_DIR_POINTER_FILE, { force: true }).catch(() => {});
         } else {
-            await fsasync.mkdir(defaultDir, { recursive: true });
-            const tmpPtr = `${DATA_DIR_POINTER_FILE}.tmp`;
-            await fsasync.writeFile(tmpPtr, JSON.stringify({ dataDir: dest }, null, 2), 'utf8');
-            await fsasync.rename(tmpPtr, DATA_DIR_POINTER_FILE);
+            await atomicWrite(DATA_DIR_POINTER_FILE, JSON.stringify({ dataDir: dest }, null, 2));
         }
     } catch (e) {
         await initBinStore(src).catch(() => {});

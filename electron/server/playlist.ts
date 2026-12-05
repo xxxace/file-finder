@@ -27,16 +27,9 @@ import {
 import type { Playlist, PlaylistItem } from './playlistStore';
 import { findCache } from './nedb';
 import { hasBin, previewNameOf, sigOfThumbName, thumbNameOf } from '../utils/binStore';
-import { getDrives, serialOfDrive, splitPath, toFullPath } from '../utils/driveIdentity';
+import { getDrives, parseAnchor, serialOfDrive, splitPath, toAnchorPath, toFullPath } from '../utils/driveIdentity';
 import { isWorkEntry } from './folderClassify';
 import type { FolderRole, WiredFileInfo } from './index';
-
-/**
- * 只读锚点前缀。与 `server/index.ts` 的 ANCHOR_PREFIX、`src/utils` 的那一份
- * **必须同值**（三处各写一份是这个项目的既定约定：渲染层与主进程 bundle 不共享代码）。
- * 渲染层刻意不解析锚点内容，只认前缀；序列号 → 盘符的映射只有服务端知道。
- */
-const ANCHOR_PREFIX = '#';
 
 type ReqLike = http.IncomingMessage & { params?: URLSearchParams; body?: any };
 type SendJson = (res: http.ServerResponse, body: unknown, status?: number) => void;
@@ -72,7 +65,7 @@ export interface CardSnapshot {
  * 与只读层同一套地址语义 ⇒ 双击打开、面包屑、预览降级全部走既有机制。
  */
 export function dirOfItem(item: PlaylistItem, drive: string): string {
-    return drive ? toFullPath(drive, item.relPath) : `${ANCHOR_PREFIX}${item.serial}/${item.relPath}`;
+    return drive ? toFullPath(drive, item.relPath) : toAnchorPath(item.serial, item.relPath);
 }
 
 /**
@@ -259,12 +252,9 @@ export function pickCovers(items: PlaylistItem[], max = 4): string[] {
  */
 export function deriveIdentity(dir: string): { serial: string; relPath: string } | null {
     const raw = dir || '';
-    if (raw.startsWith(ANCHOR_PREFIX)) {
-        const rest = raw.slice(ANCHOR_PREFIX.length);
-        const cut = rest.indexOf('/');
-        const serial = cut === -1 ? rest : rest.slice(0, cut);
-        const relPath = cut === -1 ? '' : rest.slice(cut + 1);
-        return serial ? { serial, relPath } : null;
+    const parsed = parseAnchor(raw);
+    if (parsed) {
+        return parsed.serial ? parsed : null;
     }
     const sp = splitPath(raw);
     if (!sp) return null;

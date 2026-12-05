@@ -19,6 +19,7 @@
  */
 import * as fsasync from 'node:fs/promises';
 import path from 'node:path';
+import { atomicWrite, createKeyedQueue } from '../../utils/fileAtomic';
 
 export interface HitRecord {
     /** 番号（parseTitle 归一化后的），如 TST-218 */
@@ -32,24 +33,14 @@ export interface HitRecord {
 }
 
 const fileName = 'assistant-hits.jsonl';
-const hitsLocks = new Map<string, Promise<unknown>>();
+const hitsQueue = createKeyedQueue();
 
 function filePath(dataDir: string): string {
     return path.join(dataDir, fileName);
 }
 
 function withHitsLock<T>(dataDir: string, fn: () => Promise<T>): Promise<T> {
-    const key = path.resolve(dataDir);
-    const prev = hitsLocks.get(key) ?? Promise.resolve();
-    const next = prev.then(fn, fn);
-    const cleanup = () => {
-        if (hitsLocks.get(key) === next) {
-            hitsLocks.delete(key);
-        }
-    };
-    hitsLocks.set(key, next);
-    next.then(cleanup, cleanup);
-    return next;
+    return hitsQueue(path.resolve(dataDir), fn);
 }
 
 interface HitsSnapshot {
@@ -89,12 +80,9 @@ async function readHitsSnapshot(dataDir: string): Promise<HitsSnapshot> {
 
 async function writeHitsAtomic(dataDir: string, hits: Map<string, HitRecord>): Promise<void> {
     const target = filePath(dataDir);
-    await fsasync.mkdir(dataDir, { recursive: true });
     const lines = Array.from(hits.values()).map(rec => JSON.stringify(rec));
     const content = lines.length > 0 ? `${lines.join('\n')}\n` : '';
-    const tmp = `${target}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-    await fsasync.writeFile(tmp, content, 'utf8');
-    await fsasync.rename(tmp, target);
+    await atomicWrite(target, content, { uniqueTmp: true });
 }
 
 function isIncomingNewer(incomingAt: string | undefined, existingAt: string | undefined): boolean {

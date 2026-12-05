@@ -176,6 +176,25 @@ export function toFullPath(drive: string, relPath: string): string {
     return relPath ? `${drive}:/${relPath}` : `${drive}:`;
 }
 
+/**
+ * 只读锚点前缀（`#<serial>/<relPath>`）。
+ * ⚠️ 与渲染层 `src/utils/` 的常量保持同值（渲染层刻意不解析锚点内容，只认前缀）。
+ */
+export const ANCHOR_PREFIX = '#';
+
+export function parseAnchor(raw: string): { serial: string; relPath: string } | null {
+    if (!raw.startsWith(ANCHOR_PREFIX)) return null;
+    const rest = raw.slice(ANCHOR_PREFIX.length);
+    const cut = rest.indexOf('/');
+    if (cut === -1) return { serial: rest, relPath: '' };
+    return { serial: rest.slice(0, cut), relPath: rest.slice(cut + 1) };
+}
+
+/** 和 `toFullPath` 同构：relPath 为空表示那块盘的根，此时不留尾斜杠 */
+export function toAnchorPath(serial: string, relPath: string): string {
+    return relPath ? `${ANCHOR_PREFIX}${serial}/${relPath}` : `${ANCHOR_PREFIX}${serial}`;
+}
+
 
 const registryPath = () => `${config.userBasePath}/disks.json`;
 

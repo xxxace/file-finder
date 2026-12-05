@@ -82,9 +82,10 @@ import { scanMissingCovers, scanMissingMetadata, deepScanMissingCovers, collectF
 import type { ScanTarget, FacePick } from './scan';
 import { runFrameJob, readFrameIndex, framePath, inventoryFrames, purgeFrames } from './frame';
 import type { FrameRow } from './frame';
-import { getDrives } from '../../utils/driveIdentity';
+import { getDrives, parseAnchor } from '../../utils/driveIdentity';
 import { ensureGfriendsIndex } from './gfriends';
 import { scanActorFolders } from './avatarScan';
+import { relOfPath } from './textNormalize';
 import { matchActorAvatar, startAvatarFillJob } from './actorMatch';
 import type { AvatarFillRow } from './actorMatch';
 
@@ -422,12 +423,8 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
     async function serialOfPicks(picks: FacePick[]): Promise<string> {
         for (const p of picks) {
             const raw = p.dir || '';
-            if (raw.startsWith('#')) {
-                const rest = raw.slice(1);
-                const cut = rest.indexOf('/');
-                const s = cut === -1 ? rest : rest.slice(0, cut);
-                if (s) return s;
-            }
+            const parsed = parseAnchor(raw);
+            if (parsed?.serial) return parsed.serial;
             const m = /^([A-Za-z]):/.exec(raw);
             if (!m) continue;
             const letter = m[1].toUpperCase();
@@ -869,7 +866,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
 
         const rows: GrabRow[] = items.map(i => ({
             kind: 'person',
-            writeRel: `${i.relDir.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '')}/avatar.jpg`,
+            writeRel: `${relOfPath(i.relDir)}/avatar.jpg`,
             query: i.name || i.relDir.split(/[\\/]/).filter(Boolean).pop() || '',
             name: i.name,
             coverUrl: i.avatarUrl,

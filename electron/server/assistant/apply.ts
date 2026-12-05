@@ -40,6 +40,7 @@
 import * as fsasync from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { atomicWrite } from '../../utils/fileAtomic';
 import { getDrives } from '../../utils/driveIdentity';
 import { findCache, removeCache } from '../nedb';
 import type { OpenMode } from '../nedb';
@@ -366,15 +367,10 @@ export async function runApply(
             let why = '';
             try {
                 createdFolder = g.kind === 'file' && !(await exists(absDir));
-                await fsasync.mkdir(absDir, { recursive: true });
-                await fsasync.writeFile(tmp, jpg);
-                await fsasync.rename(tmp, abs);
+                await atomicWrite(abs, jpg, { tmpPath: tmp });
                 ok = true;
             } catch (e) {
                 why = e instanceof Error ? e.message : String(e);
-            } finally {
-                // rename 成功后 tmp 已不存在；失败时把半截文件清掉（不是删盘上旧文件）
-                fsasync.unlink(tmp).catch(() => {});
             }
             if (!ok) {
                 if (createdFolder) await fsasync.rmdir(absDir).catch(() => {});

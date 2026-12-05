@@ -13,6 +13,7 @@
 import * as fsp from 'node:fs/promises';
 import * as fs from 'node:fs';
 import path from 'node:path';
+import { atomicWrite, createKeyedQueue } from '../../utils/fileAtomic';
 import { applyQueryTransform, expandUrl, type QueryTransform } from './urlTemplate';
 
 // 查询词的变换方式原本定义在本文件；为了让 `buildStepScript` 复用模板引擎（且不成环），
@@ -825,24 +826,10 @@ export const PRESET_RULES: SiteRule[] = [
 // ---------------------------------------------------------------------------
 
 const FILE_STORE = new Map<string, SiteRule[]>();
-const WRITE_CHAINS = new Map<string, Promise<unknown>>();
+const queueWrite = createKeyedQueue();
 
 function rulesPath(dataDir: string): string {
     return path.join(dataDir, 'assistant', 'rules.json');
-}
-
-function queueWrite(file: string, task: () => Promise<void>): Promise<void> {
-    const prev = WRITE_CHAINS.get(file) ?? Promise.resolve();
-    const next = prev.then(task, task);
-    WRITE_CHAINS.set(file, next.catch(() => undefined));
-    return next;
-}
-
-async function atomicWrite(file: string, text: string): Promise<void> {
-    await fsp.mkdir(path.dirname(file), { recursive: true });
-    const tmp = `${file}.tmp`;
-    await fsp.writeFile(tmp, text, 'utf8');
-    await fsp.rename(tmp, file);
 }
 
 export async function loadRules(dataDir: string): Promise<SiteRule[]> {

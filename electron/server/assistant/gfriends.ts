@@ -7,6 +7,7 @@
 import * as fsasync from 'node:fs/promises';
 import path from 'node:path';
 import * as zlib from 'node:zlib';
+import { atomicWrite } from '../../utils/fileAtomic';
 import { parseTitle } from './match';
 
 export interface GfriendsIndex {
@@ -210,9 +211,7 @@ async function writeZstJson(filePath: string, data: GfriendsIndex): Promise<void
     const compressed = zlib.zstdCompressSync(jsonBuf, {
         params: { [zlib.constants.ZSTD_c_compressionLevel]: ZSTD_LEVEL },
     });
-    const tmpPath = `${filePath}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
-    await fsasync.writeFile(tmpPath, compressed);
-    await fsasync.rename(tmpPath, filePath);
+    await atomicWrite(filePath, compressed, { uniqueTmp: true });
 }
 
 async function readZstJson(filePath: string): Promise<GfriendsIndex | null> {
