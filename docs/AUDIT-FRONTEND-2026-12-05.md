@@ -115,3 +115,17 @@
 | 6 | `splitTags` 归一 | 极低 | ✅ 已做，`utils/tags.ts` |
 
 **不做的**：`utils/index.ts` 三个零调用导出 —— 上一轮已判"零引用 ≠ 该删"，留。
+
+## 五、组件层重复（12-05 22:20 第二轮扫描）
+
+函数级扫描看不出这一类 —— 它们"长得一样，但各自重写了一遍"。
+
+| # | 重复的东西 | 谁在重复 | 处置 |
+|---|---|---|---|
+| 1 | 空态卡（面板 + 48px 圆底图标 + 标题 + 说明 + 动作） | `Actors/index`×2 · `ActorProfileView`×3 · `Tunnel`，`.empty-card/.empty-ico/.empty-title/.empty-desc` 逐字相同 | ✅ `components/EmptyState.vue`（`34695de`） |
+| 2 | 搜索框（220×30 + 放大镜 + 清除钮） | `Actors/index` · `ActorProfileView`，四段样式逐字相同 | ✅ `views/Actors/SearchBox.vue`（`d060bc0` / 归位 `1962c40`）——只这两页用，按 §三 的分层规则留在域内 |
+| 3 | 规则行样式（`.step-row/.in-lbl/.row-btns/.del-btn`） | `RuleStepList` · `RuleCoverList`（`RuleSiteList` 注释里也提"同它"） | ✅ `rules/ruleRow.less`（`3bbe98a`）——共用的是样式，不是组件（行内控件天然不同） |
+| 4 | 批量选择逻辑（`sel.size === list.length ? 清空 : 全选映射`） | `MissingAssign`（已有 `useAssignSelection`）· `FrameCacheBlock`×2 · `AssistantCoverModal` · `AssistantAvatarModal` | ❌ **不做**。重复只是 1 行表达式，而 `FrameCacheBlock` 那两处全选按钮**下面就是删文件的按钮** —— 抽象收益（约 5 行/文件）与"改错就删错东西"的风险不对等 |
+| 5 | 弹窗壳 ×4 | `WorkMetaEditModal` · `ActorAliasModal` · `ActorAssignModal` · `ActorEditModal` | ❌ 先记：4 个交互细节不同，且 `.vue` 零组件测试 |
+
+**分层判据（落实 AGENTS §6）**：`EmptyState` 被演员域与 3D 漫游共用 ⇒ `components/`；`SearchBox` 只服务演员域两个页面 ⇒ 留在 `views/Actors/`。
