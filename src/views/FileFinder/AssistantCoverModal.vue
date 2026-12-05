@@ -449,19 +449,11 @@ import { useAssistantJob } from './assistant/useAssistantJob';
 import { useMetadataTask } from './assistant/useMetadataTask';
 import MetadataStage from './assistant/MetadataStage.vue';
 import { TOOLBAR_SELECT } from './assistant/toolbarSelect';
+import { fetchDisks, type DiskRow } from '@/api/disks';
 import { holdScanBeat } from './assistant/scanBeat';
 
 /** 预览走本地代理：渲染层直接 <img> 外站图会被防盗链拦；代理与写盘同一条下载通道 */
 const previewSrc = (url: string) => apiUrl(`${API_BASE}/assistant/preview?url=${encodeURIComponent(url)}`);
-
-interface DiskRow {
-    serial: string;
-    drive: string;
-    label: string;
-    online: boolean;
-    folders: number;
-    covers: number;
-}
 
 /** 主界面「换封面」传进来的一个选中位置（与后端 `FacePick` 同形） */
 interface FacePick {
@@ -1068,8 +1060,8 @@ const toggleAll = () => {
 // ── 扫描 ────────────────────────────────────────────────────
 const loadDisks = async () => {
     try {
-        const res = await getAction(`${API_BASE}/getDisks`);
-        disks.value = ((res.disks ?? []) as DiskRow[]).filter(d => d.serial);
+        const { disks: rows } = await fetchDisks();
+        disks.value = rows.filter(d => d.serial);
         // 只有一块盘就自动选上；多盘必须用户自己选，不替他做主
         if (!selectedSerial.value && disks.value.length === 1) selectedSerial.value = disks.value[0].serial;
     } catch (e) {

@@ -155,6 +155,7 @@ import { computed, onMounted, ref } from 'vue';
 import { NSelect } from 'naive-ui';
 import { formatDiskDisplay } from '@/utils';
 import { API_BASE, apiUrl, getAction, postAction } from '@/utils/request';
+import { fetchDisks } from '@/api/disks';
 import useNotify from '@/hooks/useNotify';
 
 interface Item { file: string; serial: string; bytes: number; mtime: number; pct: number; attempt: number }
@@ -294,8 +295,8 @@ async function purge() {
 
 onMounted(async () => {
     try {
-        const res = await getAction(`${API_BASE}/getDisks`);
-        disks.value = (res.disks ?? []).map((d: { serial: string; label?: string; drive?: string; online?: boolean }) => ({
+        const { disks: rows } = await fetchDisks();
+        disks.value = rows.map((d) => ({
             serial: d.serial,
             label: formatDiskDisplay({
                 serial: d.serial,
@@ -305,7 +306,7 @@ onMounted(async () => {
                 offlinePrefix: '离线 · ',
                 offlineFallback: d.serial.slice(0, 6),
             }),
-            online: d.online !== false,
+            online: d.online,
         }));
     } catch {
         disks.value = [];

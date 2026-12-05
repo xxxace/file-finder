@@ -10,6 +10,7 @@
  */
 import { computed, ref } from 'vue';
 import { API_BASE, getAction, postAction } from '@/utils/request';
+import { fetchDisks } from '@/api/disks';
 import type { WiredFileInfo } from '../../../electron/server/index';
 import type { OpenMode } from 'electron/server/nedb';
 import type { OverlayKind } from '@/components/Overlay/store';
@@ -129,9 +130,9 @@ export function useScanFlow(deps: ScanFlowDeps) {
      * 拼不出序列号（UNC / 网络位置 / 虚拟盘）的目录一律当"没缓存"处理，见下面 `keyOf`。
      */
     const fetchScanContext = async (targetDrive?: string, targetRootRel?: string, refreshDisks = false) => {
-        const disks = await getAction(`${API_BASE}/getDisks${refreshDisks ? '?refresh=true' : ''}`);
+        const { disks } = await fetchDisks(refreshDisks);
         const serialOf: Record<string, string> = {};
-        for (const d of disks?.disks ?? []) {
+        for (const d of disks) {
             if (d.drive) serialOf[String(d.drive).toUpperCase()] = d.serial;
         }
 

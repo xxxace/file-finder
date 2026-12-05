@@ -74,6 +74,7 @@ import { dedupeCovers } from '@/components/AlbumCoverTunnel/types';
 import type { TunnelCover } from '@/components/AlbumCoverTunnel/types';
 import { formatDiskDisplay } from '@/utils';
 import { API_BASE, getAction } from '@/utils/request';
+import { fetchDisks } from '@/api/disks';
 import { assetUrl } from '@/utils/thumb';
 import { openInFiles } from '@/views/FileFinder/target';
 import { openCover } from '@/views/FileFinder/openCover';
@@ -124,29 +125,22 @@ function shuffle<T>(arr: T[]): T[] {
 
 async function loadDisks() {
     try {
-        const res = await getAction(`${API_BASE}/getDisks`);
-        /**
-         * ⚠️ 2026-11-15 修：这里原来读 `res.data?.disks`，而 `/getDisks` 的响应是
-         * **平铺**的 `{ disks, duplicated, … }` —— 没有 `code`/`data` 包装（`sendJson`
-         * 只做 `JSON.stringify(body)`，包不包由每个 controller 自己决定；`/getAllCovers`
-         * 恰好包了）。条件恒假 ⇒ 页首的盘下拉**一直是空的**。
-         * 判据只认 `Array.isArray(res?.disks)`：`assertOk` 已经保证非 200 会抛，不必再看 code。
-         */
-        if (Array.isArray(res?.disks)) {
-            disks.value = res.disks.map((d: { serial: string; letter?: string; drive?: string; label?: string; name?: string; online?: boolean }) => ({
+        // 响应形状（平铺的 `{disks,…}`）与两套历史字段名（letter/drive、name/label）
+        // 都在 `@/api/disks` 里归一 —— 这里只看 DiskRow。
+        const { disks: rows } = await fetchDisks();
+        disks.value = rows.map((d) => ({
+            serial: d.serial,
+            name: formatDiskDisplay({
                 serial: d.serial,
-                name: formatDiskDisplay({
-                    serial: d.serial,
-                    drive: d.letter || d.drive,
-                    label: d.label || d.name,
-                    online: d.online !== false && !!(d.letter || d.drive),
-                    offlinePrefix: '离线 · ',
-                    offlineFallback: `${d.serial} (离线)`,
-                }),
-            }));
-        }
+                drive: d.drive,
+                label: d.label,
+                online: d.online && !!d.drive,
+                offlinePrefix: '离线 · ',
+                offlineFallback: `${d.serial} (离线)`,
+            }),
+        }));
     } catch {
-        // ignore
+        // 取不到就当没有盘：页首下拉空着，封面照旧按「全部」列
     }
 }
 

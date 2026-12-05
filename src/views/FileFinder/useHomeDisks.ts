@@ -14,32 +14,11 @@
  */
 import { computed, ref } from 'vue';
 import { formatDiskDisplay } from '@/utils';
-import { API_BASE, getAction } from '@/utils/request';
+import { fetchDisks, type DiskRow, type DiskTop } from '@/api/disks';
+
+export type { DiskTop };
 
 /** 服务端 `/getDisks` 里每块盘的一条落点（缓存记录里**最上层**的那几条之一） */
-export interface DiskTop {
-    relPath: string;
-    name: string;
-    /** 可直接进屏的地址：在线 = 实时路径，离线 = 只读锚点 */
-    path: string;
-    count: number;
-}
-
-/** `/getDisks` 原始行（只挑本模块要用的字段，服务端还有 root/label 等） */
-interface DiskRow {
-    serial: string;
-    drive: string;
-    label: string;
-    online: boolean;
-    folders: number;
-    /** ⚠️ 历史包袱名：它是**条目数**（服务端把每条记录的 count 累加），不是"封面数" */
-    covers: number;
-    lastScanAt: string;
-    /** 上次真的探到这块盘的时间（服务端注册表；从没点过「刷新」时为空串） */
-    lastSeenAt?: string;
-    tops?: DiskTop[];
-}
-
 /** 卡片模型 —— 模板里零计算，名字/时间的格式化只在这里做一次 */
 export interface HomeDisk {
     /** `serial|drive`：克隆盘会有一对同 serial 的盘符，key 不带盘符就重复了 */
@@ -57,11 +36,6 @@ export interface HomeDisk {
     /** 卡片第三行那一句（时间信息）。**在数据层拼好**，模板里零分支 —— 见 `timeLineOf` */
     timeLine: string;
     tops: DiskTop[];
-}
-
-/** `/getDisks` 回来的原始结构（只声明本模块用到的两项） */
-interface DisksPayload {
-    disks?: DiskRow[];
 }
 
 /**
@@ -117,9 +91,9 @@ export function useHomeDisks() {
         inFlight = true;
         const my = ++seq;
         try {
-            const data = (await getAction(`${API_BASE}/getDisks`)) as DisksPayload;
+            const data = await fetchDisks();
             if (my !== seq) return;
-            disks.value = (data?.disks ?? [])
+            disks.value = data.disks
                 // 只留**有缓存**的盘（与缓存记录页 chip 同一规则）
                 .filter(d => (d.folders || 0) > 0)
                 .sort((a, b) => {

@@ -9,6 +9,7 @@
  * ⚠️ 不许给 `/getDisks` 加 `?refresh=true`：那会对每个盘符 `stat` 一次。
  */
 import { API_BASE, getAction } from '@/utils/request';
+import { fetchDisks } from '@/api/disks';
 import type { TunnelCoverItem } from '../../../electron/server/nedb';
 import { letterMapOf } from './drawModel';
 import type { DiskLike } from './drawModel';
@@ -43,7 +44,7 @@ export async function fetchPool(): Promise<PoolSnapshot> {
     const [covers, disks] = await Promise.all([
         getAction(`${API_BASE}/getAllCovers`),
         // 盘列表只用来"标在线/离线"，是辅助信息 ⇒ 失败降级，不拖垮整页
-        getAction(`${API_BASE}/getDisks`).catch(() => null),
+        fetchDisks().catch(() => null),
     ]);
 
     /**
@@ -55,7 +56,7 @@ export async function fetchPool(): Promise<PoolSnapshot> {
      * 别改成"兼容两种形状"：那会让下一个人永远不知道哪个才是对的。
      */
     const sources: TunnelCoverItem[] = Array.isArray(covers?.data?.items) ? covers.data.items : [];
-    const diskList: DiskLike[] = Array.isArray(disks?.disks) ? disks.disks : [];
+    const diskList: DiskLike[] = disks?.disks ?? [];
 
     const onlineSerials = new Set<string>();
     for (const d of diskList) {

@@ -157,7 +157,7 @@
 import { computed, h, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, toRaw, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { openInFiles } from '@/views/FileFinder/target';
-import { ipcRenderer } from 'electron';
+import { useDisks } from '@/hooks/useDisks';
 import useNotify from '@/hooks/useNotify';
 import useConfirm from '@/hooks/useConfirm';
 import Banner from '@/components/Overlay/Banner.vue';
@@ -185,37 +185,7 @@ type HistoryQuery = {
     dir: string;
 }
 
-/** /getDisks 回来的一行 */
-type DiskRow = {
-    serial: string;
-    drive: string;
-    label: string;
-    online: boolean;
-    folders: number;
-    covers: number;
-    lastScanAt: string;
-};
 
-/**
- * `/getDisks` 的只读汇总（面板顶部「总览」用）。
- * **全是服务端在内存里算出来的** + 一次本地库文件的 `stat` —— 没有任何一项碰移动硬盘。
- */
-type DiskStats = {
-    disks: number;
-    folders: number;
-    entries: number;
-    /** 「缓存里记录到的字节之和」——是**扫描快照**，不是硬盘上的实时占用（措辞必须这么写） */
-    bytes: number;
-    /** 库文件大小（本地文件）。拿不到就是 undefined，那种情况不显示这一项 */
-    dbBytes?: number;
-    /**
-     * 图片（bin/）的张数与占用。2026-10-04 起**图片才是缓存的大头**（库瘦了 200 倍），
-     * 只报库的大小会让人严重低估实际占用 ⇒ 必须和「库 X」并列显示。
-     */
-    binCount?: number;
-    binBytes?: number;
-    lastScanAt: string;
-};
 
 /**
  * 盘条 chips 的一枚（2026-10-04 重设计，见 docs/DESIGN-DISK-FILTER-2026-10-04.md）。
@@ -433,23 +403,28 @@ const model = ref<HistoryQuery>({
     dir: 'asc'
 })
 const loading = ref(false);
-const diskLoading = ref(false);
+/**
+ * 盘列表 + 总览：取数只有 `@/api/disks` 一处（响应形状的知识不许再散到页面里）。
+ * `reloadOnIpc` 判据 = **本页在前台才重取**：后台页为一次看不见的刷新花请求没有意义。
+ */
+const {
+    disks: diskList,
+    duplicated,
+    stats,
+    loading: diskLoading,
+    reload: loadDisks,
+} = useDisks({
+    // 本页自己的 `enterPage` 会在挂载/激活时取一次 ⇒ 钩子别再取一遍（否则首屏两个请求）
+    autoLoad: false,
+    onError: (err) => notify('error', '错误', `获取磁盘列表失败：${err}`),
+    reloadOnIpc: () => pageActive.value,
+});
+
 /** 删记录专用：改整库，不许并发。不复用 `loading`（那个翻页也会置位）。
  *  ⚠️ 原来和合并缓存共用 —— 备份迁移整体抽到 `BackupPanel.vue` 后只剩删除这一个消费者。 */
 const bulkLoading = ref(false);
-/**
- * `/getDisks` 回来的原始盘列表（盘条 chips 的数据源）。
- *
- * 只存**原始行**，chip 的展示模型（名字怎么取、提示里放什么）全在 `diskChips` 里算 ——
- * 这样"服务端给什么"和"界面怎么讲"是两件事，将来服务端加字段（比如卷标）不用回来改这里。
- */
-const diskList = ref<DiskRow[]>([]);
-const duplicated = ref<string[]>([]);
 /** 搜索框 ref —— 打开面板时把焦点放进去（键盘路径的第一个落点） */
 const searchRef = ref<InputInst | null>(null);
-
-/** 顶部「总览」的数据源（/getDisks 的 stats）。没拿到前不显示那一行 */
-const stats = ref<DiskStats | null>(null);
 
 
 function toQueryStr(val: Record<string, any>) {
@@ -478,23 +453,6 @@ function toQueryStr(val: Record<string, any>) {
  * 打开面板时**不探** —— 那会让"每次打开"都碰一遍所有盘根，
  * 而"插上盘列表不自动更新"这个代价用户已经接受（按一下「刷新」就好）。
  */
-const loadDisks = async (refresh = false) => {
-    diskLoading.value = true;
-    try {
-        // 走 getAction 而不是裸 fetch：响应检查只在 request.ts 里做一次就够了。
-        // 原来这里是 `fetch(...).then(res => res.json())`，不判 res.ok 也不判 body 里的 code，
-        // 于是 `{code:500}` 会被当成正常数据一路用下去。
-        const data = await getAction(`${API_BASE}/getDisks${refresh ? '?refresh=true' : ''}`);
-        // 只存原始行；"怎么讲给用户听"交给 diskChips 算（见那里），这里不再拼文案。
-        diskList.value = data.disks || [];
-        duplicated.value = data.duplicated || [];
-        stats.value = data.stats || null;
-    } catch (err) {
-        notify('error', '错误', `获取磁盘列表失败：${err}`)
-    } finally {
-        diskLoading.value = false;
-    }
-}
 
 /**
  * 盘片悬浮提示的内容 —— 走全站唯一的 FluidTip，富内容用渲染函数给。
@@ -920,17 +878,12 @@ onDeactivated(() => {
 });
 
 /**
- * 插拔盘：**本页在前台才重取**。后台页为一次看不见的刷新花一次请求没有意义；
- * 原来靠文件页转发（页面拆开之后那条线没了），所以这里自己订阅 `ff-disks-changed`。
+ * 插拔盘：**本页在前台才重取**（判据交给 `useDisks({ reloadOnIpc })`）。
  *
- * 走 `refreshList`（**不碰盘**）：主进程刚用 `getDrives(true)` 刷过盘表，
- * 这里再带 `?refresh=true` 等于拿 26 次 `stat` 换一次刚做过的事。
+ * ⚠️ 这里只重取**盘列表**（不碰盘）：主进程刚用 `getDrives(true)` 刷过盘表，
+ * 再带 `?refresh=true` 等于拿 26 次 `stat` 换一次刚做过的事。
+ * 表格列表不跟着重取 —— 插拔盘不改变"缓存里记着什么"。
  */
-const onDisksChangedIpc = () => {
-    if (pageActive.value) refreshList();
-};
-onMounted(() => ipcRenderer.on('ff-disks-changed', onDisksChangedIpc));
-onUnmounted(() => ipcRenderer.off('ff-disks-changed', onDisksChangedIpc));
 
 </script>
 

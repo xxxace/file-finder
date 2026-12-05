@@ -1,4 +1,4 @@
-import { API_BASE, getAction } from '@/utils/request';
+import { fetchDisks } from '@/api/disks';
 
 export interface DriveContext {
     serial: string;
@@ -36,8 +36,7 @@ export async function resolveDriveContext(opts: {
     const pathStr = opts.currentPath ?? '';
     if (!pathStr) return { serial: '', relPath: '', online: false };
 
-    const disks = async (refresh: boolean): Promise<DiskEntry[]> =>
-        ((await getAction(`${API_BASE}/getDisks${refresh ? '?refresh=true' : ''}`))?.disks ?? []) as DiskEntry[];
+    const disks = async (refresh: boolean): Promise<DiskEntry[]> => (await fetchDisks(refresh)).disks;
 
     /**
      * `#SERIAL/rel` 只说明"进面板那一刻它是离线只读锚点"，
