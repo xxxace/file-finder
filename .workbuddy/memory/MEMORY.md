@@ -1,6 +1,7 @@
 # file-finder 备忘（索引）
 
-> 本文件是**索引**：细节一律写 `docs/`。**上限 ~9KB**（曾 18.7KB 被截断两次），新增内容先问「能不能只加一行」。
+> 本文件是**索引**：细节一律写 `docs/`。**硬顶 14,500 B，只许降不许涨**（棘轮；13,000 已作废；曾 18.7KB 被截断两次），**加一行就删一行**；新增先问「能不能只加一行」。
+> ⚠️ 判据优先于字节数：压不到上限就如实报，**不许为凑数删判据/陷阱**。
 > 附录：`MEMORY-APPENDIX-2026-{10-03,10-04,10-05}.md`（§九/§十一/§十二 · §十三 · 探针细则/脱敏清单/长清单）。
 
 ## 一、最高优先级
@@ -31,21 +32,18 @@
 ## 四、文档索引
 - ⚠️ **`docs/` 结论可能是错的**（含标"真根因"的）⇒ 引用前问「有没有被后来的实测推翻过」。**权威 = `VERDICT-2026-10-03.md`（第四版）**
 - **开工先读**：`PROJECT-MEMO-2026-09-24.md` · `DESIGN-CONVERGED-2026-09-24.md` §六 · `UX-DESIGN-INPUT-2026-09-24.md`（**§二事实不许推翻／§四神圣清单**）
-- **没有 UI 组件测试**（`tests/` 有 **22 文件 / 110 用例**，全是纯逻辑；`src/` 下测试文件 0 个，`.vue` 零覆盖） ⇒ 验证三件套：`typecheck` 0 error + `docs/probes/` 只读探针 + 真机目视（**别写 TDD 式假测试**）；证据**必须 `.txt`**；`@media (max-width)` 看 viewport ⇒ 须 `win.setSize()`
+- **没有 UI 组件测试**（`.vue` 零覆盖 —— 底数 `SWEEP-PLAN-2026-12-04.md` §二）⇒ 验证三件套：`typecheck` 0 error + `docs/probes/` 只读探针 + 真机目视（**别写 TDD 式假测试**）；证据**必须 `.txt`**；`@media (max-width)` 看 viewport ⇒ 须 `win.setSize()`
 
 ## 五、当前状态
 
 ### ⚠️ 11-30 抓取节奏：**像人 > 跑完**
-补资料（javdb）跑 60 多部后**账号被站点停用 24 小时**，原文「browsing far faster than a normal user,
-identified as abnormal data scraping」。现约 15s/请求 + 每部再停 8s + ±30% 抖动（`queue.ts` 的
-`HOST_GAP_OVERRIDE`、`grab.ts` 每部停顿）。**别再为跑快往回调**：封一次 = 24 小时，比慢十倍都亏。
-恢复后单批 ≤30 部。全过程与待办（熔断/`skipped:blocked`/被拦留快照）→ `docs/probes/javdb-gate/PROGRESS.md`。
+跑 60 多部被站点停用 24h ⇒ 现 **15s/请求 + 每部停 8s + ±30% 抖动、单批 ≤30 部**；**别再为跑快往回调**（封一次=24h）。全过程与待办（熔断/`skipped:blocked`/被拦留快照）→ `docs/probes/javdb-gate/PROGRESS.md` §已确认的实测事实。
 
 ### ⚠️ 11-28 接手必读 → `docs/HANDOFF-2026-11-28.md`
-库 116 部八字段齐（javbus 106 + javdb 10）。下一步：类型归一 → 详情浮层 → 筛选条。**javbus 规则曾是 4 字段老版本（PRESET 已 10 字段）**、`a.genre` 与 `.movie-information` 双失效 —— 别再把"抓不全"当站的问题。
+库 116 部八字段齐（截至 2026-12-05 未复核；下一步三阶段 → `HANDOFF-2026-11-28.md` §3）。**javbus 规则曾是 4 字段老版本（PRESET 已 10 字段）**、`a.genre` 与 `.movie-information` 双失效 —— 别再把"抓不全"当站的问题。
 
 ### ⚠️ 11-30 分支收口：**只剩 master**
-`feat/vertical-workbench` 与 `feat/site-action-v2` 已合进 master（`941df00`，双亲合并），两条分支已删、本地只有 master。合并要点：`grab.ts` 主路径接的是 `prepareRun + runFlows`（卡口生效），javdb 两步解析保留并覆盖计划起点；`prepareRun.extractScript` **必须**走 `buildRuleScript`（否则 javdb 的 `rule.script` 被字段选择器顶掉、字段全空）。验证：typecheck 0 / 单测 83 / 卡口探针 16。⚠️ 同步状态以 `git rev-list origin/master..master` 为准（12-04 实测 **0**；旧记的「落后 40 提交」已失效）。
+`feat/vertical-workbench` 与 `feat/site-action-v2` 已合进 master，两条分支已删、本地只剩 master。`grab.ts` 主路径 = `prepareRun + runFlows`（卡口生效），javdb 两步解析保留并覆盖计划起点；`prepareRun.extractScript` **必须**走 `buildRuleScript`（否则 javdb `rule.script` 被字段选择器顶掉、字段全空）。⚠️ 同步状态以 `git rev-list origin/master..master` 为准（**不记数字**）。
 
 ### ⚠️ 11-27 产品转向（已拍，最高优先）
 - **界面中心 = 库 + 待补清单**；规则编辑器沉「高级设置 → 数据源」（gates 保、flows 只留数据结构、接管窗保）
@@ -59,41 +57,38 @@ identified as abnormal data scraping」。现约 15s/请求 + 每部再停 8s + 
 P0–P3 落地（`e7749da`/`809e697`/`2401a21`），typecheck 0、探针 16/16；**P0 已真机验，P2/P3 未验**（合并后仍未真机验过撞墙自动/人工过闸）。
 
 ### 其余（按时间倒序，细节见 docs）
-- **12-02 演员墙移出/恢复双向**：判据只一份 `ON_WALL_SQL`（`gender!='male' AND wall_hidden=0`），已移出 = 它的 `NOT()`；`onWall` 由服务端算，前端禁止自拼。恢复男演员会一并退回 gender='unknown'（否则白点）。第三页签「已移出」+ 女/男过滤。`DESIGN-ACTOR-WALL-HIDE-2026-12-02.md`
-- **11-10 扫描三入口**：刷新（当前层真读＝↻/F5）· 更新读取（原补全）· 重新读取（原重读）。信号＝目录自己 mtime；**当前层永远逐条比对**（mtime 探不到「copy 覆盖同名」）；深层才近似，没变的层靠 `probeLayers.dirs` 带回子目录名单。⚠️ `getDisks` 默认读启动缓存 ⇒ 拔插后静默盲读；`missing` 与 `offline` 分开。`DESIGN-SCAN-MODES-2026-11-10.md`
-- **11-10 抽帧当封面**（`feat/cover-frame`）：`FrameRow extends GrabRow` 同走 `/assistant/apply`；卡键唯一真相源 `assistant/cardKey.ts`；阶梯 `assistant/frameMath.ts`；帧缓存 `~/.file-finder/frames/<serial>/<key16>_..{nonce}.jpg`（**nonce 必变**）。⚠️ 盘点必须 `maxDocs:Infinity`（默认 3000 截断会误删）；`kind:'cover'` ⇒ `ORPHAN_MIN_AGE=24h` 挡。`DESIGN-COVER-FRAME-2026-11-10.md`
-- **11-10 双向导航**（已并 master）：数组+游标 `useNavStack.ts`，`goStep(±1)`。⚠️ 模板不解包 `nav.canBack` ⇒ 只读顶层 ref；⚠️ 快照要 `shown` 守卫。`DESIGN-NAV-FORWARD-2026-11-10.md`
-- **11-10 启动画面**：preload 覆盖层 = 桌面 logo 组装，点缀色 `#049EFF`。判据：**纯色底+居中 logo+动效只作用在 logo 本身**。⚠️ 画布色 `#0e0e0e`/`#f1f2f3` 共 **5 个落点**（useTheme/tokens/preload/index.html/main）一起改；⚠️ 全屏入场只向上/左位移（向下溢出 ⇒ 滚动条闪）
+- **12-02 演员墙移出/恢复双向**：判据只一份 `ON_WALL_SQL`（`gender!='male' AND wall_hidden=0`），已移出 = 它的 `NOT()`；`onWall` 由服务端算，前端禁止自拼；恢复男演员退回 gender='unknown'（否则白点）。UI 三页签 → `DESIGN-ACTOR-WALL-HIDE-2026-12-02.md` §三/§四
+- **11-10 扫描三入口**（分工与深层近似 → `DESIGN-SCAN-MODES-2026-11-10.md` §一/§三）：信号＝目录自己 mtime；**当前层永远逐条比对**（mtime 探不到 copy 覆盖同名）；⚠️ `getDisks` 默认读启动缓存 ⇒ 拔插后静默盲读；`missing` 与 `offline` 分开。
+- **11-10 抽帧当封面**：抓帧行走 `/assistant/apply`（`FrameRow extends GrabRow`）；卡键唯一真相源 `server/assistant/cardKey.ts`（**nonce 必变**）。⚠️ 盘点必须 `maxDocs:Infinity`（默认 3000 截断会误删）；`kind:'cover'` ⇒ `ORPHAN_MIN_AGE=24h` 挡。→ `DESIGN-COVER-FRAME-2026-11-10.md` §四/§七
+- **11-10 双向导航**（已并 master）：数组+游标 `useNavStack.ts`，`goStep(±1)`。⚠️ 模板不解包 `nav.canBack` ⇒ 只读顶层 ref；⚠️ 快照要 `shown` 守卫。`DESIGN-NAV-FORWARD-2026-11-10.md` §4
+- **11-10 启动画面**：判据＝**纯色底+居中 logo+动效只作用在 logo 本身**；⚠️ 画布色 `#0e0e0e`/`#f1f2f3` 共 **5 个落点**（useTheme/tokens/preload/index.html/main）一起改；⚠️ 全屏入场只向上/左位移（向下溢出 ⇒ 滚动条闪）。→ `ANALYSIS-PRELOAD-SCREEN-2026-11-10.md` §八起
 - **11-10 换屏过滤闪一下已修**：词与数据**同拍写**，唯一落点 `useScreenData.commit()`。`FIX-FILTER-FLASH-ON-NAV-2026-11-10.md`
-- **galaxy 进度层**（铺满 `.nav-zone`；顶部 `n-loading-bar` 只加 `visibility:hidden`，⚠️ **不能 display:none／height:0**，rect 归零读不到进度）：每帧读 naive rect.width，**不接管进度**。判据：**空格 + 明暗不一 + 左稀右密**；光晕三层且亮心偏白。`FIX-LOADING-BAR-GALAXY-2026-11-08.md`
-- **面包屑换层零位移**（`FIX-CRUMB-MOTION-2026-11-08.md`，**改头部件必读**）：角标槽 `.nav-zone` 常驻 48px；退场抄 rect 钉 absolute 线性淡出；`.scan-bar` 用 `grid-template-rows: minmax(0,1fr)↔minmax(0,0fr)`；一拍 **2026-12-01 起 10ms（近即时；曲线仍是 cubic-bezier(0.19,1,0.22,1)，派生拍 exit/fade-in 按比例自动跟缩）**；目录脸 `transform: scale(.7↔1)`；网格换内容只动 opacity（`gridDissolve.ts`）；帧级探针用 `nextTick` 读 computed（rAF 丢帧）；**禁止 CSS `scroll-behavior:smooth`**。⚠️ 11-10 取消段数折叠 ⇒ 全显 + CSS 逐段省略（`DESIGN-CRUMB-NO-FOLD-2026-11-10.md`）
-- **11-08 顶栏**：44px 单行三段，全 28×28；搜索 28 图标⇄220 输入。⚠️ **Less `.is-open &` 编译成祖先顺序反、静默失效**，修饰类另起全路径规则；⚠️ 槽上 hover 只用 `--ff-ctl-on`。`DESIGN-HEADER-UPGRADE-2026-11-08.md`
-- **10-29 网格密度三档**（6/8/12）：唯一真相源 `FileFinder/density.ts` → `--ff-grid-cols`；列数精确 = N；切档**必须**失效 `useGridCursor` 行缓存。`DESIGN-GRID-DENSITY-2026-10-29.md`
+- **galaxy 进度层**：顶部 `n-loading-bar` 只加 `visibility:hidden`（⚠️ **不能 display:none／height:0**，rect 归零读不到进度）；每帧读 naive rect.width，**不接管进度**。判据：**空格+明暗不一+左稀右密**；光晕三层亮心偏白。→ `FIX-LOADING-BAR-GALAXY-2026-11-08.md` §关键实现
+- **面包屑换层零位移**（`FIX-CRUMB-MOTION-2026-11-08.md` §改了什么，**改头部件必读**）：角标槽 `.nav-zone` 常驻 48px；退场抄 rect 钉 absolute；拍子以 `src/styles/tokens.css` 的 `--ff-dur-move` 为准，**不记数字**（12-05 实测 40ms）；帧级探针用 `nextTick` 读 computed；**禁止 CSS `scroll-behavior:smooth`**。取消段数折叠 → `DESIGN-CRUMB-NO-FOLD-2026-11-10.md`
+- **11-08 顶栏**：44px 单行三段，全 28×28。⚠️ **Less `.is-open &` 编译成祖先顺序反、静默失效**，修饰类另起全路径规则；⚠️ 槽上 hover 只用 `--ff-ctl-on`。→ `DESIGN-HEADER-UPGRADE-2026-11-08.md` §五
+- **10-29 网格密度三档**（6/8/12）：唯一真相源 `FileFinder/density.ts` → `--ff-grid-cols`；切档**必须**失效 `useGridCursor` 行缓存。→ `DESIGN-GRID-DENSITY-2026-10-29.md` §七
 - **10-22 补/换封面暂停·终止**：`jobs.ts` Gate + pause/resume/reopen。`FIX-COVER-PAUSE-2026-10-22.md`
-- **10-22 webp/视频裂图**：打包版 `@ffmpeg-installer` 在 asar 内 ⇒ ENOENT；`thumbnail.ts` 加 `realBin()` + `asarUnpack`。旧失败条目要按 ↻ 才重扫。`FIX-WEBP-VIDEO-COVER-2026-10-22.md`
-- **Q1 增量对账**：`server/index.ts` 9 处 ~25 行，闸门只在 `readFolder`
-- **唯一真缺口 = 全局搜索**：`data[].name` 全在内存 ⇒ 纯前端可搜、零读盘（**只下发投影**）
-- 根目录 `searchCache.db` = 主人主动备份 ⇒ 保留；真库 `%USERPROFILE%\.file-finder\`。基线 `5 盘 · 218 记录 · 1471 条目`。视频扩展名唯一真相源 `server/videoExt.ts`（改要同步 `index.vue` 的 `VIDEO_EXT_RE` + 重启 dev）
+- **10-22 webp/视频裂图**：打包版 `@ffmpeg-installer` 在 asar 内 ⇒ ENOENT；`thumbnail.ts` 加 `realBin()` + `asarUnpack`。→ `FIX-WEBP-VIDEO-COVER-2026-10-22.md` §三
+- **Q1 增量对账**：闸门只在 `readFolder`。→ `IMPLEMENT-reconcile-2026-10-03.md` §一
+- 根目录 `searchCache.db` = 主人主动备份 ⇒ 保留；真库 `%USERPROFILE%\.file-finder\`。视频扩展名唯一真相源 `electron/server/videoExt.ts`（渲染层 `src/utils/videoExt.ts` 与之对齐，`index.vue` 从那里取）
 - **10-05 规则编辑器**：三段式 + 占位符管道 `urlTemplate.ts` + 点选 + 录一遍。`IMPLEMENT-RULE-BUILDER-P3.2-2026-10-05.md`
-- **待重启 dev 目视**：底部状态条挂卸 · 网格密度切档 · 文件夹 size · 预览抢点击 · 盘条 chip · 预览层排版 · 离线看大图 · zip 还原 · exe 图标
 - `.toolbar{flex-wrap:nowrap}` + `.header-bar .n-input{width:200px}` **两条不许删**
 
-## 六、待他动作
-真机回归导航 · PRD §15/§16 真机自测 · 目视验收离线只读层 · **拍板是否今天合线**。
+## 六、待办（仅剩打包）
 **打包**：关掉运行中的 app 再 `npm run build`（旧 exe 里 ffmpeg 起不来），再对没封面的目录按 **↻**。❌ 不再待办 `npm install`。
 
 ## 七、暂缓
 视觉去重/以图搜图**砍掉**；盘舰队看板、常驻增量索引**短期不做**；avbook 式全站爬取、自写映射表**不做**（转向后走「导入现成表」）。
 
 ## 八、管理助手（active，只做 JAV）
-- **11-23 补封面四修**：卡级 **45s 超时 = abort + `Promise.race` 双保险**（⚠️ 只写 deadline 数字 = 检查点式，一次长 await 就撑到 70s）· **暂停 = 立刻中断在飞**（⚠️ 别再被 11-08「在飞的不掐断」旧裁决带偏；被打断条目归还队首，终止才不归还）· WAF 4s 快放弃（⚠️ **不做整站熔断**）· `did-fail-load` 致命码立即返回 · ffmpeg/ffprobe/转码全接 signal · `toJpeg` 移进并发槽。`FIX-COVER-BUDGET-PAUSE-2026-11-23.md`
+- **11-23 补封面四修**：卡级 **45s 超时 = abort + `Promise.race` 双保险** · **暂停 = 立刻中断在飞**（被打断条目归还队首，终止才不归还）· WAF 4s 快放弃（⚠️ **不做整站熔断**）· `did-fail-load` 致命码立即返回。→ `FIX-COVER-BUDGET-PAUSE-2026-11-23.md` §一~§四
 - **11-10 两铁律**：「命中」= 能下载且能解码成真 JPEG（`coverImage.ts` 的 `getVerifiedCover()` 唯一判据）；`runApply` **封面落盘成功后才搬视频**。`FIX-COVER-FALSE-HIT-2026-11-10.md`
 - 隐藏 BrowserWindow 抓取（不引 puppeteer/cheerio）；规则=JSON 候选链；接口 `/assistant/*`；UI=全屏 `n-modal`；apply 后**必须 `removeCache`**；`tmp→rename` 原子写 + `apply.log`
 - `cf_clearance` 绑 IP+UA+TLS ⇒ **不能**走 Node `fetch`，全程 Chromium 网络栈
 - `avatar.jpg`/`cover.jpg` 是**保留名，助手永不写**。降级链：番号→站点封面；认不出→视频抽帧；都不行→手动 URL。**禁止**对"认不出"自动乱搜
 - `parseTitle` = 有序候选链（FC2 排前；连写无分隔**不识别**；空格不算分隔符）：`FIX-PARSE-TITLE-COVERAGE-2026-10-22.md`
 - ⚠️ `route()` 精确匹配 pathname ⇒ 任务 id 走 `?id=`；⚠️ 隐藏窗使 `window-all-closed` 永不触发 ⇒ 加 `win.on('closed')`
-- 站点：freejavbt / javwine / javbus / javdock / onejav / javtext.net，均无账号
+- 站点：freejavbt / javwine / javbus / javdock / onejav / javtext.net，均无账号（站点可用性截至 2026-12-05 未复核）
 - 数据 `~/.file-finder/`：`assistant/rules.json`（明文真相源，删了回落 PRESET）、`cover-backup/<serial>/`（无自动回滚入口）、`assistant-hits.jsonl`、`apply.log`、`library.sqlite`
 
 ## 九、实测事实（错了会误导）· 全文 → appendix-10-03 §九
@@ -108,7 +103,7 @@ P0–P3 落地（`e7749da`/`809e697`/`2401a21`），typecheck 0、探针 16/16�
 5. **不允许手动输入/编辑路径**（2026-09-30）—— 路径只能由"点击/选择"产生
 
 ## 十一、已验证写法 · 全文 → appendix-10-03 §十一
-`render()` 节点 `<style scoped>` 匹配不到 ⇒ 不带 scoped + 外层前缀 · 并发用**请求序号**不用 `if(loading)` · 改下发逻辑先找**唯一出口** · ⚠️ **同一件事有多条路径时必须共用一份实现** · **覆盖 naive-ui 主题变量必须 `!important`** · **自绘元素别用 `--color-*`（项目根本没定义）**：用 `#a1a1a1`/`#dbdbdb`/`#f6f7f9` 或继承 `--n-*` · 改 naive-ui 定位属性连带清 `transform` · teleport 出的 DOM 非 scoped + 多一层祖先前缀 · 布局坑见 `docs/LAYOUT-GOTCHAS.md`
+`render()` 节点 `<style scoped>` 匹配不到 ⇒ 不带 scoped + 外层前缀 · 并发用**请求序号**不用 `if(loading)` · ⚠️ **同一件事有多条路径时必须共用一份实现** · **覆盖 naive-ui 主题变量必须 `!important`** · **自绘元素别用 `--color-*`**：用 `#a1a1a1`/`#dbdbdb`/`#f6f7f9` 或继承 `--n-*` · 改 naive-ui 定位属性连带清 `transform` · teleport 出的 DOM 非 scoped + 多一层祖先前缀 · 其余（唯一出口等）→ appendix-10-03 §十一 + `docs/LAYOUT-GOTCHAS.md`
 
 ## 十二、两条自检问句 · 全文 → appendix-10-03 §十二
 1. **判据落在"事实"还是"快照"上？**（`path.startsWith('#')` 曾导致盘插回也打不开）
