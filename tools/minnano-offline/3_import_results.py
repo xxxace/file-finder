@@ -73,8 +73,10 @@ def main() -> None:
         prof.pop("minnano_id", None)
         # 别名的读音（かな / Romaji）不塞进 actor_aliases（那是"别的名字"，kana 会跟别人撞主键），
         # 跟着 bio 一起存 —— 页面上当别名的小字注释用，也留给后续按读音匹配。
-        if r.get("aliasReadings"):
-            prof["aliasReadings"] = r["aliasReadings"]
+        # 读音可能在顶层（旧版重建时写过）或 profile 里（parse_detail 的产物）—— 两处都要认
+        readings = r.get("aliasReadings") or (r.get("profile") or {}).get("aliasReadings")
+        if readings:
+            prof["aliasReadings"] = readings
         prof["_src"], prof["_at"] = "minnano", prof.get("_at") or int(time.time())
         plan_actors.append((aid, json.dumps(prof, ensure_ascii=False, sort_keys=True)))
 
