@@ -64,6 +64,8 @@ node docs/probes/icon-render/bbox-check.cjs       # 量各档 PNG 的 alpha bbox
 
 ### ⚠️ 为什么⑥没测成（跟图标无关）
 
+> ⚠️ 2026-10-03 已撤回：本条不是根因（见 docs/CHANGES-2026-10-02.md「（原记录，保留但已更正）」一节）。
+
 1. 环境 safe-delete 拦了 electron-builder 清输出目录（81 文件 > 阈值 50）；
 2. 沙箱拦了解压 Electron 之后的目录改名（`EPERM`）；
 3. **真根因**：`require.resolve('app-builder-bin')` → `MODULE_NOT_FOUND`，

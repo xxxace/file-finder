@@ -1,7 +1,7 @@
 # 抽卡页 · 真实截图 + 布局诊断
 
 > **只读**：不写数据库、不改任何业务数据。
-> 产物：`01-sealed.png`（未拆封）/ `02-opening.png`（拆到一半）/ `03-open.png`（五张落定）/ `04-open-dark.png` / `run.log`。
+> 产物：`01-sealed.png`（未拆封）/ `02-opening.png`（拆到一半）/ `03-open.png`（五张落定）/ `04-open-dark.png`。
 
 ## 为什么要有它
 
