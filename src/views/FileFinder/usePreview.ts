@@ -61,6 +61,8 @@ export function usePreview(deps: {
         sharpKey,
         schedule: scheduleSharp,
         cancel: cancelSharpTimer,
+        abort: abortSharp,
+        reset: resetSharp,
         dispose: disposeSharp,
     } = useSharpLoader(() => previewKey.value);
 
@@ -87,25 +89,6 @@ export function usePreview(deps: {
     /** 详情浮层开着（与 `previewOpen` 共用同一条序列，见文件头） */
     const detailOpenState = ref(false);
     const detailOpen = computed(() => detailOpenState.value && previewIndex.value >= 0);
-
-    // ── 图片地址 ────────────────────────────────────────────────────────────
-    const scheduleSharpUpgrade = () => {
-        const file = previewFile.value;
-        const big = file ? previewUrlOf(file) : '';
-        const delay = file?.previewReady ? SHARP_DELAY_READY_MS : SHARP_DELAY_BUILD_MS;
-        scheduleSharp(previewKey.value, big, delay);
-    };
-
-    /** 当前该显示的大图地址（没有清晰版就回落缩略图） */
-    const currentSrc = computed(() => {
-        const f = previewFile.value;
-        if (!f) return '';
-        if (keyOf(f) === sharpKey.value) return previewUrlOf(f) || displaySrcOf(f);
-        return displaySrcOf(f);
-    });
-
-    // ── 缩放 ────────────────────────────────────────────────────────────────
-    const { zoomScale, setZoom, zoomIn, zoomOut, resetZoom } = useZoomScale();
 
     // ── 连翻判定 ────────────────────────────────────────────────────────────
     const {
@@ -134,8 +117,58 @@ export function usePreview(deps: {
         if (previewKey.value) syncCursor(previewKey.value);
     }
 
+    // ── 图片地址 ────────────────────────────────────────────────────────────
+    /**
+     * 排高清升级。**判据是"在不在连翻"，不是"两张之间隔了多少毫秒"。**
+     *
+     * 原来只靠延迟闸门（`SHARP_DELAY_READY_MS = 120`）扛连翻，而浮层的按键锁是 100ms ——
+     * 两者只差一帧：按住方向键时任何一帧抖动都会让某张图的闸门真的打开，
+     * 于是连翻过程中"时不时插一个高清图请求"。判据换成 `bursting` 之后，
+     * 连翻期间**一次都不排**，停手再由 `watch(bursting)` 补上当前这一张。
+     */
+    const scheduleSharpUpgrade = () => {
+        /**
+         * ⚠️ 没开着就别排：`closePreview()` 里的 `resetBurst()` 会让 `bursting` 变 false，
+         * 从而触发下面那个 watch 反过来排一次升级 —— 那就成了"关掉之后还去拉一张大图"。
+         * 这时也**不能** `resetSharp()`：淡出那 140ms 还要按 `sharpKey` 算图，
+         * 清了会让图在淡出途中掉回缩略图。只掐在飞的那张。
+         */
+        if (!previewOpen.value && !detailOpen.value) {
+            cancelSharpTimer();
+            abortSharp();
+            return;
+        }
+        if (bursting.value) {
+            // 连翻中：不排，并且把上一张在飞的下载掐掉（它注定不会被显示）
+            resetSharp();
+            return;
+        }
+        const file = previewFile.value;
+        const big = file ? previewUrlOf(file) : '';
+        const delay = file?.previewReady ? SHARP_DELAY_READY_MS : SHARP_DELAY_BUILD_MS;
+        scheduleSharp(previewKey.value, big, delay);
+    };
+
+    /** 当前该显示的大图地址（没有清晰版就回落缩略图） */
+    const currentSrc = computed(() => {
+        const f = previewFile.value;
+        if (!f) return '';
+        if (keyOf(f) === sharpKey.value) return previewUrlOf(f) || displaySrcOf(f);
+        return displaySrcOf(f);
+    });
+
+    // ── 缩放 ────────────────────────────────────────────────────────────────
+    const { zoomScale, setZoom, zoomIn, zoomOut, resetZoom } = useZoomScale();
+
     watch(bursting, (b) => {
-        if (!b) flushCursorSync();
+        if (b) {
+            // 连翻一开始就把还在路上的大图掐掉：它不会再被显示，只会白读移动盘
+            resetSharp();
+            return;
+        }
+        flushCursorSync();
+        // 停手才补升级：连翻期间 `watch(previewKey)` 排的都被拦下了
+        scheduleSharpUpgrade();
     });
 
     // ── 开关 ────────────────────────────────────────────────────────────────
