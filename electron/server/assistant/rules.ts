@@ -277,12 +277,6 @@ export function normalizeReleaseDate(raw?: string): string | undefined {
     return `${y}-${mo}-${d}`;
 }
 
-/** 老规则只有 `actress` / `actressLink` 时，合成一条 `actors`（单人或空） */
-export function actorsOf(fields: ExtractedFields): ExtractedActor[] {
-    if (fields.actors?.length) return fields.actors;
-    return [];
-}
-
 /** 封面黑名单：抽到这些路径的图不算封面（否则会把站点 logo 当命中——S1 的假阳性教训） */
 const COVER_BLACKLIST = 'logo|theme|banner|spinner|placeholder|icon|1px|pixel|loading|ajax|sprite';
 

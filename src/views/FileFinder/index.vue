@@ -608,6 +608,7 @@ import { SearchOutline, RefreshOutline, SyncOutline, ArrowBackOutline, ArrowForw
 import { MoreVertical28Filled } from '@/components/icons/fluent';
 import { FlatCards24 } from '@/components/icons/grid';
 import { playSfx } from '@/utils/sfx';
+import { RENDER_VIDEO_EXT_RE } from '@/utils/videoExt';
 import { NButton, NCheckbox, NInput, NIcon, NImage, NTag, NPopover, NSpin, NDropdown, NModal } from 'naive-ui';
 import FolderSelector from '@/components/FolderSelector/index.vue';
 import ScanGlow from './ScanGlow.vue';
@@ -627,9 +628,8 @@ import type { GlobalSearchSort, OpenMode, SortOrder } from 'electron/server/nedb
  * 注入通道 —— 那条深导入（`naive-ui/es/image/src/interface.mjs`）随 2026-11-27 Stage 4 一起删掉。
  */
 
-// 与 electron/server/videoExt.ts 的 VIDEO_EXT 保持一致（渲染层不能 import server，保留正则副本）。
-// 改了 videoExt.ts 这里要同步改。
-const VIDEO_EXT_RE = /\.(mp4|mkv|avi|wmv|flv|mpeg|m4v|mov|mpg|ts|m2ts|mts|webm|ogv|3gp)$/i;
+// 视频判据统一从 `@/utils/videoExt` 取（渲染层那一份，名单以 `electron/server/videoExt.ts` 为准）。
+// 不要在本文件再写第二份名单。
 
 /**
  * 清单详情屏的路径前缀（2026-10-21 收藏分类）。与 `#`（只读锚点）同族：
@@ -1204,13 +1204,13 @@ const onCoverLoad = (e: Event) => {
  * 要么是封面图、要么是 `n-icon` 线条 —— 两套语言撞在一起就是"和设计系统不一致"。
  * 这一层全是同一部片的文件，图标只回答"视频还是图片"，不承担装饰。
  *
- * ⚠️ 视频判据复用 `VIDEO_EXT_RE`（它自身与 `electron/server/videoExt.ts` 对齐），
+ * ⚠️ 视频判据复用 `RENDER_VIDEO_EXT_RE`（`@/utils/videoExt`，与 `electron/server/videoExt.ts` 对齐），
  *    不要在这里再写一份视频名单。
  */
 const IMAGE_EXT_RE = /\.(jpe?g|png|gif|webp|bmp|avif|heic|tiff?)$/i;
 const AUDIO_EXT_RE = /\.(mp3|flac|wav|m4a|aac|ogg|opus|wma|ape)$/i;
 const iconOf = (name: string) => {
-    if (VIDEO_EXT_RE.test(name)) return VideocamOutline;
+    if (RENDER_VIDEO_EXT_RE.test(name)) return VideocamOutline;
     if (IMAGE_EXT_RE.test(name)) return ImageOutline;
     if (AUDIO_EXT_RE.test(name)) return MusicalNotesOutline;
     return DocumentOutline;
@@ -1912,7 +1912,7 @@ const openFile = async (item: WiredFileInfo | string) => {
             // 但原来取 files[0] 依赖"第一个文件恰好是视频"这个巧合：
             // 目录里若有多余图片（files 按 readdir 顺序，未排序），files[0] 会是图片，打开就错了。
             // 改成显式找视频；找不到再退回 files[0]，最后退回封面自己。
-            const video = item.files?.find(f => VIDEO_EXT_RE.test(f.name));
+            const video = item.files?.find(f => RENDER_VIDEO_EXT_RE.test(f.name));
             filename = video?.name || item.files?.[0]?.name || fileNameOf(item);
         } else {
             filename = fileNameOf(item);

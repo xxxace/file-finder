@@ -156,10 +156,6 @@ export function allDerivedWorkKeys(): string[] {
     return [...byWork.keys()];
 }
 
-export function locationsReady(): boolean {
-    return ready;
-}
-
 /** 异步入口（路由里 await 一次）：没建过、或者刚被标脏就重建 */
 export async function ensureLocationsReady(): Promise<void> {
     let attempts = 0;

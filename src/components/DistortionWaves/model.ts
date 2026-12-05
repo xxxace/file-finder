@@ -14,21 +14,6 @@ export interface Palette {
     behind: RGB;
 }
 
-const mix = (a: RGB, b: RGB, t: number): RGB => [
-    a[0] + (b[0] - a[0]) * t,
-    a[1] + (b[1] - a[1]) * t,
-    a[2] + (b[2] - a[2]) * t,
-];
-
-/** Build a single-colour palette, lighter ahead of the front and deeper behind it. */
-export function singlePalette(c: RGB): Palette {
-    return {
-        colors: [c, mix(c, [255, 255, 255], 0.25), c, mix(c, [0, 0, 0], 0.15)],
-        ahead: mix(c, [255, 255, 255], 0.45),
-        behind: mix(c, [0, 0, 0], 0.3),
-    };
-}
-
 export interface WaveStyle {
     type: WaveType;
     // Timing
