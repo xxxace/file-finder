@@ -98,7 +98,33 @@ if (fs.existsSync(DATA_DIR)) {
     line('  ~/.file-finder  不存在（还没建库）');
 }
 
-// ── 4. 文档与记忆 ───────────────────────────────────────
+// ── 4. 源码体量（"情报"，不是任务：超了不要求谁去拆，只是让人知道）──
+line('## 源码');
+const SRC_EXT = ['.ts', '.vue', '.less'];
+const srcFiles = [];
+(function walkSrc(d) {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const full = path.join(d, e.name);
+        if (e.isDirectory()) walkSrc(full);
+        else if (SRC_EXT.includes(path.extname(e.name))) srcFiles.push(full);
+    }
+})(path.join(ROOT, 'src'));
+(function walkSrc(d) {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const full = path.join(d, e.name);
+        if (e.isDirectory()) walkSrc(full);
+        else if (SRC_EXT.includes(path.extname(e.name))) srcFiles.push(full);
+    }
+})(path.join(ROOT, 'electron'));
+
+const sized = srcFiles.map((f) => [fs.readFileSync(f, 'utf8').split('\n').length, path.relative(ROOT, f).replace(/\\/g, '/')]);
+const totalLines = sized.reduce((n, [l]) => n + l, 0);
+const over800 = sized.filter(([l]) => l > 800);
+line(`  文件      ${sized.length} 个（.ts/.vue/.less）· ${totalLines} 行`);
+line(`  >800 行   ${over800.length} 个` + (over800.length ? '（不要求拆，见 eslint.config.js 文件头）' : ''));
+for (const [l, f] of sized.sort((a, b) => b[0] - a[0]).slice(0, 3)) line(`            ${String(l).padStart(5)}  ${f}`);
+
+// ── 5. 文档与记忆 ───────────────────────────────────────
 line('## 文档与记忆');
 const docs = fs.existsSync(path.join(ROOT, 'docs'))
     ? fs.readdirSync(path.join(ROOT, 'docs')).filter((f) => f.endsWith('.md')).length
