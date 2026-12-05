@@ -84,7 +84,30 @@ export interface RebuildTagResult {
 }
 
 /**
- * 词表版本变了（或首次启动）就按 `works.tags_json` 整体重算。
+ * 有 `tags_json` 却没有任何 `work_tags` 行的作品数。
+ *
+ * 为什么要这个：直连导入（抓取直接写 `works`）不经 `upsertWorkAndActors`，
+ * 只写 `tags_json`，而 `work_tags` 只在 upsert / 快照合并里产生 ——
+ * 版本号早已写住（当年库是空的），那批作品于是永远是空的。
+ *
+ * `'[]'` 不算"有 tags_json"：那是"有行、没抓到类型"，投影不出任何行；
+ * 算进去会让这个差值恒大于 0 ⇒ 每次启动都整体重算。
+ */
+function countUnprojectedWorks(conn: DatabaseSync): number {
+    const withTags = conn
+        .prepare(`
+            SELECT COUNT(*) AS n FROM works
+            WHERE tags_json IS NOT NULL AND tags_json <> '' AND tags_json <> '[]'
+        `)
+        .get() as { n: number | bigint };
+    const projected = conn
+        .prepare('SELECT COUNT(DISTINCT work_key) AS n FROM work_tags')
+        .get() as { n: number | bigint };
+    return Number(withTags.n) - Number(projected.n);
+}
+
+/**
+ * 词表版本变了（或首次启动 / 库里有没归一的旧记录）就按 `works.tags_json` 整体重算。
  * 三张表全部是派生数据 ⇒ 先清空再写，不留上一版词表的残渣。
  * 调用方负责事务。
  */
@@ -92,7 +115,7 @@ export function rebuildWorkTagsInConn(conn: DatabaseSync): RebuildTagResult {
     const stored = conn
         .prepare('SELECT value FROM library_meta WHERE key = ?')
         .get(TAG_TAXONOMY_META_KEY) as { value: string } | undefined;
-    if (stored?.value === TAG_TAXONOMY_VERSION) {
+    if (stored?.value === TAG_TAXONOMY_VERSION && countUnprojectedWorks(conn) <= 0) {
         return { skipped: true, works: 0 };
     }
 

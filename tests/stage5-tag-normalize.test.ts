@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { initLibraryDb, closeLibraryDb, getLibraryDb } from '../electron/server/libraryDb';
-import { buildTagTaxonomy, getTagTaxonomy, normalizeTagName } from '../electron/server/assistant/tagTaxonomy';
+import { buildTagTaxonomy, getTagTaxonomy, normalizeTagName, TAG_TAXONOMY_VERSION } from '../electron/server/assistant/tagTaxonomy';
+import { rebuildWorkTagsInConn } from '../electron/server/libraryTags';
 import { getWorkDetail, mergeLibrarySnapshot, upsertWorkAndActors } from '../electron/server/libraryRepo';
 import type { LibraryBackupSnapshot } from '../electron/server/libraryRepo';
 
@@ -146,6 +147,47 @@ test('重开领域库：词表版本没变就不重算，改了版本则整体�
             .get() as { n: number };
         assert.equal(Number(rebuilt.n), Number(before.n));
         assert.deepEqual(getWorkDetail('TAG-003')!.tags, ['屁股', '巨乳']);
+    } finally {
+        await closeLibraryDb();
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+});
+
+test('直连导入的作品：版本号没变也要补算（只写 tags_json、没有 work_tags）', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-tag-direct-'));
+    try {
+        await initLibraryDb(tmpDir);
+        const conn = getLibraryDb();
+
+        // 模拟抓取直连落库：版本号早已写住（当年库是空的），这里只补 works 行
+        conn.prepare(`
+            INSERT INTO library_meta (key, value) VALUES ('tag_taxonomy_version', ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+        `).run(TAG_TAXONOMY_VERSION);
+
+        const insertWork = conn.prepare(
+            'INSERT INTO works (work_key, title, tags_json, created_at) VALUES (?, ?, ?, ?)',
+        );
+        const now = Date.now();
+        insertWork.run('DIRECT-001', '直连一', JSON.stringify(['美臀', '巨乳']), now);
+        insertWork.run('DIRECT-002', '直连二', JSON.stringify(['巨乳']), now);
+        insertWork.run('DIRECT-003', '直连三', JSON.stringify(['中出']), now);
+        // 有行没类型：投影不出任何 work_tags，不能算"缺口"
+        insertWork.run('DIRECT-004', '直连四', '[]', now);
+
+        assert.equal(countWorkTags('DIRECT-001'), 0, '前提：直连导入没写 work_tags');
+
+        // 重开领域库（版本号没变）⇒ 只因为"有 tags_json 的作品多于有 work_tags 的作品"才重算
+        await initLibraryDb(tmpDir);
+
+        assert.equal(countWorkTags('DIRECT-001'), 2);
+        assert.equal(countWorkTags('DIRECT-002'), 1);
+        assert.equal(countWorkTags('DIRECT-003'), 1);
+        assert.equal(countWorkTags('DIRECT-004'), 0);
+        assert.deepEqual(getWorkDetail('DIRECT-001')!.tags, ['屁股', '巨乳']);
+
+        const again = rebuildWorkTagsInConn(getLibraryDb());
+        assert.equal(again.skipped, true, "'[]' 不是缺口，补完就该跳过，否则每次启动都整体重算");
     } finally {
         await closeLibraryDb();
         fs.rmSync(tmpDir, { recursive: true, force: true });
