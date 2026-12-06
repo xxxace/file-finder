@@ -11,8 +11,7 @@
 import { computed, ref } from 'vue';
 import { API_BASE, getAction, postAction } from '@/utils/request';
 import { fetchDisks } from '@/api/disks';
-import type { WiredFileInfo } from '../../../electron/server/index';
-import type { OpenMode } from 'electron/server/nedb';
+import type { OpenMode, WiredFileInfo } from '../../../shared/contracts';
 import type { OverlayKind } from '@/components/Overlay/store';
 
 export interface ScanFlowDeps {

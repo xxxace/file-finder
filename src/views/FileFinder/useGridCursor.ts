@@ -42,7 +42,7 @@ import { isGridKeyBlocked } from '@/utils';
 import { useCursorMark } from './cursorMark';
 import { firstVisibleKey, groupRows, posOf, stepPos } from './gridGeometry';
 import type { CellBox, Dir, Pos } from './gridGeometry';
-import type { WiredFileInfo } from '../../../electron/server/index';
+import type { WiredFileInfo } from '../../../shared/contracts';
 
 type RefLike<T> = { value: T };
 type ComputedRefLike<T> = { readonly value: T };

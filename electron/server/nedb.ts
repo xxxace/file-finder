@@ -11,43 +11,32 @@ import { initBinStore, putBin, hasBin, thumbNameOf } from '../utils/binStore';
 import { decryptLine } from '../utils/cacheCrypto';
 import { encodeCacheData, decodeCacheData } from './cacheCodec';
 import { GENERIC_COVER_NAMES } from './dirCover';
-import type { FileInfo } from './index';
+import type {
+    BrowseHistory,
+    BrowseHistoryWithPagination,
+    CacheMeta,
+    FileInfo,
+    GlobalSearchSort,
+    OpenMode,
+    Pagination,
+    SearchCache,
+    SortOrder,
+    TunnelCoverItem,
+} from '../../shared/contracts';
 
-export type OpenMode = 'cover' | 'folder';
+export type {
+    BrowseHistory,
+    BrowseHistoryWithPagination,
+    CacheMeta,
+    GlobalSearchSort,
+    OpenMode,
+    Pagination,
+    SearchCache,
+    SortOrder,
+    TunnelCoverItem,
+};
 
 export const CACHE_VERSION = 3;
-
-export interface SearchCache {
-    _id?: string;
-    /** 格式版本。见 CACHE_VERSION */
-    v: number;
-    /** 卷序列号，8 位大写十六进制 */
-    serial: string;
-    /** 盘内相对路径，'' 表示盘根 */
-    relPath: string;
-    mode: OpenMode;
-    /** 条目数 */
-    count: number;
-    data: FileInfo[];
-    create_at: string;
-    /** 这份缓存产出时，目录自己的 mtime（`stat(dir).mtimeMs`） */
-    dirMtime?: number;
-}
-
-/** 不含 data 的轻量视图。列表和按盘统计只用得到这些 */
-export type CacheMeta = Omit<SearchCache, 'data'>;
-
-export interface Pagination {
-    total: number;
-    current: number;
-    size: number;
-}
-
-export interface BrowseHistory {
-    records: (CacheMeta & { bytes?: number; path: string; online: boolean })[];
-}
-
-export type BrowseHistoryWithPagination = Pagination & BrowseHistory;
 
 export interface InitCacheDbOptions {
     putBin?: (name: string, bytes: Buffer) => Promise<void>;
@@ -1006,20 +995,6 @@ export async function compact(): Promise<void> {
     conn.exec('PRAGMA incremental_vacuum; PRAGMA wal_checkpoint(TRUNCATE);');
 }
 
-export interface TunnelCoverItem {
-    id: string;
-    name: string;
-    dir: string;
-    relPath: string;
-    key: string;
-    serial: string;
-    sig: string;
-    type: string;
-    ext?: string;
-    size?: number;
-    files?: FileInfo['files'];
-}
-
 const GENERIC_COVER_NAME_SET = new Set(GENERIC_COVER_NAMES);
 
 export function workKeyOf(it: { name?: string; dir?: string }): string {
@@ -1137,9 +1112,6 @@ export interface GlobalSearchResult {
     total: number;
     truncated: boolean;
 }
-
-export type GlobalSearchSort = 'relevance' | 'name' | 'disk' | 'size';
-export type SortOrder = 'asc' | 'desc';
 
 const searchCollator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' });
 

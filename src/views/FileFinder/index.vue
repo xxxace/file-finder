@@ -576,7 +576,7 @@ import SortMenu from './SortMenu.vue';
 import type { SortMode } from './SortMenu.vue';
 import { displaySrcOf, fileNameOf, fullPathOf, isReadOnlyPath, keyOf, previewUrlOf, thumbUrl } from './file-meta';
 import { buildMemberMap, playlistIndex, refreshIndex } from './playlist';
-import type { CardSnapshot } from '../../../electron/server/playlist';
+import type { CardSnapshot } from '../../../shared/contracts';
 import folderIcon from '@/assets/fileTypeIcon/folder.png';
 import useNotify from '@/hooks/useNotify';
 import useConfirm from '@/hooks/useConfirm';
@@ -621,8 +621,7 @@ import { consumeTarget } from './target';
 import { useRouter } from 'vue-router';
 import { ipcRenderer } from 'electron';
 import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue';
-import type { WiredFileInfo } from '../../../electron/server/index';
-import type { GlobalSearchSort, OpenMode, SortOrder } from 'electron/server/nedb';
+import type { GlobalSearchSort, OpenMode, SortOrder, WiredFileInfo } from '../../../shared/contracts';
 /**
  * 预览层已改为**自绘浮层**（`WorkPreviewOverlay.vue`），不再需要 naive 的 `imageContext`
  * 注入通道 —— 那条深导入（`naive-ui/es/image/src/interface.mjs`）随 2026-11-27 Stage 4 一起删掉。

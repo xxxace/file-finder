@@ -26,7 +26,7 @@
  *   所以「从详情点封面放大 → 关大图 → 还停在详情」是自然结果，不需要第二套状态。
  */
 import { computed, ref, watch } from 'vue';
-import type { WiredFileInfo } from '../../../electron/server/index';
+import type { WiredFileInfo } from '../../../shared/contracts';
 import {
     SHARP_DELAY_BUILD_MS, SHARP_DELAY_READY_MS, useSharpLoader,
 } from '@/components/WorkPreview/useSharpLoader';

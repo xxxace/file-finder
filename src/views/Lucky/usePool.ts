@@ -10,7 +10,7 @@
  */
 import { API_BASE, getAction } from '@/utils/request';
 import { fetchDisks } from '@/api/disks';
-import type { TunnelCoverItem } from '../../../electron/server/nedb';
+import type { TunnelCoverItem } from '../../../shared/contracts';
 import { letterMapOf } from './drawModel';
 import type { DiskLike } from './drawModel';
 

@@ -9,7 +9,7 @@
  * 的对象换了新的，位置没变 ⇒ 选择能活下来（切目录、按 ↻ 都不丢）。
  */
 import { computed, ref, type Ref } from 'vue';
-import type { WiredFileInfo } from '../../../electron/server/index';
+import type { WiredFileInfo } from '../../../shared/contracts';
 
 export type PickedEntry = { dir: string; name: string; ext?: string; kind: 'dir' | 'item' };
 

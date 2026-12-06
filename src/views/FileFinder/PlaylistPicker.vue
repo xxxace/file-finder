@@ -22,7 +22,7 @@ import { computed, ref } from 'vue';
 import { NButton, NInput } from 'naive-ui';
 import { addToPlaylist, createPlaylist, playlistIndex } from './playlist';
 import type { PlaylistSummary } from './playlist';
-import type { CardSnapshot } from '../../../electron/server/playlist';
+import type { CardSnapshot } from '../../../shared/contracts';
 
 const props = defineProps<{
     /** 要加入的卡片快照（服务端据此推导盘身份） */

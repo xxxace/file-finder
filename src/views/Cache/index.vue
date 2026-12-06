@@ -169,7 +169,7 @@ import {
 import type { DataTableColumns, DataTableRowKey, DataTableSortState, InputInst } from 'naive-ui'
 import { formatBytes, formatDiskDisplay, serialTail } from '@/utils';
 import { vTip } from '@/components/FluidTip/directive';
-import type { BrowseHistoryWithPagination } from 'electron/server/nedb';
+import type { BrowseHistoryWithPagination } from '../../../shared/contracts';
 import { API_BASE, getAction, postAction } from '@/utils/request';
 
 const router = useRouter();

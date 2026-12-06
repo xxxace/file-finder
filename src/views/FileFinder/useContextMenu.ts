@@ -9,8 +9,7 @@
  */
 import { ref } from 'vue';
 import { ipcRenderer } from 'electron';
-import type { WiredFileInfo } from '../../../electron/server/index';
-import type { CardSnapshot } from '../../../electron/server/playlist';
+import type { CardSnapshot, WiredFileInfo } from '../../../shared/contracts';
 import type { OverlayKind } from '@/components/Overlay/store';
 import {
     addToPlaylist, defaultPlaylist, playlistIndex, removeFromPlaylist,

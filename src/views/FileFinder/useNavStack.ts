@@ -14,7 +14,7 @@
  *    都留在页面里 —— 那些要 DOM。这里只保证"哪一屏、什么顺序、记下的三样"。
  */
 import { computed, ref } from 'vue';
-import type { OpenMode } from 'electron/server/nedb';
+import type { OpenMode } from '../../../shared/contracts';
 
 /**
  * 一屏的历史条目。

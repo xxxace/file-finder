@@ -26,7 +26,7 @@ const vue = require('eslint-plugin-vue');
 
 module.exports = [
     {
-        files: ['src/**/*.ts', 'electron/**/*.ts'],
+        files: ['src/**/*.ts', 'electron/**/*.ts', 'shared/**/*.ts'],
         languageOptions: {
             parser: tsParser,
             ecmaVersion: 'latest',

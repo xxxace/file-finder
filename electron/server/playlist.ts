@@ -29,7 +29,8 @@ import { findCache } from './nedb';
 import { hasBin, previewNameOf, sigOfThumbName, thumbNameOf } from '../utils/binStore';
 import { getDrives, parseAnchor, serialOfDrive, splitPath, toAnchorPath, toFullPath } from '../utils/driveIdentity';
 import { isWorkEntry } from './folderClassify';
-import type { FolderRole, WiredFileInfo } from './index';
+import type { CardSnapshot, FolderRole, WiredFileInfo } from '../../shared/contracts';
+export type { CardSnapshot };
 
 type ReqLike = http.IncomingMessage & { params?: URLSearchParams; body?: any };
 type SendJson = (res: http.ServerResponse, body: unknown, status?: number) => void;
@@ -41,22 +42,6 @@ export interface PlaylistDeps {
 }
 
 export type PlaylistRoute = [string, (req: ReqLike, res: http.ServerResponse) => unknown];
-
-/** 前端送来的卡片快照（加入清单用）—— 就是网格卡片上现成的那几个字段 */
-export interface CardSnapshot {
-    dir: string;
-    name: string;
-    ext?: string;
-    type: PlaylistItem['type'];
-    folderRole?: FolderRole;
-    size: number;
-    /**
-     * 卡片的图片名（`t-<sig>.enc`，条目的 thumb 或 avatar）。**不是 sig** ——
-     * 前端只有图片名（sig 不在下发白名单里），逆运算在服务端做（见 sigOfThumbName）。
-     */
-    thumb?: string;
-    files?: { name: string; size: number }[];
-}
 
 // ── 纯装配函数（模块级导出：路由与 docs/probes/playlist/ 共用同一份） ──────────
 

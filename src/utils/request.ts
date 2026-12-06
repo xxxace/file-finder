@@ -113,3 +113,34 @@ export async function deletAction(url: string) {
     const json = await response.json()
     return assertOk(response, json)
 }
+
+/**
+ * 统一强类型信封出口（`{ code: 200, data: T }`）。
+ * 新建与迁移到标准信封的 `src/api/*` 模块统一走这组函数，拿到解包后的强类型 `T`。
+ */
+async function requestEnvelope<T>(url: string, init?: RequestInit): Promise<T> {
+    const response = await fetch(apiUrl(url), init);
+    const json = await response.json();
+    const ok = assertOk(response, json) as { code?: number; data?: T };
+    if (!ok || ok.code !== 200 || !('data' in ok)) {
+        throw new ApiError('响应不符合 { code: 200, data } 契约', 'unknown');
+    }
+    return ok.data as T;
+}
+
+export function apiGet<T>(url: string): Promise<T> {
+    return requestEnvelope<T>(url);
+}
+
+export function apiPost<T>(url: string, data: object, opts?: { signal?: AbortSignal }): Promise<T> {
+    return requestEnvelope<T>(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+        signal: opts?.signal,
+    });
+}
+
+export function apiDelete<T>(url: string): Promise<T> {
+    return requestEnvelope<T>(url, { method: 'DELETE' });
+}

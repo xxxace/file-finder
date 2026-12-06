@@ -12,8 +12,7 @@
  */
 import { reactive } from 'vue';
 import { API_BASE, getAction, postAction } from '@/utils/request';
-import type { CardSnapshot } from '../../../electron/server/playlist';
-import type { WiredFileInfo } from '../../../electron/server/index';
+import type { CardSnapshot, WiredFileInfo } from '../../../shared/contracts';
 
 export interface PlaylistSummary {
     id: string;

@@ -8,7 +8,7 @@
  * IO 在 `usePool.ts`：它 import `@/utils/request`（顶层就要 electron 的 ipcRenderer），
  * 探针里 import 不了。两者的接线在页面里完成。
  */
-import type { TunnelCoverItem } from '../../../electron/server/nedb';
+import type { TunnelCoverItem } from '../../../shared/contracts';
 
 /** 卡片等级 —— 三个视觉档，四个标签（参考站就是这套：Common / Rare / Holo rare / Ultra rare） */
 export type CardTier = 'common' | 'rare' | 'ultra';

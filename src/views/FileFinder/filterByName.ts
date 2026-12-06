@@ -10,7 +10,7 @@
  * ⚠️ 字符类写成 `[A-Za-z]` 而不是 `[a-z|A-Z]`：后者里的 `|` 是**字面量**，
  *    名字以竖线开头会被误判成字母。
  */
-import type { WiredFileInfo } from '../../../electron/server/index';
+import type { WiredFileInfo } from '../../../shared/contracts';
 import usePinYin from '@/hooks/usePinYin';
 
 const ASCII_LETTER = /^[A-Za-z]/;

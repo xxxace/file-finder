@@ -7,7 +7,7 @@
 import { API_BASE, apiUrl } from '@/utils/request';
 import { ANCHOR_PREFIX } from '@/utils';
 import folderIcon from '@/assets/fileTypeIcon/folder.png';
-import type { WiredFileInfo } from '../../../electron/server/index';
+import type { WiredFileInfo } from '../../../shared/contracts';
 
 /** 缩略图 URL 的实现在 `@/utils/thumb`（Playlists / Tunnel 共用），这里转出保持调用点不变 */
 import { thumbUrl } from '@/utils/thumb';

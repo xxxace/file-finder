@@ -31,12 +31,25 @@ import {
 } from './dirCover';
 import { evaluateWorkDir } from './folderClassify';
 export { evaluateWorkDir };
+import type {
+    CacheMeta,
+    FileInfo,
+    FileInfoFiles,
+    FileKind,
+    FolderRole,
+    GlobalSearchSort,
+    OpenMode,
+    SearchCache,
+    SortOrder,
+    WiredBase,
+    WiredFileInfo,
+} from '../../shared/contracts';
+export type { FileInfo, FileInfoFiles, FileKind, FolderRole, WiredFileInfo };
 import {
     BEFORE_RESTORE_PATH, CACHE_DB_PATH, CACHE_VERSION, beginRestore, cacheBackup, endRestore,
     collectReferencedSigsFromCache, exportAllCacheDocs, exportCompactSnapshot, findAllCachedCovers, findCache,
     findSubtreeLeafItems, insertCache, loadMeta, loadSubtreeBytes,
     removeCache, renameCacheEntries, replaceAllCacheDocs, restoreCacheFromSnapshot, searchAllCachedItems, snapshotCacheTo,
-    type GlobalSearchSort, type SortOrder,
 } from './nedb';
 import { BEFORE_RESTORE_LIBRARY_PATH, snapshotLibraryTo } from './libraryDb';
 import {
@@ -46,7 +59,6 @@ import {
     mergeLibrarySnapshot,
     type LibraryBackupSnapshot,
 } from './libraryRepo';
-import type { CacheMeta, OpenMode, SearchCache } from './nedb';
 import { createDiskRoutes } from './controllers/disks';
 import { createDataDirRoutes } from './controllers/dataDir';
 import { LOCAL_TOKEN } from './token';
@@ -81,90 +93,6 @@ const MIME: Record<string, string> = {
     gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml',
     ...VIDEO_MIME,
 };
-
-/**
- * 封面文件夹里的一个文件。
- * 只留渲染层真的会用的字段 —— 把整个 fs.Stats 序列化进去是几十个字段的噪音，
- * 而它在每条缓存里都要重复存一遍。
- */
-export type FileInfoFiles = {
-    name: string;
-    size: number;
-};
-
-export type FileKind = 'folder' | 'work' | 'image' | 'video' | 'file';
-export type FolderRole = 'person' | 'category';
-
-/**
- * 一个条目。
- *
- * **不要写成 `fs.Stats & {...}`**：那等于把 dev / ino / mode / nlink / uid / gid / rdev /
- * blksize / blocks / atime* / mtime* / ctime* / birthtime* 这 17 个渲染层一个字都不看的
- * 字段，逐条写进 nedb、再逐条发给渲染层（实测下发 JSON 里全都在）。
- *
- * 尤其 `dev` 是**扫描那一刻的卷序列号**。这套设计的前提是「盘符不是身份、序列号才是」，
- * 把 dev 冻进数据等于又抄了一份身份进去 —— 将来谁读 `item.dev` 当当下判断，
- * 拿到的就是上一块盘的身份。
- *
- * 另外 `[key: string]: any` 这个索引签名会让整个类型失去多余属性检查：`item.thmb`
- * 这种拼错编译器一句都不说。字段表写死之后它也没有存在的必要了。
- */
-export interface FileInfo {
-    /**
-     * 条目所在目录。
-     * 存储态里是**盘内相对路径**（如 `影片/ABC-123`），下发时才会补上当前盘符 ——
-     * 盘符是运行时才确定的东西，写进缓存就等于把它绑死在某一台电脑的某一个 USB 口上。
-     */
-    dir: string;
-    /** 显示名。封面条目取的是**封面图文件名**（不含扩展名），目录取目录名 */
-    name: string;
-    isDirectory: boolean;
-    ext?: string;
-    /** 封面文件夹里的其它文件（含视频）。只有 cover 收敛出来的条目才有 */
-    files?: FileInfoFiles[];
-    type: FileKind;
-    folderRole?: FolderRole;
-    /** 字节数。封面条目是目录内所有文件之和 */
-    size: number;
-    /**
-     * **这张源图的标识**（十六进制 sha1，取自**缩略图**字节；⚠️ 不是大图的指纹 ——
-     * 一条记录只有这一个字段却要命名两个尺寸，理由与实测证据见 makeRenditions）。
-     *
-     * 2026-10-04 用这一个字段取代了原来的 `thumb` / `avatar` / `avatarThumbData` / `avatarSrc`
-     * （图片已经搬出库、落进 `bin/`，见 docs/DESIGN-PREVIEW-CACHE-2026-10-04.md）。它一次回答三件事：
-     *   ① **有没有图** —— 有 sig 就说明这一条出过图；
-     *   ② **图在哪** —— `t-<sig>.enc`（网格缩略图）/ `p-<sig>.enc`（预览大图）；
-     *   ③ **内容变没变** —— 指纹取自**缩略图本身**：换了同名的封面 ⇒ 缩略图变 ⇒ sig 变 ⇒
-     *      **两个 URL 都变** ⇒ 浏览器的 `immutable` 缓存不会拿旧图挡着（主人明确要求的那一条）。
-     * 顺带：内容完全相同的两张图共用一个文件（天然去重）。
-     */
-    sig?: string;
-    /**
-     * 这张图的**来源文件**自己的字节数。
-     *
-     * 为什么不能用 `size` 代替：收敛条目的 `size` 是"整组之和"，不是封面图的大小。
-     * 复用闸门要判"源变没变"，拿整组之和去比永远不等 ⇒ 每次扫描都白重抽一遍。
-     * 迁移来的旧记录**没有这个字段** ⇒ 判为"不知道"，闸门退回只看 mtime（今天的判据）。
-     */
-    srcBytes?: number;
-    /**
-     * 这张缩略图的**来源文件**的修改时间（`stat.mtimeMs`）。
-     *
-     * 只存不发（`pickFileInfo` 是白名单、不含它）。
-     *
-     * 为什么不能只比 `size`：**同名替换只要内容变了 mtime 一定变，而 size 可能碰巧相同**
-     * （等长替换、空文件都是 0）。实测见 `docs/probes/reconcile/` 的 R6 ——
-     * 只比 size 时，"改了内容"会被判成"没变"，于是**复用旧图、永久定格**
-     * （改动前 F5 会重抽、能更新；改动后如果判据不完整，就再也更新不了）。
-     *
-     * 三条路径的"来源"不同，但语义统一：
-     *   · 普通文件   → 它自己
-     *   · 目录的脸   → `avatar.jpg` / `cover.jpg` 那张图
-     *   · 收敛封面   → 那张封面图
-     * 旧记录没有这个字段 ⇒ 判为"不确定" ⇒ 重抽一次并写入（**不需要升 `CACHE_VERSION`**）。
-     */
-    srcMtime?: number;
-}
 
 type Req<T = any> = http.IncomingMessage & { params?: URLSearchParams; body?: T };
 
@@ -626,34 +554,6 @@ async function getFileTree(req: Req, res: http.ServerResponse) {
  *
  * 存储态里只有内容指纹 `sig`（+ 来源签名），前端要的是能直接请求的名字，
  * 所以在唯一出口 `wire()` 里现拼（顺便做一次"这个文件在不在"的内存判断）。
- */
-export type WiredFileInfo = WiredBase & {
-    /** 网格图片名（`t-<sig>.enc`）。为空 = 这一条没有图，界面画空白卡片 */
-    thumb?: string;
-    /** 目录角色（person / category） */
-    folderRole?: FolderRole;
-    /** 预览大图名（`p-<sig>.enc`）。**可能还没有** —— 老条目会在第一次看时才补 */
-    preview?: string;
-    /** 预览大图**此刻**是否已存在于本地（缺了就得靠 `p` 参数现场生成，见 /preview） */
-    previewReady?: boolean;
-    /** 收藏夹条目专属：所属移动硬盘在线，但缓存与磁盘中已确认不存在（已失效） */
-    missing?: boolean;
-    /** 跨盘全局搜索结果专属：所属盘标签（如 `D:` 或 `离线 · A1B2`） */
-    diskLabel?: string;
-    /** 跨盘全局搜索结果专属：所在缓存文档的盘内相对路径（用于「定位到所在目录」） */
-    cacheRelPath?: string;
-};
-
-type WiredBase = Omit<FileInfo, 'sig' | 'srcMtime' | 'srcBytes' | 'thumb' | 'preview' | 'previewReady'>;
-
-/**
- * 存储态 → 下发态：**只保留渲染层真正用得到的字段**（白名单）。
- *
- * 为什么是白名单：条目可能来自上一版写进库里的记录，黑名单对"我不认识的多余字段"一律放行
- * （实测：旧记录会把 17 个 `fs.Stats` 字段、含扫描当刻的卷序列号 `dev`，原样发给渲染层）。
- *
- * ⚠️ `sig` / `srcMtime` / `srcBytes` 都**不下发**：它们只在服务端用来拼文件名与判"变没变"，
- * 前端一个都不需要（多给一个字段 = 多一处会被误用的状态）。
  */
 function pickFileInfo(raw: FileInfo): WiredBase {
     const out: WiredBase = {

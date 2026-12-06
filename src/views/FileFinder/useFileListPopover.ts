@@ -13,7 +13,7 @@
  * 现在照 `ctx-menu.css`（右键菜单，Apple PC 尺度）来做：行高 32、图标 16、名字左对齐。
  */
 import { computed, nextTick, ref } from 'vue';
-import type { FileInfoFiles, WiredFileInfo } from '../../../electron/server/index';
+import type { FileInfoFiles, WiredFileInfo } from '../../../shared/contracts';
 import { playableVideosOf, type CardLike, type DirCard } from './openDecision';
 import { splitFileName } from './fileNameSplit';
 import { compareFileName } from './fileNameSort';

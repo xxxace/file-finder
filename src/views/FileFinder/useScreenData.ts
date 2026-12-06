@@ -14,8 +14,7 @@
 import { useLoadingBar } from 'naive-ui';
 import { API_BASE, ApiError, getAction } from '@/utils/request';
 import type { OverlayKind } from '@/components/Overlay/store';
-import type { OpenMode } from 'electron/server/nedb';
-import type { WiredFileInfo } from '../../../electron/server/index';
+import type { OpenMode, WiredFileInfo } from '../../../shared/contracts';
 import { getPlaylistItems } from './playlist';
 import type { PlaylistDetail } from './playlist';
 import { HOME_PATH } from './useNavStack';
