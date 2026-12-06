@@ -9,8 +9,8 @@
  * ⚠️ 与页面只通过 deps 交换：`refreshScreen` 是页面的事（它知道清单屏/目录屏怎么重取）。
  */
 import { computed, ref } from 'vue';
-import { API_BASE, getAction, postAction } from '@/utils/request';
 import { fetchDisks } from '@/api/disks';
+import { openFolder, probeLayers } from '@/api/browse';
 import { fetchHistory, removeHistoryBatch } from '@/api/history';
 import type { OpenMode, WiredFileInfo } from '../../../shared/contracts';
 import type { OverlayKind } from '@/components/Overlay/store';
@@ -109,7 +109,7 @@ export function useScanFlow(deps: ScanFlowDeps) {
      * 用户正在看的网格会被那个目录的内容顶掉，进度条也会跟着乱闪。
      */
     const requestFolder = (path: string, noCache: boolean) =>
-        getAction(`${API_BASE}/openFolder?path=${encodeURIComponent(path)}&mode=${SCAN_MODE}${noCache ? '&noCache=true' : ''}`) as Promise<WiredFileInfo[]>;
+        openFolder({ path, mode: SCAN_MODE, noCache });
 
     /**
      * 把 `盘符:路径` 拆成「盘符 + 盘内相对路径」。
@@ -267,9 +267,9 @@ export function useScanFlow(deps: ScanFlowDeps) {
                 }
                 if (!want.length) return;
                 try {
-                    const res = await postAction(`${API_BASE}/probeLayers`, {
+                    const res = await probeLayers({
                         serial: rootSerial, mode: 'cover', rels: want.map(w => w.rel),
-                    }) as { rel: string; changed: boolean; missing: boolean; offline?: boolean; dirs?: string[]; needsPreview?: boolean }[];
+                    });
                     const byRel = new Map(want.map(w => [w.rel, w.abs.toLowerCase()]));
                     for (const r of res ?? []) {
                         const abs = byRel.get(r.rel);

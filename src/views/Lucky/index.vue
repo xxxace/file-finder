@@ -193,7 +193,7 @@ import type { PackPose } from './cardShow';
 import { useStage } from './useStage';
 import { nextSkin } from './packSkin';
 import { ipcRenderer } from 'electron';
-import { API_BASE, getAction } from '@/utils/request';
+import { resolveAnchor as resolveAnchorApi } from '@/api/browse';
 import { anchorOf, openCover, pickFileName } from '@/views/FileFinder/openCover';
 import { sleepVoices, voices } from './voices';
 import useNotify from '@/hooks/useNotify';
@@ -517,7 +517,7 @@ function resolveCardAddress(card: DrawCard) {
     // 极端边缘兜底：仅当标记在线但盘符映射缺失时才发起异步解析
     isResolvingPath.value = true;
     const anchor = anchorOf(card.src);
-    getAction(`${API_BASE}/resolveAnchor?path=${encodeURIComponent(anchor)}`)
+    resolveAnchorApi(anchor)
         .then(res => {
             if (res && typeof res.path === 'string') {
                 inspectingLivePath.value = res.path;

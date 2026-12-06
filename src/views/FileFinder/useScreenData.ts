@@ -12,7 +12,8 @@
  *    ⚠️ `searchText` 为什么也归这里写：它必须与 `dataSource` **同一拍**落地，见 `commit()`。
  */
 import { useLoadingBar } from 'naive-ui';
-import { API_BASE, ApiError, getAction } from '@/utils/request';
+import { ApiError } from '@/utils/request';
+import { openFolder } from '@/api/browse';
 import type { OverlayKind } from '@/components/Overlay/store';
 import type { OpenMode, WiredFileInfo } from '../../../shared/contracts';
 import { getPlaylistItems } from './playlist';
@@ -119,16 +120,15 @@ export function useScreenData(deps: ScreenDataDeps) {
         deps.failKind.value = '';
         loadingBar.start();
 
-        // path 必须编码：中文/空格/&/#/+ 会让 query 被截断或误解析
-        let url = `${API_BASE}/openFolder?path=${encodeURIComponent(path)}&mode=${mode}`;
-        if (opts.noCache) url += '&noCache=true';
-        if (opts.noSave) url += '&noSave=true';
-        if (opts.saveIfCached) url += '&saveIfCached=true';
-        const useFlat = opts.flat ?? deps.isFlatView.value;
-        if (useFlat) url += '&flat=true';
-
         // 必须 return：调用方要等数据真的落地才能做后面的事（恢复滚动位置）
-        return getAction(url).then((data: WiredFileInfo[]) => {
+        return openFolder({
+            path,
+            mode,
+            noCache: opts.noCache,
+            noSave: opts.noSave,
+            saveIfCached: opts.saveIfCached,
+            flat: opts.flat ?? deps.isFlatView.value,
+        }).then((data) => {
             // 过期响应：已经不是最新那次请求了 —— 什么都不做。
             // `loadingBar` 的收尾也要跳过，否则它会替最新那次提前收尾
             if (seq !== fetchSeq) return;

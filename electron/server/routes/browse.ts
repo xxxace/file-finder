@@ -52,17 +52,17 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
 
     async function getFileTree(req: ReqLike, res: http.ServerResponse) {
         const p = req.params?.get('path');
-        if (!p) return sendJson(res, []);
-        sendJson(res, await collectCodeList(p));
+        if (!p) return sendJson(res, { code: 200, data: [] });
+        sendJson(res, { code: 200, data: await collectCodeList(p) });
     }
 
     function anchorOfController(req: ReqLike, res: http.ServerResponse) {
         const raw = req.params?.get('path') || '';
         const parts = splitPath(raw);
-        if (!parts) return sendJson(res, { anchor: '' });
+        if (!parts) return sendJson(res, { code: 200, data: { anchor: '' } });
         const serial = serialOfDrive(parts.drive);
-        if (!serial) return sendJson(res, { anchor: '' });
-        sendJson(res, { anchor: toAnchorPath(serial, parts.relPath) });
+        if (!serial) return sendJson(res, { code: 200, data: { anchor: '' } });
+        sendJson(res, { code: 200, data: { anchor: toAnchorPath(serial, parts.relPath) } });
     }
 
     async function probeLayersController(req: ReqLike, res: http.ServerResponse) {
@@ -70,10 +70,15 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
         const serial = body.serial || '';
         const mode = (body.mode || 'cover') as OpenMode;
         const rels = (body.rels ?? []).filter(r => typeof r === 'string');
-        if (!serial || !rels.length) return sendJson(res, []);
+        if (!serial || !rels.length) return sendJson(res, { code: 200, data: [] });
 
         const drive = (await getDrives()).find(d => d.serial === serial);
-        if (!drive) return sendJson(res, rels.map(rel => ({ rel, changed: false, missing: true, offline: true })));
+        if (!drive) {
+            return sendJson(res, {
+                code: 200,
+                data: rels.map(rel => ({ rel, changed: false, missing: true, offline: true })),
+            });
+        }
 
         const out: { rel: string; changed: boolean; missing: boolean; dirs?: string[]; needsPreview?: boolean }[] = [];
         for (const rel of rels) {
@@ -90,25 +95,25 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
                 needsPreview: !changed && doc!.data.some(i => i.sig && !hasBin(previewNameOf(i.sig))),
             });
         }
-        return sendJson(res, out);
+        return sendJson(res, { code: 200, data: out });
     }
 
     async function isFolderCachedController(req: ReqLike, res: http.ServerResponse) {
         const raw = req.params?.get('path') || '';
         const mode = (req.params?.get('mode') || 'cover') as OpenMode;
         if (!raw || parseAnchor(raw)) {
-            return sendJson(res, { cacheable: false, cached: false });
+            return sendJson(res, { code: 200, data: { cacheable: false, cached: false } });
         }
         const parts = splitPath(raw);
         if (!parts) {
-            return sendJson(res, { cacheable: false, cached: false });
+            return sendJson(res, { code: 200, data: { cacheable: false, cached: false } });
         }
         const disk = await findDriveByLetter(parts.drive);
         if (!disk) {
-            return sendJson(res, { cacheable: false, cached: false });
+            return sendJson(res, { code: 200, data: { cacheable: false, cached: false } });
         }
         const cached = Boolean(await findCache(disk.serial, parts.relPath, mode));
-        return sendJson(res, { cacheable: true, cached });
+        return sendJson(res, { code: 200, data: { cacheable: true, cached } });
     }
 
     async function unCacheFolderController(req: ReqLike, res: http.ServerResponse) {
@@ -116,16 +121,16 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
         const raw = body.path || '';
         const mode = (body.mode || 'cover') as OpenMode;
         const parts = splitPath(raw);
-        if (!parts) return sendJson(res, { removed: false });
+        if (!parts) return sendJson(res, { code: 200, data: { removed: false } });
         const disk = await findDriveByLetter(parts.drive);
-        if (!disk) return sendJson(res, { removed: false });
+        if (!disk) return sendJson(res, { code: 200, data: { removed: false } });
 
         const { serial } = disk;
         const relPath = parts.relPath;
         await queueCacheWrite(serial, relPath, mode, async () => {
             await removeCache(serial, relPath, mode);
         });
-        return sendJson(res, { removed: true });
+        return sendJson(res, { code: 200, data: { removed: true } });
     }
 
     async function openFolderController(req: ReqLike, res: http.ServerResponse) {
@@ -137,14 +142,14 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
         const verifyRequested = req.params?.get('verify') === 'true';
         const flat = req.params?.get('flat') === 'true';
 
-        if (!raw) return sendJson(res, []);
+        if (!raw) return sendJson(res, { code: 200, data: [] });
 
         // 只读锚点（`#序列号/盘内路径`）：只读缓存、零读盘
         const anchor = parseAnchor(raw);
         if (anchor) {
             if (flat) {
                 const items = await findSubtreeLeafItems(anchor.serial, anchor.relPath, mode);
-                return sendJson(res, await toAnchor(items, anchor.serial, anchor.relPath));
+                return sendJson(res, { code: 200, data: await toAnchor(items, anchor.serial, anchor.relPath) });
             }
             const cached = await findCache(anchor.serial, anchor.relPath, mode);
             if (!cached) {
@@ -152,7 +157,7 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
                 err.kind = 'notCached';
                 throw err;
             }
-            return sendJson(res, await toAnchor(cached.data, anchor.serial, anchor.relPath));
+            return sendJson(res, { code: 200, data: await toAnchor(cached.data, anchor.serial, anchor.relPath) });
         }
 
         const parts = splitPath(raw);
@@ -160,7 +165,7 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
 
         if (!parts) {
             console.warn('[openFolder] 路径不是盘符开头，本次跳过缓存:', raw);
-            return sendJson(res, await wire(await readFolder(raw, mode, '', raw)));
+            return sendJson(res, { code: 200, data: await wire(await readFolder(raw, mode, '', raw)) });
         }
 
         if (!disk) {
@@ -172,7 +177,7 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
 
         if (flat) {
             const items = await findSubtreeLeafItems(serial, relPath, mode);
-            return sendJson(res, await toWire(items, drive, serial, relPath));
+            return sendJson(res, { code: 200, data: await toWire(items, drive, serial, relPath) });
         }
 
         const existing = await findCache(serial, relPath, mode);
@@ -192,7 +197,7 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
             data = await readFolderChecked(drive, serial, relPath, mode, existing?.data);
         }
 
-        sendJson(res, await toWire(data, drive, serial, relPath));
+        sendJson(res, { code: 200, data: await toWire(data, drive, serial, relPath) });
     }
 
     async function resolveAnchorController(req: ReqLike, res: http.ServerResponse) {
@@ -207,7 +212,7 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
             return sendJson(res, { code: 404, kind: 'offline', error: '这块盘现在不在（没插或还没就绪）' }, 404);
         }
 
-        sendJson(res, { code: 200, path: toFullPath(drive, parsed.relPath) });
+        sendJson(res, { code: 200, data: { path: toFullPath(drive, parsed.relPath) } });
     }
 
     async function getAllCoversController(req: ReqLike, res: http.ServerResponse) {

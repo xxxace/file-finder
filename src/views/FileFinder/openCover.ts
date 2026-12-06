@@ -14,7 +14,7 @@
  *     这要能和"真的出错了"分开 —— 前者提示插盘，后者才是报错。
  */
 import { ipcRenderer } from 'electron';
-import { API_BASE, getAction } from '@/utils/request';
+import { resolveAnchor } from '@/api/browse';
 import { RENDER_VIDEO_EXT_RE } from '@/utils/videoExt';
 
 /** 打开一张卡所需的全部信息（`TunnelCoverItem` / `DrawCard.src` 都满足） */
@@ -62,9 +62,7 @@ function looksOffline(e: unknown, message: string): boolean {
 export async function openCover(src: OpenableCover): Promise<OpenCoverResult> {
     let livePath: string | undefined;
     try {
-        const res = await getAction(
-            `${API_BASE}/resolveAnchor?path=${encodeURIComponent(anchorOf(src))}`,
-        );
+        const res = await resolveAnchor(anchorOf(src));
         livePath = res?.path;
     } catch (e) {
         const message = e instanceof Error ? e.message : String(e);

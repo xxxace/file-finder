@@ -563,7 +563,8 @@
 import { formatBytes, ancestorsOf, isGridKeyBlocked, ANCHOR_PREFIX } from '@/utils';
 import type { PathCrumb } from '@/utils';
 import type { Component } from 'vue';
-import { API_BASE, apiUrl, getAction, postAction } from '@/utils/request';
+import { API_BASE, apiUrl, postAction } from '@/utils/request';
+import { fetchAnchorOf, isFolderCached, resolveAnchor as resolveAnchorApi, unCacheFolder } from '@/api/browse';
 import { searchAll } from '@/api/history';
 import { useContextMenu } from './useContextMenu';
 import { useFileListPopover } from './useFileListPopover';
@@ -1587,9 +1588,7 @@ let enterSeq = 0;
  */
 const askCacheIfNeeded = async (path: string, mode: OpenMode): Promise<{ noSave: boolean; prompted: boolean }> => {
     try {
-        const res = await getAction(
-            `${API_BASE}/isFolderCached?path=${encodeURIComponent(path)}&mode=${mode}`,
-        ) as { cacheable?: boolean; cached?: boolean } | null;
+        const res = await isFolderCached(path, mode);
         if (!res?.cacheable || res.cached) return { noSave: false, prompted: false };
     } catch {
         // 探测失败不阻塞打开，按原行为走
@@ -1686,7 +1685,7 @@ const enterScreen = async (path: string, mode: OpenMode = 'cover', pl?: NavEntry
                         label: '撤销',
                         onClick: async () => {
                             try {
-                                await postAction(`${API_BASE}/unCacheFolder`, { path, mode });
+                                await unCacheFolder(path, mode);
                                 entry.noSave = true;
                                 notify('info', '已撤销缓存', path);
                             } catch (err) {
@@ -1774,7 +1773,7 @@ const onCrumbClick = (c: PathCrumb) => {
  */
 const resolveAnchor = async (anchor: string): Promise<string> => {
     try {
-        const data = await getAction(`${API_BASE}/resolveAnchor?path=${encodeURIComponent(anchor)}`);
+        const data = await resolveAnchorApi(anchor);
         return data?.path || '';
     } catch {
         // 盘不在 / 解析不出来 —— 一律走同一条出口（空串），调用方只判一次，
@@ -2911,7 +2910,7 @@ const driveLetterOf = (path: string): string => {
 /** 实时路径 → 只读锚点。盘拔掉之后把这一屏降级用（服务端只查一个内存 Map，**零读盘**）。 */
 const getAnchor = async (path: string): Promise<string> => {
     try {
-        const data = await getAction(`${API_BASE}/anchorOf?path=${encodeURIComponent(path)}`);
+        const data = await fetchAnchorOf(path);
         return data?.anchor || '';
     } catch {
         return '';
