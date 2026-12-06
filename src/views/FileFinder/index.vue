@@ -564,6 +564,7 @@ import { formatBytes, ancestorsOf, isGridKeyBlocked, ANCHOR_PREFIX } from '@/uti
 import type { PathCrumb } from '@/utils';
 import type { Component } from 'vue';
 import { API_BASE, apiUrl, getAction, postAction } from '@/utils/request';
+import { searchAll } from '@/api/history';
 import { useContextMenu } from './useContextMenu';
 import { useFileListPopover } from './useFileListPopover';
 import { useScanFlow, type ScanMode } from './useScanFlow';
@@ -1008,13 +1009,7 @@ const runGlobalSearch = async (q: string, silent = false) => {
     failKind.value = '';
     try {
         const { sort, order } = toSearchSortParams(sortMode.value);
-        const res = await getAction(
-            `${API_BASE}/searchAll?q=${encodeURIComponent(q)}&limit=200&sort=${sort}&order=${order}`,
-        ) as {
-            items?: WiredFileInfo[];
-            total?: number;
-            truncated?: boolean;
-        };
+        const res = await searchAll({ q, limit: 200, sort, order });
         if (seq !== globalSearchSeq || !inGlobalSearch.value) return;
         globalSearchTruncated.value = !!res?.truncated;
         dataSource.value = Array.isArray(res?.items) ? res.items : [];

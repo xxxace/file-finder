@@ -58,7 +58,10 @@ export function createHistoryRoutes(deps: RouteDeps): RouteEntry[] {
                 };
             });
 
-        sendJson(res, { records, total: metas.length, current: pageNo, size: pageSize });
+        sendJson(res, {
+            code: 200,
+            data: { records, total: metas.length, current: pageNo, size: pageSize },
+        });
     }
 
     async function removeHistoryBatch(req: ReqLike, res: http.ServerResponse) {
@@ -82,12 +85,15 @@ export function createHistoryRoutes(deps: RouteDeps): RouteEntry[] {
             });
         }
 
-        sendJson(res, { code: 200, message: `${numRemoved} 条数据已删除` });
+        sendJson(res, {
+            code: 200,
+            data: { removed: numRemoved, message: `${numRemoved} 条数据已删除` },
+        });
     }
 
     async function backup(_req: ReqLike, res: http.ServerResponse) {
         await cacheBackup();
-        sendJson(res, { code: 200, message: 'backup success' });
+        sendJson(res, { code: 200, data: { message: 'backup success' } });
     }
 
     async function searchAllController(req: ReqLike, res: http.ServerResponse) {
@@ -99,7 +105,7 @@ export function createHistoryRoutes(deps: RouteDeps): RouteEntry[] {
         const rawOrder = req.params?.get('order');
         const order: SortOrder = (rawOrder === 'asc' || rawOrder === 'desc') ? rawOrder : (sort === 'size' ? 'desc' : 'asc');
         if (!q) {
-            return sendJson(res, { code: 200, items: [], total: 0, truncated: false });
+            return sendJson(res, { code: 200, data: { items: [], total: 0, truncated: false } });
         }
 
         const [drives, registry] = await Promise.all([getDrives(), readRegistry()]);
@@ -143,7 +149,7 @@ export function createHistoryRoutes(deps: RouteDeps): RouteEntry[] {
             };
         });
 
-        sendJson(res, { code: 200, items, total, truncated });
+        sendJson(res, { code: 200, data: { items, total, truncated } });
     }
 
     return [

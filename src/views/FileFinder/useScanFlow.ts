@@ -11,6 +11,7 @@
 import { computed, ref } from 'vue';
 import { API_BASE, getAction, postAction } from '@/utils/request';
 import { fetchDisks } from '@/api/disks';
+import { fetchHistory, removeHistoryBatch } from '@/api/history';
 import type { OpenMode, WiredFileInfo } from '../../../shared/contracts';
 import type { OverlayKind } from '@/components/Overlay/store';
 
@@ -142,7 +143,7 @@ export function useScanFlow(deps: ScanFlowDeps) {
 
         const PAGE = 200;
         for (let pageNo = 1; ; pageNo++) {
-            const res = await getAction(`${API_BASE}/getHistory?pageNo=${pageNo}&pageSize=${PAGE}`);
+            const res = await fetchHistory({ pageNo, pageSize: PAGE });
             for (const r of res?.records ?? []) {
                 const normRel = (r.relPath || '').toLowerCase();
                 keys.add(`${r.serial}|${r.relPath}`.toLowerCase());
@@ -408,7 +409,7 @@ export function useScanFlow(deps: ScanFlowDeps) {
 
                 if (orphanIds.length > 0) {
                     console.log(`[重读这一片] 清理已在磁盘上删除的孤儿缓存: ${orphanIds.length} 条`);
-                    await postAction(`${API_BASE}/removeHistoryBatch`, { ids: orphanIds }).catch((e: unknown) => {
+                    await removeHistoryBatch(orphanIds).catch((e: unknown) => {
                         console.error('[重读这一片] 清理孤儿缓存失败:', e);
                     });
                 }

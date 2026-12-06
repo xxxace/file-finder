@@ -170,7 +170,7 @@ import type { DataTableColumns, DataTableRowKey, DataTableSortState, InputInst }
 import { formatBytes, formatDiskDisplay, serialTail } from '@/utils';
 import { vTip } from '@/components/FluidTip/directive';
 import type { BrowseHistoryWithPagination } from '../../../shared/contracts';
-import { API_BASE, getAction, postAction } from '@/utils/request';
+import { fetchHistory, removeHistoryBatch } from '@/api/history';
 
 const router = useRouter();
 
@@ -426,23 +426,6 @@ const bulkLoading = ref(false);
 /** 搜索框 ref —— 打开面板时把焦点放进去（键盘路径的第一个落点） */
 const searchRef = ref<InputInst | null>(null);
 
-
-function toQueryStr(val: Record<string, any>) {
-    if (!val || typeof val !== 'object') return `?_t=${+new Date()}`
-
-    let queryStr = Object.keys(val).map(key => {
-        const value = String(val[key] !== undefined ? val[key] : '');
-        if (value) {
-            // 必须编码：路径里的 & 会被当成参数分隔符，# 会被当成 fragment
-            return `${key}=${encodeURIComponent(value)}`
-        } else {
-            return
-        }
-    }).filter(f => f).join('&')
-
-    return queryStr ? `?${queryStr}&_t=${+new Date()}` : `?_t=${+new Date()}`
-}
-
 /**
  * 拉一次盘列表。
  *
@@ -569,9 +552,7 @@ let listReqSeq = 0;
 const getHistrotyList = () => {
     const my = ++listReqSeq;
     loading.value = true;
-    // 走统一出口而不是裸 fetch。这里尤其要紧 —— 服务端出错时返回的是 **HTTP 200 + {code:500}**，
-    // 裸 fetch 时 promise 是 resolve 的，进不了 catch，于是没有提示、还把 undefined 写进了表格
-    getAction(`${API_BASE}/getHistory${toQueryStr(model.value)}`).then(async (data: BrowseHistoryWithPagination) => {
+    fetchHistory(model.value).then(async (data) => {
         if (my !== listReqSeq) return;      // 过期响应：丢弃，绝不覆盖新结果
         tableData.value = data.records
         model.value.total = data.total
@@ -823,9 +804,7 @@ const onRemove = async () => {
 
     try {
         const ids = toRaw(checkedRowKeysRef.value)
-        // POST + JSON body（原来是 DELETE + 查询串 —— 拿 DELETE 做"带参数查询"是语义错位）。
-        // 服务端接口和这里同步改了，见 removeHistoryBatch 的注释。
-        await postAction(API_BASE + '/removeHistoryBatch', { ids })
+        await removeHistoryBatch(ids as string[])
         notify('success', '成功', `删除成功`)
         setTimeout(() => {
             handleCheck([])
