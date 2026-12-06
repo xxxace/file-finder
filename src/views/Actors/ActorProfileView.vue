@@ -952,6 +952,10 @@ let lastScrollTop = 0;
 let lastScrollTime = 0;
 let lastScrollDir = 1;
 let scrollVelocity = 0; // px/s，用于弹簧动量继承
+/** 系统「减少动态效果」：磁吸是**自主位移**（用户没要求页面动），这类最招人烦 ⇒ 一律不吸。
+ *  `matchMedia` 返回的是活对象，系统设置改了自动跟上，不必每次重查。 */
+const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)');
+const prefersReducedMotion = () => reducedMotion?.matches === true;
 
 function clearIdleTimer() {
     if (idleTimer !== null) {
@@ -1044,7 +1048,7 @@ function syncHeroMorph(allowIdleSnap = true) {
     heroPinned.value = top >= snapTop - 2;
 
     if (!allowIdleSnap || snapping || pointerDragging || !canSnap) return;
-    if (now < ignoreScrollUntil) return;
+    if (now < ignoreScrollUntil || prefersReducedMotion()) return;
 
     clearIdleTimer();
     if (snapTargetAt(top, snapTop, startTop) !== null) {
@@ -1142,6 +1146,15 @@ function resetHeroMorph() {
 }
 
 function scrollToHero() {
+    // 减少动态效果下直接落位：这是用户显式点的，但也别用弹簧替他演一遍
+    if (prefersReducedMotion()) {
+        const body = bodyRef.value;
+        if (!body) return;
+        cancelSnap();
+        body.scrollTop = 0;
+        syncHeroMorph(false);
+        return;
+    }
     snapTo(0);
 }
 
@@ -1159,6 +1172,7 @@ function onBarActivate(e: KeyboardEvent) {
 }
 
 function onSearchFocus() {
+    if (prefersReducedMotion()) return;
     const m = measureMorphBounds();
     if (!m || !m.canSnap) return;
     const top = m.body.scrollTop;
@@ -1901,6 +1915,18 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     45% { transform: translateY(-1px); }
     78% { transform: translateY(0.5px); }
     100% { transform: translateY(0); }
+}
+
+/* 减少动态效果：吸附动画与"弹一下"的入场都是纯装饰，直接关掉（磁吸本身由 JS 关，见 syncHeroMorph） */
+@media (prefers-reduced-motion: reduce) {
+    .works-bar {
+        transition: none;
+    }
+
+    .works-bar.is-pinned .bar-avatar,
+    .works-bar.is-pinned .bar-identity {
+        animation: none;
+    }
 }
 
 .works-bar-left {
