@@ -11,7 +11,7 @@
  *   `GET/POST/DELETE /assistant/jobs?id=` → 轮询 / 暂停继续 / 终止（由 `useAssistantJob` 管）
  */
 import { computed, ref } from 'vue';
-import { API_BASE, postAction } from '@/utils/request';
+import { scanAssistantMetadata, startAssistantJob } from '@/api/assistant';
 import { useAssistantJob } from './useAssistantJob';
 import { buildReport } from './metadataModel';
 import type { GrabRowLike, ScanTargetLike } from './coverModel';
@@ -62,7 +62,7 @@ export function useMetadataTask(opts: {
         scanning.value = true;
         error.value = '';
         try {
-            const res = await postAction(`${API_BASE}/assistant/metadata/scan`, {
+            const res = await scanAssistantMetadata({
                 serial,
                 relPath: opts.getScope() || '',
             });
@@ -113,7 +113,7 @@ export function useMetadataTask(opts: {
              * ⚠️ **不带 `siteIds`**：补资料的数据源由服务端固定为 javdb（`metadataSources()`），
              *    老参数一律忽略。带着它只是给下一个读代码的人留一个"选了会变"的错觉。
              */
-            const res = await postAction(`${API_BASE}/assistant/jobs`, {
+            const res = await startAssistantJob({
                 kind: 'metadata',
                 serial,
                 targets,

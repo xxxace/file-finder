@@ -240,7 +240,20 @@ import {
     ColorWandOutline, LinkOutline, OpenOutline, PlayOutline,
     RadioButtonOnOutline, RefreshOutline, SaveOutline,
 } from '@vicons/ionicons5';
-import { API_BASE, deletAction, getAction, postAction } from '@/utils/request';
+import {
+    challengeAssistantRule,
+    clearAssistantRuleSession,
+    deleteAssistantRule,
+    dryRunAssistantRule,
+    fetchAssistantRules,
+    openAssistantPage,
+    pickAssistantField,
+    readAssistantWindowUrl,
+    recordAssistantSteps,
+    reorderAssistantRules,
+    saveAssistantRule,
+    takeoverAssistantRule,
+} from '@/api/assistant';
 import useNotify from '@/hooks/useNotify';
 import RuleSiteList from '@/views/FileFinder/rules/RuleSiteList.vue';
 import RuleStepList from '@/views/FileFinder/rules/RuleStepList.vue';
@@ -315,8 +328,8 @@ const urlPreview = computed(() => {
 });
 
 async function loadRules() {
-    const res = await getAction(`${API_BASE}/assistant/rules`);
-    rules.value = ((res?.rules ?? []) as unknown[]).map(cloneRule);
+    const res = await fetchAssistantRules();
+    rules.value = (res?.rules ?? []).map(cloneRule);
 }
 
 function editRule(r: SiteRuleDraft) {
@@ -352,7 +365,7 @@ function autoFillId() {
 }
 
 async function toggleRule(r: SiteRuleDraft, value: boolean) {
-    await postAction(`${API_BASE}/assistant/rules`, { ...toPayload(cloneRule(r)), enabled: value });
+    await saveAssistantRule({ ...toPayload(cloneRule(r)), enabled: value });
     await loadRules();
     if (!isNew.value && draft.value.id === r.id) {
         draft.value.enabled = value;
@@ -368,8 +381,8 @@ async function toggleRule(r: SiteRuleDraft, value: boolean) {
 }
 
 async function removeRule(r: SiteRuleDraft) {
-    const res = await deletAction(`${API_BASE}/assistant/rules?id=${encodeURIComponent(r.id)}`);
-    rules.value = ((res?.rules ?? []) as unknown[]).map(cloneRule);
+    const res = await deleteAssistantRule(r.id);
+    rules.value = (res?.rules ?? []).map(cloneRule);
     if (!isNew.value && draft.value.id === r.id) {
         if (rules.value[0]) editRule(rules.value[0]);
         else newRule();
@@ -382,8 +395,8 @@ async function moveRule(index: number, delta: number) {
     if (j < 0 || j >= rules.value.length) return;
     const ids = rules.value.map((r) => r.id);
     [ids[index], ids[j]] = [ids[j], ids[index]];
-    const res = await postAction(`${API_BASE}/assistant/rules/reorder`, { ids });
-    rules.value = ((res?.rules ?? []) as unknown[]).map(cloneRule);
+    const res = await reorderAssistantRules(ids);
+    rules.value = (res?.rules ?? []).map(cloneRule);
 }
 
 function ensureQueryIfNeeded(): boolean {
@@ -405,24 +418,26 @@ function fail(message: string) {
 
 async function openTarget() {
     if (!ensureQueryIfNeeded()) return;
-    const res = await postAction(`${API_BASE}/assistant/openPage`, {
-        rule: toPayload(draft.value),
-        query: testQuery.value,
-    });
-    if (res?.code !== 200) {
-        notify('error', '站点规则', res?.error || '打不开这个地址');
-        return;
+    try {
+        const res = await openAssistantPage({
+            rule: toPayload(draft.value),
+            query: testQuery.value,
+        });
+        pageId.value = String(res.id || '');
+    } catch (e) {
+        notify('error', '站点规则', e instanceof Error ? e.message : String(e));
     }
-    pageId.value = String(res.id || '');
 }
 
 async function useAsTemplate() {
-    const res = await postAction(`${API_BASE}/assistant/windowUrl`, {
-        id: pageId.value,
-        query: testQuery.value,
-    });
-    if (res?.code !== 200) {
-        notify('error', '站点规则', res?.error || '读不到那个窗口（可能已经关掉了）');
+    let res;
+    try {
+        res = await readAssistantWindowUrl({
+            id: pageId.value,
+            query: testQuery.value,
+        });
+    } catch (e) {
+        notify('error', '站点规则', e instanceof Error ? e.message : String(e));
         pageId.value = '';
         return;
     }
@@ -449,12 +464,11 @@ async function pickField(field: FieldKey) {
     // 名字取文本、链接由 `linkAttr` 在同一节点上取 href）
     const kind = field === 'cover' ? 'cover' : 'text';
     try {
-        const res = await postAction(`${API_BASE}/assistant/pick`, {
+        const res = await pickAssistantField({
             rule: toPayload(draft.value),
             query: testQuery.value,
             kind,
         }, { signal: ac.signal });
-        if (res?.code !== 200) { notify('error', '站点规则', res?.error || '打不开这个地址'); return; }
         if (res.cancelled) { notify('warning', '站点规则', '已取消点选'); return; }
         if (!res.ok || (!res.selector && !res.xpath)) {
             notify('warning', '站点规则', '没点到元素 —— 在窗口里点击目标位置即可');
@@ -493,11 +507,10 @@ async function recordSteps() {
     recAbort = ac;
     recording.value = true;
     try {
-        const res = await postAction(`${API_BASE}/assistant/record`, {
+        const res = await recordAssistantSteps({
             rule: toPayload(draft.value),
             query: testQuery.value,
         }, { signal: ac.signal });
-        if (res?.code !== 200) { notify('error', '站点规则', res?.error || '打不开这个地址'); return; }
         if (res.cancelled) { notify('info', '站点规则', '已取消录制'); return; }
         if (!res.ok) {
             notify('warning', '站点规则', '没录到动作 —— 操作完后记得点击底部红色的「结束录制」按钮');
@@ -526,12 +539,11 @@ async function runTest() {
     running.value = true;
     last.value = null;
     try {
-        const res = await postAction(`${API_BASE}/assistant/dryrun`, {
+        const res = await dryRunAssistantRule({
             rule: p,
             query: testQuery.value,
             show: showWindow.value,
         }, { signal: ac.signal });
-        if (res?.code && res.code !== 200) { fail(res.error || `试跑失败（${res.code}）`); return; }
         const f = (res?.fields ?? {}) as {
             cover?: string; title?: string;
             actors?: Array<{ name: string; link?: string }>;
@@ -586,7 +598,7 @@ async function runTest() {
 async function challengeAndRetry() {
     challenging.value = true;
     try {
-        const res = await postAction(`${API_BASE}/assistant/rules/challenge`, {
+        const res = await challengeAssistantRule({
             rule: toPayload(draft.value),
             query: testQuery.value,
         });
@@ -602,7 +614,7 @@ async function challengeAndRetry() {
 }
 
 async function clearSiteCookies() {
-    const res = await postAction(`${API_BASE}/assistant/rules/clear-session`, {
+    const res = await clearAssistantRuleSession({
         rule: toPayload(draft.value),
         query: testQuery.value,
     });
@@ -627,11 +639,10 @@ async function takeoverNow() {
     takeAbort = ac;
     takingOver.value = true;
     try {
-        const res = await postAction(`${API_BASE}/assistant/takeover`, {
+        const res = await takeoverAssistantRule({
             rule: toPayload(draft.value),
             query: testQuery.value,
         }, { signal: ac.signal });
-        if (res?.code !== 200) { notify('error', '站点规则', res?.error || '打不开这个地址'); return; }
         if (res.cancelled) { notify('info', '站点规则', '已取消接管'); return; }
         if (!res.ok || !res.gate) {
             notify('warning', '站点规则', '没点到按钮 —— 在窗口里点「点这个」，再点要按的那个按钮');
@@ -671,12 +682,13 @@ async function save() {
             draft.value.verified = true;
             draft.value.verifiedAt = new Date().toISOString();
         }
-        const res = await postAction(`${API_BASE}/assistant/rules`, toPayload(draft.value));
-        if (res?.code && res.code !== 200) { notify('error', '站点规则', res.error || '保存失败'); return; }
+        await saveAssistantRule(toPayload(draft.value));
         savedSnap.value = JSON.stringify(toPayload(draft.value));
         await loadRules();
         isNew.value = false;
         notify('success', '站点规则', '已保存 —— 规则即时生效');
+    } catch (e) {
+        notify('error', '站点规则', e instanceof Error ? e.message : String(e));
     } finally {
         saving.value = false;
     }

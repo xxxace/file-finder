@@ -80,40 +80,6 @@ function assertOk(response: Response, json: any) {
     return json
 }
 
-export async function getAction(url: string) {
-    const response = await fetch(apiUrl(url))
-
-    const json = await response.json()
-    return assertOk(response, json)
-}
-
-/**
- * `opts.signal`：长请求（试跑 / 点选 / 录制）要能取消 —— abort 会断开连接，
- * 服务端据此销毁抓取窗（见服务端 `abortOnClose`），不用白等到超时。
- */
-export async function postAction(url: string, data: object, opts?: { signal?: AbortSignal }) {
-    const response = await fetch(apiUrl(url), {
-        method: "POST",
-        headers: {
-            "Content-Type": "application/json"
-        },
-        body: JSON.stringify(data),
-        signal: opts?.signal,
-    })
-
-    const json = await response.json()
-    return assertOk(response, json)
-}
-
-export async function deletAction(url: string) {
-    const response = await fetch(apiUrl(url), {
-        method: "DELETE",
-    })
-
-    const json = await response.json()
-    return assertOk(response, json)
-}
-
 /**
  * 统一强类型信封出口（`{ code: 200, data: T }`）。
  * 新建与迁移到标准信封的 `src/api/*` 模块统一走这组函数，拿到解包后的强类型 `T`。

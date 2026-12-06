@@ -154,7 +154,8 @@
 import { computed, onMounted, ref } from 'vue';
 import { NSelect } from 'naive-ui';
 import { formatDiskDisplay } from '@/utils';
-import { API_BASE, apiUrl, getAction, postAction } from '@/utils/request';
+import { API_BASE, apiUrl } from '@/utils/request';
+import { inventoryAssistantFrames, purgeAssistantFrames } from '@/api/assistant';
 import { fetchDisks } from '@/api/disks';
 import { fetchStorageInventory, purgeStorage as purgeStorageApi } from '@/api/system';
 import useNotify from '@/hooks/useNotify';
@@ -253,7 +254,7 @@ async function load(verify: boolean) {
     busy.value = verify ? 'ver' : 'inv';
     const before = inv.value.orphans.length;
     try {
-        const res = await postAction(`${API_BASE}/assistant/frames/${verify ? 'verify' : 'inventory'}`, {});
+        const res = await inventoryAssistantFrames(verify ? 'verify' : 'inventory');
         inv.value = {
             total: res.total ?? 0, bytes: res.bytes ?? 0, orphans: (res.orphans ?? []) as Item[],
             live: res.live ?? 0, offlineSkipped: res.offlineSkipped ?? 0, checked: res.checked ?? 0,
@@ -284,7 +285,7 @@ async function purge() {
     if (!files.length) return;
     busy.value = 'purge';
     try {
-        const res = await postAction(`${API_BASE}/assistant/frames/purge`, { files, verify: lastVerify.value });
+        const res = await purgeAssistantFrames({ files, verify: lastVerify.value });
         notify('success', `已清理 ${res.removed ?? 0} 张`, `释放 ${mb(res.freed ?? 0)}`);
         await load(false);
     } catch (e) {

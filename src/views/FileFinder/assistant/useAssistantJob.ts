@@ -1,5 +1,5 @@
 import { onUnmounted, ref } from 'vue';
-import { API_BASE, deletAction, getAction, postAction } from '@/utils/request';
+import { cancelAssistantJob, controlAssistantJob, fetchAssistantJob } from '@/api/assistant';
 import { isLiveJob } from './jobTypes';
 import type { JobSnapshot } from './jobTypes';
 
@@ -69,9 +69,9 @@ export function useAssistantJob(
     const fetchOnce = async (id: string) => {
         const seq = ++fetchSeq;
         try {
-            const res = await getAction(`${API_BASE}/assistant/jobs?id=${encodeURIComponent(id)}`);
+            const res = await fetchAssistantJob<JobSnapshot>(id);
             if (seq < fetchSeq) return; // 已有更新的请求发出，丢弃过期快照
-            apply(res.job as JobSnapshot);
+            if (res.job) apply(res.job);
         } catch {
             // 服务忙 / 网络抖一下：下一拍再试。任务在主进程内存里，不会丢
         }
@@ -100,10 +100,7 @@ export function useAssistantJob(
         acting.value = act;
         const id = job.value.id;
         try {
-            const res = (await postAction(
-                `${API_BASE}/assistant/jobs?id=${encodeURIComponent(id)}&act=${act}`,
-                {},
-            )) as { ok?: boolean; status?: string };
+            const res = await controlAssistantJob(id, act);
             // 服务端明说"没生效"（任务刚好跑完 / 没在跑）：必须说出来，否则按钮看着像坏了
             if (res && res.ok === false) {
                 onError?.(`任务状态已变化（${res.status || '未知'}），这次${act === 'pause' ? '暂停' : '继续'}没生效`);
@@ -121,7 +118,7 @@ export function useAssistantJob(
         acting.value = 'stop';
         const id = job.value.id;
         try {
-            await deletAction(`${API_BASE}/assistant/jobs?id=${encodeURIComponent(id)}`);
+            await cancelAssistantJob(id);
             await fetchOnce(id);
         } catch (e) {
             onError?.(e instanceof Error ? e.message : String(e));

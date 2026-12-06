@@ -105,7 +105,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
     const { sendJson, dataDir } = deps;
 
     async function listRules(_req: ReqLike, res: http.ServerResponse) {
-        sendJson(res, { code: 200, rules: await loadRules(dataDir) });
+        sendJson(res, { code: 200, data: { rules: await loadRules(dataDir) } });
     }
 
     async function upsertRule(req: ReqLike, res: http.ServerResponse) {
@@ -138,7 +138,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
                 return;
             }
         }
-        sendJson(res, { code: 200, rules: await saveRule(dataDir, rule) });
+        sendJson(res, { code: 200, data: { rules: await saveRule(dataDir, rule) } });
     }
 
     async function reorderRuleList(req: ReqLike, res: http.ServerResponse) {
@@ -147,7 +147,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             sendJson(res, { code: 400, error: '缺少 ids 字符串数组' }, 400);
             return;
         }
-        sendJson(res, { code: 200, rules: await reorderRules(dataDir, body.ids) });
+        sendJson(res, { code: 200, data: { rules: await reorderRules(dataDir, body.ids) } });
     }
 
     async function removeRule(req: ReqLike, res: http.ServerResponse) {
@@ -156,7 +156,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             sendJson(res, { code: 400, error: '缺少 id' });
             return;
         }
-        sendJson(res, { code: 200, rules: await deleteRule(dataDir, id) });
+        sendJson(res, { code: 200, data: { rules: await deleteRule(dataDir, id) } });
     }
 
     /**
@@ -230,18 +230,20 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             const snap = r.ok ? null : await saveSnapshotFile(r.snapshot);
             if (!res.writableEnded) sendJson(res, {
                 code: 200,
-                url,
-                ok: r.ok,
-                cf: r.cf,
-                err: r.err ?? null,
-                fields: r.data ?? null,
-                steps: r.steps,
-                gate: r.gate ?? null,
-                gateLog: r.gateLog ?? [],
-                flow: r.flow ?? null,
-                httpStatus: r.httpStatus ?? 0,
-                pageTitle: r.pageTitle || snap?.title || '',
-                snapshot: snap,
+                data: {
+                    url,
+                    ok: r.ok,
+                    cf: r.cf,
+                    err: r.err ?? null,
+                    fields: r.data ?? null,
+                    steps: r.steps,
+                    gate: r.gate ?? null,
+                    gateLog: r.gateLog ?? [],
+                    flow: r.flow ?? null,
+                    httpStatus: r.httpStatus ?? 0,
+                    pageTitle: r.pageTitle || snap?.title || '',
+                    snapshot: snap,
+                },
             });
             return;
         }
@@ -254,15 +256,17 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         const snap = result.ok ? null : await saveSnapshotFile(result.snapshot);
         if (!res.writableEnded) sendJson(res, {
             code: 200,
-            url,
-            ok: result.ok,
-            cf: result.cf,
-            err: result.err ?? null,
-            fields: result.data ?? null,
-            steps: [] as StepOutcome[],
-            httpStatus: result.httpStatus ?? 0,
-            pageTitle: snap?.title || '',
-            snapshot: snap,
+            data: {
+                url,
+                ok: result.ok,
+                cf: result.cf,
+                err: result.err ?? null,
+                fields: result.data ?? null,
+                steps: [] as StepOutcome[],
+                httpStatus: result.httpStatus ?? 0,
+                pageTitle: snap?.title || '',
+                snapshot: snap,
+            },
         });
     }
 
@@ -282,7 +286,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         const target = body.url
             || expandUrl(body.rule!.detailUrl, body.query || '', body.rule!.queryTransform);
         const r = await openVisiblePage(target);
-        sendJson(res, r.ok ? { code: 200, id: r.id } : { code: 500, error: r.err || '打不开这个地址' });
+        sendJson(res, r.ok ? { code: 200, data: { id: r.id } } : { code: 500, error: r.err || '打不开这个地址' });
     }
 
     /**
@@ -301,7 +305,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             return;
         }
         const d = deriveTemplate(url, body.query || '');
-        sendJson(res, { code: 200, url, ok: d.ok, template: d.template, hit: d.hit });
+        sendJson(res, { code: 200, data: { url, ok: d.ok, template: d.template, hit: d.hit } });
     }
 
     /** 目标地址：直接用 url，或由 rule+query 展开（前后端拼法永远一致） */
@@ -338,7 +342,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             return;
         }
         const r = await pickImageOnPage(target, abortOnClose(res), body.kind || 'cover', plan);
-        if (!res.writableEnded) sendJson(res, { code: 200, ...r });
+        if (!res.writableEnded) sendJson(res, { code: 200, data: r });
     }
 
     async function challengeRule(req: ReqLike, res: http.ServerResponse) {
@@ -349,7 +353,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             return;
         }
         const r = await passChallenge(target, abortOnClose(res));
-        if (!res.writableEnded) sendJson(res, { code: 200, ...r });
+        if (!res.writableEnded) sendJson(res, { code: 200, data: r });
     }
 
     async function clearRuleSession(req: ReqLike, res: http.ServerResponse) {
@@ -360,7 +364,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             return;
         }
         const cleared = await clearSiteSession(target);
-        sendJson(res, { code: 200, ok: cleared });
+        sendJson(res, { code: 200, data: { ok: cleared } });
     }
 
     /** 录制动作：用户在可见窗里自己搜一次，我们把他做的「输入 / 点击」记成动作序列 */
@@ -374,7 +378,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             return;
         }
         const r = await recordOnPage(target, body.query || '', abortOnClose(res));
-        if (!res.writableEnded) sendJson(res, { code: 200, ...r });
+        if (!res.writableEnded) sendJson(res, { code: 200, data: r });
     }
 
     /**
@@ -391,7 +395,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             return;
         }
         const r = await runTakeover(target, abortOnClose(res), plan);
-        if (!res.writableEnded) sendJson(res, { code: 200, ...r });
+        if (!res.writableEnded) sendJson(res, { code: 200, data: r });
     }
 
     /** 找缺封面：只读缓存，不碰盘，所以直接同步返回结果（不走 job） */
@@ -402,7 +406,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             return;
         }
         const result = await scanMissingCovers(body.serial, body.relPath || '');
-        sendJson(res, { code: 200, ...result });
+        sendJson(res, { code: 200, data: result });
     }
 
     /**
@@ -458,7 +462,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         }
         const picks = (body.picks ?? []) as FacePick[];
         if (!picks.length) {
-            sendJson(res, { code: 200, serial: body.serial ?? '', targets: [], probed: 0, received: 0 });
+            sendJson(res, { code: 200, data: { serial: body.serial ?? '', targets: [], probed: 0, received: 0 } });
             return;
         }
 
@@ -485,7 +489,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         // 找不到也返回 **200 + 空**（不是错误）：这是"确实没有这些东西"的正常结果。
         // `probed` / `received` 交给前端显示 —— 空态里说清"收到几个位置、查了几块盘"，
         // 用户一眼看得出是"没传过来"还是"位置没匹配上"，不用再来回猜。
-        sendJson(res, { code: 200, serial: serial ?? '', targets, probed, received: picks.length });
+        sendJson(res, { code: 200, data: { serial: serial ?? '', targets, probed, received: picks.length } });
     }
 
     async function startJob(req: ReqLike, res: http.ServerResponse) {
@@ -585,7 +589,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
                 return;
             }
             if (!targets.length) {
-                sendJson(res, { code: 200, jobId: null, total: 0, message: '没有需要重抓的项' });
+                sendJson(res, { code: 200, data: { jobId: null, total: 0, message: '没有需要重抓的项' } });
                 return;
             }
             reopenJob(job);
@@ -596,12 +600,12 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
                 force: body.force === true,
                 append: true,
             });
-            sendJson(res, { code: 200, jobId: job.id, total: targets.length, appended: true });
+            sendJson(res, { code: 200, data: { jobId: job.id, total: targets.length, appended: true } });
             return;
         }
 
         if (!targets.length) {
-            sendJson(res, { code: 200, jobId: null, total: 0, message: '没有找到缺封面的视频' });
+            sendJson(res, { code: 200, data: { jobId: null, total: 0, message: '没有找到缺封面的视频' } });
             return;
         }
 
@@ -611,8 +615,13 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         const running = listJobs().find(j => j.kind === 'grab' && (j.status === 'running' || j.status === 'paused'));
         if (running) {
             sendJson(res, {
-                code: 200, jobId: running.id, total: running.progress.total, reused: true,
-                message: running.status === 'paused' ? '这个任务正暂停着，先继续或终止它' : '',
+                code: 200,
+                data: {
+                    jobId: running.id,
+                    total: running.progress.total,
+                    reused: true,
+                    message: running.status === 'paused' ? '这个任务正暂停着，先继续或终止它' : '',
+                },
             });
             return;
         }
@@ -622,7 +631,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             mode: body.force === true ? 'face-replace' : 'cover',
             force: body.force === true,
         });
-        sendJson(res, { code: 200, jobId: job.id, total: targets.length });
+        sendJson(res, { code: 200, data: { jobId: job.id, total: targets.length } });
     }
 
     /**
@@ -648,7 +657,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         }
         const targets = (body.targets ?? []).filter(t => t?.writeRel);
         if (!targets.length) {
-            sendJson(res, { code: 200, jobId: null, total: 0, message: '没有可抽帧的目标' });
+            sendJson(res, { code: 200, data: { jobId: null, total: 0, message: '没有可抽帧的目标' } });
             return;
         }
 
@@ -664,22 +673,27 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             }
             reopenJob(job);
             void runFrameJob(body.serial, targets, job, dataDir, online.root, { append: true });
-            sendJson(res, { code: 200, jobId: job.id, total: targets.length, appended: true });
+            sendJson(res, { code: 200, data: { jobId: job.id, total: targets.length, appended: true } });
             return;
         }
 
         const running = listJobs().find(j => j.kind === 'frame' && (j.status === 'running' || j.status === 'paused'));
         if (running) {
             sendJson(res, {
-                code: 200, jobId: running.id, total: running.progress.total, reused: true,
-                message: running.status === 'paused' ? '这个任务正暂停着，先继续或终止它' : '已接上正在跑的那个抽帧任务',
+                code: 200,
+                data: {
+                    jobId: running.id,
+                    total: running.progress.total,
+                    reused: true,
+                    message: running.status === 'paused' ? '这个任务正暂停着，先继续或终止它' : '已接上正在跑的那个抽帧任务',
+                },
             });
             return;
         }
 
         const job = createJob<FrameRow>('frame', targets.length);
         void runFrameJob(body.serial, targets, job, dataDir, online.root);
-        sendJson(res, { code: 200, jobId: job.id, total: targets.length });
+        sendJson(res, { code: 200, data: { jobId: job.id, total: targets.length } });
     }
 
     /** 帧缓存回填：这块盘上已经抽过的帧（零读盘，只 readdir + 算卡键） */
@@ -692,7 +706,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         // targets 由前端带过来（就是它刚扫出来的那批）：避免这里为了回填再跑一次全盘缓存扫描，
         // 也保证"回填的卡"与"界面上的卡"是同一批。
         const targets = body.targets ?? (await scanMissingCovers(body.serial, '')).targets;
-        sendJson(res, { code: 200, frames: await readFrameIndex(dataDir, body.serial, targets) });
+        sendJson(res, { code: 200, data: { frames: await readFrameIndex(dataDir, body.serial, targets) } });
     }
 
     /**
@@ -736,7 +750,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             verify: verify || body.verify === true,
             serial: body.serial,
         });
-        sendJson(res, { code: 200, ...inv });
+        sendJson(res, { code: 200, data: inv });
     }
 
     async function framePurge(req: ReqLike, res: http.ServerResponse) {
@@ -750,7 +764,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             sendJson(res, { code: 400, error: '没有要清理的文件' }, 400);
             return;
         }
-        sendJson(res, { code: 200, ...(await purgeFrames(dataDir, files, (req.body || {}).verify === true)) });
+        sendJson(res, { code: 200, data: await purgeFrames(dataDir, files, (req.body || {}).verify === true) });
     }
 
     /**
@@ -811,7 +825,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             : [];
         const rows = [...fromIndex, ...rows0];
         if (!rows.length) {
-            sendJson(res, { code: 200, jobId: null, total: 0, message: '没有可写入的封面（这一批没有命中）' });
+            sendJson(res, { code: 200, data: { jobId: null, total: 0, message: '没有可写入的封面（这一批没有命中）' } });
             return;
         }
 
@@ -824,7 +838,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
 
         const job = createJob<ApplyRow>('apply', rows.length);
         void runApply(body.serial, rows, job, dataDir, body.picks, deps.scanAndCache);
-        sendJson(res, { code: 200, jobId: job.id, total: rows.length });
+        sendJson(res, { code: 200, data: { jobId: job.id, total: rows.length } });
     }
 
     /**
@@ -850,7 +864,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         }
         const items = (body.items ?? []).filter(i => i?.relDir && i?.avatarUrl);
         if (!items.length) {
-            sendJson(res, { code: 200, jobId: null, total: 0, message: '没有可写入的头像（这一批没有有效匹配）' });
+            sendJson(res, { code: 200, data: { jobId: null, total: 0, message: '没有可写入的头像（这一批没有有效匹配）' } });
             return;
         }
 
@@ -858,8 +872,13 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             j.kind === 'avatar' && (j.status === 'running' || j.status === 'paused'));
         if (running) {
             sendJson(res, {
-                code: 200, jobId: running.id, total: running.progress.total, reused: true,
-                message: '上一次写入还没结束，先继续或终止它',
+                code: 200,
+                data: {
+                    jobId: running.id,
+                    total: running.progress.total,
+                    reused: true,
+                    message: '上一次写入还没结束，先继续或终止它',
+                },
             });
             return;
         }
@@ -879,7 +898,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
 
         const job = createJob<ApplyRow>('avatar', rows.length);
         void runApply(body.serial, rows, job, dataDir, undefined, deps.scanAndCache);
-        sendJson(res, { code: 200, jobId: job.id, total: rows.length });
+        sendJson(res, { code: 200, data: { jobId: job.id, total: rows.length } });
     }
 
     /**
@@ -900,7 +919,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             ? body.targets
             : (await scanMissingMetadata(body.serial, body.relPath || '')).targets;
         if (!targets.length) {
-            sendJson(res, { code: 200, jobId: null, total: 0, message: '没有需要补资料的作品（都已齐或认不出番号）' });
+            sendJson(res, { code: 200, data: { jobId: null, total: 0, message: '没有需要补资料的作品（都已齐或认不出番号）' } });
             return;
         }
         // 补资料只有一个数据源（javdb，见 metadataSources 的注释）。
@@ -909,8 +928,13 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             j.kind === 'metadata' && (j.status === 'running' || j.status === 'paused'));
         if (running) {
             sendJson(res, {
-                code: 200, jobId: running.id, total: running.progress.total, reused: true,
-                message: running.status === 'paused' ? '这个任务正暂停着，先继续或终止它' : '已接上正在跑的那个补资料任务',
+                code: 200,
+                data: {
+                    jobId: running.id,
+                    total: running.progress.total,
+                    reused: true,
+                    message: running.status === 'paused' ? '这个任务正暂停着，先继续或终止它' : '已接上正在跑的那个补资料任务',
+                },
             });
             return;
         }
@@ -919,7 +943,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         void runGrab(targets, metadataSources(), job, dataDir, {
             mode: 'metadata',
         });
-        sendJson(res, { code: 200, jobId: job.id, total: targets.length });
+        sendJson(res, { code: 200, data: { jobId: job.id, total: targets.length } });
     }
 
     /**
@@ -928,7 +952,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
      * `actorMatch.startAvatarFillJob`（与 `/library/actors/avatars/fill` 共用一份）。
      */
     async function startAvatarFill(body: { actorIds?: string[] }, res: http.ServerResponse) {
-        sendJson(res, { code: 200, ...(await startAvatarFillJob(body.actorIds ?? [], dataDir)) });
+        sendJson(res, { code: 200, data: await startAvatarFillJob(body.actorIds ?? [], dataDir) });
     }
 
     async function startChallenge(body: { url?: string; siteId?: string }, res: http.ServerResponse) {
@@ -959,7 +983,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
 
         const job = createJob<unknown>('challenge', 1);
         void runChallenge(url, job);
-        sendJson(res, { code: 200, jobId: job.id, url });
+        sendJson(res, { code: 200, data: { jobId: job.id, url } });
     }
 
     async function runChallenge(url: string, job: Job) {
@@ -987,10 +1011,10 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
                 sendJson(res, { code: 404, error: '任务不存在或已被回收' }, 404);
                 return;
             }
-            sendJson(res, { code: 200, job: snapshotJob(job) });
+            sendJson(res, { code: 200, data: { job: snapshotJob(job) } });
             return;
         }
-        sendJson(res, { code: 200, jobs: listJobs().map(snapshotJob) });
+        sendJson(res, { code: 200, data: { jobs: listJobs().map(snapshotJob) } });
     }
 
     function removeJob(req: ReqLike, res: http.ServerResponse) {
@@ -999,7 +1023,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             sendJson(res, { code: 400, error: '缺少 id' });
             return;
         }
-        sendJson(res, { code: 200, cancelled: cancelJob(id) });
+        sendJson(res, { code: 200, data: { cancelled: cancelJob(id) } });
     }
 
     /**
@@ -1020,7 +1044,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         const ok = act === 'pause' ? pauseJob(id) : resumeJob(id);
         // ok=false 表示它在你看这一眼的工夫已经换了状态（跑完了 / 没在跑）——
         // 不是错误，但必须如实回给前端，否则按钮会一直显示"暂停中"。
-        sendJson(res, { code: 200, ok, status: getJob(id)?.status ?? '' });
+        sendJson(res, { code: 200, data: { ok, status: getJob(id)?.status ?? '' } });
     }
 
     /**
@@ -1037,7 +1061,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         }
         const dirs = await readWrittenDirs(dataDir, body.serial);
         const result = await deepScanMissingCovers(body.serial, body.relPath || '', dirs);
-        sendJson(res, { code: 200, ...result });
+        sendJson(res, { code: 200, data: result });
     }
 
     /**
@@ -1096,8 +1120,10 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         const index = await ensureGfriendsIndex(dataDir, false);
         sendJson(res, {
             code: 200,
-            updatedAt: index.updatedAt,
-            actorCount: Object.keys(index.actors || {}).length,
+            data: {
+                updatedAt: index.updatedAt,
+                actorCount: Object.keys(index.actors || {}).length,
+            },
         });
     }
 
@@ -1105,8 +1131,10 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         const index = await ensureGfriendsIndex(dataDir, true);
         sendJson(res, {
             code: 200,
-            updatedAt: index.updatedAt,
-            actorCount: Object.keys(index.actors || {}).length,
+            data: {
+                updatedAt: index.updatedAt,
+                actorCount: Object.keys(index.actors || {}).length,
+            },
         });
     }
 
@@ -1117,7 +1145,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             return;
         }
         const candidates = await scanActorFolders(serial.trim(), typeof relPath === 'string' ? relPath : '');
-        sendJson(res, { code: 200, candidates });
+        sendJson(res, { code: 200, data: { candidates } });
     }
 
     /**
@@ -1143,15 +1171,17 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             onlySource: source === 'gfriends' ? 'gfriends' : null,
         });
         if (!hit) {
-            sendJson(res, { code: 200, matched: false });
+            sendJson(res, { code: 200, data: { matched: false } });
             return;
         }
         sendJson(res, {
             code: 200,
-            matched: true,
-            matchedName: hit.matchedName,
-            avatarUrl: hit.avatarUrl,
-            source: hit.source,
+            data: {
+                matched: true,
+                matchedName: hit.matchedName,
+                avatarUrl: hit.avatarUrl,
+                source: hit.source,
+            },
         });
     }
 
@@ -1163,7 +1193,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             return;
         }
         const result = await scanMissingMetadata(body.serial, body.relPath || '');
-        sendJson(res, { code: 200, ...result });
+        sendJson(res, { code: 200, data: result });
     }
 
     return [

@@ -1,7 +1,13 @@
 /**
  * 「演员」页 / 预览资料卡 共用的领域库访问层
  */
-import { API_BASE, apiGet, apiPost, deletAction, getAction, postAction } from '@/utils/request';
+import { apiGet, apiPost } from '@/utils/request';
+import {
+    cancelAssistantJob,
+    controlAssistantJob,
+    fetchAssistantJob,
+    startAssistantJob,
+} from '@/api/assistant';
 
 export type ActorGender = 'female' | 'male' | 'unknown';
 
@@ -174,8 +180,8 @@ export async function fillActorAvatars(
 }
 
 export async function fetchAvatarFillJob(jobId: string): Promise<AvatarFillJobSnapshot | null> {
-    const res = await getAction(`${API_BASE}/assistant/jobs?id=${encodeURIComponent(jobId)}`);
-    return (res?.job ?? null) as AvatarFillJobSnapshot | null;
+    const res = await fetchAssistantJob<AvatarFillJobSnapshot>(jobId);
+    return res?.job ?? null;
 }
 
 export async function clearWorkMetaApi(workKey: string): Promise<{
@@ -190,14 +196,14 @@ export async function clearWorkMetaApi(workKey: string): Promise<{
 
 export async function controlAvatarFillJob(jobId: string, act: 'pause' | 'resume' | 'cancel'): Promise<void> {
     if (act === 'cancel') {
-        await deletAction(`${API_BASE}/assistant/jobs?id=${encodeURIComponent(jobId)}`);
+        await cancelAssistantJob(jobId);
         return;
     }
-    await postAction(`${API_BASE}/assistant/jobs?id=${encodeURIComponent(jobId)}&act=${act}`, {});
+    await controlAssistantJob(jobId, act);
 }
 
 export async function startAvatarChallenge(url: string): Promise<void> {
-    await postAction(`${API_BASE}/assistant/jobs`, { kind: 'challenge', url });
+    await startAssistantJob({ kind: 'challenge', url });
 }
 
 export async function setActorGenderApi(actorId: string, gender: ActorGender): Promise<void> {

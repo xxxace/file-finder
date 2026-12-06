@@ -1,17 +1,9 @@
 import { computed, ref } from 'vue';
-import { API_BASE, postAction } from '@/utils/request';
+import { matchAssistantAvatar } from '@/api/assistant';
 import type { AvatarRow } from './avatarModel';
 
 /** 站点点名有频率限制，4 并发是稳妥值（原来在服务端也是这个量级） */
 const CONCURRENCY = 4;
-
-interface MatchResponse {
-    code: number;
-    matched: boolean;
-    matchedName?: string;
-    avatarUrl?: string;
-    source?: 'javbus' | 'gfriends';
-}
 
 /**
  * 逐条匹配器（前端驱动）。
@@ -65,13 +57,12 @@ export function useAvatarMatcher() {
         row.state = 'matching';
         row.message = '';
         try {
-            const res = (await postAction(
-                `${API_BASE}/assistant/avatar/match`,
+            const res = await matchAssistantAvatar(
                 { name: row.cleanName, source },
                 signal ? { signal } : undefined,
-            )) as MatchResponse;
+            );
 
-            if (res.code === 200 && res.matched && res.avatarUrl) {
+            if (res.matched && res.avatarUrl) {
                 row.state = 'matched';
                 row.matchedName = res.matchedName || row.cleanName;
                 row.avatarUrl = res.avatarUrl;

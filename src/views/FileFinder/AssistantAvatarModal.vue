@@ -160,7 +160,12 @@ import {
     RefreshOutline,
     StopOutline,
 } from '@vicons/ionicons5';
-import { API_BASE, apiUrl, postAction } from '@/utils/request';
+import { API_BASE, apiUrl } from '@/utils/request';
+import {
+    scanAssistantAvatars,
+    startAssistantJob,
+    updateAssistantAvatarIndex,
+} from '@/api/assistant';
 import useNotify from '@/hooks/useNotify';
 import AssistantShell from './assistant/AssistantShell.vue';
 import TaskDock from './assistant/TaskDock.vue';
@@ -306,15 +311,11 @@ const rescan = async () => {
     scanning.value = true;
     hasScanned.value = true;
     try {
-        const res = await postAction(`${API_BASE}/assistant/avatar/scan`, {
+        const res = await scanAssistantAvatars({
             serial: activeSerial.value,
             relPath: activeRelPath.value,
         });
-        if (res.code !== 200) {
-            notify('error', '扫描失败', res.error || '');
-            return;
-        }
-        rows.value = ((res.candidates ?? []) as { relDir: string; folderName: string; cleanName: string }[])
+        rows.value = (res.candidates ?? [])
             .map(c => ({
                 relDir: c.relDir,
                 folderName: c.folderName,
@@ -338,13 +339,9 @@ const rescan = async () => {
 const updateIndex = async () => {
     updatingIndex.value = true;
     try {
-        const res = await postAction(`${API_BASE}/assistant/avatar/index-update`, {});
-        if (res.code === 200) {
-            notify('success', '索引已更新', `收录 ${res.actorCount || 0} 位`);
-            if (rows.value.length) await rescan();
-        } else {
-            notify('error', '更新索引失败', res.error || '');
-        }
+        const res = await updateAssistantAvatarIndex();
+        notify('success', '索引已更新', `收录 ${res.actorCount || 0} 位`);
+        if (rows.value.length) await rescan();
     } catch (e) {
         notify('error', '更新索引出错', String(e));
     } finally {
@@ -374,7 +371,7 @@ const startApply = async () => {
         return;
     }
     try {
-        const res = await postAction(`${API_BASE}/assistant/jobs`, {
+        const res = await startAssistantJob({
             kind: 'avatar',
             serial: activeSerial.value,
             items,

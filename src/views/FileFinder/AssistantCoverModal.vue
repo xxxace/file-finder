@@ -434,7 +434,18 @@ import {
     RepeatOutline,
 } from '@vicons/ionicons5';
 import './ctx-menu.css';
-import { API_BASE, apiUrl, getAction, postAction } from '@/utils/request';
+import { API_BASE, apiUrl } from '@/utils/request';
+import {
+    applyAssistantTargets,
+    fetchAssistantFrameIndex,
+    fetchAssistantJobs,
+    fetchAssistantRules,
+    inventoryAssistantFrames,
+    rebuildAssistantScan,
+    scanAssistantCovers,
+    scanAssistantFaces,
+    startAssistantJob,
+} from '@/api/assistant';
 import useNotify from '@/hooks/useNotify';
 import AssistantShell from './assistant/AssistantShell.vue';
 import TaskDock from './assistant/TaskDock.vue';
@@ -778,7 +789,7 @@ const frameBusy = ref<Set<string>>(new Set());
 const loadFrameIndex = async () => {
     if (!selectedSerial.value) return;
     try {
-        const res = await postAction(`${API_BASE}/assistant/frames`, {
+        const res = await fetchAssistantFrameIndex({
             serial: selectedSerial.value, targets: targets.value,
         });
         frameIndex.value = (res.frames ?? []) as FrameEntry[];
@@ -800,7 +811,7 @@ const mb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} M
 const checkOrphans = async () => {
     try {
         // 只算**当前这块盘**：角标要回答的是"我手上这块有没有垃圾"，不是全机器的账
-        const res = await postAction(`${API_BASE}/assistant/frames/inventory`, { serial: selectedSerial.value });
+        const res = await inventoryAssistantFrames('inventory', { serial: selectedSerial.value });
         const list = (res.orphans ?? []) as { bytes: number }[];
         orphanCount.value = list.length;
         orphanBytes.value = list.reduce((n, o) => n + (o.bytes ?? 0), 0);
@@ -991,7 +1002,7 @@ const resetDefaultSites = () => {
 
 const loadSites = async () => {
     try {
-        const res = await getAction(`${API_BASE}/assistant/rules`);
+        const res = await fetchAssistantRules();
         const list = (res?.rules ?? []) as RuleOptionRow[];
         siteOptions.value = list.map(r => ({
             value: r.id,
@@ -1106,21 +1117,21 @@ const runScan = async (nextScope?: string) => {
         if (faceMode.value) {
             // 把主界面选中的**位置**展开成目标清单（零读盘，只读缓存）；
             // 返回的 targets 与「补封面」同形 ⇒ 下游零改动
-            const res = await postAction(`${API_BASE}/assistant/faces`, { picks: facePicks.value });
-            if (res.serial) selectedSerial.value = res.serial as string;
+            const res = await scanAssistantFaces(facePicks.value);
+            if (res.serial) selectedSerial.value = res.serial;
             applyScanResult({
-                serial: (res.serial ?? '') as string,
+                serial: res.serial ?? '',
                 scope: '',
                 targets: (res.targets ?? []) as ScanTargetLike[],
                 unmatched: [],
                 skippedCategory: 0,
                 scannedDocs: 0,
-                probed: (res.probed as number | undefined) ?? 1,
-                received: (res.received as number | undefined) ?? facePicks.value.length,
+                probed: res.probed ?? 1,
+                received: res.received ?? facePicks.value.length,
             });
         } else {
-            const res = await postAction(`${API_BASE}/assistant/scan`, { serial: selectedSerial.value, relPath: want });
-            applyScanResult(res as ScanResult);
+            const res = await scanAssistantCovers({ serial: selectedSerial.value || '', relPath: want });
+            applyScanResult(res as unknown as ScanResult);
             scope.value = want; // 与上面的清单同一拍落地（见 runScan 的注释）
         }
         // 清单出来之后再把"上次抽过的帧"贴回去（服务端 readdir，零读盘）
@@ -1158,8 +1169,8 @@ const confirmDeepRescan = () => dialog.warning({
 const deepRescan = async () => {
     if (!selectedSerial.value || busy.value) return;
     try {
-        const res = await postAction(`${API_BASE}/assistant/rebuild`, { serial: selectedSerial.value, relPath: scope.value });
-        applyScanResult(res as ScanResult);
+        const res = await rebuildAssistantScan({ serial: selectedSerial.value, relPath: scope.value });
+        applyScanResult(res as unknown as ScanResult);
         // ⚠️ 必须回填：`applyScanResult` 会把 frameIndex 清空，而只有 runScan 会重新拉。
         //    漏了这一句，深度重扫之后已抽好的帧全从卡上消失、`counts.ready` 归零，
         //    用户会再抽一遍 —— 那是一次次真读移动硬盘。
@@ -1190,7 +1201,7 @@ const startGrab = async (list?: ScanTargetLike[], appendTo?: string) => {
         writtenRels.value = new Set();
     }
     try {
-        const res = await postAction(`${API_BASE}/assistant/jobs`, {
+        const res = await startAssistantJob({
             kind: 'grab',
             serial: selectedSerial.value,
             targets: picked,
@@ -1219,11 +1230,12 @@ const passChallenge = async () => {
             const blockedUrl = grabRows.value.find(
                 r => r.status === 'blocked' && r.blockedSite === siteId && r.blockedUrl,
             )?.blockedUrl;
-            const res = await postAction(`${API_BASE}/assistant/jobs`, {
+            const res = await startAssistantJob({
                 kind: 'challenge',
                 siteId,
                 ...(blockedUrl ? { url: blockedUrl } : {}),
             });
+            if (!res.jobId) return;
             const job = await waitJob(res.jobId);
             if (job.status !== 'done') {
                 notify('warning', '人工过验证', job.message || '验证没通过，可以再试一次');
@@ -1267,7 +1279,7 @@ const startFrame = async (list?: ScanTargetLike[]) => {
     // 批量抽帧**不**走这条 —— 后端 job.inflight 会报"当前这一张"，否则一按下去几十张卡一起转
     if (list?.length) markBusy(picked.map(t => t.writeRel), true);
     try {
-        const res = await postAction(`${API_BASE}/assistant/jobs`, {
+        const res = await startAssistantJob({
             kind: 'frame',
             serial: selectedSerial.value,
             targets: picked,
@@ -1310,8 +1322,8 @@ const startApply = async () => {
     if (!jobIds.length && !targets.value.length) return;
 
     try {
-        const res = await postAction(`${API_BASE}/assistant/apply`, {
-            serial: selectedSerial.value,
+        const res = await applyAssistantTargets({
+            serial: selectedSerial.value || '',
             jobIds,
             picks,
             // 回填的帧（job 已回收的那种）服务端要靠 targets 自己捞出来，否则被静默漏掉
@@ -1396,8 +1408,8 @@ const setShowModal = async (v: boolean, picks?: FacePick[], presetPath?: string)
     // 不然用户会以为关闭 = 任务没了。**暂停中的也要挂**。
     let attached = false;
     try {
-        const res = await getAction(`${API_BASE}/assistant/jobs`);
-        const live = (res.jobs as JobSnapshot[]).find(j =>
+        const res = await fetchAssistantJobs<JobSnapshot>();
+        const live = (res.jobs ?? []).find(j =>
             (j.kind === 'grab' || j.kind === 'apply' || j.kind === 'frame') && isLiveJob(j));
         if (live) {
             if (live.kind === 'grab') trackGrab(live.id);
