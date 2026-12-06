@@ -30,10 +30,8 @@ import { hasBin, previewNameOf, sigOfThumbName, thumbNameOf } from '../../utils/
 import { getDrives, parseAnchor, serialOfDrive, splitPath, toAnchorPath, toFullPath } from '../../utils/driveIdentity';
 import { isWorkEntry } from '../services/folderClassify';
 import type { CardSnapshot, FolderRole, WiredFileInfo } from '../../../shared/contracts';
+import type { ReqLike, RouteEntry, SendJson } from './types';
 export type { CardSnapshot };
-
-type ReqLike = http.IncomingMessage & { params?: URLSearchParams; body?: any };
-type SendJson = (res: http.ServerResponse, body: unknown, status?: number) => void;
 
 export interface PlaylistDeps {
     sendJson: SendJson;
@@ -41,7 +39,7 @@ export interface PlaylistDeps {
     dataDir: string;
 }
 
-export type PlaylistRoute = [string, (req: ReqLike, res: http.ServerResponse) => unknown];
+export type PlaylistRoute = RouteEntry;
 
 // ── 纯装配函数（模块级导出：路由与 docs/probes/playlist/ 共用同一份） ──────────
 
@@ -456,33 +454,12 @@ export function createPlaylistRoutes(deps: PlaylistDeps): PlaylistRoute[] {
     }
 
     return [
-        ['/playlists', (req, res) => {
-            if (req.method?.toUpperCase() === 'GET') return listPlaylists(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/playlistItems', (req, res) => {
-            if (req.method?.toUpperCase() === 'GET') return listItems(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/playlistCreate', (req, res) => {
-            if (req.method?.toUpperCase() === 'POST') return create(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/playlistRename', (req, res) => {
-            if (req.method?.toUpperCase() === 'POST') return rename(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/playlistDelete', (req, res) => {
-            if (req.method?.toUpperCase() === 'POST') return remove(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/playlistAdd', (req, res) => {
-            if (req.method?.toUpperCase() === 'POST') return add(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/playlistRemove', (req, res) => {
-            if (req.method?.toUpperCase() === 'POST') return removeItem(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
+        ['GET', '/playlists', listPlaylists],
+        ['GET', '/playlistItems', listItems],
+        ['POST', '/playlistCreate', create],
+        ['POST', '/playlistRename', rename],
+        ['POST', '/playlistDelete', remove],
+        ['POST', '/playlistAdd', add],
+        ['POST', '/playlistRemove', removeItem],
     ];
 }

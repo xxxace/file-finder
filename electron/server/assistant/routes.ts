@@ -88,9 +88,7 @@ import { scanActorFolders } from './pipelines/avatarScan';
 import { relOfPath } from './lib/textNormalize';
 import { matchActorAvatar, startAvatarFillJob } from './pipelines/actorMatch';
 import type { AvatarFillRow } from './pipelines/actorMatch';
-
-type ReqLike = http.IncomingMessage & { params?: URLSearchParams; body?: any };
-type SendJson = (res: http.ServerResponse, body: unknown, status?: number) => void;
+import type { ReqLike, RouteEntry, SendJson } from '../routes/types';
 
 export interface AssistantDeps {
     sendJson: SendJson;
@@ -99,7 +97,7 @@ export interface AssistantDeps {
     scanAndCache?: (serial: string, drive: string, relPath: string, mode: OpenMode) => Promise<unknown>;
 }
 
-export type AssistantRoute = [string, (req: ReqLike, res: http.ServerResponse) => unknown];
+export type AssistantRoute = RouteEntry;
 
 export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
     const { sendJson, dataDir } = deps;
@@ -1196,134 +1194,37 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
     }
 
     return [
-        ['/assistant/rules', (req, res) => {
-            const method = req.method?.toUpperCase();
-            if (method === 'GET') return listRules(req, res);
-            if (method === 'POST') return upsertRule(req, res);
-            if (method === 'DELETE') return removeRule(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/assistant/rules/reorder', (req, res) => {
-            if (req.method?.toUpperCase() === 'POST') return reorderRuleList(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/assistant/rules/challenge', (req, res) => {
-            if (req.method?.toUpperCase() === 'POST') return challengeRule(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/assistant/rules/clear-session', (req, res) => {
-            if (req.method?.toUpperCase() === 'POST') return clearRuleSession(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/assistant/dryrun', (req, res) => {
-            const method = req.method?.toUpperCase();
-            if (method === 'POST') return dryRun(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/assistant/scan', (req, res) => {
-            const method = req.method?.toUpperCase();
-            if (method === 'POST') return scan(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/assistant/openPage', (req, res) => {
-            const method = req.method?.toUpperCase();
-            if (method === 'POST') return openPage(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/assistant/windowUrl', (req, res) => {
-            const method = req.method?.toUpperCase();
-            if (method === 'POST') return windowUrl(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/assistant/pick', (req, res) => {
-            const method = req.method?.toUpperCase();
-            if (method === 'POST') return pickImage(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/assistant/record', (req, res) => {
-            const method = req.method?.toUpperCase();
-            if (method === 'POST') return recordActions(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/assistant/takeover', (req, res) => {
-            const method = req.method?.toUpperCase();
-            if (method === 'POST') return takeoverRule(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/assistant/faces', (req, res) => {
-            const method = req.method?.toUpperCase();
-            if (method === 'POST') return faces(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/assistant/apply', (req, res) => {
-            const method = req.method?.toUpperCase();
-            // 这是**专用端点**，不走 startJob 的 kind 分发 —— /assistant/jobs 才需要 kind。
-            // 曾经错接到 startJob 上：apply 的 body 只有 {serial, jobId} 没有 kind，
-            // 落进分发器就报"未知任务类型：(空)"。端点自己就是类型，别再绕一层。
-            if (method === 'POST') return startApply(req.body || {}, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/assistant/rebuild', (req, res) => {
-            const method = req.method?.toUpperCase();
-            if (method === 'POST') return deepScan(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/assistant/frames', (req, res) => {
-            const method = req.method?.toUpperCase();
-            if (method === 'POST') return frameIndex(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/assistant/frame', (req, res) => {
-            const method = req.method?.toUpperCase();
-            if (method === 'GET') return framePreview(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/assistant/frames/inventory', (req, res) => {
-            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-            return frameInventory(req, res, false);
-        }],
-        ['/assistant/frames/verify', (req, res) => {
-            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-            return frameInventory(req, res, true);
-        }],
-        ['/assistant/frames/purge', (req, res) => {
-            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-            return framePurge(req, res);
-        }],
-        ['/assistant/preview', (req, res) => {
-            const method = req.method?.toUpperCase();
-            if (method === 'GET') return preview(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/assistant/avatar/index-status', (req, res) => {
-            if (req.method?.toUpperCase() === 'GET') return avatarIndexStatus(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/assistant/avatar/index-update', (req, res) => {
-            if (req.method?.toUpperCase() === 'POST') return avatarIndexUpdate(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/assistant/avatar/scan', (req, res) => {
-            if (req.method?.toUpperCase() === 'POST') return avatarScan(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/assistant/avatar/match', (req, res) => {
-            if (req.method?.toUpperCase() === 'POST') return avatarMatch(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/assistant/metadata/scan', (req, res) => {
-            if (req.method?.toUpperCase() === 'POST') return metadataScan(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
-        ['/assistant/jobs', (req, res) => {
-            const method = req.method?.toUpperCase();
-            // 带 act 的 POST = 暂停/继续（与"起任务"共用路径，靠 query 区分 ——
-            // `route()` 是精确匹配 pathname，不能再加路径段）
-            if (method === 'POST' && req.params?.get('act')) return controlJob(req, res);
-            if (method === 'POST') return startJob(req, res);
-            if (method === 'GET') return readJobs(req, res);
-            if (method === 'DELETE') return removeJob(req, res);
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }],
+        ['GET', '/assistant/rules', listRules],
+        ['POST', '/assistant/rules', upsertRule],
+        ['DELETE', '/assistant/rules', removeRule],
+        ['POST', '/assistant/rules/reorder', reorderRuleList],
+        ['POST', '/assistant/rules/challenge', challengeRule],
+        ['POST', '/assistant/rules/clear-session', clearRuleSession],
+        ['POST', '/assistant/dryrun', dryRun],
+        ['POST', '/assistant/scan', scan],
+        ['POST', '/assistant/openPage', openPage],
+        ['POST', '/assistant/windowUrl', windowUrl],
+        ['POST', '/assistant/pick', pickImage],
+        ['POST', '/assistant/record', recordActions],
+        ['POST', '/assistant/takeover', takeoverRule],
+        ['POST', '/assistant/faces', faces],
+        // 这是**专用端点**，不走 startJob 的 kind 分发 —— /assistant/jobs 才需要 kind。
+        ['POST', '/assistant/apply', (req, res) => startApply(req.body || {}, res)],
+        ['POST', '/assistant/rebuild', deepScan],
+        ['POST', '/assistant/frames', frameIndex],
+        ['GET', '/assistant/frame', framePreview],
+        ['POST', '/assistant/frames/inventory', (req, res) => frameInventory(req, res, false)],
+        ['POST', '/assistant/frames/verify', (req, res) => frameInventory(req, res, true)],
+        ['POST', '/assistant/frames/purge', framePurge],
+        ['GET', '/assistant/preview', preview],
+        ['GET', '/assistant/avatar/index-status', avatarIndexStatus],
+        ['POST', '/assistant/avatar/index-update', avatarIndexUpdate],
+        ['POST', '/assistant/avatar/scan', avatarScan],
+        ['POST', '/assistant/avatar/match', avatarMatch],
+        ['POST', '/assistant/metadata/scan', metadataScan],
+        // 带 act 的 POST = 暂停/继续（与"起任务"共用路径，靠 query 区分）
+        ['POST', '/assistant/jobs', (req, res) => (req.params?.get('act') ? controlJob(req, res) : startJob(req, res))],
+        ['GET', '/assistant/jobs', readJobs],
+        ['DELETE', '/assistant/jobs', removeJob],
     ];
 }

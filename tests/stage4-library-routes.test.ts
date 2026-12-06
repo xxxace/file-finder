@@ -17,6 +17,7 @@ import {
     resolveOrCreateActor, upsertWorkAndActors,
 } from '../electron/server/repos/libraryRepo';
 import { createLibraryRoutes } from '../electron/server/routes/library';
+import { createRouteTable } from '../electron/server/routes/types';
 import { locationPath } from '../electron/server/services/workMedia';
 import type { WorkLocationRecord } from '../electron/server/repos/libraryRepo';
 
@@ -28,21 +29,21 @@ interface FakeRes {
 }
 
 function makeRoutes(drives: Array<{ serial: string; root: string }>) {
-    const routes = createLibraryRoutes({
+    const sendJson = ((res: any, body: unknown, status?: number) => {
+        res.status = status ?? 200;
+        res.body = body;
+    }) as any;
+    const router = createRouteTable(sendJson);
+    router.register(createLibraryRoutes({
         dataDir: os.tmpdir(),
         drives: async () => drives,
-        sendJson: ((res: any, body: unknown, status?: number) => {
-            res.status = status ?? 200;
-            res.body = body;
-        }) as any,
-    });
-    const byPath = new Map(routes);
+        sendJson,
+    }));
     return async (method: string, pathname: string, query: Record<string, string> = {}, body?: unknown) => {
-        const handler = byPath.get(pathname);
-        assert.ok(handler, `路由不存在：${pathname}`);
+        assert.ok(router.has(pathname), `路由不存在：${pathname}`);
         const res: FakeRes = { status: 0, body: null, writeHead: () => {}, end: () => {} };
         const params = new URLSearchParams(query);
-        await handler({ method, params, body } as any, res as any);
+        await router.dispatch({ method, params, body } as any, res as any, pathname);
         return res;
     };
 }

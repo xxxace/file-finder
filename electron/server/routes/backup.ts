@@ -40,17 +40,14 @@ export function createBackupRoutes(deps: RouteDeps): RouteEntry[] {
         sendJson(res, { code: 200, data: result });
     }
 
-    function importProgressRoute(req: ReqLike, res: http.ServerResponse) {
-        if (req.method?.toUpperCase() !== 'GET') {
-            return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-        }
+    function importProgressRoute(_req: ReqLike, res: http.ServerResponse) {
         return sendJson(res, { code: 200, data: { progress: getImportProgress() } });
     }
 
     return [
-        ['/backupToFile', backupToFile],
-        ['/restoreFromFile', restoreFromFile],
-        ['/mergeCache', mergeCache],
-        ['/importProgress', importProgressRoute],
+        ['POST', '/backupToFile', backupToFile],
+        ['POST', '/restoreFromFile', restoreFromFile],
+        ['POST', '/mergeCache', mergeCache],
+        ['GET', '/importProgress', importProgressRoute],
     ];
 }

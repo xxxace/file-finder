@@ -1,6 +1,5 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import events from 'node:events';
 import { whenBinReady } from '../utils/binStore';
 import { getDrives } from '../utils/driveIdentity';
 import config from '../config';
@@ -19,12 +18,10 @@ import { createPlaylistRoutes } from './routes/playlist';
 import { createRenameRoutes } from './routes/rename';
 import { createSettingsRoutes, readConfiguredPort } from './routes/settings';
 import { createStorageRoutes } from './routes/storage';
-import type { ReqLike, RouteEntry } from './routes/types';
+import { createRouteTable, type ReqLike, type RouteEntry } from './routes/types';
 import type { FileInfo, WiredFileInfo } from '../../shared/contracts';
 
 export type { FileInfo, WiredFileInfo };
-
-const event = new events.EventEmitter();
 
 function sendJson(res: http.ServerResponse, body: unknown, status?: number) {
     const inferred = (
@@ -46,33 +43,10 @@ function sendJson(res: http.ServerResponse, body: unknown, status?: number) {
     res.end(text);
 }
 
-/**
- * 路由注册的唯一咽喉点：统一兜住所有 async/同步抛错，按 `{ code, error, kind }` 回 JSON。
- * `event.emit` 本身是同步调用，不在这里 `.catch()` 会变成 unhandledRejection 使前端永久挂起。
- */
-function route(routePath: string, handler: (req: ReqLike, res: http.ServerResponse) => unknown) {
-    event.on(routePath, (req: ReqLike, res: http.ServerResponse) => {
-        Promise.resolve().then(() => handler(req, res)).catch((e: unknown) => {
-            console.error(`[route] ${routePath} 处理失败:`, e);
-            if (res.headersSent) {
-                if (!res.writableEnded) res.end();
-                return;
-            }
-            const rawStatus = (e as { status?: unknown })?.status;
-            const status = typeof rawStatus === 'number' && rawStatus >= 400 && rawStatus < 600 ? rawStatus : 500;
-            sendJson(res, {
-                code: status,
-                error: e instanceof Error ? e.message : String(e),
-                kind: (e as { kind?: string })?.kind ?? 'unknown',
-            }, status);
-        });
-    });
-}
+const router = createRouteTable(sendJson);
 
 function registerRoutes(entries: RouteEntry[]) {
-    for (const [routePath, handler] of entries) {
-        route(routePath, handler);
-    }
+    router.register(entries);
 }
 
 let activePort = 3060;
@@ -104,9 +78,9 @@ registerRoutes(createLibraryRoutes({
     drives: async () => (await getDrives()).filter(d => d.root).map(d => ({ serial: d.serial, root: d.root })),
 }));
 
-route('/', (_req, res) => {
+registerRoutes([['/', (_req, res) => {
     res.end('hi! i`m ace.');
-});
+}]]);
 
 /** 只放行本机 Origin 与 Electron `file://`（Origin: 'null'） */
 function cors(req: ReqLike, res: http.ServerResponse) {
@@ -142,11 +116,7 @@ const app = http.createServer((req: ReqLike, res) => {
     }
 
     const next = () => {
-        if (events.getEventListeners(event, routePath).length) {
-            event.emit(routePath, req, res);
-        } else {
-            sendJson(res, { code: 404, error: 'Not Found' }, 404);
-        }
+        void router.dispatch(req, res, routePath);
     };
 
     if (method === 'POST') {

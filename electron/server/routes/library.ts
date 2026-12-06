@@ -35,10 +35,9 @@ import { isUsableCoverUrl } from '../assistant/lib/coverImage';
 import { parseTitle } from '../assistant/lib/match';
 import { relOfPath } from '../assistant/lib/textNormalize';
 
-export { locationPath };
+import type { ReqLike, RouteEntry, SendJson } from './types';
 
-type ReqLike = http.IncomingMessage & { params?: URLSearchParams; body?: any };
-type SendJson = (res: http.ServerResponse, body: unknown, status?: number) => void;
+export { locationPath };
 
 export interface LibraryDeps {
     sendJson: SendJson;
@@ -51,7 +50,7 @@ export interface LibraryDeps {
     dataDir: string;
 }
 
-export type LibraryRoute = [string, (req: ReqLike, res: http.ServerResponse) => unknown];
+export type LibraryRoute = RouteEntry;
 
 /** 头像缩略图的 bin 键（离线可见的那张）；没有就 null，前端回落首字占位 */
 export function avatarThumbOf(sig: string | null | undefined): string | null {
@@ -650,32 +649,13 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
     }
 
     return [
-        ['/library/actors', (req, res) => {
-            if (req.method?.toUpperCase() !== 'GET') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-            return actors(req, res);
-        }],
-        ['/library/actor', (req, res) => {
-            if (req.method?.toUpperCase() !== 'GET') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-            return actor(req, res);
-        }],
-        ['/library/actors/merge', (req, res) => {
-            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-            return merge(req, res);
-        }],
-        ['/library/actors/aliases/import', (req, res) => {
-            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-            return importAliases(req, res);
-        }],
-        ['/library/actors/avatars/fill', (req, res) => {
-            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-            return fillAvatars(req, res);
-        }],
-        ['/library/work', (req, res) => {
-            if (req.method?.toUpperCase() !== 'GET') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-            return work(req, res);
-        }],
-        ['/library/works/not-in-library', async (_req, res) => {
-            if (_req.method?.toUpperCase() !== 'GET') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
+        ['GET', '/library/actors', actors],
+        ['GET', '/library/actor', actor],
+        ['POST', '/library/actors/merge', merge],
+        ['POST', '/library/actors/aliases/import', importAliases],
+        ['POST', '/library/actors/avatars/fill', fillAvatars],
+        ['GET', '/library/work', work],
+        ['GET', '/library/works/not-in-library', async (_req, res) => {
             await ensureLocationsReady();
             const [roots, labels] = await Promise.all([readRoots(), readLabels()]);
             const known = listKnownWorkKeys();
@@ -695,66 +675,21 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
                 },
             });
         }],
-        ['/library/works/missing-actors', (req, res) => {
-            if (req.method?.toUpperCase() !== 'GET') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-            return missingActors(req, res);
-        }],
-        ['/library/work/actors', (req, res) => {
-            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-            return bindActors(req, res);
-        }],
-        ['/library/actor/gender', (req, res) => {
-            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-            return updateGender(req, res);
-        }],
-        ['/library/actor/wall-hidden', (req, res) => {
-            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-            return updateWallHidden(req, res);
-        }],
-        ['/library/actor/avatar', (req, res) => {
-            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-            return setManualAvatar(req, res);
-        }],
-        ['/library/actor/avatar/candidates', (req, res) => {
-            if (req.method?.toUpperCase() !== 'GET') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-            return avatarCandidateList(req, res);
-        }],
-        ['/library/actor/avatar-skip', (req, res) => {
-            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-            return setAvatarSkip(req, res);
-        }],
-        ['/library/actors/avatars/clear', (req, res) => {
-            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-            return clearAllAvatars(req, res);
-        }],
-        ['/library/work/actors/unlink', (req, res) => {
-            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-            return unlinkActorWork(req, res);
-        }],
-        ['/library/work/meta/clear', (req, res) => {
-            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-            return clearMeta(req, res);
-        }],
-        ['/library/actor/alias/remove', (req, res) => {
-            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-            return deleteActorAlias(req, res);
-        }],
-        ['/library/actor/alias/add', (req, res) => {
-            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-            return createActorAlias(req, res);
-        }],
-        ['/library/actor/alias/split', (req, res) => {
-            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-            return splitActorAlias(req, res);
-        }],
-        ['/library/actor/profile', (req, res) => {
-            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-            return actorProfileRoute(req, res);
-        }],
-        ['/library/work/meta', (req, res) => {
-            if (req.method?.toUpperCase() !== 'POST') return sendJson(res, { code: 405, error: 'method not allowed' }, 405);
-            return updateWorkMetaRoute(req, res);
-        }],
+        ['GET', '/library/works/missing-actors', missingActors],
+        ['POST', '/library/work/actors', bindActors],
+        ['POST', '/library/actor/gender', updateGender],
+        ['POST', '/library/actor/wall-hidden', updateWallHidden],
+        ['POST', '/library/actor/avatar', setManualAvatar],
+        ['GET', '/library/actor/avatar/candidates', avatarCandidateList],
+        ['POST', '/library/actor/avatar-skip', setAvatarSkip],
+        ['POST', '/library/actors/avatars/clear', clearAllAvatars],
+        ['POST', '/library/work/actors/unlink', unlinkActorWork],
+        ['POST', '/library/work/meta/clear', clearMeta],
+        ['POST', '/library/actor/alias/remove', deleteActorAlias],
+        ['POST', '/library/actor/alias/add', createActorAlias],
+        ['POST', '/library/actor/alias/split', splitActorAlias],
+        ['POST', '/library/actor/profile', actorProfileRoute],
+        ['POST', '/library/work/meta', updateWorkMetaRoute],
     ];
 }
 
