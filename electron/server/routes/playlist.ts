@@ -321,7 +321,7 @@ export function createPlaylistRoutes(deps: PlaylistDeps): PlaylistRoute[] {
             covers: pickCovers(pl.items),
             keys: pl.items.map(it => keyOfItem(it, bySerial.get(it.serial) ?? '')),
         }));
-        sendJson(res, { code: 200, playlists });
+        sendJson(res, { code: 200, data: { playlists } });
     }
 
     /** 详情：逐条装配成网格条目。盘在不在决定 dir 的形态，不进清单的过滤 */
@@ -338,8 +338,10 @@ export function createPlaylistRoutes(deps: PlaylistDeps): PlaylistRoute[] {
         const missingMap = await reconcileItemsInPlaylists(list, [pl], bySerial);
         sendJson(res, {
             code: 200,
-            playlist: { id: pl.id, name: pl.name, system: !!pl.system, count: pl.items.length },
-            items: pl.items.map(it => wireItem(it, bySerial.get(it.serial) ?? '', missingMap.get(it.id) ?? false)),
+            data: {
+                playlist: { id: pl.id, name: pl.name, system: !!pl.system, count: pl.items.length },
+                items: pl.items.map(it => wireItem(it, bySerial.get(it.serial) ?? '', missingMap.get(it.id) ?? false)),
+            },
         });
     }
 
@@ -350,7 +352,7 @@ export function createPlaylistRoutes(deps: PlaylistDeps): PlaylistRoute[] {
             return;
         }
         const pl = await createPlaylist(dataDir, name);
-        sendJson(res, { code: 200, playlist: pl });
+        sendJson(res, { code: 200, data: { playlist: pl } });
     }
 
     async function rename(req: ReqLike, res: http.ServerResponse) {
@@ -364,7 +366,7 @@ export function createPlaylistRoutes(deps: PlaylistDeps): PlaylistRoute[] {
             sendJson(res, { code: 400, error: '默认清单「收藏」不能改名' }, 400);
             return;
         }
-        sendJson(res, { code: 200, ok: true });
+        sendJson(res, { code: 200, data: { renamed: true } });
     }
 
     async function remove(req: ReqLike, res: http.ServerResponse) {
@@ -378,7 +380,7 @@ export function createPlaylistRoutes(deps: PlaylistDeps): PlaylistRoute[] {
             sendJson(res, { code: 400, error: '默认清单「收藏」不能删除' }, 400);
             return;
         }
-        sendJson(res, { code: 200, ok: true });
+        sendJson(res, { code: 200, data: { deleted: true } });
     }
 
     /** 加入。entries 是卡片快照数组（v1 前端一次只送一张，留数组是为 P2 批量） */
@@ -423,7 +425,7 @@ export function createPlaylistRoutes(deps: PlaylistDeps): PlaylistRoute[] {
             sendJson(res, { code: 404, error: '清单不存在（可能已被删除）' }, 404);
             return;
         }
-        sendJson(res, { code: 200, ok: true, count: pl.items.length });
+        sendJson(res, { code: 200, data: { count: pl.items.length } });
     }
 
     /**
@@ -446,11 +448,11 @@ export function createPlaylistRoutes(deps: PlaylistDeps): PlaylistRoute[] {
         const bySerial = new Map(drives.map(d => [d.serial, d.drive]));
         const hit = pl.items.find(it => keyOfItem(it, bySerial.get(it.serial) ?? '') === body.key);
         if (!hit) {
-            sendJson(res, { code: 200, ok: false, message: '这个条目已不在清单里' });
+            sendJson(res, { code: 200, data: { removed: false, message: '这个条目已不在清单里' } });
             return;
         }
         await removeItemById(dataDir, body.id, hit.id);
-        sendJson(res, { code: 200, ok: true });
+        sendJson(res, { code: 200, data: { removed: true } });
     }
 
     return [

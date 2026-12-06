@@ -11,24 +11,20 @@
  * 封面拼格与数量，容易和服務器漂移；一次 GET /playlists 只有几 KB，重取最稳。
  */
 import { reactive } from 'vue';
-import { API_BASE, getAction, postAction } from '@/utils/request';
-import type { CardSnapshot, WiredFileInfo } from '../../../shared/contracts';
+import {
+    addPlaylistItemsRequest,
+    createPlaylistRequest,
+    deletePlaylistRequest,
+    fetchPlaylistItems,
+    fetchPlaylists,
+    removePlaylistItemRequest,
+    renamePlaylistRequest,
+    type PlaylistDetail,
+    type PlaylistSummary,
+} from '@/api/playlist';
+import type { CardSnapshot } from '../../../shared/contracts';
 
-export interface PlaylistSummary {
-    id: string;
-    name: string;
-    system: boolean;
-    count: number;
-    /** 最多 4 个 bin 仓图片名（`t-<sig>.enc`），货架拼格封面用 */
-    covers: string[];
-    /** 每条目的**当前形态** key（`dir/真名`）—— 与网格 `keyOf(card)` 同形，直接比对 */
-    keys: string[];
-}
-
-export interface PlaylistDetail {
-    playlist: { id: string; name: string; system: boolean; count: number };
-    items: WiredFileInfo[];
-}
+export type { PlaylistDetail, PlaylistSummary };
 
 /** 模块级单一状态源（同 pinia 的思路，但这个项目没有 pinia，不引） */
 const state = reactive({
@@ -61,7 +57,7 @@ export function defaultPlaylist(summaries: PlaylistSummary[]): PlaylistSummary |
 
 /** 重取收录索引。启动时、每次变更后、插拔盘时都调它 */
 export async function refreshIndex(): Promise<PlaylistSummary[]> {
-    const data = await getAction(`${API_BASE}/playlists`);
+    const data = await fetchPlaylists();
     state.playlists = data?.playlists ?? [];
     state.loaded = true;
     return state.playlists;
@@ -69,35 +65,35 @@ export async function refreshIndex(): Promise<PlaylistSummary[]> {
 
 /** 新建清单。返回新建的清单本体（索引重取后按 id 找回）—— 调用方要立刻往里加条目 */
 export async function createPlaylist(name: string): Promise<PlaylistSummary | null> {
-    const data = await postAction(`${API_BASE}/playlistCreate`, { name });
+    const data = await createPlaylistRequest(name);
     await refreshIndex();
-    const created = data?.playlist as { id: string } | undefined;
+    const created = data?.playlist;
     return state.playlists.find(p => p.id === created?.id) ?? null;
 }
 
 export async function renamePlaylist(id: string, name: string): Promise<void> {
-    await postAction(`${API_BASE}/playlistRename`, { id, name });
+    await renamePlaylistRequest(id, name);
     await refreshIndex();
 }
 
 export async function deletePlaylist(id: string): Promise<void> {
-    await postAction(`${API_BASE}/playlistDelete`, { id });
+    await deletePlaylistRequest(id);
     await refreshIndex();
 }
 
 /** 加入一个卡片快照。card 由调用方从网格条目现成拼（dir/name/ext/type/size/sig/files） */
 export async function addToPlaylist(id: string, card: CardSnapshot): Promise<void> {
-    await postAction(`${API_BASE}/playlistAdd`, { id, entries: [card] });
+    await addPlaylistItemsRequest(id, [card]);
     await refreshIndex();
 }
 
 /** 从清单移除。key = 条目当前形态的 `dir/真名`（即网格 keyOf 的值） */
 export async function removeFromPlaylist(id: string, key: string): Promise<void> {
-    await postAction(`${API_BASE}/playlistRemove`, { id, key });
+    await removePlaylistItemRequest(id, key);
     await refreshIndex();
 }
 
 /** 详情屏取数。盘在不在由服务端逐条判（在线给实时路径、离线给锚点）—— 零读盘 */
 export async function getPlaylistItems(id: string): Promise<PlaylistDetail> {
-    return getAction(`${API_BASE}/playlistItems?id=${encodeURIComponent(id)}`);
+    return fetchPlaylistItems(id);
 }
