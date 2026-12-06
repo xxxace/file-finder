@@ -106,12 +106,17 @@
                              最后一种由服务端 kind 走主界面横幅，这里只管前两种。
                              判据全在 emptyText 这个 computed 里（含"先排除 loading"和"有没有数据"）。 -->
                         <template #empty>
-                            <div class="empty-tip">
-                                <div>{{ loading ? '' : (emptyText || '暂无数据') }}</div>
-                                <div v-if="emptyText && !model.path" class="empty-sub">
+                            <!-- loading 时什么都不画：先闪一句空态再变出数据，是最廉价的那种动效 -->
+                            <EmptyState
+                                v-if="!loading"
+                                variant="inline"
+                                class="empty-tip"
+                                :title="emptyText || '暂无数据'"
+                            >
+                                <template v-if="emptyText && !model.path" #desc>
                                     {{ model.serial ? '点上面的「全部」看其它盘' : '在主界面选个文件夹，点「补全这一片」' }}
-                                </div>
-                            </div>
+                                </template>
+                            </EmptyState>
                         </template>
                     </n-data-table>
                 </div>
@@ -162,6 +167,7 @@ import { useDisks } from '@/hooks/useDisks';
 import useNotify from '@/hooks/useNotify';
 import useConfirm from '@/hooks/useConfirm';
 import Banner from '@/components/Overlay/Banner.vue';
+import EmptyState from '@/components/EmptyState.vue';
 import { Search, RefreshOutline, TrashOutline, CloseCircleOutline, InformationCircleOutline } from '@vicons/ionicons5';
 import {
     NInput, NButton, NPagination, NDataTable, NSpin, NIcon,
@@ -655,7 +661,7 @@ const refreshList = async () => {
 /**
  * 空态文案。**空态的全部判据都在这里** —— 模板只写 `v-if="emptyText"`。
  *
- * ⚠️ 判据必须先排除 loading（照抄主界面 `emptyTip` 的写法：
+ * ⚠️ 判据必须先排除 loading（照抄主界面 `emptyView` 的写法：
  * `if (loading.value || loadFailed.value || fileList.length) return ''`）——
  * 否则首次打开时 `tableData` 还是空数组，界面上会先闪一下"还没读过任何目录"，然后才出数据。
  *
@@ -1231,18 +1237,10 @@ onUnmounted(() => ipcRenderer.off('ff-disks-changed', onDisksChangedIpc));
     opacity: 1;
 }
 
-/* 空态：保持"一行浅灰小字"，和主界面 emptyTip 一致（不加图标、不加按钮）。 */
+/* 空态：这里只管内边距。字号与淡度归 `EmptyState.variant="inline"`
+   （一行浅灰小字、不加图标不加按钮 —— 和主界面 `emptyView` 同一套）。 */
 .cache-panel .empty-tip {
     padding: 18px 4px;
-    font-size: var(--ff-fs-meta);
-    color: var(--ff-text-2);
-}
-
-.cache-panel .empty-sub {
-    margin-top: 4px;
-    font-size: var(--ff-fs-meta);
-    color: var(--ff-text-2);
-    opacity: .8;
 }
 
 /* 备份迁移的 .mi-* 样式已随功能搬进 BackupPanel.vue（2026-11-08 抽离）。 */

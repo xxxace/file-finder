@@ -31,7 +31,7 @@
                 </template>
                 <template #actions>
                     <template v-if="selectedSerial">
-                        <button type="button" class="empty-btn empty-btn--ghost" @click="handleSerialChange('')">
+                        <button type="button" class="ffo-btn ffo-btn--outline" @click="handleSerialChange('')">
                             返回全部磁盘
                         </button>
                         <select
@@ -45,7 +45,7 @@
                             <option v-for="d in disks" :key="d.serial" :value="d.serial">{{ d.name }}</option>
                         </select>
                     </template>
-                    <button type="button" class="empty-btn empty-btn--primary" @click="goHome">
+                    <button type="button" class="ffo-btn ffo-btn--primary" @click="goHome">
                         前往文件浏览
                     </button>
                 </template>
@@ -314,48 +314,11 @@ onBeforeUnmount(() => {
 /* 空态卡本体在 `components/EmptyState.vue`；这里只管"在这一页多宽"（图标/按钮样式仍归本页） */
 .empty-full {
     width: 100%;
-    max-width: 440px;
+    max-width: var(--ff-w-empty);
 }
 
-/* 按钮 = 全局那一套（`Overlay/overlay.css` 的 `.ffo-btn`）：28px 高 / 8px 圆角 / 主操作反色。
-   ⚠️ 不引 `n-button`：它自带一套高度/圆角/内边距，混进"面板 + 480px 卡片"这套尺寸里会差 2px。 */
-.empty-btn {
-    height: var(--ff-h-ctl);
-    padding: 0 12px;
-    border: 1px solid transparent;
-    border-radius: var(--ff-r-ctl);
-    font-family: inherit;
-    box-sizing: border-box;
-    font-size: var(--ff-fs-body);
-    line-height: 1;
-    cursor: pointer;
-    transition:
-        background-color var(--ff-dur-hover) var(--ff-ease-move),
-        border-color var(--ff-dur-hover) var(--ff-ease-move);
-}
-
-.empty-btn--primary {
-    background: var(--ff-action);
-    color: var(--ff-on-action);
-}
-
-.empty-btn--primary:hover {
-    background: var(--ff-action-hover);
-}
-
-.empty-btn--primary:active {
-    background: var(--ff-action-pressed);
-}
-
-.empty-btn--ghost {
-    border-color: var(--ff-line-strong);
-    background: transparent;
-    color: var(--ff-text-1);
-}
-
-.empty-btn--ghost:hover {
-    background: var(--ff-ctl-hover);
-}
+/* 动作按钮一律 `.ffo-btn`（`Overlay/overlay.css` 全局那一套）：28px 高 / 8px 圆角 / 主操作反色。
+   本页只补一条：下拉（`.empty-select`）—— 它没有全局对应件。 */
 
 .empty-select {
     height: var(--ff-h-ctl);
@@ -374,7 +337,6 @@ onBeforeUnmount(() => {
     background: var(--ff-raised-hover);
 }
 
-.empty-btn:focus-visible,
 .empty-select:focus-visible {
     outline: 2px solid var(--ff-highlight);
     outline-offset: 2px;

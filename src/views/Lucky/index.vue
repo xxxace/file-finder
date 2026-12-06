@@ -11,17 +11,31 @@
                 <span>正在汇总已缓存封面…</span>
             </div>
 
-            <div v-else-if="loadError" class="state state--empty">
-                <p class="empty__title">连不上本地服务</p>
-                <p class="empty__desc">{{ loadError }}</p>
-                <n-button size="small" @click="load">重试</n-button>
-            </div>
+            <!-- 两个都是集合级空态（整池为空 / 连不上服务）⇒ 卡片形态，与演员墙、3D 漫游同源。
+                 ⚠️ 判据没变：`loadError` 与"池子空"是两件事，只是共用同一种壳。 -->
+            <EmptyState
+                v-else-if="loadError"
+                class="lucky-empty"
+                title="连不上本地服务"
+                :desc="loadError"
+            >
+                <template #icon><n-icon :component="CloudOfflineOutline" :size="24" /></template>
+                <template #actions>
+                    <button type="button" class="ffo-btn ffo-btn--primary" @click="load">重试</button>
+                </template>
+            </EmptyState>
 
-            <div v-else-if="!cards.length" class="state state--empty">
-                <p class="empty__title">还没有可以抽的封面</p>
-                <p class="empty__desc">先去「文件」里浏览并扫描一次，认出封面的作品才会进池子。</p>
-                <n-button size="small" @click="goFiles">前往文件浏览</n-button>
-            </div>
+            <EmptyState
+                v-else-if="!cards.length"
+                class="lucky-empty"
+                title="还没有可以抽的封面"
+                desc="先去「文件」里浏览并扫描一次，认出封面的作品才会进池子。"
+            >
+                <template #icon><n-icon :component="ImagesOutline" :size="24" /></template>
+                <template #actions>
+                    <button type="button" class="ffo-btn ffo-btn--primary" @click="goFiles">前往文件浏览</button>
+                </template>
+            </EmptyState>
 
             <template v-else-if="!loading">
                 <canvas ref="fxRef" class="fx" :class="{ 'is-active': phase === 'opening' }" aria-hidden="true" />
@@ -180,7 +194,9 @@
  */
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { NButton, NCheckbox, NSpin } from 'naive-ui';
+import { NButton, NCheckbox, NIcon, NSpin } from 'naive-ui';
+import { CloudOfflineOutline, ImagesOutline } from '@vicons/ionicons5';
+import EmptyState from '@/components/EmptyState.vue';
 import LuckyDiscCard from '@/components/LuckyDiscCard/index.vue';
 import LuckyPack from '@/components/LuckyPack/index.vue';
 import { burst } from './confetti';
@@ -1029,24 +1045,11 @@ onBeforeUnmount(() => {
     color: var(--ff-text-2);
 }
 
-.state--empty {
-    flex-direction: column;
-    text-align: center;
-    max-width: 380px;
-    gap: var(--ff-sp-2);
-}
-
-.empty__title {
-    margin: 0;
-    font-size: var(--ff-fs-title);
-    color: var(--ff-text-1);
-}
-
-.empty__desc {
-    margin: 0 0 var(--ff-sp-2);
-    font-size: var(--ff-fs-body);
-    line-height: 1.7;
-    color: var(--ff-text-2);
+/* 空态卡只在这里管尺寸：舞台已经 `place-items: center`，卡自己限宽，
+   否则那句说明会横贯整个舞台。宽度与演员墙 / 3D 漫游共用 `--ff-w-empty`。 */
+.lucky-empty {
+    width: 100%;
+    max-width: var(--ff-w-empty);
 }
 
 /**

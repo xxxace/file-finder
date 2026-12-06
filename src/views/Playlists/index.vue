@@ -45,7 +45,12 @@
                     <div class="pl-count">收集一类文件</div>
                 </template>
             </div>
-            <div v-if="!index.playlists.length && !editing" class="pl-empty">还没有收藏夹 —— 点右边「新建收藏夹」开始</div>
+            <EmptyState
+                v-if="!index.playlists.length && !editing"
+                variant="inline"
+                class="pl-empty"
+                title="还没有收藏夹 —— 点右边「新建收藏夹」开始"
+            />
         </div>
 
         <!-- 右键菜单（复刻主网格那套手动定位浮层：:x/:y/:show + trigger="manual"） -->
@@ -64,6 +69,7 @@ import { onActivated, onMounted, ref } from 'vue';
 import { NButton, NIcon, NInput, NPopover } from 'naive-ui';
 import { useRouter } from 'vue-router';
 import { AddOutline, BookmarkOutline } from '@vicons/ionicons5';
+import EmptyState from '@/components/EmptyState.vue';
 import { thumbUrl } from '@/utils/thumb';
 import useNotify from '@/hooks/useNotify';
 import useConfirm from '@/hooks/useConfirm';
@@ -348,12 +354,10 @@ const commitEdit = async (id: string) => {
     color: var(--ff-text-2);
 }
 
+/* 空态：这里只管位置与留白，字号与淡度归 `EmptyState.variant="inline"`。 */
 .pl-empty {
     grid-column: 1 / -1;
-    color: var(--ff-text-2);
-    font-size: var(--ff-fs-body);
     padding: 24px 0;
-    text-align: center;
 }
 
 .pl-menu-row {

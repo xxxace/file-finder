@@ -42,7 +42,7 @@
                 desc="可能已被合并或移除，返回演员墙查看最新列表。"
             >
                 <template #actions>
-                    <button type="button" class="nav-btn" @click="emit('back')">返回演员墙</button>
+                    <button type="button" class="ffo-btn ffo-btn--outline" @click="emit('back')">返回演员墙</button>
                 </template>
             </EmptyState>
 
@@ -208,7 +208,7 @@
                         desc="试试换个番号或标题关键词，或者清空搜索查看全部关联作品。"
                     >
                         <template #actions>
-                            <button type="button" class="nav-btn" @click="workQuery = ''">清空搜索</button>
+                            <button type="button" class="ffo-btn ffo-btn--outline" @click="workQuery = ''">清空搜索</button>
                         </template>
                     </EmptyState>
 

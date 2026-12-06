@@ -219,7 +219,7 @@
                 <!-- 首页（空白区，2026-11-11）：没有当前这一屏的时候，把"有缓存的盘"直接列出来，
                      点一块盘就进它缓存记录里**最上层**的那一屏 —— 省掉"先去缓存记录找一行"。
                      ⚠️ 它**不是** `.image-box-item`：内容网格的分行算法与方向键不认它（见组件头注释）。
-                     ⚠️ 与 `.empty-tip` 互斥：有盘时那句灰字必须让位（判据在 `emptyTip` 里）。 -->
+                     ⚠️ 与 `.empty-tip` 互斥：有盘时那句灰字必须让位（判据在 `emptyView` 里）。 -->
                 <HomeDisks v-if="showHome" :disks="homeDisks" @open="openHomeTop" @renamed="reloadHome" />
                 <!-- key 不能只用 item.name：封面条目的 name 取的是**封面图文件名**，
                      同一层的两个文件夹若都叫 cover.jpg，就会生成两个 key="cover"。
@@ -317,8 +317,16 @@
                     <!-- 已失效徽标（2026-11-06）：收藏夹内所属盘在线但确认丢失的条目。绝对定位右上角。 -->
                     <i v-if="item.missing" class="pl-missing-badge">已失效</i>
                 </div>
-                <!-- 空状态：只有一行浅灰小字。不加边框、不加图标、不加按钮 —— 保持极简观感 -->
-                <div v-if="emptyTip" class="empty-tip">{{ emptyTip }}</div>
+                <!-- 空状态：目录真的空了 ⇒ 只放一张黄文件夹图（和左上角「选文件夹」按钮同一资源），
+                     就是资源管理器打开空文件夹的样子，不需要再写一句"这个目录是空的"。
+                     其余几种空（搜索没命中 / 收藏夹空 / 平铺未扫到）留一行浅灰小字。
+                     底板/边框/按钮都不加：空态不该比网格里的封面更抢眼。 -->
+                <EmptyState v-if="emptyView" variant="inline" class="empty-tip" :title="emptyView.text">
+                    <template v-if="emptyView.pickIcon" #title>还没选文件夹 —— 点左上角<img class="icon-inline" :src="FolderPng" alt="选文件夹" />图标选一个</template>
+                    <template v-if="emptyView.folder" #icon>
+                        <img class="empty-folder" :src="FolderPng" alt="空文件夹" />
+                    </template>
+                </EmptyState>
             </div>
             <!-- 压暗层（2026-11-30）：视口大小的纯色层。压暗绝不能写在 .image-box 上 ——
                  opacity<1 是组透明，会逼 Chromium 把几万 px 的滚动内容整块画进离屏表面，
@@ -584,6 +592,8 @@ import folderIcon from '@/assets/fileTypeIcon/folder.png';
 import useNotify from '@/hooks/useNotify';
 import useConfirm from '@/hooks/useConfirm';
 import Banner from '@/components/Overlay/Banner.vue';
+import EmptyState from '@/components/EmptyState.vue';
+import FolderPng from '@/assets/folder.png';
 import { usePreview } from './usePreview';
 import WorkPreviewOverlay from '@/components/WorkPreview/WorkPreviewOverlay.vue';
 import WorkDetailOverlay from '@/components/WorkPreview/WorkDetailOverlay.vue';
@@ -939,14 +949,20 @@ const { disks: homeDisks, ready: homeReady, hasCards: homeHasCards, reload: relo
 const showHome = computed(() => atHome.value && !searchText.value && homeHasCards.value);
 
 /**
- * 空状态提示。空串 = 不显示。
+ * 空状态提示。`null` = 不显示。
  *
  * 顺序即优先级：搜索没匹配到排在最前 —— 那是用户自己敲了字、结果什么都没有，
  * 最容易以为程序坏了的情况。
+ *
+ * `folder` ⇒ 这一格**只放那张黄文件夹图**、不配一句话（左上角「选文件夹」按钮同一个资源）。
+ * 只给"目录是空的"用 —— 空文件夹是一眼懂的视觉隐喻，再加一行字反而啰嗦。
+ * `pickIcon` ⇒ 文案里"点左上角**那个**图标"的那个位置换成同一张图 ——
+ * 让用户把句子里的指代和左上角按钮对上，比写"那个"清楚。
+ * ⚠️ 其余几种**必须留纯文字**：搜索没命中、收藏夹空、平铺未扫到，光给个图标谁也猜不出是哪种空。
  */
-const emptyTip = computed(() => {
-    if (loading.value || loadFailed.value || fileList.value.length) return '';
-    if (searchText.value) return '没找到匹配的内容';
+const emptyView = computed<{ text?: string; folder?: boolean; pickIcon?: boolean } | null>(() => {
+    if (loading.value || loadFailed.value || fileList.value.length) return null;
+    if (searchText.value) return { text: '没找到匹配的内容' };
     /**
      * "有没有进入浏览"要用**当下事实**（现在这一屏是不是首页），不能用 `dir`（那只是"曾经选过根"的快照）。
      * ⚠️ 这一条是自查 S-1 的回归防护：从缓存跳转**不再写 `dir`**，
@@ -960,16 +976,16 @@ const emptyTip = computed(() => {
     if (atHome.value) {
         // 2026-11-11：首页盘列表接住了这一屏 —— 有盘的时候由卡片说话，这句话必须让位；
         // 首次响应没回来之前也不说（先闪一句"还没选文件夹"、再变出五张卡，是最廉价的那种动效）。
-        if (!homeReady.value || homeHasCards.value) return '';
-        return '还没选文件夹 —— 点左上角那个图标选一个';
+        if (!homeReady.value || homeHasCards.value) return null;
+        return { text: '还没选文件夹 —— 点左上角那个图标选一个', pickIcon: true };
     }
     // 清单屏的空态说的是另一件事：不是"目录里没东西"，是"还没收录过"，
-    // 且要告诉用户下一步做什么（照 emptyTip 的既有原则：空态给动作，不给空白）
-    if (playlistLevel.value) return '这个收藏夹还是空的 —— 在网格里右键卡片「加入收藏」即可收录';
+    // 且要告诉用户下一步做什么（照 emptyView 的既有原则：空态给动作，不给空白）
+    if (playlistLevel.value) return { text: '这个收藏夹还是空的 —— 在网格里右键卡片「加入收藏」即可收录' };
     // 平铺摊的是**缓存里已有的**子树（纯内存、零读盘）⇒ 深层没扫过时"空"是缓存态，
     // 不是"这个目录空"。不说清就成了"程序把东西弄丢了"，所以要给下一步动作。
-    if (isFlatView.value) return '这一层下面还没扫到作品（平铺只摊缓存里已有的）';
-    return '这个目录是空的';
+    if (isFlatView.value) return { text: '这一层下面还没扫到作品（平铺只摊缓存里已有的）' };
+    return { folder: true };
 });
 
 /**

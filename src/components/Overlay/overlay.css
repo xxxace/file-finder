@@ -268,6 +268,19 @@
     background: var(--ff-ctl-hover);
 }
 
+/* 有描边的次要按钮 —— 空态卡、卡片内动作这类"旁边就是内容"的地方用它。
+   ⚠️ 与 `--ghost` 是两件事：ghost 是"无边框幽灵"（弹窗底栏贴着暖色底用），
+   在空态卡的浅底上会只剩几个字、失去可点感。新页面别再各写一份 .nav-btn。 */
+.ffo-btn--outline {
+    border-color: var(--ff-line-strong);
+    background: var(--ff-panel);
+    color: var(--ff-text-1);
+}
+
+.ffo-btn--outline:hover:not(:disabled) {
+    background: var(--ff-raised-hover);
+}
+
 .ffo-btn--primary {
     background: var(--ff-action);
     color: var(--ff-on-action);

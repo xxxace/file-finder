@@ -459,18 +459,35 @@
        ⚠️ `probes/grid-cursor/` 的几何数据是**旧布局**的，下次动列宽/贴边必须重跑那两个探针。 */
 }
 
-/* 空状态：一行小字，落在网格区的**视觉中间**。
+/* 文案里嵌的那个图标（"点左上角 [图标] 图标选一个"）：18 宽、基线压 3px 对齐 14px 的字。
+   尺寸跟着字号走，它才不会读起来像另一样东西。 */
+.icon-inline {
+    display: inline-block;
+    width: 18px;
+    height: auto;
+    vertical-align: -3px;
+    margin: 0 1px;
+}
+
+/* 空文件夹图：这里是这一格**唯一的视觉**（没有配套文字），所以按源尺寸附近给到 72 宽；
+   它在 52vh 的空白里是个落点，不是装饰。 */
+.empty-folder {
+    display: block;
+    width: 72px;
+    height: auto;
+}
+
+/* 原位级空态：这里只负责**摆在网格的哪一行、占多高**，落在网格区的视觉中间。
+   字号与颜色归 `EmptyState.variant="inline"` 所有（原来写死 14px，逃出了 token）。
    ⚠️ 不用 `margin:auto`：`.image-box` 是 `align-content:start`，行始终贴顶，
-   纵向 auto margin 吸不到余量（实测会停在顶部）。给它自己一个视口比例的高度 + flex 居中，
-   就不依赖父容器的对齐规则。 */
+      纵向 auto margin 吸不到余量（实测会停在顶部）⇒ 给视口比例的高度 + 自己居中。
+   ⚠️ **不要在这里写 `display`**：根节点是 `.es-inline`（column flex），同权重谁后写谁赢，
+      而本文件在构建产物里排在组件样式之后 ⇒ 写 `display:grid` 会把它顶掉。纵向居中只加
+      `justify-content`。 */
 .empty-tip {
     /* grid 下 `width:100%` 只是一列宽 ⟹ 必须跨满整行 */
     grid-column: 1 / -1;
     width: 100%;
     min-height: 52vh;
-    display: flex;
-    align-items: center;
     justify-content: center;
-    font-size: 14px;
-    color: var(--ff-text-3);
 }

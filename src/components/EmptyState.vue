@@ -1,41 +1,67 @@
 <!--
-  空态卡 —— 面板 + 48px 圆底图标 + 标题 + 说明 +（可选）动作。
+  空态 —— 两级，一个套件。
 
-  2026-12-05：这段结构在 `Actors/index.vue`（两处）、`ActorProfileView.vue`（三处）、
-  `Tunnel/index.vue` 各写了一遍，样式 `.empty-card/.empty-ico/.empty-title/.empty-desc`
-  逐字相同 —— 只是各自带了自己那套文案与按钮。抽出来之后，改空态外观只动这一个文件。
+  判据（决定用哪个 variant，不是审美偏好）：
+  - `card`（默认）**集合级**：整个列表/墙/池是空的 —— 用户刚进入一个还不知道能做什么的区域，
+    所以值得占空间，用底板 + 图标 + 引导动作回答"去哪做什么"。
+  - `inline` **原位级**：这个位置本来就没内容（空目录 / 空表 / 空夹子）—— 用户正在看内容，
+    所以只给一行字，不抢戏、不加框、不给动作。
+
+  统一项（改空态外观只动这一个文件）：
+  - 标题 500 / `--ff-fs-title`；说明 `--ff-fs-meta`；
+  - 图标 48px 圆底，图标本体 **24**（24 在 48 的圆里占 50%，28 会顶满）；
+  - 动作按钮一律 `.ffo-btn`（`Overlay/overlay.css` 全局那一套）——
+    ⚠️ 不许再自抄 `.empty-btn` / 用 `n-button` 出第二、第三套高度。
 
   ⚠️ **不带宽度**：卡有多宽、摆在哪儿，由各页的类决定（`Actors/index` 是全宽居中、
-  `ActorProfileView` 是跟着文字自适应、`Tunnel` 是全宽 440 上限）。组件只管"长什么样"。
+  `ActorProfileView` 是跟着文字自适应、`Tunnel` / `Lucky` 是全宽封顶）。
+  凡是"封顶"的都用 `--ff-w-empty` —— 不许再写 440 / 380 这种字面量，
+  同一张卡在不同的屏上宽窄不一，读起来就是两套设计。
 
   用法（图标与按钮都用插槽，因为每页的图标与动作天然不同）：
     <EmptyState title="没有匹配的演员" desc="试试换个关键词。">
-      <template #icon><n-icon :component="PeopleOutline" :size="28" /></template>
-      <template #actions><button class="nav-btn">返回</button></template>
+      <template #icon><n-icon :component="PeopleOutline" :size="24" /></template>
+      <template #actions><button class="ffo-btn">返回</button></template>
     </EmptyState>
+    <EmptyState variant="inline" class="empty-tip" title="这个目录是空的" />
 -->
 <template>
-    <div class="empty-card">
-        <div v-if="$slots.icon" class="empty-ico">
-            <slot name="icon" />
-        </div>
-        <div class="empty-title">{{ title }}</div>
-        <div v-if="desc || $slots.desc" class="empty-desc">
-            <slot name="desc">{{ desc }}</slot>
-        </div>
-        <div v-if="$slots.actions" class="empty-actions">
-            <slot name="actions" />
-        </div>
+    <div :class="variant === 'inline' ? 'es-inline' : 'empty-card'">
+        <template v-if="variant === 'inline'">
+            <slot v-if="$slots.icon" name="icon" />
+            <span v-if="title || $slots.title" class="es-inline-main">
+                <!-- title 走插槽是给"文案里要嵌一个控件图标"用的（"点左上角 [图标] 图标"）；
+                     普通一句话直接给 prop 就行 -->
+                <slot name="title">{{ title }}</slot>
+            </span>
+            <span v-if="desc || $slots.desc" class="es-inline-sub">
+                <slot name="desc">{{ desc }}</slot>
+            </span>
+        </template>
+        <template v-else>
+            <div v-if="$slots.icon" class="empty-ico">
+                <slot name="icon" />
+            </div>
+            <div v-if="title" class="empty-title">{{ title }}</div>
+            <div v-if="desc || $slots.desc" class="empty-desc">
+                <slot name="desc">{{ desc }}</slot>
+            </div>
+            <div v-if="$slots.actions" class="empty-actions">
+                <slot name="actions" />
+            </div>
+        </template>
     </div>
 </template>
 
 <script setup lang="ts">
-defineProps<{
-    /** 一句话说清"现在没有东西" */
-    title: string;
+withDefaults(defineProps<{
+    /** 一句话说清"现在没有东西"。`inline` 可以不给 —— 那时靠图标单独表达（空文件夹这种一眼懂的） */
+    title?: string;
     /** 补充说明：为什么没有、怎么才会有。给插槽可带行内标签 */
     desc?: string;
-}>();
+    /** card = 集合级（带底板与图标）；inline = 原位级（一行字，或单独一个图标） */
+    variant?: 'card' | 'inline';
+}>(), { variant: 'card' });
 </script>
 
 <style scoped>
@@ -83,5 +109,23 @@ defineProps<{
     justify-content: center;
     gap: var(--ff-sp-2);
     margin-top: var(--ff-sp-1);
+}
+
+/* 原位级：字号与淡度都由组件定，页面只负责把它摆在哪、占多高。
+   `--ff-text-3` 是最淡一档 —— 空态不该比内容更抢眼。 */
+.es-inline {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--ff-sp-1);
+    font-size: var(--ff-fs-body);
+    line-height: 1.6;
+    color: var(--ff-text-3);
+    text-align: center;
+}
+
+/* 原位级也可以只放图标（不给 title）—— 那是"空文件夹"这类不需要一句话解释的情况。 */
+.es-inline-sub {
+    font-size: var(--ff-fs-meta);
 }
 </style>

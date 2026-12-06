@@ -65,7 +65,7 @@
                             :title="query ? '没有匹配的演员' : '还没有入库演员'"
                             :desc="query ? '试试换个关键词，或者清空搜索查看全部演员。' : '在文件页运行「补封面」或「补全影片资料」后，演员会自动聚合到这里。'"
                         >
-                            <template #icon><n-icon :component="PeopleOutline" :size="28" /></template>
+                            <template #icon><n-icon :component="PeopleOutline" :size="24" /></template>
                         </EmptyState>
 
                         <div v-else class="actor-grid">
@@ -104,7 +104,7 @@
                                 ? '试试换个关键词，或者清空搜索查看全部已移出的演员。'
                                 : '在演员主页的 ⋯ 菜单里可以把人「移出墙外」，之后都会出现在这里，随时能恢复。'"
                         >
-                            <template #icon><n-icon :component="EyeOffOutline" :size="28" /></template>
+                            <template #icon><n-icon :component="EyeOffOutline" :size="24" /></template>
                         </EmptyState>
 
                         <template v-else>
@@ -162,12 +162,14 @@
                         </template>
                     </div>
 
-                    <div v-else-if="tab === 'missing' && !missing.length" key="missing-empty" class="empty-card">
-                        <div class="empty-ico">
-                            <n-icon :component="CheckmarkCircleOutline" :size="28" />
-                        </div>
-                        <div class="empty-title">没有待分配的影片</div>
-                        <div class="empty-desc">每一部已入库的作品都已经关联了至少一位演员。</div>
+                    <div v-else-if="tab === 'missing' && !missing.length" key="missing-empty">
+                        <EmptyState
+                            class="empty-center"
+                            title="没有待分配的影片"
+                            desc="每一部已入库的作品都已经关联了至少一位演员。"
+                        >
+                            <template #icon><n-icon :component="CheckmarkCircleOutline" :size="24" /></template>
+                        </EmptyState>
                     </div>
 
                     <!-- 待分配 = 队列 + 侧栏连续分配（B'，DESIGN-ACTOR-ASSIGN-2026-12-01.md）：
@@ -182,9 +184,12 @@
                          目录 ⇒ 位置不用写，建完资料派生索引自动接上。 -->
                     <div v-else-if="tab === 'unknown'" key="unknown" class="unknown-list">
                         <div v-if="!unknownLoaded" class="hide-none">正在读取…</div>
-                        <div v-else-if="!notInLibrary.length" class="unknown-empty">
-                            缓存里没有"认得出番号但未入库"的目录 —— 都已经入库了
-                        </div>
+                        <EmptyState
+                            v-else-if="!notInLibrary.length"
+                            variant="inline"
+                            class="unknown-empty"
+                            title="缓存里没有「认得出番号但未入库」的目录 —— 都已经入库了"
+                        />
                         <div v-else class="unknown-grid">
                             <div v-for="r in notInLibrary" :key="r.workKey" class="unknown-card">
                                 <div class="uk-cover">
@@ -823,7 +828,7 @@ onActivated(enterPage);
 /* 空态卡本体在 `components/EmptyState.vue`；这里只管"在这一页摆哪儿、多宽" */
 .empty-center {
     width: 100%;
-    max-width: 440px;
+    max-width: var(--ff-w-empty);
     margin: 48px auto;
 }
 
@@ -1237,10 +1242,8 @@ onActivated(enterPage);
     }
 }
 
+/* 空态：只管留白，字号与淡度归 `EmptyState.variant="inline"`。 */
 .unknown-empty {
     padding: var(--ff-sp-6) 0;
-    text-align: center;
-    font-size: var(--ff-fs-meta);
-    color: var(--ff-text-2);
 }
 </style>
