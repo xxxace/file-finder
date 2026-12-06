@@ -7,7 +7,8 @@ import { actorNameTokens, normalizeActorName, toKanjiVariant } from '../assistan
 
 export type WorkLocationKind = 'work' | 'bare-file';
 export type ScrapeFieldKind = 'cover' | 'metadata';
-export type ActorGender = 'female' | 'male' | 'unknown';
+import type { ActorGender } from '../../../shared/contracts';
+export type { ActorGender };
 
 function normalizeGender(raw?: string | null): ActorGender {
     return raw === 'female' || raw === 'male' ? raw : 'unknown';

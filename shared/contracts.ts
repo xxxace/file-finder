@@ -143,3 +143,124 @@ export const GENERIC_COVER_NAMES: readonly string[] = [
     'cover', 'folder', 'front', 'avatar', 'thumb', 'thumbnail',
     'poster', 'default', 'preview', 'fanart', 'back', 'cd', 'disc',
 ];
+
+// ── 磁盘列表（/getDisks） ───────────────────────────────────────────────────
+
+export interface DiskTop {
+    relPath: string;
+    name: string;
+    path: string;
+    count: number;
+}
+
+export interface DiskRow {
+    serial: string;
+    drive: string;
+    label: string;
+    online: boolean;
+    folders: number;
+    covers: number;
+    lastScanAt: string;
+    lastSeenAt: string;
+    tops: DiskTop[];
+}
+
+export interface DiskStats {
+    disks: number;
+    folders: number;
+    entries: number;
+    bytes: number;
+    dbBytes?: number;
+    binCount?: number;
+    binBytes?: number;
+    lastScanAt: string;
+}
+
+export interface DisksResponse {
+    disks: DiskRow[];
+    duplicated: string[];
+    stats: DiskStats | null;
+}
+
+// ── 领域库（/library/*） ───────────────────────────────────────────────────
+
+export type ActorGender = 'female' | 'male' | 'unknown';
+
+export interface WorkLocationRow {
+    serial: string;
+    relPath: string;
+    kind: string;
+    label?: string | null;
+    path: string;
+    online: boolean;
+}
+
+export interface ActorSummaryRow {
+    actorId: string;
+    canonicalName: string;
+    gender?: ActorGender;
+    avatarUrl: string | null;
+    avatarSig: string | null;
+    avatarSource: string | null;
+    avatarSkip?: boolean;
+    onWall?: boolean;
+    updatedAt: number | null;
+    workCount: number;
+    aliasRaw?: string[];
+    avatarThumb: string | null;
+}
+
+export interface ActorWorkRow {
+    workKey: string;
+    title: string | null;
+    releaseDate: string | null;
+    roleOrder: number;
+    source: string;
+    coverThumb: string | null;
+    coverPreview?: string | null;
+    playPath: string | null;
+    locations: WorkLocationRow[];
+}
+
+export interface ActorDetailRow extends ActorSummaryRow {
+    bioJson: string | null;
+    aliases: Array<{ aliasNorm: string; aliasRaw: string; source: string; createdAt: number | null }>;
+    siteRefs: Array<{ siteId: string; externalKey: string }>;
+    works: ActorWorkRow[];
+}
+
+export interface WorkActorRow {
+    actorId: string;
+    canonicalName: string;
+    gender?: ActorGender;
+    avatarUrl: string | null;
+    roleOrder: number;
+    source: string;
+    avatarThumb?: string | null;
+}
+
+export interface WorkDetailRow {
+    workKey: string;
+    title: string | null;
+    releaseDate: string | null;
+    duration: string | null;
+    director: string | null;
+    studio: string | null;
+    series: string | null;
+    tags: string[];
+    summary: string | null;
+    metaSource: string | null;
+    metaUpdatedAt: number | null;
+    manualFields?: string[];
+    locations: WorkLocationRow[];
+    actors: WorkActorRow[];
+}
+
+export interface MissingActorWorkRow {
+    workKey: string;
+    title: string | null;
+    metaSource: string | null;
+    createdAt: number | null;
+    coverThumb: string | null;
+    locations: WorkLocationRow[];
+}

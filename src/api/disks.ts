@@ -6,54 +6,9 @@
  * 顺带把服务端两种历史写法（`letter` / `drive`、`name` / `label`）在入口处归一掉。
  */
 import { apiGet, apiPost } from '@/utils/request';
+import type { DiskRow, DiskStats, DiskTop, DisksResponse } from '../../shared/contracts';
 
-/** 一块盘在缓存里的"最上层落点"之一（`tops`，首页卡片与提示用） */
-export interface DiskTop {
-    relPath: string;
-    name: string;
-    /** 可直接进屏的地址：在线 = 实时路径，离线 = 只读锚点 */
-    path: string;
-    count: number;
-}
-
-/** 盘列表里的一行（**已归一**：盘符一定有值、卷标一定存在、数字一定是数字） */
-export interface DiskRow {
-    serial: string;
-    /** 在线盘符，如 `'H'`；离线为空串 */
-    drive: string;
-    /** 用户自定义的硬盘别名；没设过为空串 */
-    label: string;
-    online: boolean;
-    /** 缓存过的目录条数 */
-    folders: number;
-    /** ⚠️ 历史包袱名：它是**条目数**（服务端把每条记录的 count 累加），不是"封面数" */
-    covers: number;
-    lastScanAt: string;
-    /** 上次真的探到这块盘的时间；从没点过「刷新」时为空串 */
-    lastSeenAt: string;
-    tops: DiskTop[];
-}
-
-/** `/getDisks` 的只读汇总（缓存记录页顶部「总览」用；全是服务端内存里算的） */
-export interface DiskStats {
-    disks: number;
-    folders: number;
-    entries: number;
-    /** 「缓存里记录到的字节之和」——是**扫描快照**，不是硬盘上的实时占用 */
-    bytes: number;
-    /** 库文件大小（本地文件）；拿不到就是 undefined */
-    dbBytes?: number;
-    binCount?: number;
-    binBytes?: number;
-    lastScanAt: string;
-}
-
-export interface DisksResponse {
-    disks: DiskRow[];
-    /** 卷序列号完全相同的盘组（整盘 Ghost 克隆会这样） */
-    duplicated: string[];
-    stats: DiskStats | null;
-}
+export type { DiskRow, DiskStats, DiskTop, DisksResponse };
 
 /** 服务端原始行：字段名有两套历史写法，只在这里认一次 */
 interface RawDiskRow {
