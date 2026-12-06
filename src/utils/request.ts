@@ -42,7 +42,8 @@ export const API_BASE = `http://127.0.0.1:${SERVER_PORT || 3060}`;
  * 放 URL 里才能让 fetch 和 `<img>` 共用同一个机制、同一个出口。
  */
 export function apiUrl(url: string): string {
-    return `${url}${url.includes('?') ? '&' : '?'}t=${TOKEN ?? ''}`;
+    const full = url.startsWith('/') ? `${API_BASE}${url}` : url;
+    return `${full}${full.includes('?') ? '&' : '?'}t=${TOKEN ?? ''}`;
 }
 
 /**
