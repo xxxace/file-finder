@@ -69,5 +69,5 @@ export function createSettingsRoutes(deps: SettingsRouteDeps): RouteEntry[] {
         });
     }
 
-    return [['/serverPort', serverPortController]];
+    return [[['GET', 'POST'], '/serverPort', serverPortController]];
 }

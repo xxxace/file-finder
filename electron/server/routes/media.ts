@@ -135,8 +135,8 @@ export function createMediaRoutes(): RouteEntry[] {
     }
 
     return [
-        ['/thumb', thumbController],
-        ['/preview', previewController],
-        ['/raw', rawController],
+        ['GET', '/thumb', thumbController],
+        ['GET', '/preview', previewController],
+        ['GET', '/raw', rawController],
     ];
 }

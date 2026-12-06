@@ -138,7 +138,7 @@ export function createDiskRoutes(deps: RouteDeps): RouteEntry[] {
     }
 
     return [
-        ['/getDisks', listDisksController],
-        ['/setDiskLabel', setDiskLabelController],
+        ['GET', '/getDisks', listDisksController],
+        ['POST', '/setDiskLabel', setDiskLabelController],
     ];
 }

@@ -154,9 +154,9 @@ export function createHistoryRoutes(deps: RouteDeps): RouteEntry[] {
     }
 
     return [
-        ['/getHistory', getHistory],
-        ['/removeHistoryBatch', removeHistoryBatch],
-        ['/backup', backup],
-        ['/searchAll', searchAllController],
+        ['GET', '/getHistory', getHistory],
+        ['POST', '/removeHistoryBatch', removeHistoryBatch],
+        [['POST', 'DELETE'], '/backup', backup],
+        ['GET', '/searchAll', searchAllController],
     ];
 }

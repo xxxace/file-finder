@@ -128,7 +128,7 @@ export function createDataDirRoutes(deps: RouteDeps): RouteEntry[] {
     }
 
     return [
-        ['/dataDir', dataDirController],
-        ['/migrateDataDir', migrateDataDirController],
+        ['GET', '/dataDir', dataDirController],
+        ['POST', '/migrateDataDir', migrateDataDirController],
     ];
 }

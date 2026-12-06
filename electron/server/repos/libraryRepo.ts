@@ -1011,8 +1011,9 @@ export function listWorkMetaStates(): Map<string, number | null> {
             .prepare('SELECT work_key, meta_updated_at FROM works')
             .all() as Array<{ work_key: string; meta_updated_at: number | null }>;
         for (const r of rows) out.set(r.work_key, r.meta_updated_at ?? null);
-    } catch {
+    } catch (err) {
         // 领域库没就绪 ⇒ 全部当作"还没有资料"（宁可多抓一次，也不漏掉用户显式要求的那批）
+        console.warn('[libraryRepo] listWorkMetaStates 读取失败:', err);
     }
     return out;
 }
@@ -1061,7 +1062,8 @@ export function hasWorkKey(workKey: string): boolean {
             .prepare('SELECT 1 AS x FROM works WHERE work_key = ?')
             .get(workKey) as { x: number } | undefined;
         return Boolean(row);
-    } catch {
+    } catch (err) {
+        console.warn('[libraryRepo] hasWorkKey 查询失败:', err);
         return false;
     }
 }

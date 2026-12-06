@@ -11,11 +11,11 @@ export function createStorageRoutes(deps: RouteDeps): RouteEntry[] {
     const { sendJson } = deps;
 
     return [
-        ['/storage/inventory', async (_req: ReqLike, res: http.ServerResponse) => {
+        ['POST', '/storage/inventory', async (_req: ReqLike, res: http.ServerResponse) => {
             const inv = await inventoryRedundantStorage(config.userBasePath);
             sendJson(res, { code: 200, data: inv });
         }],
-        ['/storage/asset', async (req: ReqLike, res: http.ServerResponse) => {
+        ['GET', '/storage/asset', async (req: ReqLike, res: http.ServerResponse) => {
             const cat = req.params?.get('cat');
             const key = req.params?.get('k') || '';
             if (cat !== 'bin' && cat !== 'backup') {
@@ -34,7 +34,7 @@ export function createStorageRoutes(deps: RouteDeps): RouteEntry[] {
             });
             res.end(asset.buf);
         }],
-        ['/storage/purge', async (req: ReqLike, res: http.ServerResponse) => {
+        ['POST', '/storage/purge', async (req: ReqLike, res: http.ServerResponse) => {
             const body = (req.body || {}) as { orphanBins?: string[]; coverBackups?: string[]; leftovers?: string[] };
             const result = await purgeRedundantStorage(config.userBasePath, body);
             sendJson(res, { code: 200, data: result });

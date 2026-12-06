@@ -1121,7 +1121,8 @@ export async function collectReferencedSigsFromCache(): Promise<{ ok: boolean; c
             }
         }
         return { ok: true, count, sigs };
-    } catch {
+    } catch (err) {
+        console.warn('[cacheDb] 收集引用指纹失败:', err);
         return { ok: false, count: 0, sigs };
     }
 }

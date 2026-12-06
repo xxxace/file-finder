@@ -222,13 +222,13 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
     }
 
     return [
-        ['/getFileTree', getFileTree],
-        ['/anchorOf', anchorOfController],
-        ['/probeLayers', probeLayersController],
-        ['/isFolderCached', isFolderCachedController],
-        ['/unCacheFolder', unCacheFolderController],
-        ['/openFolder', openFolderController],
-        ['/resolveAnchor', resolveAnchorController],
-        ['/getAllCovers', getAllCoversController],
+        ['GET', '/getFileTree', getFileTree],
+        ['GET', '/anchorOf', anchorOfController],
+        ['POST', '/probeLayers', probeLayersController],
+        ['GET', '/isFolderCached', isFolderCachedController],
+        ['POST', '/unCacheFolder', unCacheFolderController],
+        ['GET', '/openFolder', openFolderController],
+        ['GET', '/resolveAnchor', resolveAnchorController],
+        ['GET', '/getAllCovers', getAllCoversController],
     ];
 }

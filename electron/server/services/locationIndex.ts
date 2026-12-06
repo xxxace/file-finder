@@ -109,8 +109,9 @@ export async function refreshLocationIndex(allowEmpty = false): Promise<void> {
             byPath = nextPath;
             byRelOnly = nextRelOnly;
             if (dirtyEpoch === startEpoch) dirty = false;
-        } catch {
+        } catch (err) {
             // 保留上一份（见文件头第四条）
+            console.warn('[locationIndex] 位置索引重建失败:', err);
         } finally {
             ready = true;
             building = null;

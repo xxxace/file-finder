@@ -303,5 +303,5 @@ export function createRenameRoutes(deps: RouteDeps): RouteEntry[] {
         });
     }
 
-    return [['/renameItem', renameItemController]];
+    return [['POST', '/renameItem', renameItemController]];
 }
