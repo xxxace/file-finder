@@ -2,7 +2,7 @@ import type http from 'node:http';
 import { hasBin, previewNameOf, thumbNameOf } from '../../utils/binStore';
 import { getDrives, readRegistry, toAnchorPath, toFullPath } from '../../utils/driveIdentity';
 import {
-    cacheBackup, loadMeta, removeCache, searchAllCachedItems,
+    cacheBackup, loadMeta, parseSynthId, removeCache, searchAllCachedItems,
 } from '../repos/cacheRepo';
 import { pickFileInfo, queueCacheWrite } from '../services/folderCache';
 import type { CacheMeta, GlobalSearchSort, SortOrder, WiredFileInfo } from '../../../shared/contracts';
@@ -33,8 +33,12 @@ export function createHistoryRoutes(deps: RouteDeps): RouteEntry[] {
         const drives = await getDrives();
         const letterOf = new Map<string, string>(drives.map(d => [d.serial, d.drive]));
 
-        let metas = await loadMeta({ withBytes: true, sortBy, dir });
-        if (serial) metas = metas.filter(m => m.serial === serial);
+        let metas = await loadMeta({
+            ...(serial ? { serial } : {}),
+            withBytes: true,
+            sortBy,
+            dir,
+        });
         if (keyword) {
             const diskHit = new Set(
                 [...letterOf.entries()]
@@ -73,15 +77,12 @@ export function createHistoryRoutes(deps: RouteDeps): RouteEntry[] {
             return sendJson(res, { code: 400, error: '参数 ids 不能为空' }, 400);
         }
 
-        const metas = await loadMeta();
-        const byId = new Map(metas.map(m => [m._id ?? '', m]));
-
         let numRemoved = 0;
         for (const id of idList) {
-            const m = byId.get(id);
-            if (!m) continue;
-            await queueCacheWrite(m.serial, m.relPath, m.mode, async () => {
-                numRemoved += await removeCache(m.serial, m.relPath, m.mode);
+            const parsed = parseSynthId(id);
+            if (!parsed) continue;
+            await queueCacheWrite(parsed.serial, parsed.relPath, parsed.mode, async () => {
+                numRemoved += await removeCache(parsed.serial, parsed.relPath, parsed.mode);
             });
         }
 

@@ -373,7 +373,10 @@ export function queueCacheWrite<T>(serial: string, relPath: string, mode: OpenMo
 /** 清除已在磁盘上物理删除的目录（及其子目录）缓存，覆盖 cover/folder 两模式。 */
 export async function evictDeletedCache(serial: string, relPath: string): Promise<void> {
     const norm = relPath.toLowerCase();
-    const metas = await loadMeta();
+    const metas = await loadMeta({
+        serial,
+        ...(relPath ? { relPrefix: relPath } : {}),
+    });
     const targets = metas.filter(m => {
         if (m.serial !== serial) return false;
         const mNorm = m.relPath.toLowerCase();

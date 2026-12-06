@@ -139,6 +139,14 @@ function synthId(serial: string, relPathLower: string, mode: string): string {
     return `${serial}\0${relPathLower}\0${mode}`;
 }
 
+export function parseSynthId(id: string): { serial: string; relPath: string; mode: OpenMode } | null {
+    const parts = id.split('\0');
+    if (parts.length !== 3 || !parts[0]) return null;
+    const mode = parts[2];
+    if (mode !== 'cover' && mode !== 'folder') return null;
+    return { serial: parts[0], relPath: parts[1], mode };
+}
+
 /**
  * rel_path 唯一形态：统一正斜杠。
  * 反斜杠会绕过主键 `(serial, rel_path_lower, mode)` —— 同一物理目录存成两行，
@@ -828,6 +836,8 @@ export async function removeCache(serial: string, relPath: string, mode: OpenMod
 }
 
 export interface MetaQuery {
+    serial?: string;
+    relPrefix?: string;
     withBytes?: boolean;
     sortBy?: 'path' | 'count' | 'bytes' | 'create_at';
     dir?: 1 | -1;
@@ -854,10 +864,20 @@ function sortMeta<T extends CacheMeta & { bytes?: number }>(rows: T[], q: MetaQu
  */
 export async function loadMeta(q: MetaQuery = {}): Promise<(CacheMeta & { bytes?: number })[]> {
     const conn = await ensureReady();
-    const rows = conn.prepare(`
+    const baseLower = q.relPrefix ? normalizeRelPath(q.relPrefix).toLowerCase() : '';
+    let sql = `
         SELECT serial, rel_path_lower, mode, rel_path, v, count, bytes, create_at, dir_mtime
         FROM cache_entries
-    `).all() as Array<{
+    `;
+    const params: string[] = [];
+    if (q.serial && baseLower) {
+        sql += ` WHERE serial = ? AND (rel_path_lower = ? OR (rel_path_lower >= ? AND rel_path_lower < ?))`;
+        params.push(q.serial, baseLower, `${baseLower}/`, `${baseLower}0`);
+    } else if (q.serial) {
+        sql += ` WHERE serial = ?`;
+        params.push(q.serial);
+    }
+    const rows = conn.prepare(sql).all(...params) as Array<{
         serial: string;
         rel_path_lower: string;
         mode: OpenMode;
@@ -886,7 +906,12 @@ export async function loadMeta(q: MetaQuery = {}): Promise<(CacheMeta & { bytes?
 
 export async function loadSubtreeBytes(serial: string, baseRel: string): Promise<Map<string, number>> {
     if (!serial) return new Map();
-    return mergeSubtreeBytes(await loadMeta({ withBytes: true }), serial, baseRel);
+    const rows = await loadMeta({
+        serial,
+        ...(baseRel ? { relPrefix: baseRel } : {}),
+        withBytes: true,
+    });
+    return mergeSubtreeBytes(rows, serial, baseRel);
 }
 
 /**
