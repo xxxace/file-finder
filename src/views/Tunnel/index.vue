@@ -76,7 +76,7 @@ import EmptyState from '@/components/EmptyState.vue';
 import { dedupeCovers } from '@/components/AlbumCoverTunnel/types';
 import type { TunnelCover } from '@/components/AlbumCoverTunnel/types';
 import { formatDiskDisplay } from '@/utils';
-import { API_BASE, getAction } from '@/utils/request';
+import { fetchAllCovers } from '@/api/covers';
 import { fetchDisks } from '@/api/disks';
 import { assetUrl } from '@/utils/thumb';
 import { openInFiles } from '@/views/FileFinder/target';
@@ -151,36 +151,18 @@ async function loadAllCovers(serial?: string) {
     const seq = ++loadSeq;
     loading.value = true;
     try {
-        const url = `${API_BASE}/getAllCovers${serial ? `?serial=${encodeURIComponent(serial)}` : ''}`;
-        const res = await getAction(url);
+        const res = await fetchAllCovers(serial);
         if (seq !== loadSeq) return;
-        if (res && res.code === 200 && Array.isArray(res.data?.items)) {
-            const rawItems = res.data.items as Array<{
-                id: string;
-                name: string;
-                dir: string;
-                relPath?: string;
-                key?: string;
-                serial: string;
-                sig: string;
-                type: string;
-                ext?: string;
-                size?: number;
-                files?: Array<{ name: string; size: number }>;
-            }>;
-
-            const list = rawItems.map((item) => ({
-                id: item.id,
-                title: item.name,
-                sig: item.sig,
-                src: assetUrl('thumb', `t-${item.sig}.enc`),
-                previewSrc: item.sig ? assetUrl('preview', `p-${item.sig}.enc`) : undefined,
-                raw: item,
-            }));
-            covers.value = shuffle(dedupeCovers(list));
-        } else {
-            covers.value = [];
-        }
+        const rawItems = res.items;
+        const list = rawItems.map((item) => ({
+            id: item.id,
+            title: item.name,
+            sig: item.sig,
+            src: assetUrl('thumb', `t-${item.sig}.enc`),
+            previewSrc: item.sig ? assetUrl('preview', `p-${item.sig}.enc`) : undefined,
+            raw: item,
+        }));
+        covers.value = shuffle(dedupeCovers(list));
     } catch (e) {
         if (seq !== loadSeq) return;
         console.error('[TunnelPage] Failed to load covers:', e);

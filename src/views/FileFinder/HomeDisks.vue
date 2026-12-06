@@ -107,7 +107,7 @@ import { NButton, NIcon, NInput, NModal, NPopover } from 'naive-ui';
 import { ChevronDownOutline, CloseCircleOutline, CreateOutline, FolderOpenOutline, FolderOutline } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
 import { isGridKeyBlocked } from '@/utils';
-import { API_BASE, postAction } from '@/utils/request';
+import { setDiskLabel } from '@/api/disks';
 import diskIcon from '@/assets/disk-hdd.svg';
 import type { DiskTop, HomeDisk } from './useHomeDisks';
 // 浮层内容被 n-popover teleport 到 body，scoped 够不到 ⇒ 复用右键菜单那份非 scoped 样式
@@ -333,10 +333,7 @@ const submitDiskLabel = async (d: HomeDisk, nextLabel: string) => {
     aliasModal.value.saving = true;
     try {
         const clean = nextLabel.trim();
-        await postAction(`${API_BASE}/setDiskLabel`, {
-            serial: d.serial,
-            label: clean,
-        });
+        await setDiskLabel(d.serial, clean);
         aliasModal.value.visible = false;
         notify('success', clean ? '已保存硬盘别名' : '已清空硬盘别名', clean ? `${d.serial} → ${clean}` : `序列号 ${d.serial}`);
         emit('renamed');

@@ -94,84 +94,44 @@ export function createDiskRoutes(deps: DiskRouteDeps): DiskRoute[] {
         const bin = await binStats();
 
         sendJson(res, {
-            disks: [
-                ...drives.map(d => ({
-                    ...d,
-                    label: registry[d.serial.toUpperCase()]?.label ?? registry[d.serial]?.label ?? d.label ?? '',
-                    online: true,
-                    // 首页（主界面空白区）的落点 = **缓存路径森林的根**（祖先缓存过的不算入口）。
-                    // 计算在 `diskTops.ts`（纯函数、有探针），这里只喂"这块盘的记录 + 怎么拼地址"。
-                    // 上次「真的探到这块盘」的时间（只在 `?refresh=true` 时登记）。
-                    // 首页离线卡片拿它当"上次插入日期"，见 `useHomeDisks` 的 timeLine。
-                    lastSeenAt: registry[d.serial]?.lastSeenAt || '',
-                    tops: diskTops(metas.filter(m => m.serial === d.serial), {
-                        path: rel => toFullPath(d.drive, rel),
-                    }),
-                    ...(stats.get(d.serial) || empty),
-                })),
-                ...offline.map(serial => ({
-                    serial,
-                    drive: '',
-                    root: '',
-                    // ⚠️ 必须是 `registry[serial]?.label`：`offline` 现在可能含**只在缓存库里、
-                    // 从没进过注册表**的盘（这正是上面 `known` 要修的形态）。少了可选链，
-                    // 一处 `undefined.label` 就让整个 `/getDisks` 变成 500 —— 下拉框直接空掉，
-                    // 比原来的"少一个选项"严重得多。
-                    label: registry[serial.toUpperCase()]?.label ?? registry[serial]?.label ?? '',
-                    online: false,
-                    // 上次「真的探到这块盘」的时间（只在 `?refresh=true` 时登记）。
-                    // 首页离线卡片拿它当"上次插入日期"，见 `useHomeDisks` 的 timeLine。
-                    lastSeenAt: registry[serial]?.lastSeenAt || '',
-                    // 离线盘的地址必须走锚点（`#serial/rel`）——盘符此刻可能属于别人
-                    tops: diskTops(metas.filter(m => m.serial === serial), {
-                        path: rel => toAnchorPath(serial, rel),
-                    }),
-                    ...(stats.get(serial) || empty),
-                })),
-            ],
-            // 卷序列号是格式化时写进卷里的，用 Ghost 之类整盘克隆会把两块盘做成同一个身份。
-            // 这时盘符是唯一能区分它们的东西，必须提示用户 —— 否则两块盘的缓存会互相串
-            duplicated: findDuplicatedSerials(drives),
-            /**
-             * 面板顶部的「总览」用的只读汇总。
-             *
-             * 全是**内存里算出来的**（`loadMeta` 已经在内存）+ 一次本地文件的 `stat`，
-             * 没有一项会去碰移动硬盘 —— 这是用户定的硬约束（只汇总已有缓存，不读盘）。
-             *
-             * `bytes` 的语义要写准：它是"**缓存里记录到的字节之和**"，
-             * 不是"硬盘上有多少"。措辞在界面上写成「已读到 X」，不能写"当前"/"硬盘上"。
-             * 实测当前真库：213 个目录 / 1247 个条目 / 3.35 TB / 库 81.7 MB。
-             * ⚠️ 这里**不写盘数示例** —— `disks` 的含义在下方改了，写死一个数只会误导下一轮的人。
-             */
-            stats: {
-                /**
-                 * 「盘数」= **有缓存的盘**（缓存库里出现过 serial 的个数），**不是"插着几块盘"**。
-                 *
-                 * 原来写的是 `drives.length + offline.length` —— 那是"所有挂载卷 + 有离线记录的盘"，
-                 * 它会把 C: 这种**从没收录过**的系统盘也算进去（`scanDrives` 扫的正是 C–Z）。
-                 * 而这一整句（盘数 / 目录 / 条目 / 已读到）其余每一项讲的都是"缓存里有什么"，
-                 * 混进没缓存的盘，既让"盘数"和后面的目录数对不上，
-                 * 也和盘条"只显示有缓存的盘"自相矛盾（用户 2026-10-04 问的正是这个）。
-                 */
-                disks: new Set(metas.map(m => m.serial)).size,
-                folders: metas.length,
-                entries: metas.reduce((n, m) => n + (m.count || 0), 0),
-                bytes: metas.reduce((n, m) => n + (m.bytes || 0), 0),
-                dbBytes,
-                /**
-                 * 图片（`bin/`）的张数与占用。
-                 *
-                 * 为什么必须单独报、不能只报 `dbBytes`：2026-10-04 之后**库瘦了 200 倍**
-                 * （85 MB → 428 KB）而图片搬进了 `bin/`（几十 MB）—— 只报库的大小会让人
-                 * 以为"缓存只有几百 KB"，那是**严重低估**（实测真库：库 428 KB / 图片 55 MB）。
-                 *
-                 * 代价：没有 —— `binStats` 现在**读内存**（总字节在启动时后台算一次，
-                 * 之后由 `putBin`/`putBinEncrypted` 增量维护，见 `binStore.ts`）。
-                 * 改之前这里是千级串行的 `stat`，挂在 `/getDisks` 上等于每次首屏白等约 270ms。
-                 */
-                binCount: bin.count,
-                binBytes: bin.bytes,
-                lastScanAt: metas.reduce((a, m) => (m.create_at > a ? m.create_at : a), ''),
+            code: 200,
+            data: {
+                disks: [
+                    ...drives.map(d => ({
+                        ...d,
+                        label: registry[d.serial.toUpperCase()]?.label ?? registry[d.serial]?.label ?? d.label ?? '',
+                        online: true,
+                        lastSeenAt: registry[d.serial]?.lastSeenAt || '',
+                        tops: diskTops(metas.filter(m => m.serial === d.serial), {
+                            path: rel => toFullPath(d.drive, rel),
+                        }),
+                        ...(stats.get(d.serial) || empty),
+                    })),
+                    ...offline.map(serial => ({
+                        serial,
+                        drive: '',
+                        root: '',
+                        // ⚠️ 必须是 `registry[serial]?.label`：`offline` 含仅在缓存库出现过的盘
+                        label: registry[serial.toUpperCase()]?.label ?? registry[serial]?.label ?? '',
+                        online: false,
+                        lastSeenAt: registry[serial]?.lastSeenAt || '',
+                        tops: diskTops(metas.filter(m => m.serial === serial), {
+                            path: rel => toAnchorPath(serial, rel),
+                        }),
+                        ...(stats.get(serial) || empty),
+                    })),
+                ],
+                duplicated: findDuplicatedSerials(drives),
+                stats: {
+                    disks: new Set(metas.map(m => m.serial)).size,
+                    folders: metas.length,
+                    entries: metas.reduce((n, m) => n + (m.count || 0), 0),
+                    bytes: metas.reduce((n, m) => n + (m.bytes || 0), 0),
+                    dbBytes,
+                    binCount: bin.count,
+                    binBytes: bin.bytes,
+                    lastScanAt: metas.reduce((a, m) => (m.create_at > a ? m.create_at : a), ''),
+                },
             },
         });
     }
@@ -184,7 +144,7 @@ export function createDiskRoutes(deps: DiskRouteDeps): DiskRoute[] {
         }
         const label = typeof body.label === 'string' ? body.label : '';
         const saved = await setDiskLabel(serial, label);
-        sendJson(res, { code: 200, ...saved });
+        sendJson(res, { code: 200, data: saved });
     }
 
     return [

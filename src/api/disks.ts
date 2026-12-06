@@ -11,7 +11,7 @@
  * 所以形状知识收在这里：**外面只看 `DiskRow`，不再看原始响应。**
  * 顺带把服务端两种历史写法（`letter` / `drive`、`name` / `label`）在入口处归一掉。
  */
-import { API_BASE, getAction } from '@/utils/request';
+import { apiGet, apiPost } from '@/utils/request';
 
 /** 一块盘在缓存里的"最上层落点"之一（`tops`，首页卡片与提示用） */
 export interface DiskTop {
@@ -101,17 +101,20 @@ function toDiskRow(raw: RawDiskRow): DiskRow {
  * 所以页面**没有理由**在每次挂载时带 refresh。
  */
 export async function fetchDisks(refresh = false): Promise<DisksResponse> {
-    const res = (await getAction(`${API_BASE}/getDisks${refresh ? '?refresh=true' : ''}`)) as {
+    const res = await apiGet<{
         disks?: unknown;
         duplicated?: unknown;
         stats?: unknown;
-    } | null;
+    }>(`/getDisks${refresh ? '?refresh=true' : ''}`);
 
-    // 判据只认"有没有 disks 数组"：`assertOk` 已保证非 200 会抛，不必再看 body 里的 code
     const rawDisks = Array.isArray(res?.disks) ? (res.disks as RawDiskRow[]) : [];
     return {
         disks: rawDisks.filter((d) => d && typeof d === 'object').map(toDiskRow),
         duplicated: Array.isArray(res?.duplicated) ? (res.duplicated as string[]) : [],
         stats: (res?.stats ?? null) as DiskStats | null,
     };
+}
+
+export async function setDiskLabel(serial: string, label: string): Promise<{ serial: string; label: string }> {
+    return apiPost('/setDiskLabel', { serial, label });
 }

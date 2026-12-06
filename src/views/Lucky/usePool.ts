@@ -8,7 +8,7 @@
  * `/getDisks` 走进程内缓存的盘符列表 —— 两个都不碰移动硬盘。
  * ⚠️ 不许给 `/getDisks` 加 `?refresh=true`：那会对每个盘符 `stat` 一次。
  */
-import { API_BASE, getAction } from '@/utils/request';
+import { fetchAllCovers } from '@/api/covers';
 import { fetchDisks } from '@/api/disks';
 import type { TunnelCoverItem } from '../../../shared/contracts';
 import { letterMapOf } from './drawModel';
@@ -42,20 +42,12 @@ export interface PoolSnapshot {
  */
 export async function fetchPool(): Promise<PoolSnapshot> {
     const [covers, disks] = await Promise.all([
-        getAction(`${API_BASE}/getAllCovers`),
+        fetchAllCovers(),
         // 盘列表只用来"标在线/离线"，是辅助信息 ⇒ 失败降级，不拖垮整页
         fetchDisks().catch(() => null),
     ]);
 
-    /**
-     * ⚠️ 两个端点的响应形状**不一样**，这是服务端现状（2026-11-15 实测）：
-     *   `/getAllCovers` → `{ code, data: { items, total } }`  （controller 显式包了 code/data）
-     *   `/getDisks`     → `{ disks, duplicated, … }`          （直接平铺，**没有** code/data）
-     * 因为 `sendJson` 只是 `JSON.stringify(body)`，包不包由每个 controller 自己决定。
-     * 假设两者一致 ⇒ `disks.data.disks` 恒 undefined ⇒ 全部卡被判离线（首版真机就是这个症状）。
-     * 别改成"兼容两种形状"：那会让下一个人永远不知道哪个才是对的。
-     */
-    const sources: TunnelCoverItem[] = Array.isArray(covers?.data?.items) ? covers.data.items : [];
+    const sources: TunnelCoverItem[] = covers.items;
     const diskList: DiskLike[] = disks?.disks ?? [];
 
     const onlineSerials = new Set<string>();
