@@ -8,7 +8,7 @@ import {
     closeLibraryDb,
     getLibraryDb,
     snapshotLibraryTo,
-} from '../electron/server/libraryDb';
+} from '../electron/server/repos/libraryDb';
 import { normalizeActorName } from '../electron/server/assistant/textNormalize';
 
 const EXPECTED_TABLES = [

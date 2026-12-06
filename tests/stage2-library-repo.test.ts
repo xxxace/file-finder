@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { initLibraryDb, closeLibraryDb, getLibraryDb } from '../electron/server/libraryDb';
+import { initLibraryDb, closeLibraryDb, getLibraryDb } from '../electron/server/repos/libraryDb';
 import {
     extractSiteActorKey,
     resolveOrCreateActor,
@@ -27,7 +27,7 @@ import {
     getScrapeHit,
     saveScrapeHit,
     markScrapeTombstone,
-} from '../electron/server/libraryRepo';
+} from '../electron/server/repos/libraryRepo';
 
 import { normalizeActorName } from '../electron/server/assistant/textNormalize';
 

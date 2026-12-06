@@ -2,9 +2,9 @@ import { DatabaseSync, backup } from 'node:sqlite';
 import crypto from 'node:crypto';
 import * as fsasync from 'node:fs/promises';
 import path from 'node:path';
-import config from '../config';
-import type { HitRecord } from './assistant/hits';
-import { normalizeActorName } from './assistant/textNormalize';
+import config from '../../config';
+import type { HitRecord } from '../assistant/hits';
+import { normalizeActorName } from '../assistant/textNormalize';
 import { rebuildWorkTagsInConn } from './libraryTags';
 
 /**

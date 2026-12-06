@@ -9,14 +9,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { initLibraryDb, closeLibraryDb, getLibraryDb } from '../electron/server/libraryDb';
-import { getWorkDetail, upsertWorkAndActors } from '../electron/server/libraryRepo';
+import { initLibraryDb, closeLibraryDb, getLibraryDb } from '../electron/server/repos/libraryDb';
+import { getWorkDetail, upsertWorkAndActors } from '../electron/server/repos/libraryRepo';
 import { runGrab } from '../electron/server/assistant/grab';
 import type { GrabDeps, GrabRow } from '../electron/server/assistant/grab';
 import { createJob } from '../electron/server/assistant/jobs';
 import { evaluateMetadataDocs, type ScanTarget } from '../electron/server/assistant/scan';
 import type { ExtractedFields, SiteRule } from '../electron/server/assistant/rules';
-import type { FileInfo } from '../electron/server/index';
+import type { FileInfo } from '../shared/contracts';
 
 const RULE: SiteRule = {
     id: 'testsite',
@@ -210,7 +210,7 @@ test('重复补资料不会删掉 manual 演员（Review Focus #3）', async () 
         // 先抓一次（scraped 演员）
         await runOnce('metadata', FULL_FIELDS, [target('TST-912')]);
         // 手工绑一位
-        const { assignManualActors } = await import('../electron/server/libraryRepo');
+        const { assignManualActors } = await import('../electron/server/repos/libraryRepo');
         const [manualId] = await assignManualActors('TST-912', [], ['手工补的演员']);
         // 再抓一次（`force` 绕开命中缓存 —— 否则第二次会直接复用第一次的 payload）
         await runOnce('metadata', { ...FULL_FIELDS, title: '第二次标题' }, [target('TST-912')], { force: true });

@@ -50,15 +50,15 @@ import {
     collectReferencedSigsFromCache, exportAllCacheDocs, exportCompactSnapshot, findAllCachedCovers, findCache,
     findSubtreeLeafItems, insertCache, loadMeta, loadSubtreeBytes,
     removeCache, renameCacheEntries, replaceAllCacheDocs, restoreCacheFromSnapshot, searchAllCachedItems, snapshotCacheTo,
-} from './nedb';
-import { BEFORE_RESTORE_LIBRARY_PATH, snapshotLibraryTo } from './libraryDb';
+} from './repos/cacheRepo';
+import { BEFORE_RESTORE_LIBRARY_PATH, snapshotLibraryTo } from './repos/libraryDb';
 import {
     collectActorAvatarCandidateSigs,
     collectActorAvatarSigs,
     exportLibrarySnapshot,
     mergeLibrarySnapshot,
     type LibraryBackupSnapshot,
-} from './libraryRepo';
+} from './repos/libraryRepo';
 import { createDiskRoutes } from './controllers/disks';
 import { createDataDirRoutes } from './controllers/dataDir';
 import { LOCAL_TOKEN } from './token';
@@ -71,8 +71,8 @@ import type { SiteRule } from './assistant/rules';
 import { createPlaylistRoutes } from './playlist';
 import { createLibraryRoutes } from './libraryRoutes';
 import { initLocationIndex } from './locationIndex';
-import { loadPlaylists, mergePlaylists, reconcileItemSnapshots } from './playlistStore';
-import type { Playlist } from './playlistStore';
+import { loadPlaylists, mergePlaylists, reconcileItemSnapshots } from './repos/playlistStore';
+import type { Playlist } from './repos/playlistStore';
 import { inventoryRedundantStorage, purgeRedundantStorage, readCleanupAsset } from './storageCleanup';
 import { isVideo, VIDEO_MIME } from './videoExt';
 

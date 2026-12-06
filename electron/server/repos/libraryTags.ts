@@ -16,7 +16,7 @@
  */
 
 import type { DatabaseSync } from 'node:sqlite';
-import { getTagTaxonomy, normalizeTagName, TAG_TAXONOMY_VERSION } from './assistant/tagTaxonomy';
+import { getTagTaxonomy, normalizeTagName, TAG_TAXONOMY_VERSION } from '../assistant/tagTaxonomy';
 
 /** `library_meta` 中记录词表版本的键 */
 export const TAG_TAXONOMY_META_KEY = 'tag_taxonomy_version';

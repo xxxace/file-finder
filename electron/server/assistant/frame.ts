@@ -21,7 +21,7 @@ import { frameJpegAt, probeVideoSeconds, secondsOf } from '../../utils/thumbnail
 import { cardKeyOf, key16Of } from './cardKey';
 import { FLAT_RATIO, FLAT_SAMPLE, PCT_LADDER, flatRatio, pctOf } from './frameMath';
 import { isVideo } from '../videoExt';
-import { loadMeta } from '../nedb';
+import { loadMeta } from '../repos/cacheRepo';
 import { scanMissingCovers } from './scan';
 import type { ScanTarget } from './scan';
 import type { GrabRow } from './grab';

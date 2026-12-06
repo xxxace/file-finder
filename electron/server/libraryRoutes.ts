@@ -17,9 +17,9 @@ import type http from 'node:http';
 import * as fsp from 'node:fs/promises';
 import { getDrives, parseAnchor, readRegistry, splitPath, toAnchorPath } from '../utils/driveIdentity';
 import { hasBin, previewNameOf, thumbNameOf } from '../utils/binStore';
-import { findCache } from './nedb';
+import { findCache } from './repos/cacheRepo';
 import { isSubtitleFile } from './subtitleExt';
-import type { FileInfo } from './index';
+import type { FileInfo } from '../../shared/contracts';
 import {
     listActors, getActorDetail, mergeActors, importActorAliases, getWorkDetail,
     assignManualActors, listWorksMissingActors, listKnownWorkKeys, hasWorkKey, listLocationsFor,
@@ -28,8 +28,8 @@ import {
     listAvatarCandidates, useAvatarCandidate,
     clearWorkMeta,
     MANUAL_WORK_FIELDS, updateWorkMeta, upsertActorProfile,
-} from './libraryRepo';
-import type { ActorGender, ManualWorkField, WorkLocationRecord, WorkMetaPatch } from './libraryRepo';
+} from './repos/libraryRepo';
+import type { ActorGender, ManualWorkField, WorkLocationRecord, WorkMetaPatch } from './repos/libraryRepo';
 import { allDerivedWorkKeys, ensureLocationsReady, workKeyAt, workKeysAtPath } from './locationIndex';
 import { cacheAvatarBin, fetchAvatarToBin, startAvatarFillJob } from './assistant/actorMatch';
 import { isUsableCoverUrl } from './assistant/coverImage';

@@ -18,7 +18,7 @@ import {
     toFullPath,
 } from '../../utils/driveIdentity';
 import { diskTops } from '../diskTops';
-import { getCacheDbBytes, loadMeta } from '../nedb';
+import { getCacheDbBytes, loadMeta } from '../repos/cacheRepo';
 
 type ReqLike = http.IncomingMessage & { params?: URLSearchParams; body?: unknown };
 type SendJson = (res: http.ServerResponse, body: unknown, status?: number) => void;

@@ -44,8 +44,8 @@ import type { ExtractedActor, ExtractedFields, ExtractMode, SiteRule } from './r
 import { expandUrl } from './urlTemplate';
 import { JAVDB_SITE_ID, javdbRule, resolveJavdbDetailUrl } from './sources/javdb';
 import { parseTitle } from './match';
-import { getScrapeHit, markScrapeTombstone, saveScrapeHit, upsertWorkAndActors } from '../libraryRepo';
-import type { ScrapeFieldKind } from '../libraryRepo';
+import { getScrapeHit, markScrapeTombstone, saveScrapeHit, upsertWorkAndActors } from '../repos/libraryRepo';
+import type { ScrapeFieldKind } from '../repos/libraryRepo';
 import type { ScanTarget, TargetKind } from './scan';
 import type { Job } from './jobs';
 import { bumpProgress, finishJob, pushRow } from './jobs';

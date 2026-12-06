@@ -86,10 +86,10 @@ describe('.ffbak streaming backup & dual-format restore/merge', () => {
             [
                 `export * as ffbak from '${toPosix('electron/utils/ffbak.ts')}';`,
                 `export * as server from '${toPosix('electron/server/index.ts')}';`,
-                `export * as nedb from '${toPosix('electron/server/nedb.ts')}';`,
+                `export * as nedb from '${toPosix('electron/server/repos/cacheRepo.ts')}';`,
                 `export * as binStore from '${toPosix('electron/utils/binStore.ts')}';`,
                 `export * as hitsStore from '${toPosix('electron/server/assistant/hits.ts')}';`,
-                `export * as playlistStore from '${toPosix('electron/server/playlistStore.ts')}';`,
+                `export * as playlistStore from '${toPosix('electron/server/repos/playlistStore.ts')}';`,
             ].join('\n'),
             'utf8'
         );

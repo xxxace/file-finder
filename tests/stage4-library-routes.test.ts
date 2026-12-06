@@ -9,15 +9,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { initLibraryDb, closeLibraryDb } from '../electron/server/libraryDb';
-import { initCacheDb, closeCacheDb, insertCache, CACHE_VERSION } from '../electron/server/nedb';
+import { initLibraryDb, closeLibraryDb } from '../electron/server/repos/libraryDb';
+import { initCacheDb, closeCacheDb, insertCache, CACHE_VERSION } from '../electron/server/repos/cacheRepo';
 import { refreshLocationIndex } from '../electron/server/locationIndex';
 import {
     assignManualActors, getActorDetail, getWorkDetail, importActorAliases,
     resolveOrCreateActor, upsertWorkAndActors,
-} from '../electron/server/libraryRepo';
+} from '../electron/server/repos/libraryRepo';
 import { createLibraryRoutes, locationPath } from '../electron/server/libraryRoutes';
-import type { WorkLocationRecord } from '../electron/server/libraryRepo';
+import type { WorkLocationRecord } from '../electron/server/repos/libraryRepo';
 
 interface FakeRes {
     status: number;

@@ -10,8 +10,8 @@
 import crypto from 'node:crypto';
 import { scaleToThumb } from '../../utils/thumbnail';
 import { hasBin, putBin, thumbNameOf } from '../../utils/binStore';
-import { findCache, loadMeta } from '../nedb';
-import type { FileInfo } from '../index';
+import { findCache, loadMeta } from '../repos/cacheRepo';
+import type { FileInfo } from '../../../shared/contracts';
 import { hostOf, runPaced } from './queue';
 import { runExtract } from './siteFetch';
 import { getVerifiedCover, toJpeg } from './coverImage';
@@ -20,8 +20,8 @@ import type { GfriendsIndex } from './gfriends';
 import { buildActorListExtractScript, buildExtractScript, hasCapability, loadRules } from './rules';
 import { actorNameTokens, normalizeActorName, relOfPath, toKanjiVariant } from './textNormalize';
 import type { ActorListFields, ActorSearchSpec, SiteRule } from './rules';
-import { getActorDetail, importActorAliases, listLocationsFor, resolveOrCreateActor, updateActorAvatar } from '../libraryRepo';
-import type { ActorDetail } from '../libraryRepo';
+import { getActorDetail, importActorAliases, listLocationsFor, resolveOrCreateActor, updateActorAvatar } from '../repos/libraryRepo';
+import type { ActorDetail } from '../repos/libraryRepo';
 import type { Job } from './jobs';
 import { bumpProgress, createJob, finishJob, listJobs, pushRow } from './jobs';
 

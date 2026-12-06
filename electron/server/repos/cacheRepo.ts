@@ -6,11 +6,11 @@ import crypto from 'node:crypto';
 import os from 'node:os';
 import path from 'node:path';
 import dayjs from 'dayjs';
-import config from '../config';
-import { initBinStore, putBin, hasBin, thumbNameOf } from '../utils/binStore';
-import { decryptLine } from '../utils/cacheCrypto';
-import { encodeCacheData, decodeCacheData } from './cacheCodec';
-import { GENERIC_COVER_NAMES } from './dirCover';
+import config from '../../config';
+import { initBinStore, putBin, hasBin, thumbNameOf } from '../../utils/binStore';
+import { decryptLine } from '../../utils/cacheCrypto';
+import { encodeCacheData, decodeCacheData } from '../cacheCodec';
+import { GENERIC_COVER_NAMES } from '../dirCover';
 import type {
     BrowseHistory,
     BrowseHistoryWithPagination,
@@ -22,7 +22,7 @@ import type {
     SearchCache,
     SortOrder,
     TunnelCoverItem,
-} from '../../shared/contracts';
+} from '../../../shared/contracts';
 
 export type {
     BrowseHistory,

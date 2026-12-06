@@ -11,8 +11,8 @@ import config, { DATA_DIR_POINTER_FILE, DEFAULT_USER_BASE_PATH } from '../../con
 import { closeBinStore, initBinStore } from '../../utils/binStore';
 import { atomicWrite } from '../../utils/fileAtomic';
 import { listJobs } from '../assistant/jobs';
-import { closeLibraryDb, initLibraryDb } from '../libraryDb';
-import { closeCacheDb, initCacheDb } from '../nedb';
+import { closeLibraryDb, initLibraryDb } from '../repos/libraryDb';
+import { closeCacheDb, initCacheDb } from '../repos/cacheRepo';
 
 type ReqLike = http.IncomingMessage & { params?: URLSearchParams; body?: unknown };
 type SendJson = (res: http.ServerResponse, body: unknown, status?: number) => void;

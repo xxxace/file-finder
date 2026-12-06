@@ -1,7 +1,7 @@
 import * as fsasync from 'node:fs/promises';
 import path from 'node:path';
-import { collectReferencedSigsFromCache } from './nedb';
-import { collectActorAvatarSigs } from './libraryRepo';
+import { collectReferencedSigsFromCache } from './repos/cacheRepo';
+import { collectActorAvatarSigs } from './repos/libraryRepo';
 import { binStats, deleteBinsBatch, getBin, listBinStatsRows } from '../utils/binStore';
 import type { BinKey } from '../utils/binStore';
 

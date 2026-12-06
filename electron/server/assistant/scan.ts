@@ -5,15 +5,15 @@
  */
 import * as fsasync from 'node:fs/promises';
 import path from 'node:path';
-import type { FileInfo } from '../index';
-import { findCache, loadMeta } from '../nedb';
+import type { FileInfo } from '../../../shared/contracts';
+import { findCache, loadMeta } from '../repos/cacheRepo';
 import { VIDEO_EXT } from '../videoExt';
 import { DIR_COVER_FILES, classifyDirCoverName, isDirCover } from '../dirCover';
 import { evaluateWorkDir } from '../folderClassify';
 import { findDriveBySerial } from '../../utils/driveIdentity';
 import { parseTitle } from './match';
 import { relOfPath } from './textNormalize';
-import { listWorkMetaStates } from '../libraryRepo';
+import { listWorkMetaStates } from '../repos/libraryRepo';
 
 /** 一次扫描最多看多少条缓存文档 —— 防止在盘根触发时把主进程按住 */
 const MAX_DOCS = 3_000;

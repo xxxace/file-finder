@@ -4,9 +4,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import crypto from 'node:crypto';
-import { initCacheDb, insertCache, closeCacheDb, closeCacheDbForTest } from '../electron/server/nedb';
+import { initCacheDb, insertCache, closeCacheDb, closeCacheDbForTest } from '../electron/server/repos/cacheRepo';
 import { initBinStore, putBin, hasBin, closeBinStoreForTest } from '../electron/utils/binStore';
-import { initLibraryDb, closeLibraryDb, getLibraryDb } from '../electron/server/libraryDb';
+import { initLibraryDb, closeLibraryDb, getLibraryDb } from '../electron/server/repos/libraryDb';
 import {
     upsertWorkAndActors,
     assignManualActors,
@@ -24,7 +24,7 @@ import {
     setActorAvatarSkip,
     unlinkWorkActor,
     type LibraryBackupSnapshot,
-} from '../electron/server/libraryRepo';
+} from '../electron/server/repos/libraryRepo';
 import { inventoryRedundantStorage, purgeRedundantStorage } from '../electron/server/storageCleanup';
 import { runBackupToFile, runRestoreFromFile, runMergeCache, mergeAuxiliaryBackupData } from '../electron/server/index';
 

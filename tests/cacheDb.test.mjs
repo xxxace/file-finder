@@ -46,7 +46,7 @@ describe('cacheCodec & cache.sqlite storage layer', () => {
                 outfile: codecOut,
             }),
             esbuild.build({
-                entryPoints: [path.resolve('electron/server/nedb.ts')],
+                entryPoints: [path.resolve('electron/server/repos/cacheRepo.ts')],
                 bundle: true,
                 platform: 'node',
                 format: 'esm',

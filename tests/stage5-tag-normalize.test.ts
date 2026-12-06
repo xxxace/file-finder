@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { initLibraryDb, closeLibraryDb, getLibraryDb } from '../electron/server/libraryDb';
+import { initLibraryDb, closeLibraryDb, getLibraryDb } from '../electron/server/repos/libraryDb';
 import { buildTagTaxonomy, getTagTaxonomy, normalizeTagName, TAG_TAXONOMY_VERSION } from '../electron/server/assistant/tagTaxonomy';
-import { rebuildWorkTagsInConn } from '../electron/server/libraryTags';
-import { getWorkDetail, mergeLibrarySnapshot, upsertWorkAndActors } from '../electron/server/libraryRepo';
-import type { LibraryBackupSnapshot } from '../electron/server/libraryRepo';
+import { rebuildWorkTagsInConn } from '../electron/server/repos/libraryTags';
+import { getWorkDetail, mergeLibrarySnapshot, upsertWorkAndActors } from '../electron/server/repos/libraryRepo';
+import type { LibraryBackupSnapshot } from '../electron/server/repos/libraryRepo';
 
 async function withTempDb(fn: () => Promise<void>): Promise<void> {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ff-tag-normalize-'));

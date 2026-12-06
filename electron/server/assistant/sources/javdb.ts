@@ -15,7 +15,7 @@
  */
 import { normalizeCode } from '../textNormalize';
 import { metadataReady } from '../rules';
-import type { WorkMetadataInput } from '../../libraryRepo';
+import type { WorkMetadataInput } from '../../repos/libraryRepo';
 import type { SiteRule } from '../rules';
 
 export const JAVDB_SITE_ID = 'javdb';

@@ -2,8 +2,8 @@ import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { getLibraryDb, enqueueLibraryWrite } from './libraryDb';
 import { parseTagsJson, syncWorkTagsInConn } from './libraryTags';
-import { locationsForMany, locationsOf } from './locationIndex';
-import { actorNameTokens, normalizeActorName, toKanjiVariant } from './assistant/textNormalize';
+import { locationsForMany, locationsOf } from '../locationIndex';
+import { actorNameTokens, normalizeActorName, toKanjiVariant } from '../assistant/textNormalize';
 
 export type WorkLocationKind = 'work' | 'bare-file';
 export type ScrapeFieldKind = 'cover' | 'metadata';

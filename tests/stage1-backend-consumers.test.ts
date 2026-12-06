@@ -13,22 +13,22 @@ import {
     closeCacheDb,
     CACHE_VERSION,
     type SearchCache,
-} from '../electron/server/nedb';
+} from '../electron/server/repos/cacheRepo';
 import { GENERIC_COVER_NAMES } from '../electron/server/dirCover';
 import {
     cacheRelOfItem,
     reconcileItemWithCache,
     wireItem,
 } from '../electron/server/playlist';
-import type { PlaylistItem } from '../electron/server/playlistStore';
-import { loadPlaylists, persistPlaylists } from '../electron/server/playlistStore';
+import type { PlaylistItem } from '../electron/server/repos/playlistStore';
+import { loadPlaylists, persistPlaylists } from '../electron/server/repos/playlistStore';
 import {
     evaluateDocs,
     collectFaces,
     liveHandleCover,
 } from '../electron/server/assistant/scan';
 import { syncPlaylistsAfterApply } from '../electron/server/assistant/apply';
-import type { FileInfo } from '../electron/server/index';
+import type { FileInfo } from '../shared/contracts';
 
 test('isWorkEntry matches work and legacy image+files, rejects folder and plain image', () => {
     assert.equal(isWorkEntry({ type: 'work' }), true);

@@ -11,10 +11,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { initLibraryDb, closeLibraryDb } from '../electron/server/libraryDb';
+import { initLibraryDb, closeLibraryDb } from '../electron/server/repos/libraryDb';
 import {
     assignManualActors, getActorDetail, resolveOrCreateActor, upsertWorkAndActors,
-} from '../electron/server/libraryRepo';
+} from '../electron/server/repos/libraryRepo';
 import { initBinStore, closeBinStoreForTest, hasBin, thumbNameOf } from '../electron/utils/binStore';
 import { bindActorAvatar, matchActorAvatar, type ActorMatchDeps } from '../electron/server/assistant/actorMatch';
 import { buildGroups, DEFAULT_ORGANIZE_POLICY } from '../electron/server/assistant/apply';
