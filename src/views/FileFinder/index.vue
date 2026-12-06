@@ -591,7 +591,7 @@ import WorkEditModals from '@/components/WorkPreview/WorkEditModals.vue';
 import { useWorkDetailSession } from '@/components/WorkPreview/useWorkDetailSession';
 import { fetchWorkByPath } from '@/api/library';
 import type { WorkDetailRow } from '@/api/library';
-import { useGridCursor } from './useGridCursor';
+import { useGridCursor } from '@/hooks/useGridCursor';
 import GridDensityMenu from './GridDensityMenu.vue';
 import GalaxyLoadingBar from '@/components/GalaxyLoadingBar/index.vue';
 // 右键菜单 / 面包屑过渡的全局样式（DOM 被 teleport 或由 naive 渲染，scoped 够不到）。
@@ -1693,7 +1693,7 @@ const enterScreen = async (path: string, mode: OpenMode = 'cover', pl?: NavEntry
         if (focusKey) {
             void nextTick(() => {
                 const resolved = resolveFocusKey(focusKey);
-                revealAndFlash(resolved);
+                revealCursor(resolved);
                 setTimeout(() => {
                     focusCursor(resolved);
                 }, 80);
@@ -2237,7 +2237,7 @@ const openHistory = async (path: string, focusKey?: string) => {
     // 已经处于该目录：不重复处理/取数，直接保留当前展示并定位高亮
     if (norm(currentPath.value) === norm(path)) {
         if (focusKey) {
-            void nextTick(() => revealAndFlash(resolveFocusKey(focusKey)));
+            void nextTick(() => revealCursor(resolveFocusKey(focusKey)));
         }
         return;
     }
@@ -2247,7 +2247,7 @@ const openHistory = async (path: string, focusKey?: string) => {
     // 解析期间他可能又点了别处 / 连点同一行 ⇒ 地址换算完再判一次"是不是已经在这一屏"
     if (norm(currentPath.value) === norm(live.path)) {
         const fk = live.focusKey;
-        if (fk) void nextTick(() => revealAndFlash(resolveFocusKey(fk)));
+        if (fk) void nextTick(() => revealCursor(resolveFocusKey(fk)));
         return;
     }
     enterScreen(live.path, 'cover', undefined, wasFlat, live.focusKey);
@@ -2496,9 +2496,10 @@ watch([dataSource, gridCols], () => dissolveGrid(imageBox.value), { flush: 'post
 //   静默失效、且没有任何报错）。
 const {
     cursorKey,
-    focusCursor, setCursorKey, noteIntent, dispose: disposeGridCursor,
+    focusCursor, revealCursor, setCursorKey, noteIntent, dispose: disposeGridCursor,
 } = useGridCursor({
     fileList, keyOf, imageBox,
+    itemSelector: '.image-box-item',
     isPreviewOpen: () => previewOpen.value || detailOpen.value,
     // 扫描动效期间连方向键也让出去：遮罩底下那层网格是糊的，
     // 这时候还能用方向键挪光标、滚列表，只会让画面更乱。
@@ -2518,21 +2519,6 @@ const {
 // ⚠️ `syncCursor` / `revealCursor` 指向上面那块：网格选择器归 `useGridCursor` 管，
 //    本模块只**单向**同步过去，不持有 `cursorKey`（理由见 usePreview 文件头）。
 // ⚠️ 渲染落点是模板里的 `<WorkPreviewOverlay>`（2026-11-27 起是自绘浮层，样式在组件内）。
-/** 「定位压暗」的计时器：600ms 后自动撤销（见下面的 revealAndFlash） */
-let locateTimer = 0;
-
-/**
- * 把选择器落到某一条，并**短暂压暗其余格子**。
- *
- * ⚠️ 这是「把注意力拽到某一张」的**唯一实现 + 唯一入口**：关预览（Esc / ✕ / 遮罩）
- * 和「定位」走的是同一次调用 —— `locateInGrid` 只调 `closePreview`，而 `closePreview`
- * 调 `revealCursor`。两条路径各自实现一份的话，迟早一条有蒙层、一条没有（这正是主人
- * 这次问的 "为什么没有那个特殊效果"：关预览时只 `focusCursor`，漏了蒙层）；
- * 反过来，两条路径都调一次也会让同一格滚两遍、闪两遍。
- *
- * 为什么是「压暗其余」而不是「把选中项做得更花」：满屏几百格里，加深选中项只会让
- * 它和封面抢眼；压暗其余才是游戏机相册那套通用手法。
- */
 const resolveFocusKey = (target: string): string => {
     const exact = fileList.value.find(it => keyOf(it) === target);
     if (exact) return keyOf(exact);
@@ -2542,15 +2528,6 @@ const resolveFocusKey = (target: string): string => {
         || fullPathOf(it).replace(/\\/g, '/').toLowerCase() === low,
     );
     return byPath ? keyOf(byPath) : target;
-};
-
-const revealAndFlash = (key: string) => {
-    focusCursor(key);
-    const box = imageBox.value;
-    if (!box) return;
-    box.classList.add('is-locating');
-    window.clearTimeout(locateTimer);
-    locateTimer = window.setTimeout(() => box.classList.remove('is-locating'), 600);
 };
 
 /**
@@ -2583,7 +2560,7 @@ const previewApi = usePreview({
     syncCursor: setCursorKey,
     // 关预览（Esc / 点图外）：翻页只同步不滚动 ⇒ 高亮可能在视口外，
     // 所以既要滚回来，也要用同一份蒙层告诉用户"回到这里了"。
-    revealCursor: () => { if (cursorKey.value) revealAndFlash(cursorKey.value); },
+    revealCursor: () => { if (cursorKey.value) revealCursor(cursorKey.value); },
 });
 const {
     openPreview, closePreview, locateInGrid, goStep: stepPreview,

@@ -39,7 +39,14 @@ export function useProgressiveList(total: Ref<number>, step = 120, rootMargin = 
         io = null;
     });
 
-    return { limit, sentinel };
+    /** 确保 `index`（0-based）对应的条目已被纳入切片 */
+    const ensureIndex = (index: number) => {
+        if (index < 0) return;
+        const needed = Math.ceil((index + 1) / step) * step;
+        if (limit.value < needed) limit.value = needed;
+    };
+
+    return { limit, sentinel, ensureIndex };
 }
 
 export default useProgressiveList;

@@ -27,7 +27,7 @@
             </div>
         </header>
 
-        <div class="profile-body">
+        <div ref="bodyRef" class="profile-body">
             <div v-if="loading && !actor" class="profile-skeleton" aria-busy="true">
                 <div class="sk sk-hero" />
                 <div class="sk-works">
@@ -180,8 +180,8 @@
                     </EmptyState>
 
                     <div v-else class="works-grid">
-                        <article v-for="w in filteredWorks.slice(0, workLimit)" :key="w.workKey" class="work-card">
-                            <div class="work-cover clickable" @click="openWorkDetail(w)">
+                        <article v-for="w in filteredWorks.slice(0, workLimit)" :key="w.workKey" :data-key="w.workKey" class="work-card">
+                            <div class="work-cover clickable" @click="onWorkCoverClick(w)">
                                 <img v-if="w.coverThumb" :src="thumbUrl(w.coverThumb)" alt="" loading="lazy" decoding="async" />
                                 <div v-else class="cover-fallback">
                                     <n-icon :component="FilmOutline" :size="22" />
@@ -346,9 +346,9 @@
             :bursting="bursting"
             :burst-chain="burstChain" :burst-dir="burstDir" :step-seq="stepSeq"
             :keys-paused="keysPaused"
-            :show-locate="Boolean(previewItem && primaryLoc(previewItem))"
-            locate-tip="在文件视图中定位"
-            @close="closeWorkDetail"
+            :show-locate="Boolean(previewItem)"
+            locate-tip="在关联作品中定位"
+            @close="locateFromPreview"
             @prev="stepPreview(-1, $event)"
             @next="stepPreview(1, $event)"
             @locate-grid="locateFromPreview"
@@ -371,7 +371,7 @@
 <script setup lang="ts">
 import SearchBox from './SearchBox.vue';
 import EmptyState from '@/components/EmptyState.vue';
-import { computed, onActivated, ref, watch } from 'vue';
+import { computed, nextTick, onActivated, onDeactivated, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ipcRenderer, webUtils } from 'electron';
 import { NButton, NDropdown, NIcon, NInput, NModal, NPopconfirm } from 'naive-ui';
@@ -381,6 +381,7 @@ import {
     ImageOutline, LocateOutline, PlayOutline, SparklesOutline, TrashOutline, UnlinkOutline,
 } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
+import { useGridCursor } from '@/hooks/useGridCursor';
 import useProgressiveList from '@/hooks/useProgressiveList';
 import { previewUrl, thumbUrl } from '@/utils/thumb';
 import { normalizeActorName } from '@/utils/actorName';
@@ -431,8 +432,37 @@ const filteredWorks = computed<ActorWorkRow[]>(() => {
 });
 
 /** 作品卡渐进渲染：滚近底部再追加（DOM 总量 = 滚到过的位置） */
-const { limit: workLimit, sentinel: workSentinel } = useProgressiveList(
+const { limit: workLimit, sentinel: workSentinel, ensureIndex: ensureWorkIndex } = useProgressiveList(
     computed(() => filteredWorks.value.length));
+
+// ── 关联作品网格光标（方向键 / 回车 / 空格 / 定位闪烁） ──
+const bodyRef = ref<HTMLElement | null>(null);
+const pageActive = ref(true);
+
+const {
+    focusCursor,
+    revealCursor,
+    setCursorKey,
+} = useGridCursor({
+    fileList: filteredWorks,
+    keyOf: (w) => w.workKey,
+    imageBox: bodyRef,
+    itemSelector: '.work-card',
+    edgeAlign: false,
+    isPreviewOpen: () => previewVisible.value || keysPaused.value,
+    isActive: () => pageActive.value
+        && !profileEditor.value
+        && !avatarModalShow.value
+        && !deleteShow.value
+        && !hideConfirmShow.value,
+    onConfirm: (w) => openWorkDetail(w),
+    onPreview: (w) => openWorkDetail(w),
+});
+
+function onWorkCoverClick(w: ActorWorkRow) {
+    focusCursor(w.workKey, { scroll: false });
+    openWorkDetail(w);
+}
 
 // ── 关联作品资料预览浮层（复用 WorkDetailOverlay + useWorkDetailSession） ──
 const previewOpen = ref(false);
@@ -519,6 +549,7 @@ function stepPreview(delta: -1 | 1, holding = false) {
     noteStep(delta, holding);
     const next = list[(previewIndex.value + delta + list.length) % list.length];
     previewKey.value = next.workKey;
+    setCursorKey(next.workKey);
     resetZoom();
     if (bursting.value) {
         resetSharp();
@@ -530,10 +561,16 @@ function stepPreview(delta: -1 | 1, holding = false) {
     void loadPreviewWorkByKey(next.workKey);
 }
 
-function locateFromPreview() {
+async function locateFromPreview() {
     const item = previewItem.value;
+    const idx = previewIndex.value;
     closeWorkDetail();
-    if (item) jumpToView(item);
+    if (!item) return;
+    if (idx >= 0) {
+        ensureWorkIndex(idx);
+        await nextTick();
+    }
+    revealCursor(item.workKey);
 }
 
 function openActorFromPreview(targetActorId: string) {
@@ -662,8 +699,16 @@ watch(() => [props.actorId, props.refreshTick] as const, () => {
  * 后者每新增一个改库的入口就漏一次（与首页「进屏即重取」同一条纪律）。
  * `actor.value` 为空时跳过：首次挂载那个 `immediate` watch 本来就会取一次，不必重复。
  */
+watch(() => props.actorId, () => {
+    setCursorKey('');
+});
+
 onActivated(() => {
+    pageActive.value = true;
     if (actor.value) void reload();
+});
+onDeactivated(() => {
+    pageActive.value = false;
 });
 
 /** 资料块（来自 actors.bio_json，采集器写入；手填的也走这里）。
@@ -1546,15 +1591,36 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
        contain-intrinsic-size 给"还没画过"的卡一个高度估计，滚动条不惊跳。 */
     content-visibility: auto;
     contain-intrinsic-size: auto 160px;
+    scroll-margin-block: var(--ff-sp-3);
     /* ⚠️ 描边**不能**再用 `inset box-shadow`：环境底（图片 + 遮罩）是子元素，
        子元素永远画在父级 inset 阴影之上 ⇒ 1px 环被盖掉，hover 高亮看着像"没生效"。
        改由 `::after` 画在最上层（见下）。这里只留外投影。 */
-    transition: transform 160ms var(--ff-ease-move), box-shadow 160ms var(--ff-ease-move);
+    transition: opacity 0.12s ease, transform 160ms var(--ff-ease-move), box-shadow 160ms var(--ff-ease-move);
 
     &:hover {
         transform: translateY(-1px);
         box-shadow: var(--ff-shadow-1);
     }
+
+    &[data-cursor] {
+        transform: scale(1.012);
+        z-index: 1;
+        outline: 2px solid var(--ff-highlight);
+        outline-offset: 2px;
+        box-shadow: var(--ff-shadow-lift);
+
+        .work-title {
+            color: var(--ff-highlight);
+        }
+    }
+}
+
+.profile-body.is-locating .work-card:not([data-cursor]) {
+    opacity: 0.3;
+}
+
+.profile-body.is-locating .work-card[data-cursor] {
+    transform: scale(1.02);
 }
 
 /* 描边环：盖在环境底与内容之上，圆角跟卡片一致（pointer-events 关掉，别抢点击） */
