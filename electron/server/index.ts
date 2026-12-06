@@ -5,7 +5,7 @@ import { whenBinReady } from '../utils/binStore';
 import { getDrives } from '../utils/driveIdentity';
 import config from '../config';
 import { LOCAL_TOKEN } from './token';
-import { createAssistantRoutes } from './assistant';
+import { createAssistantRoutes } from './assistant/routes';
 import { scanAndCache } from './services/folderCache';
 import { initLocationIndex } from './services/locationIndex';
 import { createBackupRoutes } from './routes/backup';

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { initLibraryDb, closeLibraryDb, getLibraryDb } from '../electron/server/repos/libraryDb';
-import { buildTagTaxonomy, getTagTaxonomy, normalizeTagName, TAG_TAXONOMY_VERSION } from '../electron/server/assistant/tagTaxonomy';
+import { buildTagTaxonomy, getTagTaxonomy, normalizeTagName, TAG_TAXONOMY_VERSION } from '../electron/server/assistant/lib/tagTaxonomy';
 import { rebuildWorkTagsInConn } from '../electron/server/repos/libraryTags';
 import { getWorkDetail, mergeLibrarySnapshot, upsertWorkAndActors } from '../electron/server/repos/libraryRepo';
 import type { LibraryBackupSnapshot } from '../electron/server/repos/libraryRepo';

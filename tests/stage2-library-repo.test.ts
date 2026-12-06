@@ -29,7 +29,7 @@ import {
     markScrapeTombstone,
 } from '../electron/server/repos/libraryRepo';
 
-import { normalizeActorName } from '../electron/server/assistant/textNormalize';
+import { normalizeActorName } from '../electron/server/assistant/lib/textNormalize';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

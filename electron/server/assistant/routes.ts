@@ -31,19 +31,19 @@
 import type http from 'node:http';
 import * as fsp from 'node:fs/promises';
 import path from 'node:path';
-import { deleteRule, loadRules, reorderRules, saveRule } from './rules';
-import type { ExtractedFields, SiteRule } from './rules';
-import { clearSiteSession, passChallenge, runExtract } from './siteFetch';
-import type { PageSnapshot } from './siteFetch';
-import { openVisiblePage, runFlows, visiblePageUrl } from './siteActions';
-import { prepareRun } from './gateScan';
-import { runTakeover } from './takeover';
-import { pickImageOnPage, recordOnPage } from './siteRecord';
-import { deriveTemplate, expandUrl } from './urlTemplate';
-import type { StepOutcome } from './siteActions';
-import { combineSignals } from './queue';
-import { runGrab } from './grab';
-import { javdbRule } from './sources/javdb';
+import { deleteRule, loadRules, reorderRules, saveRule } from './stores/rules';
+import type { ExtractedFields, SiteRule } from './stores/rules';
+import { clearSiteSession, passChallenge, runExtract } from './browser/siteFetch';
+import type { PageSnapshot } from './browser/siteFetch';
+import { openVisiblePage, runFlows, visiblePageUrl } from './browser/siteActions';
+import { prepareRun } from './browser/gateScan';
+import { runTakeover } from './browser/takeover';
+import { pickImageOnPage, recordOnPage } from './browser/siteRecord';
+import { deriveTemplate, expandUrl } from './lib/urlTemplate';
+import type { StepOutcome } from './browser/siteActions';
+import { combineSignals } from './browser/queue';
+import { runGrab } from './pipelines/grab';
+import { javdbRule } from './browser/sources/javdb';
 
 /**
  * 补资料用哪些站 —— **用户启用的站排前面，javdb 压尾**。
@@ -69,25 +69,25 @@ import { javdbRule } from './sources/javdb';
 function metadataSources(): SiteRule[] {
     return [javdbRule()];
 }
-import type { GrabRow } from './grab';
-import { bumpProgress, cancelJob, createJob, finishJob, getJob, listJobs, pauseJob, reopenJob, resumeJob, snapshotJob } from './jobs';
-import type { Job } from './jobs';
-import { CappedPreviewCache } from './previewCache';
+import type { GrabRow } from './pipelines/grab';
+import { bumpProgress, cancelJob, createJob, finishJob, getJob, listJobs, pauseJob, reopenJob, resumeJob, snapshotJob } from './stores/jobs';
+import type { Job } from './stores/jobs';
+import { CappedPreviewCache } from './stores/previewCache';
 import { loadMeta } from '../repos/cacheRepo';
 import type { OpenMode } from '../repos/cacheRepo';
-import { runApply, readWrittenDirs } from './apply';
-import type { ApplyRow, AvatarWriteItem } from './apply';
-import { getVerifiedCover, isUsableCoverUrl } from './coverImage';
-import { scanMissingCovers, scanMissingMetadata, deepScanMissingCovers, collectFaces } from './scan';
-import type { ScanTarget, FacePick } from './scan';
-import { runFrameJob, readFrameIndex, framePath, inventoryFrames, purgeFrames } from './frame';
-import type { FrameRow } from './frame';
+import { runApply, readWrittenDirs } from './pipelines/apply';
+import type { ApplyRow, AvatarWriteItem } from './pipelines/apply';
+import { getVerifiedCover, isUsableCoverUrl } from './lib/coverImage';
+import { scanMissingCovers, scanMissingMetadata, deepScanMissingCovers, collectFaces } from './pipelines/scan';
+import type { ScanTarget, FacePick } from './pipelines/scan';
+import { runFrameJob, readFrameIndex, framePath, inventoryFrames, purgeFrames } from './pipelines/frame';
+import type { FrameRow } from './pipelines/frame';
 import { findDriveBySerial, getDrives, parseAnchor } from '../../utils/driveIdentity';
-import { ensureGfriendsIndex } from './gfriends';
-import { scanActorFolders } from './avatarScan';
-import { relOfPath } from './textNormalize';
-import { matchActorAvatar, startAvatarFillJob } from './actorMatch';
-import type { AvatarFillRow } from './actorMatch';
+import { ensureGfriendsIndex } from './pipelines/gfriends';
+import { scanActorFolders } from './pipelines/avatarScan';
+import { relOfPath } from './lib/textNormalize';
+import { matchActorAvatar, startAvatarFillJob } from './pipelines/actorMatch';
+import type { AvatarFillRow } from './pipelines/actorMatch';
 
 type ReqLike = http.IncomingMessage & { params?: URLSearchParams; body?: any };
 type SendJson = (res: http.ServerResponse, body: unknown, status?: number) => void;

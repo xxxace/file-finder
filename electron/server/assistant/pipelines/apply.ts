@@ -40,21 +40,21 @@
 import * as fsasync from 'node:fs/promises';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { atomicWrite } from '../../utils/fileAtomic';
-import { findDriveBySerial } from '../../utils/driveIdentity';
-import { findCache, removeCache } from '../repos/cacheRepo';
-import type { OpenMode } from '../repos/cacheRepo';
-import { patchItemByLocation } from '../repos/playlistStore';
-import { enqueue, CancelledError } from './queue';
-import { cardKeyOf } from './cardKey';
-import { getVerifiedCover, toJpeg } from './coverImage';
-import type { CoverCheck } from './coverImage';
+import { atomicWrite } from '../../../utils/fileAtomic';
+import { findDriveBySerial } from '../../../utils/driveIdentity';
+import { findCache, removeCache } from '../../repos/cacheRepo';
+import type { OpenMode } from '../../repos/cacheRepo';
+import { patchItemByLocation } from '../../repos/playlistStore';
+import { enqueue, CancelledError } from '../browser/queue';
+import { cardKeyOf } from '../lib/cardKey';
+import { getVerifiedCover, toJpeg } from '../lib/coverImage';
+import type { CoverCheck } from '../lib/coverImage';
 import { framePath } from './frame';
 import { bindActorAvatar } from './actorMatch';
-import { upsertWorkAndActors, markScrapeTombstone } from '../repos/libraryRepo';
+import { upsertWorkAndActors, markScrapeTombstone } from '../../repos/libraryRepo';
 import type { CoverSource, GrabRow } from './grab';
-import type { Job } from './jobs';
-import { bumpProgress, finishJob, pushRow } from './jobs';
+import type { Job } from '../stores/jobs';
+import { bumpProgress, finishJob, pushRow } from '../stores/jobs';
 
 /** 一行写盘结果（= 一份资产 / 一个分组）。ok = 真的写进盘了（rename 完成才算） */
 export interface ApplyRow {

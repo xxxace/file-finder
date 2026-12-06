@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isSubtitleFile } from '../electron/server/subtitleExt';
-import { normalizeActorName, toKanjiVariant, cleanActorFolderName, relOfPath } from '../electron/server/assistant/textNormalize';
-import { resolveWorkIdentity, parseTitle } from '../electron/server/assistant/match';
+import { normalizeActorName, toKanjiVariant, cleanActorFolderName, relOfPath } from '../electron/server/assistant/lib/textNormalize';
+import { resolveWorkIdentity, parseTitle } from '../electron/server/assistant/lib/match';
 
 test('subtitle extension detection recognizes same-dir subtitle sidecars', () => {
     assert.equal(isSubtitleFile('SSIS-001.zh.srt'), true);

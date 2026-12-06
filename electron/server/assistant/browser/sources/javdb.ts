@@ -13,10 +13,10 @@
  * ⚠️ 封面不进请求：`covers/<id 前两位>/<id>.jpg` 是确定性的，直接算出来。
  * ⚠️ 演员与标签**按链接特征取，不按键名取** —— 键名有繁简/措辞差异，`href` 没有。
  */
-import { normalizeCode } from '../textNormalize';
-import { metadataReady } from '../rules';
-import type { WorkMetadataInput } from '../../repos/libraryRepo';
-import type { SiteRule } from '../rules';
+import { normalizeCode } from '../../lib/textNormalize';
+import { metadataReady } from '../../stores/rules';
+import type { WorkMetadataInput } from '../../../repos/libraryRepo';
+import type { SiteRule } from '../../stores/rules';
 
 export const JAVDB_SITE_ID = 'javdb';
 export const JAVDB_ORIGIN = 'https://javdb.com';

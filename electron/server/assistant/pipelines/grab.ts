@@ -30,27 +30,27 @@
  *  6. **只有 `cover` / `metadata` 两种模式写 `library.sqlite`**，`face-replace`（换封面）
  *     一个字都不碰资料 —— 用户换一张图不该顺手改掉他的演员表（设计 §5.2 L4）。
  */
-import { CancelledError, combineSignals, enqueueWithRetry, hostOf, runPaced, sleep } from './queue';
-import { runExtract, SITE_BUDGET_MS, TARGET_BUDGET_MS } from './siteFetch';
-import type { FetchResult } from './siteFetch';
-import { getVerifiedCover, isUsableCoverUrl } from './coverImage';
-import { runFlows } from './siteActions';
-import { prepareRun } from './gateScan';
-import type { StepsResult } from './siteActions';
+import { CancelledError, combineSignals, enqueueWithRetry, hostOf, runPaced, sleep } from '../browser/queue';
+import { runExtract, SITE_BUDGET_MS, TARGET_BUDGET_MS } from '../browser/siteFetch';
+import type { FetchResult } from '../browser/siteFetch';
+import { getVerifiedCover, isUsableCoverUrl } from '../lib/coverImage';
+import { runFlows } from '../browser/siteActions';
+import { prepareRun } from '../browser/gateScan';
+import type { StepsResult } from '../browser/siteActions';
 import {
     hasCapability, isExtractReady, metadataReady, normalizeReleaseDate,
-} from './rules';
-import type { ExtractedActor, ExtractedFields, ExtractMode, SiteRule } from './rules';
-import { expandUrl } from './urlTemplate';
-import { JAVDB_SITE_ID, javdbRule, resolveJavdbDetailUrl } from './sources/javdb';
-import { parseTitle } from './match';
-import { getScrapeHit, markScrapeTombstone, saveScrapeHit, upsertWorkAndActors } from '../repos/libraryRepo';
-import type { ScrapeFieldKind } from '../repos/libraryRepo';
+} from '../stores/rules';
+import type { ExtractedActor, ExtractedFields, ExtractMode, SiteRule } from '../stores/rules';
+import { expandUrl } from '../lib/urlTemplate';
+import { JAVDB_SITE_ID, javdbRule, resolveJavdbDetailUrl } from '../browser/sources/javdb';
+import { parseTitle } from '../lib/match';
+import { getScrapeHit, markScrapeTombstone, saveScrapeHit, upsertWorkAndActors } from '../../repos/libraryRepo';
+import type { ScrapeFieldKind } from '../../repos/libraryRepo';
 import type { ScanTarget, TargetKind } from './scan';
-import type { Job } from './jobs';
-import { bumpProgress, finishJob, pushRow } from './jobs';
+import type { Job } from '../stores/jobs';
+import { bumpProgress, finishJob, pushRow } from '../stores/jobs';
 
-import { cardKeyOf } from './cardKey';
+import { cardKeyOf } from '../lib/cardKey';
 
 /**
  * 单个站点的抓取预算。

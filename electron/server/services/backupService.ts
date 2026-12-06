@@ -24,10 +24,10 @@ import {
 } from '../repos/libraryRepo';
 import { loadPlaylists, mergePlaylists } from '../repos/playlistStore';
 import type { Playlist } from '../repos/playlistStore';
-import { exportActiveHits, mergeHits } from '../assistant/hits';
-import type { HitRecord } from '../assistant/hits';
-import { loadRules, mergeRules } from '../assistant/rules';
-import type { SiteRule } from '../assistant/rules';
+import { exportActiveHits, mergeHits } from '../assistant/stores/hits';
+import type { HitRecord } from '../assistant/stores/hits';
+import { loadRules, mergeRules } from '../assistant/stores/rules';
+import type { SiteRule } from '../assistant/stores/rules';
 import { queueCacheWrite } from './folderCache';
 import type { SearchCache } from '../../../shared/contracts';
 

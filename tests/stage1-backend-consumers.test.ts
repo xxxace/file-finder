@@ -26,8 +26,8 @@ import {
     evaluateDocs,
     collectFaces,
     liveHandleCover,
-} from '../electron/server/assistant/scan';
-import { syncPlaylistsAfterApply } from '../electron/server/assistant/apply';
+} from '../electron/server/assistant/pipelines/scan';
+import { syncPlaylistsAfterApply } from '../electron/server/assistant/pipelines/apply';
 import type { FileInfo } from '../shared/contracts';
 
 test('isWorkEntry matches work and legacy image+files, rejects folder and plain image', () => {

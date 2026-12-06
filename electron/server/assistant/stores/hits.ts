@@ -19,7 +19,7 @@
  */
 import * as fsasync from 'node:fs/promises';
 import path from 'node:path';
-import { atomicWrite, createKeyedQueue } from '../../utils/fileAtomic';
+import { atomicWrite, createKeyedQueue } from '../../../utils/fileAtomic';
 
 export interface HitRecord {
     /** 番号（parseTitle 归一化后的），如 TST-218 */

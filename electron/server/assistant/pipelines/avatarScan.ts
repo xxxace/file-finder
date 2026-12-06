@@ -9,11 +9,11 @@
  *   扫描 = 读一层缓存、筛目录       → 毫秒级，不需要进度
  *   匹配 = 查一个人              → 逐条推进，有进度、可暂停、可单条重试
  */
-import type { FileInfo } from '../../../shared/contracts';
-import { findCache } from '../repos/cacheRepo';
-import { parseTitle } from './match';
+import type { FileInfo } from '../../../../shared/contracts';
+import { findCache } from '../../repos/cacheRepo';
+import { parseTitle } from '../lib/match';
 import { cleanActressName } from './gfriends';
-import { relOfPath } from './textNormalize';
+import { relOfPath } from '../lib/textNormalize';
 
 export { relOfPath };
 

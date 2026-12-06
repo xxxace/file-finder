@@ -30,10 +30,10 @@ import {
 import type { ActorGender, ManualWorkField, WorkLocationRecord, WorkMetaPatch } from '../repos/libraryRepo';
 import { allDerivedWorkKeys, ensureLocationsReady, workKeyAt, workKeysAtPath } from '../services/locationIndex';
 import { locationPath, resolveWorkMediaFromCache } from '../services/workMedia';
-import { cacheAvatarBin, fetchAvatarToBin, startAvatarFillJob } from '../assistant/actorMatch';
-import { isUsableCoverUrl } from '../assistant/coverImage';
-import { parseTitle } from '../assistant/match';
-import { relOfPath } from '../assistant/textNormalize';
+import { cacheAvatarBin, fetchAvatarToBin, startAvatarFillJob } from '../assistant/pipelines/actorMatch';
+import { isUsableCoverUrl } from '../assistant/lib/coverImage';
+import { parseTitle } from '../assistant/lib/match';
+import { relOfPath } from '../assistant/lib/textNormalize';
 
 export { locationPath };
 

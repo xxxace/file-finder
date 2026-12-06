@@ -18,8 +18,8 @@ import {
     normalizeReleaseDate,
     hasCapability,
     PRESET_RULES,
-} from '../electron/server/assistant/rules';
-import type { ExtractedFields, SiteFields } from '../electron/server/assistant/rules';
+} from '../electron/server/assistant/stores/rules';
+import type { ExtractedFields, SiteFields } from '../electron/server/assistant/stores/rules';
 
 // ── 最小 DOM ────────────────────────────────────────────────────────────────
 

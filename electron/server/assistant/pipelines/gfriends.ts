@@ -7,8 +7,8 @@
 import * as fsasync from 'node:fs/promises';
 import path from 'node:path';
 import * as zlib from 'node:zlib';
-import { atomicWrite } from '../../utils/fileAtomic';
-import { parseTitle } from './match';
+import { atomicWrite } from '../../../utils/fileAtomic';
+import { parseTitle } from '../lib/match';
 
 export interface GfriendsIndex {
     version: string;

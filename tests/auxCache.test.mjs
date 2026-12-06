@@ -19,7 +19,7 @@ describe('auxCache: gfriends zstd & hits compaction/merge', () => {
 
         await Promise.all([
             esbuild.build({
-                entryPoints: [path.resolve('electron/server/assistant/gfriends.ts')],
+                entryPoints: [path.resolve('electron/server/assistant/pipelines/gfriends.ts')],
                 bundle: true,
                 platform: 'node',
                 format: 'esm',
@@ -27,7 +27,7 @@ describe('auxCache: gfriends zstd & hits compaction/merge', () => {
                 outfile: gfriendsOut,
             }),
             esbuild.build({
-                entryPoints: [path.resolve('electron/server/assistant/hits.ts')],
+                entryPoints: [path.resolve('electron/server/assistant/stores/hits.ts')],
                 bundle: true,
                 platform: 'node',
                 format: 'esm',

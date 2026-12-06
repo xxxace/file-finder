@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { getLibraryDb, enqueueLibraryWrite } from './libraryDb';
 import { parseTagsJson, syncWorkTagsInConn } from './libraryTags';
 import { locationsForMany, locationsOf } from '../services/locationIndex';
-import { actorNameTokens, normalizeActorName, toKanjiVariant } from '../assistant/textNormalize';
+import { actorNameTokens, normalizeActorName, toKanjiVariant } from '../assistant/lib/textNormalize';
 
 export type WorkLocationKind = 'work' | 'bare-file';
 export type ScrapeFieldKind = 'cover' | 'metadata';

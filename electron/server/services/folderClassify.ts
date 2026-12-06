@@ -1,5 +1,5 @@
 import { CATEGORY_COVER_FILES, classifyDirCoverName } from './dirCover';
-import { resolveWorkIdentity } from '../assistant/match';
+import { resolveWorkIdentity } from '../assistant/lib/match';
 import { isVideo } from '../videoExt';
 
 const IMAGE_EXT = ['jpg', 'jpeg', 'png', 'bmp', 'gif', 'svg', 'psd', 'webp'];

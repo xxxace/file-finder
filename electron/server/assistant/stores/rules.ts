@@ -13,8 +13,8 @@
 import * as fsp from 'node:fs/promises';
 import * as fs from 'node:fs';
 import path from 'node:path';
-import { atomicWrite, createKeyedQueue } from '../../utils/fileAtomic';
-import { applyQueryTransform, expandUrl, type QueryTransform } from './urlTemplate';
+import { atomicWrite, createKeyedQueue } from '../../../utils/fileAtomic';
+import { applyQueryTransform, expandUrl, type QueryTransform } from '../lib/urlTemplate';
 
 // 查询词的变换方式原本定义在本文件；为了让 `buildStepScript` 复用模板引擎（且不成环），
 // 已搬到 `urlTemplate.ts` —— 这里转出去，既有调用方（`index.ts` 等）的 import 路径不用改。

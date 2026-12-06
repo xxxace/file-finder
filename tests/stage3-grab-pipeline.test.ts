@@ -11,11 +11,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { initLibraryDb, closeLibraryDb, getLibraryDb } from '../electron/server/repos/libraryDb';
 import { getWorkDetail, upsertWorkAndActors } from '../electron/server/repos/libraryRepo';
-import { runGrab } from '../electron/server/assistant/grab';
-import type { GrabDeps, GrabRow } from '../electron/server/assistant/grab';
-import { createJob } from '../electron/server/assistant/jobs';
-import { evaluateMetadataDocs, type ScanTarget } from '../electron/server/assistant/scan';
-import type { ExtractedFields, SiteRule } from '../electron/server/assistant/rules';
+import { runGrab } from '../electron/server/assistant/pipelines/grab';
+import type { GrabDeps, GrabRow } from '../electron/server/assistant/pipelines/grab';
+import { createJob } from '../electron/server/assistant/stores/jobs';
+import { evaluateMetadataDocs, type ScanTarget } from '../electron/server/assistant/pipelines/scan';
+import type { ExtractedFields, SiteRule } from '../electron/server/assistant/stores/rules';
 import type { FileInfo } from '../shared/contracts';
 
 const RULE: SiteRule = {

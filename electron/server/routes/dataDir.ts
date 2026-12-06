@@ -10,7 +10,7 @@ import * as fsasync from 'node:fs/promises';
 import config, { DATA_DIR_POINTER_FILE, DEFAULT_USER_BASE_PATH } from '../../config';
 import { closeBinStore, initBinStore } from '../../utils/binStore';
 import { atomicWrite } from '../../utils/fileAtomic';
-import { listJobs } from '../assistant/jobs';
+import { listJobs } from '../assistant/stores/jobs';
 import { closeLibraryDb, initLibraryDb } from '../repos/libraryDb';
 import { closeCacheDb, initCacheDb } from '../repos/cacheRepo';
 

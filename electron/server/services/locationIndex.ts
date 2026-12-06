@@ -13,8 +13,8 @@
  * ⚠️ 重建失败保留旧索引：宁可位置旧一点（点开打不开 → 用户刷新），也不要突然一片空白。
  */
 import { exportAllCacheDocs, onCacheChanged } from '../repos/cacheRepo';
-import { parseTitle } from '../assistant/match';
-import { relOfPath } from '../assistant/textNormalize';
+import { parseTitle } from '../assistant/lib/match';
+import { relOfPath } from '../assistant/lib/textNormalize';
 
 export type LocationKind = 'work' | 'bare-file';
 

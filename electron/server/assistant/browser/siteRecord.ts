@@ -12,7 +12,7 @@ import { adoptSameOriginPopups, attachStealth, CF_DETECT, NAV_TIMEOUT, PARTITION
 import {
     buildClearScript, buildPickerScript, buildReadScript, buildRecorderScript, PICK_KEY, REC_KEY,
 } from './pageScripts';
-import { replaceQueryInValue } from './urlTemplate';
+import { replaceQueryInValue } from '../lib/urlTemplate';
 import { travelTo } from './siteActions';
 import type { PreparedRun } from './gateScan';
 

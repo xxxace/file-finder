@@ -18,10 +18,10 @@ import * as fsasync from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { net, nativeImage, session } from 'electron';
-import { transcodeImage, COVER_JPEG_QUALITY } from '../../utils/thumbnail';
-import { CappedPreviewCache } from './previewCache';
-import { CancelledError, hostOf } from './queue';
-import { CHROME_UA } from './siteFetch';
+import { transcodeImage, COVER_JPEG_QUALITY } from '../../../utils/thumbnail';
+import { CappedPreviewCache } from '../stores/previewCache';
+import { CancelledError, hostOf } from '../browser/queue';
+import { CHROME_UA } from '../browser/siteFetch';
 
 /** 写入 JPEG 的质量。封面本来就是有损的再分发，90 是体积与观感的稳态点。定义在 `thumbnail.ts`（唯一定义处，抽帧与下载共用一档） */
 

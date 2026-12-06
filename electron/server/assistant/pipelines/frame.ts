@@ -15,18 +15,18 @@
 import * as fsasync from 'node:fs/promises';
 import path from 'node:path';
 import { nativeImage } from 'electron';
-import { atomicWrite } from '../../utils/fileAtomic';
-import { findDriveBySerial, getDrives } from '../../utils/driveIdentity';
-import { frameJpegAt, probeVideoSeconds, secondsOf } from '../../utils/thumbnail';
-import { cardKeyOf, key16Of } from './cardKey';
-import { FLAT_RATIO, FLAT_SAMPLE, PCT_LADDER, flatRatio, pctOf } from './frameMath';
-import { isVideo } from '../videoExt';
-import { loadMeta } from '../repos/cacheRepo';
+import { atomicWrite } from '../../../utils/fileAtomic';
+import { findDriveBySerial, getDrives } from '../../../utils/driveIdentity';
+import { frameJpegAt, probeVideoSeconds, secondsOf } from '../../../utils/thumbnail';
+import { cardKeyOf, key16Of } from '../lib/cardKey';
+import { FLAT_RATIO, FLAT_SAMPLE, PCT_LADDER, flatRatio, pctOf } from '../lib/frameMath';
+import { isVideo } from '../../videoExt';
+import { loadMeta } from '../../repos/cacheRepo';
 import { scanMissingCovers } from './scan';
 import type { ScanTarget } from './scan';
 import type { GrabRow } from './grab';
-import type { Job } from './jobs';
-import { bumpProgress, finishJob, pushRow } from './jobs';
+import type { Job } from '../stores/jobs';
+import { bumpProgress, finishJob, pushRow } from '../stores/jobs';
 
 /** 抽帧失败的原因。归到 `status:'error'`，不扩 `GrabStatus` 枚举（界面按它换一句人话） */
 export type FrameWhy = 'no-video' | 'probe-failed' | 'no-frame' | 'offline';

@@ -3,7 +3,7 @@ import { toAnchorPath } from '../../utils/driveIdentity';
 import { findCache } from '../repos/cacheRepo';
 import type { WorkLocationRecord } from '../repos/libraryRepo';
 import { isSubtitleFile } from '../subtitleExt';
-import { relOfPath } from '../assistant/textNormalize';
+import { relOfPath } from '../assistant/lib/textNormalize';
 import type { FileInfo } from '../../../shared/contracts';
 
 /** 盘根补上分隔符（`H:` → `H:/`） */

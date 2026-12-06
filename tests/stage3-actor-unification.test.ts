@@ -16,10 +16,10 @@ import {
     assignManualActors, getActorDetail, resolveOrCreateActor, upsertWorkAndActors,
 } from '../electron/server/repos/libraryRepo';
 import { initBinStore, closeBinStoreForTest, hasBin, thumbNameOf } from '../electron/utils/binStore';
-import { bindActorAvatar, matchActorAvatar, type ActorMatchDeps } from '../electron/server/assistant/actorMatch';
-import { buildGroups, DEFAULT_ORGANIZE_POLICY } from '../electron/server/assistant/apply';
-import type { GrabRow } from '../electron/server/assistant/grab';
-import type { SiteRule } from '../electron/server/assistant/rules';
+import { bindActorAvatar, matchActorAvatar, type ActorMatchDeps } from '../electron/server/assistant/pipelines/actorMatch';
+import { buildGroups, DEFAULT_ORGANIZE_POLICY } from '../electron/server/assistant/pipelines/apply';
+import type { GrabRow } from '../electron/server/assistant/pipelines/grab';
+import type { SiteRule } from '../electron/server/assistant/stores/rules';
 
 const STAR_RULE: SiteRule = {
     id: 'javbus-star',

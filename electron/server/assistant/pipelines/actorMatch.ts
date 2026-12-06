@@ -8,22 +8,22 @@
  *   ③ Gfriends 离线索引（本地高频字典，仅作最后兜底）
  */
 import crypto from 'node:crypto';
-import { scaleToThumb } from '../../utils/thumbnail';
-import { hasBin, putBin, thumbNameOf } from '../../utils/binStore';
-import { findCache, loadMeta } from '../repos/cacheRepo';
-import type { FileInfo } from '../../../shared/contracts';
-import { hostOf, runPaced } from './queue';
-import { runExtract } from './siteFetch';
-import { getVerifiedCover, toJpeg } from './coverImage';
+import { scaleToThumb } from '../../../utils/thumbnail';
+import { hasBin, putBin, thumbNameOf } from '../../../utils/binStore';
+import { findCache, loadMeta } from '../../repos/cacheRepo';
+import type { FileInfo } from '../../../../shared/contracts';
+import { hostOf, runPaced } from '../browser/queue';
+import { runExtract } from '../browser/siteFetch';
+import { getVerifiedCover, toJpeg } from '../lib/coverImage';
 import { ALIAS_MAP, ensureGfriendsIndex, getAvatarUrl, matchGfriends } from './gfriends';
 import type { GfriendsIndex } from './gfriends';
-import { buildActorListExtractScript, buildExtractScript, hasCapability, loadRules } from './rules';
-import { actorNameTokens, normalizeActorName, relOfPath, toKanjiVariant } from './textNormalize';
-import type { ActorListFields, ActorSearchSpec, SiteRule } from './rules';
-import { getActorDetail, importActorAliases, listLocationsFor, resolveOrCreateActor, updateActorAvatar } from '../repos/libraryRepo';
-import type { ActorDetail } from '../repos/libraryRepo';
-import type { Job } from './jobs';
-import { bumpProgress, createJob, finishJob, listJobs, pushRow } from './jobs';
+import { buildActorListExtractScript, buildExtractScript, hasCapability, loadRules } from '../stores/rules';
+import { actorNameTokens, normalizeActorName, relOfPath, toKanjiVariant } from '../lib/textNormalize';
+import type { ActorListFields, ActorSearchSpec, SiteRule } from '../stores/rules';
+import { getActorDetail, importActorAliases, listLocationsFor, resolveOrCreateActor, updateActorAvatar } from '../../repos/libraryRepo';
+import type { ActorDetail } from '../../repos/libraryRepo';
+import type { Job } from '../stores/jobs';
+import { bumpProgress, createJob, finishJob, listJobs, pushRow } from '../stores/jobs';
 
 export interface ActorAvatarHit {
     matchedName: string;

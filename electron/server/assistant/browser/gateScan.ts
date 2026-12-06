@@ -11,8 +11,8 @@
 import {
     buildRuleScript, buildStepScript, flowsOf,
     type ActionStep, type Gate, type QueryTransform, type SiteRule,
-} from './rules';
-import { expandUrl } from './urlTemplate';
+} from '../stores/rules';
+import { expandUrl } from '../lib/urlTemplate';
 
 /** 一步动作（脚本已生成，执行时只跑一次） */
 export interface PlannedStep { act: string; script: string; waitSelector?: string }

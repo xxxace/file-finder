@@ -7,7 +7,7 @@ import '../server';
 // @ffmpeg-installer 给的路径在 app.asar 内，spawn 不走 asar 补丁 ⇒ 打包版 ENOENT。
 import { getServerPort, whenServerReady } from '../server';
 import { LOCAL_TOKEN } from '../server/token';
-import { destroyTrackedWindows } from '../server/assistant/queue';
+import { destroyTrackedWindows } from '../server/assistant/browser/queue';
 import { watchDiskChanges } from './diskWatch'
 import config from '../config';
 import dayjs from 'dayjs';

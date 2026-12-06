@@ -9,7 +9,7 @@ import {
     getLibraryDb,
     snapshotLibraryTo,
 } from '../electron/server/repos/libraryDb';
-import { normalizeActorName } from '../electron/server/assistant/textNormalize';
+import { normalizeActorName } from '../electron/server/assistant/lib/textNormalize';
 
 const EXPECTED_TABLES = [
     'works',
