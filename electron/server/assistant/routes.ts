@@ -1151,9 +1151,8 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
     /**
      * 演员头像检索。
      *
-     * ⚠️ 2026-11-27 Stage 3：原来这里是「先硬编码 JavBus 爬虫、再 Gfriends」两段 if，
-     * 现在是 `actorMatch.ts` 的一个入口 —— 来源顺序（已知主页 → 站点搜索 → Gfriends）
-     * 收在那边一处，这里只管协议与错误兜底。
+     * ⚠️ 来源顺序（已知主页 → 站点搜索 → Gfriends）收在 `actorMatch.ts` 一处，
+     * 这里只管协议与错误兜底。
      */
     async function avatarMatch(req: ReqLike, res: http.ServerResponse) {
         const { name, source, actorId } = (req.body || {}) as { name?: unknown; source?: unknown; actorId?: unknown };

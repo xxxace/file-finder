@@ -70,7 +70,7 @@ export class ApiError extends Error {
 }
 
 /**
- * 后端出错也返回 HTTP 200，只靠 body 的 code 区分 —— 不检查会让调用方拿到 {code:500} 还提示"成功"。
+ * 后端错误统一走 `{ code, error, kind }`，但仍统一过 `assertOk` 校验 HTTP 状态与业务码。
  * ⚠️ 所有 HTTP 出入必须过这个唯一咽喉点：检查散落几份就会漏几份，收成一处才不会再漏。
  */
 function assertOk(response: Response, json: any) {
@@ -87,7 +87,12 @@ function assertOk(response: Response, json: any) {
  */
 async function requestEnvelope<T>(url: string, init?: RequestInit): Promise<T> {
     const response = await fetch(apiUrl(url), init);
-    const json = await response.json();
+    let json: unknown;
+    try {
+        json = await response.json();
+    } catch {
+        throw new ApiError(`请求失败(${response.status})`, 'unknown');
+    }
     const ok = assertOk(response, json) as { code?: number; data?: T };
     if (!ok || ok.code !== 200 || !('data' in ok)) {
         throw new ApiError('响应不符合 { code: 200, data } 契约', 'unknown');

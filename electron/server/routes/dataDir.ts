@@ -1,7 +1,7 @@
 /**
  * 数据目录查询与迁移控制器（`/dataDir` · `/migrateDataDir`）
  * ===========================================================================
- * 与 `controllers/disks.ts` 同一依赖注入模式（`{ sendJson }`），
+ * 与 `routes/disks.ts` 同一依赖注入模式（`{ sendJson }`），
  * 经 `server/index.ts` 的 `route()` 咽喉点注册。
  */
 import type http from 'node:http';
@@ -13,15 +13,7 @@ import { atomicWrite } from '../../utils/fileAtomic';
 import { listJobs } from '../assistant/stores/jobs';
 import { closeLibraryDb, initLibraryDb } from '../repos/libraryDb';
 import { closeCacheDb, initCacheDb } from '../repos/cacheRepo';
-
-type ReqLike = http.IncomingMessage & { params?: URLSearchParams; body?: unknown };
-type SendJson = (res: http.ServerResponse, body: unknown, status?: number) => void;
-
-export interface DataDirRouteDeps {
-    sendJson: SendJson;
-}
-
-export type DataDirRoute = [string, (req: ReqLike, res: http.ServerResponse) => unknown];
+import type { ReqLike, RouteDeps, RouteEntry } from './types';
 
 function sameFsPath(a: string, b: string): boolean {
     const na = path.resolve(a);
@@ -36,7 +28,7 @@ function isNestedPath(parent: string, child: string): boolean {
     return c.startsWith(prefix);
 }
 
-export function createDataDirRoutes(deps: DataDirRouteDeps): DataDirRoute[] {
+export function createDataDirRoutes(deps: RouteDeps): RouteEntry[] {
     const { sendJson } = deps;
 
     function dataDirController(_req: ReqLike, res: http.ServerResponse) {

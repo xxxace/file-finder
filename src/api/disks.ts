@@ -1,14 +1,8 @@
 /**
  * 盘列表的唯一取数点（`POST/GET /getDisks`）。
  *
- * 为什么要有这个文件：同一份响应在 5 个地方各写了一遍取数 + 形状判断 ——
- *   `views/Cache/index.vue` · `views/Tunnel/index.vue` · `views/FileFinder/useHomeDisks.ts`
- *   · `views/FileFinder/AssistantCoverModal.vue` · `views/FileFinder/assistant/driveContext.ts`
- * 而 `/getDisks` 的响应是**平铺**的 `{ disks, duplicated, stats }`（没有 `code`/`data` 包装）。
- * 每处都要自己记住这件事 ⇒ 已经栽过一次：Tunnel 照抄时读了 `res.data?.disks`，条件恒假，
- * 页首盘下拉一直是空的（`Tunnel/index.vue` 的注释里留着这段）。
- *
- * 所以形状知识收在这里：**外面只看 `DiskRow`，不再看原始响应。**
+ * 为什么要有这个文件：同一份盘列表响应曾散在多个页面各自解析与字段归一；
+ * 统一收口到这里并用 `apiGet` 解包 `{ code: 200, data }` 后，**外面只看 `DiskRow`，不再看原始响应。**
  * 顺带把服务端两种历史写法（`letter` / `drive`、`name` / `label`）在入口处归一掉。
  */
 import { apiGet, apiPost } from '@/utils/request';

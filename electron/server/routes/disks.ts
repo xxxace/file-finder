@@ -19,17 +19,9 @@ import {
 } from '../../utils/driveIdentity';
 import { diskTops } from '../services/diskTops';
 import { getCacheDbBytes, loadMeta } from '../repos/cacheRepo';
+import type { ReqLike, RouteDeps, RouteEntry } from './types';
 
-type ReqLike = http.IncomingMessage & { params?: URLSearchParams; body?: unknown };
-type SendJson = (res: http.ServerResponse, body: unknown, status?: number) => void;
-
-export interface DiskRouteDeps {
-    sendJson: SendJson;
-}
-
-export type DiskRoute = [string, (req: ReqLike, res: http.ServerResponse) => unknown];
-
-export function createDiskRoutes(deps: DiskRouteDeps): DiskRoute[] {
+export function createDiskRoutes(deps: RouteDeps): RouteEntry[] {
     const { sendJson } = deps;
 
     /**
@@ -80,9 +72,7 @@ export function createDiskRoutes(deps: DiskRouteDeps): DiskRoute[] {
          * （见上面那个 `syncRegistry` 调用点），于是"插过 / 扫过 / 但从没点过刷新"的盘
          * 不在里面 —— 它的缓存记录还在库里，下拉框里却**没有任何选项**能过滤它。
          *
-         * 实测（2026-10-03 真库）：命中 1 块盘 / 3 条记录；同一个原因让顶部「总览」的
-         * 目录数（216）与下拉框「全部盘」的目录数（213）对不上，差额正好是这部分。
-         * 全集改与缓存库同源后，**只要库里有记录就一定有选项**，结构上不可能再漏。
+         * 全集必须与缓存库同源，确保只要库里有记录就一定有选项。
          */
         const known = new Set([...Object.keys(registry), ...metas.map(m => m.serial)]);
         const offline = offlineSerials(known, drives);
