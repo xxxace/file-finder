@@ -123,7 +123,7 @@ import { playSfx, sfxPrefs, setSfxEnabled, setSfxVolume } from '@/utils/sfx';
 import { bloomPrefs, setBloomEnabled } from '@/components/SelectionFlower/pref';
 import BackupPanel from '@/views/Cache/BackupPanel.vue';
 import FrameCacheBlock from './FrameCacheBlock.vue';
-import { API_BASE, getAction, postAction } from '@/utils/request';
+import { fetchDataDir, fetchServerPort, migrateDataDir, saveServerPort } from '@/api/system';
 import useNotify from '@/hooks/useNotify';
 import useConfirm from '@/hooks/useConfirm';
 import pkg from '../../../package.json';
@@ -139,11 +139,7 @@ const dirMigrating = ref(false);
 
 async function loadDataDir() {
     try {
-        const res = await getAction(`${API_BASE}/dataDir`) as {
-            currentDir?: string;
-            defaultDir?: string;
-            isDefault?: boolean;
-        };
+        const res = await fetchDataDir();
         dataDir.value = res.currentDir || '';
         defaultDataDir.value = res.defaultDir || '';
         isDefaultDataDir.value = res.isDefault !== false;
@@ -162,10 +158,7 @@ function confirmAndMigrateDir(targetDir: string, title: string, content: string)
         async onPositiveClick() {
             dirMigrating.value = true;
             try {
-                const res = await postAction(`${API_BASE}/migrateDataDir`, { path: targetDir }) as {
-                    targetDir?: string;
-                    cleanupWarnings?: number;
-                };
+                const res = await migrateDataDir(targetDir);
                 if (res.cleanupWarnings) {
                     notify('warning', '迁移完成（部分旧文件未清理）', '新目录已生效，正在重启应用…');
                 } else {
@@ -221,11 +214,7 @@ const canSaveCustomPort = computed(() =>
 
 async function loadPortConfig() {
     try {
-        const res = await getAction(`${API_BASE}/serverPort`) as {
-            configuredPort?: number | null;
-            activePort?: number;
-            fallbackFrom?: number | null;
-        };
+        const res = await fetchServerPort();
         activePort.value = res.activePort || 3060;
         configuredPort.value = res.configuredPort ?? null;
         fallbackFrom.value = res.fallbackFrom ?? null;
@@ -243,11 +232,7 @@ async function loadPortConfig() {
 async function submitPort(port: number | null) {
     portSaving.value = true;
     try {
-        const res = await postAction(`${API_BASE}/serverPort`, { port }) as {
-            configuredPort?: number | null;
-            activePort?: number;
-            fallbackFrom?: number | null;
-        };
+        const res = await saveServerPort(port);
         configuredPort.value = res.configuredPort ?? null;
         activePort.value = res.activePort || activePort.value;
         fallbackFrom.value = res.fallbackFrom ?? null;

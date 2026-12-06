@@ -156,6 +156,7 @@ import { NSelect } from 'naive-ui';
 import { formatDiskDisplay } from '@/utils';
 import { API_BASE, apiUrl, getAction, postAction } from '@/utils/request';
 import { fetchDisks } from '@/api/disks';
+import { fetchStorageInventory, purgeStorage as purgeStorageApi } from '@/api/system';
 import useNotify from '@/hooks/useNotify';
 
 interface Item { file: string; serial: string; bytes: number; mtime: number; pct: number; attempt: number }
@@ -343,7 +344,7 @@ async function loadStorage() {
     if (storageBusy.value) return;
     storageBusy.value = true;
     try {
-        const res = await postAction(`${API_BASE}/storage/inventory`, {});
+        const res = await fetchStorageInventory();
         storageInv.value = {
             orphanBins: (res.orphanBins ?? []) as OrphanBinItem[],
             coverBackups: (res.coverBackups ?? []) as BackupImageItem[],
@@ -369,7 +370,7 @@ async function purgeStorage(kind: 'bin' | 'backup' | 'leftover') {
             : { leftovers: [...selLeftovers.value] };
     storageBusy.value = true;
     try {
-        const res = await postAction(`${API_BASE}/storage/purge`, payload);
+        const res = await purgeStorageApi(payload);
         notify('success', `已清理 ${res.removed ?? 0} 项`, `释放 ${mb(res.freed ?? 0)}`);
     } catch (e) {
         notify('error', '清理失败', String(e));

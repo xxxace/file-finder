@@ -179,12 +179,14 @@ export function createRenameRoutes(deps: RouteDeps): RouteEntry[] {
         if (!folderChanged && innerPairs.length === 0) {
             return sendJson(res, {
                 code: 200,
-                unchanged: true,
-                kind,
-                dir: toFullPath(disk.drive, parentRelPath),
-                name: getFilename(newName),
-                ext: getExt(newName),
-                newName,
+                data: {
+                    unchanged: true,
+                    kind,
+                    dir: toFullPath(disk.drive, parentRelPath),
+                    name: getFilename(newName),
+                    ext: getExt(newName),
+                    newName,
+                },
             });
         }
 
@@ -288,14 +290,16 @@ export function createRenameRoutes(deps: RouteDeps): RouteEntry[] {
 
         return sendJson(res, {
             code: 200,
-            unchanged: false,
-            kind,
-            dir: kind === 'bundle' ? newFullPath : parentFullPath,
-            name: newStem,
-            ext: newExt,
-            newName,
-            isDirectory,
-            innerRenames: renamedMapObj,
+            data: {
+                unchanged: false,
+                kind,
+                dir: kind === 'bundle' ? newFullPath : parentFullPath,
+                name: newStem,
+                ext: newExt,
+                newName,
+                isDirectory,
+                innerRenames: renamedMapObj,
+            },
         });
     }
 

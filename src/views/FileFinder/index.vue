@@ -563,9 +563,10 @@
 import { formatBytes, ancestorsOf, isGridKeyBlocked, ANCHOR_PREFIX } from '@/utils';
 import type { PathCrumb } from '@/utils';
 import type { Component } from 'vue';
-import { API_BASE, apiUrl, postAction } from '@/utils/request';
+import { apiUrl } from '@/utils/request';
 import { fetchAnchorOf, isFolderCached, resolveAnchor as resolveAnchorApi, unCacheFolder } from '@/api/browse';
 import { searchAll } from '@/api/history';
+import { renameItem } from '@/api/system';
 import { useContextMenu } from './useContextMenu';
 import { useFileListPopover } from './useFileListPopover';
 import { useScanFlow, type ScanMode } from './useScanFlow';
@@ -1403,20 +1404,13 @@ const submitRename = async () => {
 
     renameModal.value.saving = true;
     try {
-        const res = await postAction(`${API_BASE}/renameItem`, {
+        const res = await renameItem({
             path: targetPath,
             newName: nextName,
             kind,
             syncInner,
             coverName: oldCoverDiskName,
-        }) as {
-            dir: string;
-            name: string;
-            ext: string;
-            newName: string;
-            unchanged?: boolean;
-            innerRenames?: Record<string, string>;
-        };
+        });
 
         if (!res?.unchanged) {
             const oldKey = keyOf(item);

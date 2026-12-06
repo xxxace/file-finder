@@ -44,9 +44,11 @@ export function createDataDirRoutes(deps: DataDirRouteDeps): DataDirRoute[] {
         const defaultDir = path.resolve(DEFAULT_USER_BASE_PATH);
         return sendJson(res, {
             code: 200,
-            currentDir,
-            defaultDir,
-            isDefault: sameFsPath(currentDir, defaultDir),
+            data: {
+                currentDir,
+                defaultDir,
+                isDefault: sameFsPath(currentDir, defaultDir),
+            },
         });
     }
 
@@ -126,8 +128,10 @@ export function createDataDirRoutes(deps: DataDirRouteDeps): DataDirRoute[] {
 
         return sendJson(res, {
             code: 200,
-            targetDir: dest,
-            cleanupWarnings,
+            data: {
+                targetDir: dest,
+                cleanupWarnings,
+            },
         });
     }
 

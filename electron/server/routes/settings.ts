@@ -50,18 +50,22 @@ export function createSettingsRoutes(deps: SettingsRouteDeps): RouteEntry[] {
             setConfiguredPort(nextPort);
             return sendJson(res, {
                 code: 200,
-                configuredPort: nextPort,
-                activePort: state.activePort,
-                fallbackFrom: state.fallbackFrom,
-                restartRequired: nextPort !== null ? nextPort !== state.activePort : false,
+                data: {
+                    configuredPort: nextPort,
+                    activePort: state.activePort,
+                    fallbackFrom: state.fallbackFrom,
+                    restartRequired: nextPort !== null ? nextPort !== state.activePort : false,
+                },
             });
         }
 
         return sendJson(res, {
             code: 200,
-            configuredPort: state.configuredPort,
-            activePort: state.activePort,
-            fallbackFrom: state.fallbackFrom,
+            data: {
+                configuredPort: state.configuredPort,
+                activePort: state.activePort,
+                fallbackFrom: state.fallbackFrom,
+            },
         });
     }
 

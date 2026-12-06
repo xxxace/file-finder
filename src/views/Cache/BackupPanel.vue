@@ -89,7 +89,7 @@ import { ArchiveOutline, CloudDownloadOutline, FolderOpenOutline, GitMergeOutlin
 import useNotify from '@/hooks/useNotify';
 import useConfirm from '@/hooks/useConfirm';
 import { refreshIndex } from '@/views/FileFinder/playlist';
-import { API_BASE, getAction, postAction } from '@/utils/request';
+import { backupToFile, fetchImportProgress, mergeCacheFromFile, restoreFromFile } from '@/api/system';
 import { markDataChanged } from '@/utils/dataFresh';
 
 const emit = defineEmits<{ migrated: [] }>();
@@ -159,7 +159,7 @@ const stopPolling = () => {
 
 const pollProgress = async () => {
     try {
-        const res = await getAction(API_BASE + '/importProgress') as { progress?: ImportProgress };
+        const res = await fetchImportProgress();
         if (res?.progress) importProgress.value = res.progress;
     } catch {
         // 轮询失败不该打断导入本身；下一拍再试
@@ -195,9 +195,7 @@ const handleBackupToFile = async () => {
     // n-button 的 `loading` 自带禁用 ⇒ 不用另写 `:disabled`，也就不会出现「转着圈还能再点一次」
     backupLoading.value = true;
     try {
-        const res = await postAction(API_BASE + '/backupToFile', { path: file, includePreviews: includePreviews.value }) as {
-            manifest?: { warnings?: string[] };
-        };
+        const res = await backupToFile(file, includePreviews.value);
         // 附属数据容错时包里会缺东西 ⇒ 必须说出来，不能只报"已备份"（否则用户以为完整）
         const warnings = res?.manifest?.warnings ?? [];
         if (warnings.length) {
@@ -258,11 +256,7 @@ const onRestoreFromFile = async (file: string) => {
     importProgress.value = { active: true, phase: 'reading', done: 0, total: 0 };
     startPolling();
     try {
-        const r = await postAction(API_BASE + '/restoreFromFile', { path: file }) as {
-            playlists?: number; playlistItems?: number; siteRules?: number;
-            library?: { works: number; actors: number };
-            libraryError?: string;
-        };
+        const r = await restoreFromFile(file);
         const parts: string[] = [];
         if (r?.library) {
             parts.push(`并入 ${r.library.works} 部作品 / ${r.library.actors} 个演员`);
@@ -318,7 +312,7 @@ const handleMergeCache = async () => {
     importProgress.value = { active: true, phase: 'reading', done: 0, total: 0 };
     startPolling();
     try {
-        result = await postAction(API_BASE + '/mergeCache', { path: file });
+        result = await mergeCacheFromFile(file);
     } catch (err) {
         notify('error', '合并失败', `${err}`)
     } finally {
