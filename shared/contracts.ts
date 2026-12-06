@@ -138,3 +138,8 @@ export interface CardSnapshot {
     thumb?: string;
     files?: { name: string; size: number }[];
 }
+
+export const GENERIC_COVER_NAMES: readonly string[] = [
+    'cover', 'folder', 'front', 'avatar', 'thumb', 'thumbnail',
+    'poster', 'default', 'preview', 'fanart', 'back', 'cd', 'disc',
+];

@@ -25,10 +25,9 @@ export const PERSON_COVER_FILES = ['avatar.jpg', 'avatar.webp'] as const;
 export const CATEGORY_COVER_FILES = ['cover.jpg', 'cover.webp'] as const;
 export const DIR_COVER_FILES = ['avatar.jpg', 'cover.jpg', 'avatar.webp', 'cover.webp'];
 
-export const GENERIC_COVER_NAMES: readonly string[] = [
-    'cover', 'folder', 'front', 'avatar', 'thumb', 'thumbnail',
-    'poster', 'default', 'preview', 'fanart', 'back', 'cd', 'disc',
-];
+import { GENERIC_COVER_NAMES } from '../../../shared/contracts';
+
+export { GENERIC_COVER_NAMES };
 
 /** 分类目录封面文件名对应的目录角色 */
 export function classifyDirCoverName(filename: string): 'person' | 'category' | null {

@@ -1,3 +1,5 @@
+import { GENERIC_COVER_NAMES as SHARED_GENERIC_COVER_NAMES } from '../../../shared/contracts';
+
 export interface TunnelCover {
     id: string;
     title: string;
@@ -7,10 +9,7 @@ export interface TunnelCover {
     raw?: any;
 }
 
-const GENERIC_COVER_NAMES = new Set([
-    'cover', 'folder', 'front', 'avatar', 'thumb', 'thumbnail',
-    'poster', 'default', 'preview', 'fanart', 'back', 'cd', 'disc',
-]);
+const GENERIC_COVER_NAMES = new Set(SHARED_GENERIC_COVER_NAMES);
 
 export function workKeyOf(item: { title?: string; name?: string; dir?: string; raw?: any }): string {
     const rawName = (item.title || item.name || item.raw?.name || '').trim();
