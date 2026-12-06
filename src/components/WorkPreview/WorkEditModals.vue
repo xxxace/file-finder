@@ -17,7 +17,7 @@
 
 <script setup lang="ts">
 import ActorAssignModal from '@/views/Actors/ActorAssignModal.vue';
-import type { WorkDetailRow } from '@/views/Actors/libraryApi';
+import type { WorkDetailRow } from '@/api/library';
 import WorkMetaEditModal from './WorkMetaEditModal.vue';
 
 defineProps<{

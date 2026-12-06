@@ -86,8 +86,8 @@ import { NDrawer, NDrawerContent } from 'naive-ui';
 import useNotify from '@/hooks/useNotify';
 import TaskPanel from '../FileFinder/assistant/TaskPanel.vue';
 import { classifyRow } from '../FileFinder/assistant/taskModel';
-import { startAvatarChallenge } from './libraryApi';
-import type { AvatarFillJobSnapshot } from './libraryApi';
+import { startAvatarChallenge } from '@/api/library';
+import type { AvatarFillJobSnapshot } from '@/api/library';
 
 const props = defineProps<{
     show: boolean;

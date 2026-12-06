@@ -398,7 +398,7 @@ import {
     splitActorAliasApi, setActorAvatarApi, setActorAvatarSkipApi, setActorWallHiddenApi,
     unlinkWorkActorApi,
     type ActorDetailRow, type ActorWorkRow, type AvatarCandidateRow, type WorkLocationRow,
-} from './libraryApi';
+} from '@/api/library';
 
 const props = defineProps<{
     actorId: string;

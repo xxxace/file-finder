@@ -6,7 +6,7 @@
  */
 import defaultAvatar from '@/assets/avatar-default.webp';
 import { thumbUrl } from '@/utils/thumb';
-import type { ActorSummaryRow } from './libraryApi';
+import type { ActorSummaryRow } from '@/api/library';
 
 export const DEFAULT_AVATAR_URL = defaultAvatar;
 

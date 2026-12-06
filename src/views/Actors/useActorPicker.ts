@@ -9,7 +9,7 @@
  */
 import { computed, h, ref } from 'vue';
 import { thumbUrl } from '@/utils/thumb';
-import { fetchActors, type ActorSummaryRow } from './libraryApi';
+import { fetchActors, type ActorSummaryRow } from '@/api/library';
 import { buildIndex, matchIndex, type IndexedActor } from './actorSearch';
 
 export interface AssignOption {

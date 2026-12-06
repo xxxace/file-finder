@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue';
-import { fetchWorkDetail, type WorkDetailRow } from '@/views/Actors/libraryApi';
+import { fetchWorkDetail, type WorkDetailRow } from '@/api/library';
 
 /**
  * 作品详情浮层的会话状态（文件视图与演员详情共用）：

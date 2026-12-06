@@ -118,7 +118,7 @@ import useNotify from '@/hooks/useNotify';
 import { thumbUrl } from '@/utils/thumb';
 import {
     assignWorkActors, unlinkWorkActorApi, type MissingActorWorkRow,
-} from './libraryApi';
+} from '@/api/library';
 import { renderActorOption, useActorPicker } from './useActorPicker';
 import { useAssignSelection } from './useAssignSelection';
 

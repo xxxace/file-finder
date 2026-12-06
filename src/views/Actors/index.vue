@@ -255,7 +255,7 @@ import {
     fetchMissingActorWorks, fetchWorksNotInLibrary, fillActorAvatars, setActorAvatarSkipApi,
     setActorWallHiddenApi, type ActorDetailRow, type ActorSummaryRow, type AvatarFillJobSnapshot,
     type MissingActorWorkRow, type NotInLibraryRow,
-} from './libraryApi';
+} from '@/api/library';
 
 const notify = useNotify();
 const route = useRoute();

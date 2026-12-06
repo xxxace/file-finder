@@ -91,7 +91,7 @@ import { LockClosedOutline, LockOpenOutline } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
 import {
     createWorkMetaApi, updateWorkMetaApi, type WorkDetailRow, type WorkMetaField,
-} from '@/views/Actors/libraryApi';
+} from '@/api/library';
 import { ACTOR_EDIT_MODAL_WIDTH, META_MODAL_CHROME } from '@/views/Actors/metaModal';
 import { durationLabel } from './durationLabel';
 

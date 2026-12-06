@@ -588,8 +588,8 @@ import WorkPreviewOverlay from '@/components/WorkPreview/WorkPreviewOverlay.vue'
 import WorkDetailOverlay from '@/components/WorkPreview/WorkDetailOverlay.vue';
 import WorkEditModals from '@/components/WorkPreview/WorkEditModals.vue';
 import { useWorkDetailSession } from '@/components/WorkPreview/useWorkDetailSession';
-import { fetchWorkByPath } from '@/views/Actors/libraryApi';
-import type { WorkDetailRow } from '@/views/Actors/libraryApi';
+import { fetchWorkByPath } from '@/api/library';
+import type { WorkDetailRow } from '@/api/library';
 import { useGridCursor } from './useGridCursor';
 import GridDensityMenu from './GridDensityMenu.vue';
 import GalaxyLoadingBar from '@/components/GalaxyLoadingBar/index.vue';

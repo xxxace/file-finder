@@ -109,7 +109,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         const rows = listActors({ q, minWorks: onlyWithWorks ? 1 : 0, scope });
         sendJson(res, {
             code: 200,
-            actors: rows.map(a => ({ ...a, avatarThumb: avatarThumbOf(a.avatarSig) })),
+            data: { actors: rows.map(a => ({ ...a, avatarThumb: avatarThumbOf(a.avatarSig) })) },
         });
     }
 
@@ -132,19 +132,21 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         const mediaMap = await resolveWorkMediaFromCache(keys, locations, roots);
         sendJson(res, {
             code: 200,
-            actor: {
-                ...detail,
-                avatarThumb: avatarThumbOf(detail.avatarSig),
-                works: detail.works.map(w => {
-                    const media = mediaMap.get(w.workKey);
-                    return {
-                        ...w,
-                        coverThumb: media?.coverThumb ?? null,
-                        coverPreview: media?.coverPreview ?? null,
-                        playPath: media?.playPath ?? null,
-                        locations: (locations.get(w.workKey) ?? []).map(l => withLabel(l as WorkLocationRecord, roots, labels)),
-                    };
-                }),
+            data: {
+                actor: {
+                    ...detail,
+                    avatarThumb: avatarThumbOf(detail.avatarSig),
+                    works: detail.works.map(w => {
+                        const media = mediaMap.get(w.workKey);
+                        return {
+                            ...w,
+                            coverThumb: media?.coverThumb ?? null,
+                            coverPreview: media?.coverPreview ?? null,
+                            playPath: media?.playPath ?? null,
+                            locations: (locations.get(w.workKey) ?? []).map(l => withLabel(l as WorkLocationRecord, roots, labels)),
+                        };
+                    }),
+                },
             },
         });
     }
@@ -162,7 +164,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             return;
         }
         const result = await mergeActors(fromId, toId);
-        sendJson(res, { code: 200, ...result, actor: getActorDetail(toId) });
+        sendJson(res, { code: 200, data: { ...result, actor: getActorDetail(toId) } });
     }
 
     async function importAliases(req: ReqLike, res: http.ServerResponse) {
@@ -184,7 +186,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             }
             validPairs.push({ canonical: rec.canonical, alias: rec.alias });
         }
-        sendJson(res, { code: 200, ...(await importActorAliases(validPairs)) });
+        sendJson(res, { code: 200, data: await importActorAliases(validPairs) });
     }
 
     /**
@@ -213,10 +215,13 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
                 .filter(a => !a.avatarSkip && (body.includeExisting || !a.avatarSig))
                 .map(a => a.actorId);
         if (!ids.length) {
-            sendJson(res, { code: 200, jobId: null, total: 0, message: '没有需要补头像的演员' });
+            sendJson(res, { code: 200, data: { jobId: null, total: 0, message: '没有需要补头像的演员' } });
             return;
         }
-        sendJson(res, { code: 200, ...(await startAvatarFillJob(ids, deps.dataDir, { forceRefresh: body.includeExisting === true })) });
+        sendJson(res, {
+            code: 200,
+            data: await startAvatarFillJob(ids, deps.dataDir, { forceRefresh: body.includeExisting === true }),
+        });
     }
 
     async function work(req: ReqLike, res: http.ServerResponse) {
@@ -244,17 +249,19 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         const detail = getWorkDetail(workKey);
         if (!detail) {
             // 没入库不是错误：预览层据此走"纯图片"那条干净路径
-            sendJson(res, { code: 200, work: null });
+            sendJson(res, { code: 200, data: { work: null } });
             return;
         }
         const [roots, labels] = await Promise.all([getRoots(), readLabels()]);
         // `getWorkDetail` 里的位置已经是派生的，不用再对账（重算本身就是自愈）
         sendJson(res, {
             code: 200,
-            work: {
-                ...detail,
-                actors: detail.actors.map(a => ({ ...a, avatarThumb: avatarThumbOf(a.avatarSig) })),
-                locations: detail.locations.map(l => withLabel(l, roots, labels)),
+            data: {
+                work: {
+                    ...detail,
+                    actors: detail.actors.map(a => ({ ...a, avatarThumb: avatarThumbOf(a.avatarSig) })),
+                    locations: detail.locations.map(l => withLabel(l, roots, labels)),
+                },
             },
         });
     }
@@ -268,11 +275,13 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         const media = await resolveWorkMediaFromCache(rows.map(r => r.workKey), locations, roots);
         sendJson(res, {
             code: 200,
-            works: rows.map(r => ({
-                ...r,
-                coverThumb: media.get(r.workKey)?.coverThumb ?? null,
-                locations: (locations.get(r.workKey) ?? []).map(l => withLabel(l as WorkLocationRecord, roots, labels)),
-            })),
+            data: {
+                works: rows.map(r => ({
+                    ...r,
+                    coverThumb: media.get(r.workKey)?.coverThumb ?? null,
+                    locations: (locations.get(r.workKey) ?? []).map(l => withLabel(l as WorkLocationRecord, roots, labels)),
+                })),
+            },
         });
     }
 
@@ -294,7 +303,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         const actorIds = (body.actorIds ?? []).filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
         const newActorNames = (body.newActorNames ?? []).filter((x): x is string => typeof x === 'string' && x.trim().length > 0);
         const ids = await assignManualActors(workKey, actorIds, newActorNames);
-        sendJson(res, { code: 200, actorIds: ids, work: getWorkDetail(workKey) });
+        sendJson(res, { code: 200, data: { actorIds: ids, work: getWorkDetail(workKey) } });
     }
 
     async function updateGender(req: ReqLike, res: http.ServerResponse) {
@@ -304,7 +313,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             return;
         }
         await setActorGender(body.actorId, body.gender);
-        sendJson(res, { code: 200, ok: true });
+        sendJson(res, { code: 200, data: { ok: true } });
     }
 
     /**
@@ -323,7 +332,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             return;
         }
         await setActorWallHidden(body.actorId, body.hidden, body.gender);
-        sendJson(res, { code: 200, ok: true, onWall: !body.hidden });
+        sendJson(res, { code: 200, data: { ok: true, onWall: !body.hidden } });
     }
 
     async function setManualAvatar(req: ReqLike, res: http.ServerResponse) {
@@ -336,7 +345,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         }
         if (body.clear) {
             await updateActorAvatar(body.actorId, { avatarUrl: null, avatarSig: null, avatarSource: null });
-            sendJson(res, { code: 200, sig: null, avatarThumb: null });
+            sendJson(res, { code: 200, data: { sig: null, avatarThumb: null } });
             return;
         }
         if (body.sig) {
@@ -345,7 +354,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
                 sendJson(res, { code: 400, error: '这张头像不在「用过的头像」里' }, 400);
                 return;
             }
-            sendJson(res, { code: 200, sig: body.sig, avatarThumb: avatarThumbOf(body.sig) });
+            sendJson(res, { code: 200, data: { sig: body.sig, avatarThumb: avatarThumbOf(body.sig) } });
             return;
         }
         let sig: string | null = null;
@@ -380,7 +389,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             sig = fetched.sig;
             await updateActorAvatar(body.actorId, { avatarUrl: body.url, avatarSig: sig, avatarSource: 'manual' });
         }
-        sendJson(res, { code: 200, sig, avatarThumb: avatarThumbOf(sig) });
+        sendJson(res, { code: 200, data: { sig, avatarThumb: avatarThumbOf(sig) } });
     }
 
     /** 标记 / 撤销「抓不到头像」：全量补不再带上她，前端显示内置占位图 */
@@ -391,12 +400,12 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             return;
         }
         await setActorAvatarSkip(body.actorId, body.skip);
-        sendJson(res, { code: 200, ok: true });
+        sendJson(res, { code: 200, data: { ok: true } });
     }
 
     async function clearAllAvatars(_req: ReqLike, res: http.ServerResponse) {
         const cleared = await clearAllActorAvatars();
-        sendJson(res, { code: 200, cleared });
+        sendJson(res, { code: 200, data: { cleared } });
     }
 
     async function unlinkActorWork(req: ReqLike, res: http.ServerResponse) {
@@ -406,7 +415,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             return;
         }
         await unlinkWorkActor(body.workKey, body.actorId);
-        sendJson(res, { code: 200, ok: true });
+        sendJson(res, { code: 200, data: { ok: true } });
     }
 
     async function deleteActorAlias(req: ReqLike, res: http.ServerResponse) {
@@ -416,7 +425,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             return;
         }
         await removeActorAlias(body.actorId, body.aliasNorm);
-        sendJson(res, { code: 200, ok: true });
+        sendJson(res, { code: 200, data: { ok: true } });
     }
 
     /**
@@ -439,7 +448,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             }, 409);
             return;
         }
-        sendJson(res, { code: 200, ok: true });
+        sendJson(res, { code: 200, data: { ok: true } });
     }
 
     /** 这人用过的头像（合并带过来的也在里面）。界面在「更换头像」里给一排缩略图。 */
@@ -450,7 +459,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             return;
         }
         const list = listAvatarCandidates(id).map(c => ({ ...c, avatarThumb: avatarThumbOf(c.sig) }));
-        sendJson(res, { code: 200, candidates: list });
+        sendJson(res, { code: 200, data: { candidates: list } });
     }
 
     /** 合并的逆操作：按 `actor_merges` 的账把一个别名拆回独立演员（作品一起还回去）。 */
@@ -465,7 +474,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             sendJson(res, { code: 404, error: '这条别名不是合并来的 —— 拆不出独立演员，可以直接移除' }, 404);
             return;
         }
-        sendJson(res, { code: 200, ...out });
+        sendJson(res, { code: 200, data: out });
     }
 
     /**
@@ -484,7 +493,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             sendJson(res, { code: 404, error: '库里没有这部作品（可能已被清过）' }, 404);
             return;
         }
-        sendJson(res, { code: 200, removed });
+        sendJson(res, { code: 200, data: { removed } });
     }
 
     /**
@@ -565,10 +574,12 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         }
         sendJson(res, {
             code: 200,
-            actorId: out.actorId,
-            canonicalName: out.canonicalName,
-            created: out.created,
-            ...(avatarFailed ? { avatarFailed: true } : {}),
+            data: {
+                actorId: out.actorId,
+                canonicalName: out.canonicalName,
+                created: out.created,
+                ...(avatarFailed ? { avatarFailed: true } : {}),
+            },
         });
     }
 
@@ -635,7 +646,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         }
         // 只回 workKey 与"哪些字段被锁了"。作品本体不走这里 —— 前端统一用 `/library/work` 取，
         // 那条路会顺带补 avatarThumb 与位置地址（两份形状迟早漂）。
-        sendJson(res, { code: 200, workKey: key, manualFields: out.manualFields });
+        sendJson(res, { code: 200, data: { workKey: key, manualFields: out.manualFields } });
     }
 
     return [
@@ -675,11 +686,13 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             const mediaMap = await resolveWorkMediaFromCache(keys, locations, roots);
             sendJson(res, {
                 code: 200,
-                works: keys.map(workKey => ({
-                    workKey,
-                    coverThumb: mediaMap.get(workKey)?.coverThumb ?? null,
-                    locations: (locations.get(workKey) ?? []).map(l => withLabel(l as WorkLocationRecord, roots, labels)),
-                })),
+                data: {
+                    works: keys.map(workKey => ({
+                        workKey,
+                        coverThumb: mediaMap.get(workKey)?.coverThumb ?? null,
+                        locations: (locations.get(workKey) ?? []).map(l => withLabel(l as WorkLocationRecord, roots, labels)),
+                    })),
+                },
             });
         }],
         ['/library/works/missing-actors', (req, res) => {

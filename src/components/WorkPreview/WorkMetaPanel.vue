@@ -121,7 +121,7 @@ import { AddOutline, CreateOutline, FemaleOutline, MaleOutline } from '@vicons/i
 import useNotify from '@/hooks/useNotify';
 import { thumbUrl } from '@/utils/thumb';
 import { durationLabel } from './durationLabel';
-import type { WorkDetailRow, WorkLocationRow } from '@/views/Actors/libraryApi';
+import type { WorkDetailRow, WorkLocationRow } from '@/api/library';
 
 const props = defineProps<{
     work: WorkDetailRow | null;

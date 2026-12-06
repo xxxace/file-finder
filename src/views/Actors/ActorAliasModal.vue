@@ -90,7 +90,7 @@ import { buildIndex, matchIndex } from './actorSearch';
 import { META_MODAL_CHROME, META_MODAL_WIDTH } from './metaModal';
 import {
     addActorAliasApi, fetchActors, mergeActorsApi, type ActorDetailRow, type ActorSummaryRow,
-} from './libraryApi';
+} from '@/api/library';
 
 const props = defineProps<{ show: boolean; actorId: string; actorName: string }>();
 const emit = defineEmits<{ 'update:show': [boolean]; merged: [ActorDetailRow | null] }>();

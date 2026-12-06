@@ -105,14 +105,14 @@ test('/library/actors 支持按名字/别名搜索，并下发头像缩略图键
         });
         const all = await call('GET', '/library/actors');
         assert.equal(all.body.code, 200);
-        assert.equal(all.body.actors.length >= 1, true);
+        assert.equal(all.body.data.actors.length >= 1, true);
 
         // 显式导入的别名也要能搜到同一位（不依赖内置种子表里恰好有哪几组）
         await importActorAliases([{ canonical: '演员乙', alias: '乙乙别名' }]);
         const byAlias = await call('GET', '/library/actors', { q: '乙乙别名' });
-        assert.equal(byAlias.body.actors.length, 1);
-        assert.equal(byAlias.body.actors[0].canonicalName, '演员乙');
-        assert.equal(byAlias.body.actors[0].avatarThumb, null, '还没头像 ⇒ null，前端回落占位');
+        assert.equal(byAlias.body.data.actors.length, 1);
+        assert.equal(byAlias.body.data.actors[0].canonicalName, '演员乙');
+        assert.equal(byAlias.body.data.actors[0].avatarThumb, null, '还没头像 ⇒ null，前端回落占位');
     });
 });
 
@@ -141,7 +141,7 @@ test('/library/actor 返回离线锚点路径与跨盘作品', async () => {
         const actorId = getWorkDetail('TST-910')!.actors[0].actorId;
         const res = await call('GET', '/library/actor', { id: actorId });
         assert.equal(res.body.code, 200);
-        const works = res.body.actor.works as Array<{ workKey: string; locations: Array<{ path: string; online: boolean }> }>;
+        const works = res.body.data.actor.works as Array<{ workKey: string; locations: Array<{ path: string; online: boolean }> }>;
         assert.equal(works.length, 3);
 
         const byKey = new Map(works.map(w => [w.workKey, w.locations[0]]));
@@ -166,11 +166,11 @@ test('/library/actors/merge 把两个演员收成一个，作品与别名一起�
 
         const res = await call('POST', '/library/actors/merge', {}, { fromActorId: from, toActorId: to });
         assert.equal(res.body.code, 200);
-        assert.equal(res.body.movedWorks, 1);
-        assert.ok(res.body.addedAliases >= 1);
+        assert.equal(res.body.data.movedWorks, 1);
+        assert.ok(res.body.data.addedAliases >= 1);
         assert.equal(getActorDetail(from), null);
         assert.equal(getWorkDetail('TST-600')!.actors[0].actorId, to);
-        assert.ok(res.body.actor.aliases.some((a: any) => a.aliasRaw === '旧艺名'));
+        assert.ok(res.body.data.actor.aliases.some((a: any) => a.aliasRaw === '旧艺名'));
     });
 });
 
@@ -181,17 +181,17 @@ test('/library/work/actors 绑定手动演员后，该片从「待分配」里�
             workKey: 'TST-500', title: '没演员', actors: [], metaSource: 'javbus', markMetaComplete: true,
         });
         const before = await call('GET', '/library/works/missing-actors');
-        assert.deepEqual(before.body.works.map((w: any) => w.workKey), ['TST-500']);
+        assert.deepEqual(before.body.data.works.map((w: any) => w.workKey), ['TST-500']);
 
         const res = await call('POST', '/library/work/actors', {}, {
             workKey: 'TST-500', newActorNames: ['临时演员'],
         });
         assert.equal(res.body.code, 200);
-        assert.equal(res.body.actorIds.length, 1);
-        assert.equal(res.body.work.actors[0].canonicalName, '临时演员');
+        assert.equal(res.body.data.actorIds.length, 1);
+        assert.equal(res.body.data.work.actors[0].canonicalName, '临时演员');
 
         const after = await call('GET', '/library/works/missing-actors');
-        assert.equal(after.body.works.length, 0);
+        assert.equal(after.body.data.works.length, 0);
     });
 });
 
@@ -204,30 +204,30 @@ test('/library/work 支持按 key 与按 (serial, relPath) 两种定位；没入
         await seedLocations([cacheDoc('AAA11111', 'a', ['a/TST-950'], ['TST-950'])]);
 
         const byKey = await call('GET', '/library/work', { key: 'TST-950' });
-        assert.equal(byKey.body.work.workKey, 'TST-950');
-        assert.equal(byKey.body.work.locations[0].path, 'H:/a/TST-950');
+        assert.equal(byKey.body.data.work.workKey, 'TST-950');
+        assert.equal(byKey.body.data.work.locations[0].path, 'H:/a/TST-950');
 
         const byLocation = await call('GET', '/library/work', { serial: 'AAA11111', relPath: 'a/TST-950' });
-        assert.equal(byLocation.body.work.workKey, 'TST-950');
+        assert.equal(byLocation.body.data.work.workKey, 'TST-950');
 
         // 渲染层手上是**绝对路径**（在线盘）或**只读锚点**（离线盘），不是盘内相对路径。
         // 2026-11-28 之前这里直接拿原串比对 ⇒ 预览资料栏永远是空的（点卡进不到详情）。
         const byFullPath = await call('GET', '/library/work', { serial: 'AAA11111', relPath: 'H:/a/TST-950' });
-        assert.equal(byFullPath.body.work?.workKey, 'TST-950', '绝对路径要能定位到');
+        assert.equal(byFullPath.body.data.work?.workKey, 'TST-950', '绝对路径要能定位到');
         const byAnchor = await call('GET', '/library/work', { serial: 'AAA11111', relPath: '#AAA11111/a/TST-950' });
-        assert.equal(byAnchor.body.work?.workKey, 'TST-950', '只读锚点要能定位到');
+        assert.equal(byAnchor.body.data.work?.workKey, 'TST-950', '只读锚点要能定位到');
 
         // 前端**只传完整路径**（不猜 serial）—— 盘符换 serial 由服务端用盘表做
         const byDiskPath = await call('GET', '/library/work', { path: 'H:/a/TST-950' });
-        assert.equal(byDiskPath.body.work?.workKey, 'TST-950', '只给 ?path= 也要能定位');
+        assert.equal(byDiskPath.body.data.work?.workKey, 'TST-950', '只给 ?path= 也要能定位');
         const byAnchorPath = await call('GET', '/library/work', { path: '#AAA11111/a/TST-950' });
-        assert.equal(byAnchorPath.body.work?.workKey, 'TST-950', '只给锚点 ?path= 也要能定位');
+        assert.equal(byAnchorPath.body.data.work?.workKey, 'TST-950', '只给锚点 ?path= 也要能定位');
         const byUnknownRoot = await call('GET', '/library/work', { path: 'Z:/a/TST-950' });
         assert.equal(byUnknownRoot.body.code, 400, '盘表里没有的盘符 ⇒ 定位不到（不是崩）');
 
         const notInLibrary = await call('GET', '/library/work', { key: 'NOPE-1' });
         assert.equal(notInLibrary.body.code, 200);
-        assert.equal(notInLibrary.body.work, null, '没入库不是错误，预览层据此走纯图片路径');
+        assert.equal(notInLibrary.body.data.work, null, '没入库不是错误，预览层据此走纯图片路径');
     });
 });
 
@@ -254,31 +254,31 @@ test('/library/work 按番号跨盘共享：位置只在盘 A，盘 B / 盘 C �
         ]);
 
         const onA = await call('GET', '/library/work', { path: 'H:/videos/演员/TST-101' });
-        assert.equal(onA.body.work?.workKey, 'TST-101');
+        assert.equal(onA.body.data.work?.workKey, 'TST-101');
 
         const onB = await call('GET', '/library/work', { path: 'G:/temp/演员/TST-101' });
-        assert.equal(onB.body.work?.workKey, 'TST-101', '盘 B 没登记位置，也要共享到资料');
+        assert.equal(onB.body.data.work?.workKey, 'TST-101', '盘 B 没登记位置，也要共享到资料');
 
         const onC = await call('GET', '/library/work', { path: 'I:/新建/演员/TST-101' });
-        assert.equal(onC.body.work?.workKey, 'TST-101', '盘 C 同上');
+        assert.equal(onC.body.data.work?.workKey, 'TST-101', '盘 C 同上');
 
         // 用户点的常常是作品目录里那张封面图 ⇒ 逐级解析要落到作品目录
         const onCover = await call('GET', '/library/work', { path: 'G:/temp/演员/TST-101/TST-101.jpg' });
-        assert.equal(onCover.body.work?.workKey, 'TST-101', '封面图路径也要能认到作品');
+        assert.equal(onCover.body.data.work?.workKey, 'TST-101', '封面图路径也要能认到作品');
 
         // `?serial&relPath` 与 `?path=` 两条路不许一宽一窄
         const bySerial = await call('GET', '/library/work', { serial: 'BBB22222', relPath: 'temp/演员/TST-101' });
-        assert.equal(bySerial.body.work?.workKey, 'TST-101');
+        assert.equal(bySerial.body.data.work?.workKey, 'TST-101');
 
         // 反例① 目录名不像番号（演员目录）⇒ 不许猜
         const notCode = await call('GET', '/library/work', { path: 'G:/temp/演员' });
         assert.equal(notCode.body.code, 400, '认不出番号 ⇒ 定位不到（与改动前一致）');
-        assert.equal(notCode.body.work, undefined);
+        assert.equal(notCode.body.data, undefined);
 
         // 反例② 番号没入库 ⇒ 维持原行为，不凭空造资料
         const unknownCode = await call('GET', '/library/work', { path: 'G:/temp/演员/TST-999' });
         assert.equal(unknownCode.body.code, 400, '库里没这个番号就定位不到（与改动前一致）');
-        assert.equal(unknownCode.body.work, undefined);
+        assert.equal(unknownCode.body.data, undefined);
     });
 });
 
@@ -308,7 +308,7 @@ test('按番号兜底只读：打开盘 B 不得改掉盘 A 的位置；盘内�
         ]);
 
         const onB = await call('GET', '/library/work', { path: 'G:/temp/演员/TST-102' });
-        assert.equal(onB.body.work?.workKey, 'TST-102');
+        assert.equal(onB.body.data.work?.workKey, 'TST-102');
         assert.deepEqual(
             locRows('TST-102').sort(),
             ['AAA11111:videos/演员/TST-102', 'BBB22222:temp/演员/TST-102'],
@@ -343,8 +343,8 @@ test('/library/actors/avatars/fill 没头像的演员会起任务（本模块不
         resolveOrCreateActor(null, { name: '缺头像的人' });
         const res = await call('POST', '/library/actors/avatars/fill', {}, {});
         assert.equal(res.body.code, 200);
-        assert.equal(res.body.total >= 1, true);
-        assert.ok(res.body.jobId, '应当返回任务 id 供前端轮询');
+        assert.equal(res.body.data.total >= 1, true);
+        assert.ok(res.body.data.jobId, '应当返回任务 id 供前端轮询');
     });
 });
 
@@ -372,21 +372,21 @@ test('/library/actor/wall-hidden：移出与恢复互逆，墙上与已移出正
         // 库里带内置种子演员 ⇒ 断言只看这一部片的三个名字，不跟种子表比
         const MINE = new Set(['女方甲', '女方乙', '男方丙']);
         const mineOf = (res: any): string[] =>
-            (res.body.actors as any[]).map(a => a.canonicalName).filter((n: string) => MINE.has(n));
+            (res.body.data.actors as any[]).map(a => a.canonicalName).filter((n: string) => MINE.has(n));
 
         // ① 默认：男演员不上墙
         assert.deepEqual(mineOf(await call('GET', '/library/actors')).sort(), ['女方乙', '女方甲']);
         const hidden0 = await call('GET', '/library/actors', { scope: 'hidden' });
         assert.deepEqual(mineOf(hidden0), ['男方丙']);
-        assert.equal(hidden0.body.actors.find((a: any) => a.canonicalName === '男方丙').onWall, false,
+        assert.equal(hidden0.body.data.actors.find((a: any) => a.canonicalName === '男方丙').onWall, false,
             '抓来的男演员同样算"不在墙上"');
 
         // ② 标为女演员并移出：一次请求落两个事实
         const hide = await call('POST', '/library/actor/wall-hidden', {}, { actorId: idOf('女方乙'), hidden: true, gender: 'female' });
         assert.equal(hide.body.code, 200);
         const detail = await call('GET', '/library/actor', { id: idOf('女方乙') });
-        assert.equal(detail.body.actor.gender, 'female');
-        assert.equal(detail.body.actor.onWall, false);
+        assert.equal(detail.body.data.actor.gender, 'female');
+        assert.equal(detail.body.data.actor.onWall, false);
 
         assert.deepEqual(mineOf(await call('GET', '/library/actors', { scope: 'hidden' })), ['女方乙', '男方丙'],
             '手动移出的排在抓来的男演员前面');
@@ -394,8 +394,8 @@ test('/library/actor/wall-hidden：移出与恢复互逆，墙上与已移出正
         // ③ 恢复男演员：一并撤掉男性标记，否则他站在墙上却仍被排除
         await call('POST', '/library/actor/wall-hidden', {}, { actorId: idOf('男方丙'), hidden: false });
         const male = await call('GET', '/library/actor', { id: idOf('男方丙') });
-        assert.equal(male.body.actor.gender, 'unknown');
-        assert.equal(male.body.actor.onWall, true);
+        assert.equal(male.body.data.actor.gender, 'unknown');
+        assert.equal(male.body.data.actor.onWall, true);
 
         // ①（再验一次）两边加起来正好是这三个人，且不重叠
         const wallNames = mineOf(await call('GET', '/library/actors')).sort();
@@ -421,7 +421,7 @@ test('POST /library/actor/profile：缺省 aliases/gender 保留原值、标签�
             bio: { tags: ['标签一', '标签二'] },
         });
         assert.equal(createRes.body.code, 200);
-        const id = createRes.body.actorId;
+        const id = createRes.body.data.actorId;
 
         // 编辑仅改名，不传 aliases 与 gender ⇒ 不能清空已有别名，也不能把 gender 覆盖成 unknown
         const editRes = await call('POST', '/library/actor/profile', {}, {
@@ -449,7 +449,7 @@ test('GET /library/works/not-in-library + POST /library/work/meta + unlink 完�
         ]);
 
         const list0 = await call('GET', '/library/works/not-in-library');
-        assert.deepEqual(list0.body.works.map((w: any) => w.workKey), ['SSIS-001', 'SSIS-002']);
+        assert.deepEqual(list0.body.data.works.map((w: any) => w.workKey), ['SSIS-001', 'SSIS-002']);
 
         // 非法 patch / 空 patch 必须 400
         assert.equal((await call('POST', '/library/work/meta', {}, { workKey: 'SSIS-001', patch: [] })).body.code, 400);
@@ -462,8 +462,8 @@ test('GET /library/works/not-in-library + POST /library/work/meta + unlink 完�
             patch: { title: '手补标题', releaseDate: '2024-05-01', duration: '120 分钟', tags: ['独占'] },
         });
         assert.equal(createRes.body.code, 200);
-        assert.equal(createRes.body.workKey, 'SSIS-001');
-        assert.deepEqual(createRes.body.manualFields, ['title', 'releaseDate', 'duration', 'tags']);
+        assert.equal(createRes.body.data.workKey, 'SSIS-001');
+        assert.deepEqual(createRes.body.data.manualFields, ['title', 'releaseDate', 'duration', 'tags']);
 
         // 编辑已有作品的 releaseDate（映射 release_date 列）
         const editRes = await call('POST', '/library/work/meta', {}, {
@@ -475,7 +475,7 @@ test('GET /library/works/not-in-library + POST /library/work/meta + unlink 完�
         assert.equal(getWorkDetail('SSIS-001')!.duration, '120 分钟');
 
         const list1 = await call('GET', '/library/works/not-in-library');
-        assert.deepEqual(list1.body.works.map((w: any) => w.workKey), ['SSIS-002'], '建档后应从未入库列表消失');
+        assert.deepEqual(list1.body.data.works.map((w: any) => w.workKey), ['SSIS-002'], '建档后应从未入库列表消失');
 
         // 绑定演员后用 /library/work/actors/unlink 解除关联
         await call('POST', '/library/work/actors', {}, { workKey: 'SSIS-001', newActorNames: ['解绑测试员'] });
@@ -495,7 +495,7 @@ test('locationIndex：构建过程中发生缓存写入时不会吞掉 dirty 标
         await p1;
         const call = makeRoutes([{ serial: 'AAA11111', root: 'H:/' }]);
         const res = await call('GET', '/library/works/not-in-library');
-        const keys = res.body.works.map((w: any) => w.workKey);
+        const keys = res.body.data.works.map((w: any) => w.workKey);
         assert.ok(keys.includes('TST-001'));
         assert.ok(keys.includes('TST-002'), '并发写入的 TST-002 不能因旧构建清 dirty 而丢失');
     });

@@ -61,7 +61,7 @@ import { NButton, NIcon, NModal, NSelect } from 'naive-ui';
 import { CloseOutline } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
 import { thumbUrl } from '@/utils/thumb';
-import { assignWorkActors, unlinkWorkActorApi, type WorkActorRow } from './libraryApi';
+import { assignWorkActors, unlinkWorkActorApi, type WorkActorRow } from '@/api/library';
 import { renderActorOption, useActorPicker } from './useActorPicker';
 import { META_MODAL_CHROME, META_MODAL_WIDTH } from './metaModal';
 

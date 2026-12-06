@@ -76,7 +76,7 @@ import FfSegment, { type FfSegmentOption } from '@/components/FfSegment/index.vu
 import { normalizeActorName } from '@/utils/actorName';
 import {
     upsertActorProfileApi, type ActorDetailRow, type ActorGender,
-} from './libraryApi';
+} from '@/api/library';
 import { ACTOR_EDIT_MODAL_WIDTH, META_MODAL_CHROME } from './metaModal';
 
 const props = defineProps<{

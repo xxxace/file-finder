@@ -75,7 +75,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import type { WorkDetailRow } from '@/views/Actors/libraryApi';
+import type { WorkDetailRow } from '@/api/library';
 import PreviewCapsuleBar from './PreviewCapsuleBar.vue';
 import PreviewSpeedAura from './PreviewSpeedAura.vue';
 import WorkMetaPanel from './WorkMetaPanel.vue';
