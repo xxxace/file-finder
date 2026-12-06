@@ -25,10 +25,17 @@
 - **及时清理死文件**：重构、合并或下线功能时，必须同步删除不再被引用的文件、样式和导出，禁止保留无人调用的死代码。
 - **提交前盘点**：`git commit` 前必须检查 `git status` 的修改与未跟踪文件，确保仅提交有实际作用的代码、测试与必要配置。
 
-## 6. 前端分层与文件归属（2026-12-05 立，判据来自代码实测）
+## 6. 前后端分层与文件归属（2026-12-06 架构收敛后更新）
 
-- **`src/api/`** —— **唯一知道服务端响应形状的地方**。例：`api/disks.ts` 把 `/getDisks` 的平铺响应、两套历史字段名（`letter`/`drive`、`name`/`label`）在入口归一。
-  页面里**不许**再自己拼 `${API_BASE}/xxx` 去解析 body——同一份响应的形状知识散出去一次，就漏一次（`Tunnel` 曾因照抄读成 `res.data.disks`，盘下拉一直是空的）。
+- **`shared/contracts.ts`** —— 前后端共享的跨层 DTO / wire 契约唯一来源（`tsconfig.json` / `tsconfig.electron.json` / ESLint 已接通）。**严禁**在 `src/` 里跨层 `import type ... electron/server/*`。
+- **HTTP 统一响应契约**：全站 JSON 接口统一返回 `{ code: 200, data: T }`；错误统一为 `{ code: 4xx|5xx, error, kind? }`。前端统一通过 `src/utils/request.ts` 的 `apiGet` / `apiPost` / `apiDelete` 自动解包 `data` 并抛出 `ApiError`（旧 `getAction` / `postAction` / `deletAction` 已移除）。
+- **`src/api/`** —— **唯一知道服务端路径与载荷形状的地方**（`assistant.ts` / `browse.ts` / `covers.ts` / `disks.ts` / `history.ts` / `library.ts` / `playlist.ts` / `system.ts`）。页面与 composable 不再自己拼 `${API_BASE}/xxx` 发请求或手解 `.code`/`.data`；图片/视频直链与二进制流继续走 `apiUrl(...)` / `fetch`。
+- **`electron/server/`** —— 四层单向依赖，严禁反向引用：
+  - **`index.ts`**：HTTP 引导、静态资源/文件流与路由挂载总装；
+  - **`routes/`**：HTTP 入参校验、method 守卫与 `{ code: 200, data }` 包装，不直接拼装 SQL；
+  - **`services/`**：纯业务编排（盘缓存、索引、封面、备份、存储清理等），不碰 `req`/`res`；
+  - **`repos/`**：SQLite / NeDB 持久化读写（`cacheRepo` / `libraryDb` / `libraryRepo` / `libraryTags` / `playlistStore`），不碰 `req`/`res`；
+  - **`assistant/`**：子域内部分五块（`routes.ts` / `pipelines/` / `browser/` / `stores/` / `lib/`）。
 - **`src/hooks/`** —— 跨组件、带 Vue 生命周期的状态逻辑（`useDisks` / `useNotify` / `useConfirm`）。一个页面一份实例，**不做全局单例**。
 - **`src/utils/`** —— 纯函数，不依赖 Vue。**不要往 `utils/index.ts` 加新东西**：那是历史垃圾桶（里面仍有零调用导出），新工具按主题开新文件（`math.ts` / `tags.ts`）。
 - **`src/components/`** —— 里面混着三层，改之前先分清：
