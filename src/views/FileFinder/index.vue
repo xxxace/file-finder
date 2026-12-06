@@ -2195,8 +2195,10 @@ const onCtxClearNav = () => {
 /** 地址形态换了（锚点 ⇄ 实时），以它为前缀的 `focusKey` 要一起搬 —— 否则定位高亮静默消失。 */
 const shiftPrefix = (s: string | undefined, from: string, to: string): string | undefined => {
     if (!s) return s;
-    if (s === from) return to;
-    return s.startsWith(`${from}/`) ? `${to}${s.slice(from.length)}` : s;
+    const f = from.replace(/\/+$/, '');
+    const t = to.replace(/\/+$/, '');
+    if (s === f) return t;
+    return s.startsWith(`${f}/`) ? `${t}${s.slice(f.length)}` : s;
 };
 
 /**

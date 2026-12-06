@@ -200,15 +200,22 @@ function handleNavigateDir(cover: TunnelCover) {
     const raw = cover.raw;
     if (!raw) return;
 
+    const toAnchor = (rel?: string) => {
+        const clean = (rel || '').replace(/^\/+/, '');
+        return `#${raw.serial}${clean ? `/${clean}` : ''}`;
+    };
+
     // 定位目标目录：对应实际扫描收录并具备 NeDB 缓存的目录层级 (doc.relPath)。
     // 若封面属于收敛作品目录（如 Movies/Actor/ABC-123），其实际缓存所在目录是上一层父目录（Movies/Actor）。
     const relPath = raw.relPath !== undefined
         ? raw.relPath
         : (raw.dir && raw.dir.includes('/') ? raw.dir.substring(0, raw.dir.lastIndexOf('/')) : '');
-    const targetPath = `#${raw.serial}${relPath ? `/${relPath}` : ''}`;
+    const targetPath = toAnchor(relPath);
 
-    // 该作品在网格里的唯一身份标识 keyOf(item) = `${item.dir}/${item.name}`
-    const focusKey = raw.key || `${raw.dir || ''}/${raw.name}`;
+    // 与文件视图 keyOf(item) = `${item.dir}/${item.name}` 保持同一锚点坐标系，
+    // 这样离线直接命中，在线也能被 resolveLivePath 正确转换成实时盘符路径。
+    const rawRelKey = raw.key || `${raw.dir ? `${raw.dir}/` : ''}${raw.name}`;
+    const focusKey = toAnchor(rawRelKey);
 
     openInFiles({ kind: 'path', path: targetPath, focusKey });
     void router.push('/');
