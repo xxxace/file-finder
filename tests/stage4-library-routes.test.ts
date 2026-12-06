@@ -16,7 +16,7 @@ import {
     assignManualActors, getActorDetail, getWorkDetail, importActorAliases,
     resolveOrCreateActor, upsertWorkAndActors,
 } from '../electron/server/repos/libraryRepo';
-import { createLibraryRoutes } from '../electron/server/libraryRoutes';
+import { createLibraryRoutes } from '../electron/server/routes/library';
 import { locationPath } from '../electron/server/services/workMedia';
 import type { WorkLocationRecord } from '../electron/server/repos/libraryRepo';
 

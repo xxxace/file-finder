@@ -19,7 +19,7 @@ import {
     cacheRelOfItem,
     reconcileItemWithCache,
     wireItem,
-} from '../electron/server/playlist';
+} from '../electron/server/routes/playlist';
 import type { PlaylistItem } from '../electron/server/repos/playlistStore';
 import { loadPlaylists, persistPlaylists } from '../electron/server/repos/playlistStore';
 import {

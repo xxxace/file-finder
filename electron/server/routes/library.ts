@@ -15,9 +15,9 @@
  */
 import type http from 'node:http';
 import * as fsp from 'node:fs/promises';
-import { getDrives, parseAnchor, readRegistry, splitPath } from '../utils/driveIdentity';
-import { hasBin, previewNameOf, thumbNameOf } from '../utils/binStore';
-import { findCache } from './repos/cacheRepo';
+import { getDrives, parseAnchor, readRegistry, splitPath } from '../../utils/driveIdentity';
+import { hasBin, previewNameOf, thumbNameOf } from '../../utils/binStore';
+import { findCache } from '../repos/cacheRepo';
 import {
     listActors, getActorDetail, mergeActors, importActorAliases, getWorkDetail,
     assignManualActors, listWorksMissingActors, listKnownWorkKeys, hasWorkKey, listLocationsFor,
@@ -26,14 +26,14 @@ import {
     listAvatarCandidates, useAvatarCandidate,
     clearWorkMeta,
     MANUAL_WORK_FIELDS, updateWorkMeta, upsertActorProfile,
-} from './repos/libraryRepo';
-import type { ActorGender, ManualWorkField, WorkLocationRecord, WorkMetaPatch } from './repos/libraryRepo';
-import { allDerivedWorkKeys, ensureLocationsReady, workKeyAt, workKeysAtPath } from './services/locationIndex';
-import { locationPath, resolveWorkMediaFromCache } from './services/workMedia';
-import { cacheAvatarBin, fetchAvatarToBin, startAvatarFillJob } from './assistant/actorMatch';
-import { isUsableCoverUrl } from './assistant/coverImage';
-import { parseTitle } from './assistant/match';
-import { relOfPath } from './assistant/textNormalize';
+} from '../repos/libraryRepo';
+import type { ActorGender, ManualWorkField, WorkLocationRecord, WorkMetaPatch } from '../repos/libraryRepo';
+import { allDerivedWorkKeys, ensureLocationsReady, workKeyAt, workKeysAtPath } from '../services/locationIndex';
+import { locationPath, resolveWorkMediaFromCache } from '../services/workMedia';
+import { cacheAvatarBin, fetchAvatarToBin, startAvatarFillJob } from '../assistant/actorMatch';
+import { isUsableCoverUrl } from '../assistant/coverImage';
+import { parseTitle } from '../assistant/match';
+import { relOfPath } from '../assistant/textNormalize';
 
 export { locationPath };
 
