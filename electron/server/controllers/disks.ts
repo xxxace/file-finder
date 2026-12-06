@@ -17,7 +17,7 @@ import {
     toAnchorPath,
     toFullPath,
 } from '../../utils/driveIdentity';
-import { diskTops } from '../diskTops';
+import { diskTops } from '../services/diskTops';
 import { getCacheDbBytes, loadMeta } from '../repos/cacheRepo';
 
 type ReqLike = http.IncomingMessage & { params?: URLSearchParams; body?: unknown };

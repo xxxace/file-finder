@@ -16,7 +16,7 @@ const bundleOut = path.join(tmpBuildDir, 'bundle.mjs');
 await fs.writeFile(
     entryTs,
     `
-export * from ${JSON.stringify(path.resolve('electron/server/storageCleanup.ts'))};
+export * from ${JSON.stringify(path.resolve('electron/server/services/storageCleanup.ts'))};
 export { initCacheDb, insertCache, closeCacheDbForTest } from ${JSON.stringify(path.resolve('electron/server/repos/cacheRepo.ts'))};
 export { initBinStore, putBin, hasBin, closeBinStoreForTest } from ${JSON.stringify(path.resolve('electron/utils/binStore.ts'))};
 `,

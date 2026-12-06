@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyDirCoverName, PERSON_COVER_FILES, CATEGORY_COVER_FILES, DIR_COVER_FILES } from '../electron/server/dirCover';
+import { classifyDirCoverName, PERSON_COVER_FILES, CATEGORY_COVER_FILES, DIR_COVER_FILES } from '../electron/server/services/dirCover';
 import { encodeCacheData, decodeCacheData } from '../electron/server/cacheCodec';
-import { evaluateWorkDir } from '../electron/server/folderClassify';
-import type { FileInfo } from '../electron/server/index';
+import { evaluateWorkDir } from '../electron/server/services/folderClassify';
+import type { FileInfo } from '../shared/contracts';
 
 test('dirCover classifies person vs category vs work cover names', () => {
     assert.deepEqual([...PERSON_COVER_FILES], ['avatar.jpg', 'avatar.webp']);

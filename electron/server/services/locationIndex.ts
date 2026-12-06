@@ -12,9 +12,9 @@
  * ⚠️ **缓存为空时不推翻现有索引**：将来若加"清空缓存"，位置也不该瞬间全丢。
  * ⚠️ 重建失败保留旧索引：宁可位置旧一点（点开打不开 → 用户刷新），也不要突然一片空白。
  */
-import { exportAllCacheDocs, onCacheChanged } from './repos/cacheRepo';
-import { parseTitle } from './assistant/match';
-import { relOfPath } from './assistant/textNormalize';
+import { exportAllCacheDocs, onCacheChanged } from '../repos/cacheRepo';
+import { parseTitle } from '../assistant/match';
+import { relOfPath } from '../assistant/textNormalize';
 
 export type LocationKind = 'work' | 'bare-file';
 

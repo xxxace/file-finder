@@ -25,8 +25,8 @@ import {
     unlinkWorkActor,
     type LibraryBackupSnapshot,
 } from '../electron/server/repos/libraryRepo';
-import { inventoryRedundantStorage, purgeRedundantStorage } from '../electron/server/storageCleanup';
-import { runBackupToFile, runRestoreFromFile, runMergeCache, mergeAuxiliaryBackupData } from '../electron/server/index';
+import { inventoryRedundantStorage, purgeRedundantStorage } from '../electron/server/services/storageCleanup';
+import { runBackupToFile, runRestoreFromFile, runMergeCache, mergeAuxiliaryBackupData } from '../electron/server/services/backupService';
 
 process.env.NODE_ENV = 'test';
 

@@ -11,12 +11,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { initLibraryDb, closeLibraryDb } from '../electron/server/repos/libraryDb';
 import { initCacheDb, closeCacheDb, insertCache, CACHE_VERSION } from '../electron/server/repos/cacheRepo';
-import { refreshLocationIndex } from '../electron/server/locationIndex';
+import { refreshLocationIndex } from '../electron/server/services/locationIndex';
 import {
     assignManualActors, getActorDetail, getWorkDetail, importActorAliases,
     resolveOrCreateActor, upsertWorkAndActors,
 } from '../electron/server/repos/libraryRepo';
-import { createLibraryRoutes, locationPath } from '../electron/server/libraryRoutes';
+import { createLibraryRoutes } from '../electron/server/libraryRoutes';
+import { locationPath } from '../electron/server/services/workMedia';
 import type { WorkLocationRecord } from '../electron/server/repos/libraryRepo';
 
 interface FakeRes {

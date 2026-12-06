@@ -4,7 +4,7 @@ import * as fs from 'node:fs/promises';
 import * as os from 'node:os';
 import * as path from 'node:path';
 
-import { isWorkEntry } from '../electron/server/folderClassify';
+import { isWorkEntry } from '../electron/server/services/folderClassify';
 import {
     collectTunnelCovers,
     workKeyOf,
@@ -14,7 +14,7 @@ import {
     CACHE_VERSION,
     type SearchCache,
 } from '../electron/server/repos/cacheRepo';
-import { GENERIC_COVER_NAMES } from '../electron/server/dirCover';
+import { GENERIC_COVER_NAMES } from '../electron/server/services/dirCover';
 import {
     cacheRelOfItem,
     reconcileItemWithCache,

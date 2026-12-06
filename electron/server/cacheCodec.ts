@@ -1,5 +1,5 @@
 import zlib from 'node:zlib';
-import type { FileInfo, FileInfoFiles, FileKind } from './index';
+import type { FileInfo, FileInfoFiles, FileKind } from '../../shared/contracts';
 
 interface SlimFileEntry {
     n: string;

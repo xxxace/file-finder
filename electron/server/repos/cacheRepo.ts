@@ -10,7 +10,7 @@ import config from '../../config';
 import { initBinStore, putBin, hasBin, thumbNameOf } from '../../utils/binStore';
 import { decryptLine } from '../../utils/cacheCrypto';
 import { encodeCacheData, decodeCacheData } from '../cacheCodec';
-import { GENERIC_COVER_NAMES } from '../dirCover';
+import { GENERIC_COVER_NAMES } from '../services/dirCover';
 import type {
     BrowseHistory,
     BrowseHistoryWithPagination,

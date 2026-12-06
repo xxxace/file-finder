@@ -1,9 +1,9 @@
 import * as fsasync from 'node:fs/promises';
 import path from 'node:path';
-import { collectReferencedSigsFromCache } from './repos/cacheRepo';
-import { collectActorAvatarSigs } from './repos/libraryRepo';
-import { binStats, deleteBinsBatch, getBin, listBinStatsRows } from '../utils/binStore';
-import type { BinKey } from '../utils/binStore';
+import { collectReferencedSigsFromCache } from '../repos/cacheRepo';
+import { collectActorAvatarSigs } from '../repos/libraryRepo';
+import { binStats, deleteBinsBatch, getBin, listBinStatsRows } from '../../utils/binStore';
+import type { BinKey } from '../../utils/binStore';
 
 const ORPHAN_BIN_GRACE_MS = 60 * 60 * 1000;
 const BACKUP_IMAGE_RE = /\.(jpe?g|png|webp|gif|bmp)$/i;
