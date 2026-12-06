@@ -14,6 +14,8 @@
             class="search-input"
             :placeholder="placeholder"
             @input="onInput"
+            @keydown.esc.stop="onBlurKey"
+            @keydown.enter="onBlurKey"
         />
         <button
             v-if="modelValue"
@@ -42,6 +44,11 @@ withDefaults(defineProps<{
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
 
 const onInput = (e: Event) => emit('update:modelValue', (e.target as HTMLInputElement).value);
+
+function onBlurKey(e: KeyboardEvent) {
+    if (e.isComposing) return;
+    (e.target as HTMLInputElement).blur();
+}
 </script>
 
 <style scoped>

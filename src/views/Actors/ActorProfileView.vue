@@ -27,7 +27,8 @@
             </div>
         </header>
 
-        <div ref="bodyRef" class="profile-body">
+        <div ref="bodyRef" class="profile-body" @scroll.passive="onBodyScroll" @wheel.passive="cancelSnap"
+            @pointerdown.passive="onBodyPointerDown">
             <div v-if="loading && !actor" class="profile-skeleton" aria-busy="true">
                 <div class="sk sk-hero" />
                 <div class="sk-works">
@@ -147,20 +148,52 @@
                     </div>
                 </section>
 
-                <section class="works-section">
-                    <div class="section-head">
-                        <div class="section-head-left">
-                            <h2>关联作品</h2>
-                            <span class="section-count">
+                <section ref="worksSectionRef" class="works-section">
+                    <div class="works-bar" :class="{ 'is-pinned': heroPinned }">
+                        <div class="works-bar-left">
+                            <div class="section-head-left">
+                                <h2>关联作品</h2>
+                                <span class="section-count">
+                                    {{ trimmedWorkQuery ? `${filteredWorks.length} / ${actor.works.length} 部` : `${actor.works.length} 部` }}
+                                </span>
+                            </div>
+
+                            <div class="works-bar-actor" :class="{ 'is-clickable': heroPinned }"
+                                :tabindex="heroPinned ? 0 : -1" :aria-hidden="!heroPinned" role="button"
+                                v-tip="heroPinned ? '回到顶部查看完整资料' : ''"
+                                @click="heroPinned && scrollToHero()"
+                                @keydown.enter="onBarActivate"
+                                @keydown.space="onBarActivate">
+                                <div class="bar-avatar">
+                                    <img v-if="faceUrl" :src="faceUrl" alt="" />
+                                    <span v-else class="bar-initial">{{ actor.canonicalName.slice(0, 1) }}</span>
+                                </div>
+                                <div class="bar-identity">
+                                    <div class="bar-name-row">
+                                        <span class="bar-name">{{ actor.canonicalName }}</span>
+                                        <span v-if="zodiac" class="zodiac bar-zodiac" :class="`is-${zodiac.el}`"
+                                            :title="`星座：${zodiac.name}（${ELEMENT_LABEL[zodiac.el]}）`">
+                                            <span class="zodiac-glyph" aria-hidden="true">{{ zodiac.glyph }}</span>
+                                            <span>{{ zodiac.name }}</span>
+                                        </span>
+                                    </div>
+                                    <div v-if="compactSummary" class="bar-summary">{{ compactSummary }}</div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="works-bar-right">
+                            <span class="bar-count">
                                 {{ trimmedWorkQuery ? `${filteredWorks.length} / ${actor.works.length} 部` : `${actor.works.length} 部` }}
                             </span>
+                            <SearchBox
+                                v-if="actor.works.length > 1"
+                                v-model="workQuery"
+                                placeholder="搜番号或标题"
+                                clear-aria="清空搜索"
+                                @focusin="onSearchFocus"
+                            />
                         </div>
-                        <SearchBox
-                            v-if="actor.works.length > 1"
-                            v-model="workQuery"
-                            placeholder="搜番号或标题"
-                            clear-aria="清空搜索"
-                        />
                     </div>
 
                     <EmptyState
@@ -197,7 +230,7 @@
                                         v-tip="primaryLoc(w) ? `#${primaryLoc(w)!.label || primaryLoc(w)!.serial}/${primaryLoc(w)!.relPath}` : '所在磁盘当前未连接'">离线</span>
                                 </div>
 
-                                <h3 class="work-title" :title="w.title || w.workKey">{{ w.title || w.workKey }}</h3>
+                                <h3 v-if="w.title" class="work-title" :title="w.title">{{ w.title }}</h3>
 
                                 <div class="work-acts">
                                     <button v-if="w.playPath || hasOnlineLoc(w)" type="button" class="act-ico"
@@ -371,7 +404,7 @@
 <script setup lang="ts">
 import SearchBox from './SearchBox.vue';
 import EmptyState from '@/components/EmptyState.vue';
-import { computed, nextTick, onActivated, onDeactivated, ref, watch } from 'vue';
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ipcRenderer, webUtils } from 'electron';
 import { NButton, NDropdown, NIcon, NInput, NModal, NPopconfirm } from 'naive-ui';
@@ -437,6 +470,8 @@ const { limit: workLimit, sentinel: workSentinel, ensureIndex: ensureWorkIndex }
 
 // ── 关联作品网格光标（方向键 / 回车 / 空格 / 定位闪烁） ──
 const bodyRef = ref<HTMLElement | null>(null);
+const worksSectionRef = ref<HTMLElement | null>(null);
+const heroPinned = ref(false);
 const pageActive = ref(true);
 
 const {
@@ -701,6 +736,11 @@ watch(() => [props.actorId, props.refreshTick] as const, () => {
  */
 watch(() => props.actorId, () => {
     setCursorKey('');
+    resetHeroMorph();
+});
+
+watch(actor, () => {
+    void nextTick(() => syncHeroMorph(false));
 });
 
 onActivated(() => {
@@ -709,6 +749,12 @@ onActivated(() => {
 });
 onDeactivated(() => {
     pageActive.value = false;
+    releasePointerDrag();
+    cancelSnap();
+});
+onBeforeUnmount(() => {
+    releasePointerDrag();
+    cancelSnap();
 });
 
 /** 资料块（来自 actors.bio_json，采集器写入；手填的也走这里）。
@@ -883,6 +929,243 @@ const specCells = computed<SpecCell[]>(() => {
     }
     return cells;
 });
+
+const compactSummary = computed(() => {
+    const b = bio.value;
+    if (!b) return '';
+    return [
+        ageText.value,
+        txt(b.heightCm) ? `${txt(b.heightCm)}cm` : '',
+        txt(b.cup) ? `${txt(b.cup)}罩杯` : '',
+        txt(b.birthplace),
+    ].filter(Boolean).slice(0, 3).join(' · ');
+});
+
+// ── 资料卡 → 关联作品融合 Bar 滚动过渡与临界磁吸阻尼 ──
+let scrollRaf = 0;
+let snapRaf = 0;
+let idleTimer: ReturnType<typeof setTimeout> | null = null;
+let snapping = false;
+let pointerDragging = false;
+let ignoreScrollUntil = 0;
+let lastScrollTop = 0;
+let lastScrollTime = 0;
+let lastScrollDir = 1;
+let scrollVelocity = 0; // px/s，用于弹簧动量继承
+
+function clearIdleTimer() {
+    if (idleTimer !== null) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+    }
+}
+
+function releasePointerDrag() {
+    pointerDragging = false;
+    window.removeEventListener('pointerup', releasePointerDrag);
+    window.removeEventListener('pointercancel', releasePointerDrag);
+}
+
+function onBodyPointerDown() {
+    pointerDragging = true;
+    cancelSnap();
+    window.addEventListener('pointerup', releasePointerDrag);
+    window.addEventListener('pointercancel', releasePointerDrag);
+}
+
+function cancelSnap() {
+    clearIdleTimer();
+    if (scrollRaf) {
+        cancelAnimationFrame(scrollRaf);
+        scrollRaf = 0;
+    }
+    if (snapRaf) {
+        cancelAnimationFrame(snapRaf);
+        snapRaf = 0;
+    }
+    snapping = false;
+}
+
+/** 计算过渡区间与吸顶坐标；返回 null 表示当前不可测量或无需磁吸 */
+function measureMorphBounds() {
+    const body = bodyRef.value;
+    const works = worksSectionRef.value;
+    if (!body || !works || !actor.value) return null;
+    const snapTop = works.offsetTop;
+    const startTop = Math.max(0, snapTop - 220);
+    const maxScroll = body.scrollHeight - body.clientHeight;
+    return {
+        body,
+        snapTop,
+        startTop,
+        canSnap: maxScroll >= snapTop + 24,
+    };
+}
+
+/**
+ * 磁吸目标：向下滚刚进入临界带 ⇒ 吸到 `snapTop`；向上滚回到顶部附近 ⇒ 吸回 0；其余 `null`。
+ * ⚠️ 调度（`syncHeroMorph`）与执行（`settleSnap`，晚 70~110ms 才跑）**必须共用这一份判据** ——
+ *    两处各写一遍，改阈值时必然漏一处，症状是"预约了却不吸"或"没预约却突然跳一屏"。
+ */
+function snapTargetAt(top: number, snapTop: number, startTop: number): number | null {
+    if (lastScrollDir > 0 && top >= Math.max(startTop + 6, snapTop - 64) && top < snapTop - 2) return snapTop;
+    if (lastScrollDir < 0 && top > 4 && top <= 56) return 0;
+    return null;
+}
+
+function syncHeroMorph(allowIdleSnap = true) {
+    const m = measureMorphBounds();
+    if (!m) return;
+    const { body, snapTop, startTop, canSnap } = m;
+    const top = body.scrollTop;
+    const now = performance.now();
+    const dt = Math.max(1, now - lastScrollTime);
+    const delta = top - lastScrollTop;
+
+    if (Math.abs(delta) > 0.5) {
+        lastScrollDir = delta > 0 ? 1 : -1;
+        // 指数平滑瞬时速度，过滤单帧毛刺
+        const instV = (delta / dt) * 1000;
+        scrollVelocity = scrollVelocity * 0.4 + instV * 0.6;
+    } else if (dt > 80) {
+        scrollVelocity = 0;
+    }
+    lastScrollTop = top;
+    lastScrollTime = now;
+
+    const span = Math.max(1, snapTop - startTop);
+    const rawP = Math.min(1, Math.max(0, (top - startTop) / span));
+    // 非线性磁场势能映射：前段沉稳推进，接近临界卡点最后 30% 加速吸入
+    const p = rawP < 0.7
+        ? rawP * 0.78
+        : 0.546 + ((rawP - 0.7) / 0.3) * 0.454;
+    body.style.setProperty('--hero-p', p.toFixed(4));
+    // 2px 容差：避免亚像素 DPR 下刚好停在 snapTop - 0.5px 时未能锁定玻璃条
+    heroPinned.value = top >= snapTop - 2;
+
+    if (!allowIdleSnap || snapping || pointerDragging || !canSnap) return;
+    if (now < ignoreScrollUntil) return;
+
+    clearIdleTimer();
+    if (snapTargetAt(top, snapTop, startTop) !== null) {
+        // 速度较低时快速接管（70ms），高速甩动时多给一点观察窗口（110ms）避免误拦
+        const speed = Math.abs(scrollVelocity);
+        const delay = speed < 260 ? 70 : 110;
+        idleTimer = setTimeout(() => settleSnap(), delay);
+    }
+}
+
+function settleSnap() {
+    if (pointerDragging || snapping) return;
+    const m = measureMorphBounds();
+    if (!m || !m.canSnap) return;
+    const { body, snapTop, startTop } = m;
+    const target = snapTargetAt(body.scrollTop, snapTop, startTop);
+    if (target !== null) snapTo(target);
+}
+
+/** 二阶临界阻尼弹簧求解器（Semi-implicit Euler），继承滚动动量实现干脆磁吸 */
+function snapTo(target: number) {
+    const body = bodyRef.value;
+    if (!body) return;
+    const initialVelocity = snapping ? 0 : Math.max(-1400, Math.min(1400, scrollVelocity));
+    cancelSnap();
+
+    let pos = body.scrollTop;
+    if (Math.abs(target - pos) < 1) {
+        body.scrollTop = target;
+        ignoreScrollUntil = performance.now() + 80;
+        syncHeroMorph(false);
+        return;
+    }
+
+    snapping = true;
+    let vel = initialVelocity;
+    // 高刚度临界阻尼（ζ ≈ 1.0）：爆发力强、吸附干脆，滚动条不撞墙
+    const stiffness = 480;
+    const damping = 44;
+    let prev = performance.now();
+
+    const step = (now: number) => {
+        if (!snapping) return;
+        const dt = Math.min(0.032, Math.max(0.004, (now - prev) / 1000));
+        prev = now;
+
+        const force = -stiffness * (pos - target) - damping * vel;
+        vel += force * dt;
+        pos += vel * dt;
+
+        // 钳制不越界，防止贴顶/贴底时出现无效负值
+        if ((target === 0 && pos <= 0) || (pos >= target && target > 0 && initialVelocity >= 0 && Math.abs(pos - target) < 0.6)) {
+            pos = target;
+        }
+
+        body.scrollTop = pos;
+        syncHeroMorph(false);
+
+        if (Math.abs(target - pos) < 0.45 && Math.abs(vel) < 12) {
+            body.scrollTop = target;
+            syncHeroMorph(false);
+            snapRaf = 0;
+            snapping = false;
+            scrollVelocity = 0;
+            ignoreScrollUntil = performance.now() + 90;
+        } else {
+            snapRaf = requestAnimationFrame(step);
+        }
+    };
+    snapRaf = requestAnimationFrame(step);
+}
+
+function onBodyScroll() {
+    if (snapping) return;
+    if (scrollRaf) return;
+    scrollRaf = requestAnimationFrame(() => {
+        scrollRaf = 0;
+        syncHeroMorph(true);
+    });
+}
+
+function resetHeroMorph() {
+    releasePointerDrag();
+    cancelSnap();
+    lastScrollTop = 0;
+    lastScrollTime = 0;
+    lastScrollDir = 1;
+    scrollVelocity = 0;
+    ignoreScrollUntil = 0;
+    heroPinned.value = false;
+    if (bodyRef.value) {
+        bodyRef.value.scrollTop = 0;
+        bodyRef.value.style.setProperty('--hero-p', '0');
+    }
+}
+
+function scrollToHero() {
+    snapTo(0);
+}
+
+/**
+ * 玻璃条上的"回到顶部"。
+ * ⚠️ 必须在这里吃掉 Enter / Space：`useGridCursor` 的监听挂在 `window` 上，且
+ *    `isGridKeyBlocked` 只挡输入类控件 —— 不吃的话"回车回顶部"会顺手打开当前光标那部作品。
+ *    未吸顶时不吃：那时它 `tabindex=-1` 不可交互，键该交回网格。
+ */
+function onBarActivate(e: KeyboardEvent) {
+    if (!heroPinned.value) return;
+    e.stopPropagation();
+    e.preventDefault();
+    scrollToHero();
+}
+
+function onSearchFocus() {
+    const m = measureMorphBounds();
+    if (!m || !m.canSnap) return;
+    const top = m.body.scrollTop;
+    if (top > m.startTop && top < m.snapTop - 2) {
+        snapTo(m.snapTop);
+    }
+}
 
 function primaryLoc(w: ActorWorkRow): WorkLocationRow | undefined {
     return w.locations.find(l => l.online) ?? w.locations[0];
@@ -1206,16 +1489,27 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
 
 /* 唯一滚动容器。⚠️ 不再用 `max-width + margin:auto` 收窄**整个容器** ——
    那样滚动条会停在 1280px 的右缘、在大窗口里浮在屏幕中间。
-   收窄交给左右 padding：`max(24px, (100% - 1280px)/2)`，滚动条永远贴窗口。 */
+   收窄交给左右 padding：`max(24px, (100% - 1280px)/2)`，滚动条永远贴窗口。
+   ⚠️ 顶部 padding 移给首块元素（.hero / .profile-skeleton / 找不到演员的空态卡），
+   确保 sticky bar 贴死 top: 0 不漏底缝。新增"直接挂在容器下"的首块时必须补上这条间距。 */
 .profile-body {
+    --hero-p: 0;
+    --ff-compact-bar-h: 56px;
+    position: relative;
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
     box-sizing: border-box;
-    padding: var(--ff-sp-6) max(var(--ff-sp-6), calc((100% - 1280px) / 2));
+    padding: 0 max(var(--ff-sp-6), calc((100% - 1280px) / 2)) var(--ff-sp-6);
     display: flex;
     flex-direction: column;
     gap: var(--ff-sp-6);
+}
+
+/* 空态卡是 EmptyState 的根节点（scoped 样式照样命中它自己） */
+.profile-body > .empty-card,
+.profile-skeleton {
+    margin-top: var(--ff-sp-6);
 }
 
 .profile-skeleton {
@@ -1241,6 +1535,7 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
 
 .hero {
     position: relative;
+    margin-top: var(--ff-sp-6);
     /* ⚠️ `overflow: hidden` 会把 flex 子项的 `min-height: auto` 变成 0 ⇒ 这张卡会被
        上面的滚动容器**压扁**（实测：整张卡只剩标题行高、头像被裁掉半截）。
        环境底要裁边角，所以必须同时把它钉成不可压缩。 */
@@ -1254,6 +1549,10 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     /* 与演员墙的卡同一套玻璃材质：身份卡是"形象面"，不是数据面 */
     background: var(--ff-glass-bg);
     box-shadow: var(--ff-glass-shadow);
+    transform-origin: center top;
+    opacity: calc(1 - var(--hero-p, 0) * 0.82);
+    transform: translateY(calc(var(--hero-p, 0) * -14px)) scale(calc(1 - var(--hero-p, 0) * 0.04));
+    will-change: transform, opacity;
 }
 
 /* 环境底三层：图 → 模糊/提饱和 → 面板色柔化遮罩。
@@ -1266,6 +1565,7 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     inset: 0;
     pointer-events: none;
     overflow: hidden;
+    opacity: clamp(0, calc(1 - var(--hero-p, 0) * 1.35), 1);
 }
 
 .hero-ambient img {
@@ -1304,6 +1604,9 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     display: flex;
     align-items: center;
     justify-content: center;
+    transform-origin: left top;
+    transform: translate3d(calc(var(--hero-p, 0) * -8px), calc(var(--hero-p, 0) * -14px), 0)
+        scale(calc(1 - var(--hero-p, 0) * 0.14));
 
     img { width: 100%; height: 100%; object-fit: cover; display: block; }
 }
@@ -1320,6 +1623,13 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     display: flex;
     flex-direction: column;
     gap: var(--ff-sp-3);
+
+    .hero-reading,
+    .spec-block,
+    .meta-group {
+        opacity: clamp(0, calc(1 - var(--hero-p, 0) * 1.6), 1);
+        transform: translateY(calc(var(--hero-p, 0) * -12px));
+    }
 }
 
 .hero-title-row {
@@ -1327,6 +1637,8 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     flex-wrap: wrap;
     align-items: center;
     gap: var(--ff-sp-2);
+    transform-origin: left center;
+    transform: translate3d(calc(var(--hero-p, 0) * -12px), calc(var(--hero-p, 0) * -10px), 0);
 
     h1 {
         margin: 0 var(--ff-sp-1) 0 0;
@@ -1540,12 +1852,77 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     gap: var(--ff-sp-3);
 }
 
-.section-head {
+.works-bar {
+    position: sticky;
+    top: 0;
+    z-index: 8;
+    height: var(--ff-compact-bar-h);
+    box-sizing: border-box;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    flex-wrap: wrap;
+    gap: var(--ff-sp-3);
+    padding: var(--ff-sp-2) 0;
+    border-bottom: 1px solid transparent;
+    border-radius: 0 0 var(--ff-radius-card) var(--ff-radius-card);
+    transition:
+        padding 160ms var(--ff-ease-move),
+        background 90ms var(--ff-ease-move),
+        border-color 90ms var(--ff-ease-move),
+        box-shadow 90ms var(--ff-ease-move),
+        backdrop-filter 90ms var(--ff-ease-move);
+
+    &.is-pinned {
+        padding: var(--ff-sp-2) var(--ff-sp-4);
+        background: var(--ff-glass-cover-bg);
+        backdrop-filter: var(--ff-glass-cover-backdrop);
+        border-bottom-color: var(--ff-line);
+        box-shadow: var(--ff-overlay-shadow);
+
+        .bar-avatar {
+            animation: bar-avatar-snap 280ms var(--ff-ease-move);
+        }
+
+        .bar-identity {
+            animation: bar-identity-snap 260ms var(--ff-ease-move);
+        }
+    }
+}
+
+@keyframes bar-avatar-snap {
+    0% { transform: translateY(0) scale(0.92); }
+    42% { transform: translateY(-1.5px) scale(1.05); }
+    74% { transform: translateY(0.8px) scale(0.99); }
+    100% { transform: translateY(0) scale(1); }
+}
+
+@keyframes bar-identity-snap {
+    0% { transform: translateY(0); }
+    45% { transform: translateY(-1px); }
+    78% { transform: translateY(0.5px); }
+    100% { transform: translateY(0); }
+}
+
+.works-bar-left {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    display: grid;
+    align-items: center;
+
+    > * {
+        grid-area: 1 / 1;
+        min-width: 0;
+    }
+}
+
+.section-head-left {
+    display: flex;
+    align-items: baseline;
     gap: var(--ff-sp-2);
+    opacity: ~"clamp(0, 1 - (var(--hero-p, 0) - 0.15) * 2.2, 1)";
+    transform: ~"translateY(calc(clamp(0, (var(--hero-p, 0) - 0.15) * 2.2, 1) * -8px))";
+    pointer-events: auto;
 
     h2 {
         margin: 0;
@@ -1555,15 +1932,117 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     }
 }
 
-.section-head-left {
-    display: flex;
-    align-items: baseline;
-    gap: var(--ff-sp-2);
+.works-bar.is-pinned .section-head-left {
+    pointer-events: none;
 }
 
 .section-count {
     font-size: var(--ff-fs-meta);
     color: var(--ff-text-2);
+}
+
+.works-bar-actor {
+    display: flex;
+    align-items: center;
+    gap: var(--ff-sp-3);
+    min-width: 0;
+    opacity: ~"clamp(0, (var(--hero-p, 0) - 0.48) / 0.45, 1)";
+    transform: ~"translateY(calc((1 - clamp(0, (var(--hero-p, 0) - 0.48) / 0.45, 1)) * 8px))";
+    pointer-events: none;
+
+    &.is-clickable {
+        pointer-events: auto;
+        cursor: pointer;
+
+        &:hover .bar-name {
+            color: var(--ff-highlight);
+        }
+    }
+}
+
+.bar-avatar {
+    width: 34px;
+    height: 34px;
+    flex: 0 0 34px;
+    border-radius: var(--ff-radius-ctl);
+    overflow: hidden;
+    background: var(--ff-raised);
+    box-shadow: inset 0 0 0 1px var(--ff-card-outline);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+
+    img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+    }
+}
+
+.bar-initial {
+    font-size: var(--ff-fs-body);
+    font-weight: 600;
+    color: var(--ff-text-2);
+}
+
+.bar-identity {
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.bar-name-row {
+    display: flex;
+    align-items: center;
+    gap: var(--ff-sp-2);
+    min-width: 0;
+}
+
+.bar-name {
+    font-size: var(--ff-fs-title);
+    font-weight: 600;
+    color: var(--ff-text-1);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition: color 140ms var(--ff-ease-move);
+}
+
+.bar-zodiac {
+    padding: 1px 6px;
+    font-size: var(--ff-fs-eyebrow);
+    flex: 0 0 auto;
+}
+
+.bar-summary {
+    font-size: var(--ff-fs-eyebrow);
+    color: var(--ff-text-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.works-bar-right {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: var(--ff-sp-3);
+}
+
+.bar-count {
+    font-size: var(--ff-fs-meta);
+    color: var(--ff-text-2);
+    white-space: nowrap;
+    padding-right: var(--ff-sp-2);
+    border-right: 1px solid var(--ff-line);
+    opacity: ~"clamp(0, (var(--hero-p, 0) - 0.55) / 0.4, 1)";
+    transform: ~"translateX(calc((1 - clamp(0, (var(--hero-p, 0) - 0.55) / 0.4, 1)) * 6px))";
+}
+
+.works-bar:not(.is-pinned) .bar-count {
+    pointer-events: none;
 }
 
 
@@ -1591,7 +2070,8 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
        contain-intrinsic-size 给"还没画过"的卡一个高度估计，滚动条不惊跳。 */
     content-visibility: auto;
     contain-intrinsic-size: auto 160px;
-    scroll-margin-block: var(--ff-sp-3);
+    scroll-margin-block-start: calc(var(--ff-compact-bar-h, 56px) + var(--ff-sp-4));
+    scroll-margin-block-end: var(--ff-sp-3);
     /* ⚠️ 描边**不能**再用 `inset box-shadow`：环境底（图片 + 遮罩）是子元素，
        子元素永远画在父级 inset 阴影之上 ⇒ 1px 环被盖掉，hover 高亮看着像"没生效"。
        改由 `::after` 画在最上层（见下）。这里只留外投影。 */
@@ -1609,7 +2089,7 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
         outline-offset: 2px;
         box-shadow: var(--ff-shadow-lift);
 
-        .work-title {
+        .code-text {
             color: var(--ff-highlight);
         }
     }
@@ -1690,7 +2170,7 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     padding: 2px 4px 2px 0;
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: 4px;
 }
 
 .work-code-row {
@@ -1701,12 +2181,18 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
 }
 
 .code-text {
-    font-size: var(--ff-fs-eyebrow);
-    font-weight: 500;
-    color: var(--ff-text-2);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: var(--ff-fs-title);
+    font-weight: 600;
+    line-height: 1.25;
+    color: var(--ff-text-1);
 }
 
 .off-pill {
+    flex-shrink: 0;
     padding: 1px 6px;
     border-radius: 999px;
     /* 10px 小字 + 暗色近底色 = 读不出来，所以跟类型标签共用同一组 token（2026-11-29） */
@@ -1717,10 +2203,10 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
 
 .work-title {
     margin: 0;
-    font-size: var(--ff-fs-body);
-    font-weight: 500;
+    font-size: var(--ff-fs-meta);
+    font-weight: 400;
     line-height: 1.4;
-    color: var(--ff-text-1);
+    color: var(--ff-text-2);
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
