@@ -73,6 +73,18 @@
     padding: 4px;
 }
 
+/* 例外：压在**实心面板**上的同一套菜单（助手「补封面」弹窗里的站点多选）。
+   ⚠️ 判据见上面共享壳那一段 —— 半透片压在面板上没有"内容可透"，只会糊成灰雾。
+   ⚠️ 必须排在共享块**之后**且权重相同（`:has()` 各带一个类 ⇒ 0,2,0）才盖得住；
+      两条一起改选择器时别把顺序打乱。 */
+.n-popover:has(.ctx-menu--flat) {
+    --n-color: var(--ff-popover) !important;
+    --n-box-shadow: var(--ff-tip-shadow) !important;
+    background-color: var(--ff-popover);
+    box-shadow: var(--ff-tip-shadow);
+    backdrop-filter: none;
+}
+
 .ctx-item {
     display: flex;
     align-items: center;

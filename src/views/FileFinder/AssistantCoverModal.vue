@@ -93,7 +93,7 @@
                             </span>
                         </button>
                     </template>
-                    <div class="ctx-menu">
+                    <div class="ctx-menu ctx-menu--flat">
                         <button
                             v-for="s in siteOptions"
                             :key="s.value"
