@@ -73,6 +73,25 @@
     padding: 4px;
 }
 
+/* 下拉菜单（`.n-dropdown`）的"当前项"：naive 用 `--pending` 标记，且 pending = hover ?? keyboard
+   ⇒ 鼠标与键盘走同一个类，一处覆盖两种输入（与 `.ctx-item.is-cursor` 同一个语义）。
+   ⚠️ 底色必须画在 naive 的 **`::before`** 上：那一层是 `left/right: 4px` + 圆角，
+      直接给 body 上底色会盖住那 4px 外边距、变成直角块（它的 hover 也是这么画的）。
+   ⚠️ `!important` 必须带：naive 的 pending 规则是 `:not(--disabled).--pending`（3 类），
+      单靠选择器权重赢不过它。
+   ⚠️ 里面的 label / 前后缀各自吃 `--n-option-text-color` / `--n-prefix-color` / `--n-suffix-color`，
+      不逐个点掉的话蓝底上是一片灰字。 */
+.n-dropdown .n-dropdown-option-body--pending::before {
+    background-color: var(--ff-highlight) !important;
+}
+
+.n-dropdown .n-dropdown-option-body--pending,
+.n-dropdown .n-dropdown-option-body--pending .n-dropdown-option-body__label,
+.n-dropdown .n-dropdown-option-body--pending .n-dropdown-option-body__prefix,
+.n-dropdown .n-dropdown-option-body--pending .n-dropdown-option-body__suffix {
+    color: var(--ff-on-highlight) !important;
+}
+
 /* 例外：压在**实心面板**上的同一套菜单（助手「补封面」弹窗里的站点多选）。
    ⚠️ 判据见上面共享壳那一段 —— 半透片压在面板上没有"内容可透"，只会糊成灰雾。
    ⚠️ 必须排在共享块**之后**且权重相同（`:has()` 各带一个类 ⇒ 0,2,0）才盖得住；
@@ -126,12 +145,20 @@
     color: var(--ff-text-2);
 }
 
-/* 键盘光标（首页「这块盘有哪几个顶层目录」那一层用）。
-   ⚠️ 与 `:hover` 同一个底面：鼠标移过去时背景不跳，只是"谁被选中"这件事
-   从指针交接给键盘 —— 两套高亮样式会让人以为有两种选中态。 */
+/* 光标行 = 当前指向的那一项：与多文件弹层 `.file-cursor` **同一套**
+   （`--ff-highlight` 蓝底 + `--ff-on-highlight` 反色字）。这就是"我在哪"的唯一表达。
+   ⚠️ 必须写在 `:hover` **之后**、同权重靠顺序赢：鼠标停在光标行上不能掉回灰底
+      （多文件弹层那条注释踩过同一个坑）。
+   ⚠️ 行内的次要字（计数 / 箭头）要跟着反色，否则蓝底上是一片灰字。 */
 .ctx-item.is-cursor,
 .ctx-item.is-cursor:hover {
-    background: var(--ff-menu-hover);
+    background: var(--ff-highlight);
+    color: var(--ff-on-highlight);
+}
+
+.ctx-item.is-cursor .ctx-count,
+.ctx-item.is-cursor .ctx-arrow {
+    color: var(--ff-on-highlight);
 }
 
 /* 行尾的计数（条目数）：右对齐、不和名字抢空间。

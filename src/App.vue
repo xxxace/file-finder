@@ -41,10 +41,14 @@ import {
 } from 'naive-ui';
 import type { NLocale, NDateLocale } from 'naive-ui';
 import { useTheme } from './hooks/useTheme';
+import useDropdownSfx from './hooks/useDropdownSfx';
 import { useNaiveOverrides } from './styles/naive-theme';
 
 const locale = ref<NLocale | null>(zhCN);
 const dateLocale = ref<NDateLocale | null>(dateZhCN);
+
+// 下拉菜单的移动音效：菜单 teleport 到 body，只能在全局挂这一处（判据见该 hook 顶部）
+useDropdownSfx();
 
 const { isDark } = useTheme();
 // naive 的配色从 tokens.css 的 L2 变量读，随 isDark 重算（见 naive-theme.ts 顶部说明）
