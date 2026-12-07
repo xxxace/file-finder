@@ -323,7 +323,8 @@
 .file-list {
     display: flex;
     flex-direction: column;
-    gap: 1px;
+    /* 与 `.ctx-menu` 同一条：蓝底满行、圆角只有 6，1px 缝读不出分界 ⇒ 2px 起步（判据见那里） */
+    gap: 2px;
     width: 300px;
     max-width: min(300px, 88vw);
     color: var(--ff-tooltip-text);
@@ -367,7 +368,9 @@
     border-radius: 6px;
     cursor: pointer;
     user-select: none;
-    transition: background-color var(--ff-dur-hover) ease;
+    /* ⚠️ 背景**不许有过渡**：光标切一格时旧行在褪、新行在涨，两块半透明蓝同屏，
+       而中缝只有一两像素 ⇒ 读起来是"两块蓝连成一片"（源码菜单同一条判据）。
+       ⚠️ 也不能只给 `.file-cursor` 关：失去光标的那一行回到基础规则，照样渐变褪色。 */
 
     &:hover {
         background-color: var(--ff-tooltip-hover);

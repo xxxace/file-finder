@@ -15,7 +15,11 @@
 .ctx-menu {
     display: flex;
     flex-direction: column;
-    gap: 1px;
+    /* ⚠️ 行间必须 2px，不能 1px：蓝底是**满行**（`.ctx-item` 的 background，圆角只有 6px），
+       相邻两块蓝之间只隔 1px 时，缝细到读不出分界 —— 哪怕从来没有两块同时亮，
+       光标跳过去的那一瞬也像"一整条蓝带在滑"。2px 是"看得出是两块"的下限，
+       再往上加只会让菜单变松、高得更快（9 项每加 1px = 高 8px）。 */
+    gap: 2px;
     min-width: 188px;
     padding: 3px;
     box-sizing: border-box;
@@ -149,7 +153,10 @@
     font-size: 13px;
     text-align: left;
     cursor: pointer;
-    transition: background-color var(--ff-dur-hover) ease;
+    /* ⚠️ 背景**不许有过渡**：光标切一格时旧行在褪、新行在涨，160ms 里两块半透明蓝同屏，
+       而中缝只有一两像素 ⇒ 读起来是"两块蓝连成一片"。这不是 item 间距太窄，是过渡太长 ——
+       原生菜单（Finder / 资源管理器）的高亮本来就是瞬时跳变。
+       ⚠️ 也不能只给 `.is-cursor` 关过渡：失去光标的那一行回到基础规则，照样会渐变褪色。 */
 }
 
 .ctx-item:hover {
