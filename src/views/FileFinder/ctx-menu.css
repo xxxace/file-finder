@@ -73,10 +73,41 @@
     padding: 4px;
 }
 
+/* ════ 下拉菜单的内容尺度 —— 以 `.ctx-menu` 为原型逐条拉平 ════
+   `.ctx-menu`（右键菜单）是本项目这类菜单的形态基准：行高 26、字号 13、行内 7+16+8、
+   分隔线上下 3 左右内缩 8、蓝底满行圆角 6、外壳内衬 5（壳 2 + 内容 3）。
+   naive 的 dropdown 在五处与它不同，而且都是"看起来像另一个产品"的那种不同：
+
+   ① 内衬是 `padding: 4px 0` —— **左右为 0**，行底色直接顶到圆角，四角会露出直角色块；
+   ② 行高 28、字号 14 —— 比 `.ctx-item` 高、字大，同一屏里两种菜单一眼能分出高矮；
+   ③ 行底色（`::before`）左右各内缩 4px、圆角 8px —— `.ctx-item` 的蓝底是**满行、圆角 6**；
+   ④ 分隔线 `margin: 4px 0` 满宽 —— 一根线横穿整个菜单、顶到圆角；`.ctx-sep` 是内缩的；
+   ⑤ 图标前缀 36px、无图标前缀 14px —— 文字起点与 `.ctx-item`（7+16+8 = 31）差 5px。
+   ⚠️ 五个 `--n-*` 都必须 `!important`：naive 把主题变量**内联**写在 `.n-dropdown` 根节点上。
+   ⚠️ 把「有图标」与「无图标」两种前缀都钉成 31px：混合选项的菜单里，文字起点必须还是一列
+      （naive 原厂 36/14 会让同一菜单里两种缩进）。 */
+.n-dropdown {
+    --n-padding: 5px !important;
+    --n-option-height: 26px !important;
+    --n-font-size: var(--ff-fs-body) !important;
+    --n-option-prefix-width: 31px !important;
+    --n-option-icon-prefix-width: 31px !important;
+}
+
+.n-dropdown .n-dropdown-option-body::before {
+    left: 0 !important;
+    right: 0 !important;
+    border-radius: var(--ff-r-pill) !important;
+}
+
+.n-dropdown .n-dropdown-divider {
+    margin: 3px 8px !important;
+}
+
 /* 下拉菜单（`.n-dropdown`）的"当前项"：naive 用 `--pending` 标记，且 pending = hover ?? keyboard
    ⇒ 鼠标与键盘走同一个类，一处覆盖两种输入（与 `.ctx-item.is-cursor` 同一个语义）。
-   ⚠️ 底色必须画在 naive 的 **`::before`** 上：那一层是 `left/right: 4px` + 圆角，
-      直接给 body 上底色会盖住那 4px 外边距、变成直角块（它的 hover 也是这么画的）。
+   ⚠️ 底色画在 naive 的 **`::before`** 上（几何已被上面拉平为满行 + 圆角 6），
+      直接给 body 上底色会盖住 `::before` 之外的部分。
    ⚠️ `!important` 必须带：naive 的 pending 规则是 `:not(--disabled).--pending`（3 类），
       单靠选择器权重赢不过它。
    ⚠️ 里面的 label / 前后缀各自吃 `--n-option-text-color` / `--n-prefix-color` / `--n-suffix-color`，
@@ -111,7 +142,7 @@
     height: 26px;
     padding: 0 7px;
     border: 0;
-    border-radius: 6px;
+    border-radius: 6px; /* = `--ff-r-pill` 这一档；下拉菜单的 `::before` 必须同值 */
     background: transparent;
     color: var(--ff-text-1);
     font: inherit;
