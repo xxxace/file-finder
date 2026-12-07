@@ -209,6 +209,15 @@ export function useNaiveOverrides(): ComputedRef<GlobalThemeOverrides> {
                 dotBorder: `1px solid ${v('--ff-line-strong')}`,
             },
 
+            /* 进度条填充。⚠️ naive 的 `fillColor` 默认取 `common.infoColor`，而本项目把
+               infoColor 映射成 `--ff-text-2`（灰）⇒ 整条读起来是"灰的进度条"，看不出走了多少。
+               用 `--ff-status-ok`：与 Switch 开态、Slider 填充、漫游绿点同一个"进行中"绿，不是新增色。
+               `fillColor` 在 `progress/src/Line.mjs` 里原样作为 background 用、不经 `changeColor()`
+               解析；这里仍走 `v()` 读真 hex —— 与全仓一致，切主题才会跟着重算。 */
+            Progress: {
+                fillColor: v('--ff-status-ok'),
+            },
+
             /* 图片预览的底部工具条。
                ⚠️ naive 的默认是 `toolbarColor: rgba(0,0,0,.35)` —— 压在照片上等于没有背景。
                它压在**照片**上，所以这组值不随主题（见 tokens 的 `--ff-media-*`）。
