@@ -7,10 +7,11 @@
  * 与页面只通过 `deps` 交换数据（同 `usePreview` 的形状）：**这里不 import 页面**，
  * 页面决定怎么取名字、怎么重取当前屏。
  */
-import { ref } from 'vue';
+import { ref, watch, onScopeDispose } from 'vue';
 import { ipcRenderer } from 'electron';
 import type { CardSnapshot, WiredFileInfo } from '../../../shared/contracts';
 import type { OverlayKind } from '@/components/Overlay/store';
+import { bindScrollDismiss } from '@/utils/dismissOnScroll';
 import {
     addToPlaylist, defaultPlaylist, playlistIndex, removeFromPlaylist,
 } from './playlist';
@@ -77,6 +78,36 @@ export function useContextMenu(deps: ContextMenuDeps) {
         ctxMenu.value.visible = false;
         (document.activeElement as HTMLElement | null)?.blur?.();
     };
+
+    /**
+     * 菜单打开期间：**任何滚动都收起它**，不让它停在原地跟内容错位。
+     * 判据与「为什么 naive 帮不上 / 为什么不做跟随」全在 `utils/dismissOnScroll.ts`，两处共用那一份。
+     */
+    let unbindScroll: (() => void) | null = null;
+    /** 一级菜单与二级选单**任一**开着都算"有浮层"：二级打开时一级已经收起 */
+    const anyMenuOpen = () => ctxMenu.value.visible || plPicker.value.visible;
+    watch(
+        anyMenuOpen,
+        (open) => {
+            if (open && !unbindScroll) {
+                unbindScroll = bindScrollDismiss({
+                    inside: '.ctx-menu',
+                    active: anyMenuOpen,
+                    close: () => {
+                        closeCtxMenu();
+                        plPicker.value.visible = false;
+                    },
+                });
+            } else if (!open && unbindScroll) {
+                unbindScroll();
+                unbindScroll = null;
+            }
+        },
+    );
+    onScopeDispose(() => {
+        unbindScroll?.();
+        unbindScroll = null;
+    });
 
     /** 卡片右键：全部组 */
     const onContextMenu = (e: MouseEvent, item: WiredFileInfo) => {

@@ -425,7 +425,7 @@
                 </div>
             </div>
         </n-popover>
-        <n-popover :show="ctxMenu.visible" :x="ctxMenu.x" :y="ctxMenu.y" trigger="manual" placement="bottom-start"
+        <n-popover ref="ctxPopoverRef" :show="ctxMenu.visible" :x="ctxMenu.x" :y="ctxMenu.y" trigger="manual" placement="bottom-start"
             :show-arrow="false" @clickoutside="closeCtxMenu">
             <!-- 2026-11-09 重构：横排小按钮 → Apple 式纵向菜单（图标+标签+分组发丝线）。
                  内容被 n-popover teleport 到 body ⇒ 样式走文件末尾的非 scoped 块（.ctx-*）。 -->
@@ -1307,6 +1307,26 @@ const {
     reloadCurrent: reloadCurrentScreen,
     locateItemDir,
 });
+
+/**
+ * 右键菜单的**定位重算**。
+ *
+ * ⚠️ 为什么必须自己再算一次：翻转（flip）由 `n-popover` 交给 vueuc 的 Follower，它只在
+ *    props（x / y / placement…）变化时重算，而那个 watch 是 **pre-flush、在 DOM 更新之前**跑的；
+ *    源码里明写着 "we assume that the content size doesn't change after flip" —— 它不监听内容尺寸。
+ *    本菜单是**同一个 popover 换内容**（card 9 项 / blank 4 项 / crumb 2 项，还有 `cacheRelPath`
+ *    与收藏组这些 v-if）：连续右键时 `show` 一直是 true，只有 x/y 会触发重算，量到的却是
+ *    **上一份菜单的高度** ⇒ 矮菜单把高菜单判成"下方够"⇒ 不往上翻 ⇒ 溢出视口撑出滚动条。
+ *    `flush: 'post'` 让这次调用落在 DOM patch 之后，`syncPosition()` 才量得到新高度。
+ */
+const ctxPopoverRef = ref<{ syncPosition: () => void } | null>(null);
+watch(
+    [() => ctxMenu.value.visible, () => ctxMenu.value.mode, () => ctxMenu.value.item],
+    () => {
+        if (ctxMenu.value.visible) ctxPopoverRef.value?.syncPosition();
+    },
+    { flush: 'post' },
+);
 
 /**
  * 网格空白处的右键。

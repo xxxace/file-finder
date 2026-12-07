@@ -107,6 +107,7 @@ import { NButton, NIcon, NInput, NModal, NPopover } from 'naive-ui';
 import { ChevronDownOutline, CloseCircleOutline, CreateOutline, FolderOpenOutline, FolderOutline } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
 import { isGridKeyBlocked } from '@/utils';
+import { bindScrollDismiss } from '@/utils/dismissOnScroll';
 import { setDiskLabel } from '@/api/disks';
 import diskIcon from '@/assets/disk-hdd.svg';
 import type { DiskTop, HomeDisk } from './useHomeDisks';
@@ -246,6 +247,32 @@ const closeMenu = () => {
     // 也不是可见元素 ⇒ 网格方向键会被 `isGridKeyBlocked` 静默挡死（fileList 那层踩过）。
     (document.activeElement as HTMLElement | null)?.blur?.();
 };
+
+/**
+ * 菜单打开期间：**任何滚动都收起它**。判据与右键菜单、多文件弹层共用 `utils/dismissOnScroll.ts`。
+ * ⚠️ 下面那个 `clampIntoViewport` 只在打开那一帧把弹层平移回视口，滚轮一动卡片就跑了，
+ *    而它仍然钉在旧坐标上。
+ */
+let unbindScroll: (() => void) | null = null;
+watch(
+    () => menu.value.visible,
+    (open) => {
+        if (open && !unbindScroll) {
+            unbindScroll = bindScrollDismiss({
+                inside: '.ctx-menu',
+                active: () => menu.value.visible,
+                close: closeMenu,
+            });
+        } else if (!open && unbindScroll) {
+            unbindScroll();
+            unbindScroll = null;
+        }
+    },
+);
+onBeforeUnmount(() => {
+    unbindScroll?.();
+    unbindScroll = null;
+});
 
 /**
  * 卡片数据一换就收起浮层。
