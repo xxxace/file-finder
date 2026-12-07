@@ -53,12 +53,20 @@
             />
         </div>
 
-        <!-- 右键菜单（复刻主网格那套手动定位浮层：:x/:y/:show + trigger="manual"） -->
+        <!-- 右键菜单：与主网格**同一套**（手动定位 + 纵向 Apple 式 + 同一份浮层壳）。
+             ⚠️ 内容根必须是 `.ctx-menu`：壳材质、内衬 2px、行高 26 全由那一份规则给；
+                自己再写一套 `.pl-menu-*` 就是又一份会漂的实现。 -->
         <n-popover :show="menu.visible" :x="menu.x" :y="menu.y" trigger="manual" placement="bottom-start"
-            @clickoutside="closeMenu">
-            <div class="pl-menu-row">
-                <n-button size="small" @click="startRename">重命名</n-button>
-                <n-button size="small" @click="confirmDelete">删除…</n-button>
+            :show-arrow="false" @clickoutside="closeMenu">
+            <div class="ctx-menu">
+                <button type="button" class="ctx-item" @click="startRename">
+                    <n-icon :size="16" :component="CreateOutline" />
+                    <span class="ctx-label">重命名</span>
+                </button>
+                <button type="button" class="ctx-item" @click="confirmDelete">
+                    <n-icon :size="16" :component="TrashOutline" />
+                    <span class="ctx-label">删除…</span>
+                </button>
             </div>
         </n-popover>
     </div>
@@ -68,10 +76,11 @@
 import { onActivated, onMounted, ref } from 'vue';
 import { NButton, NIcon, NInput, NPopover } from 'naive-ui';
 import { useRouter } from 'vue-router';
-import { AddOutline, BookmarkOutline } from '@vicons/ionicons5';
+import { AddOutline, BookmarkOutline, CreateOutline, TrashOutline } from '@vicons/ionicons5';
 import EmptyState from '@/components/EmptyState.vue';
 import { thumbUrl } from '@/utils/thumb';
 import useNotify from '@/hooks/useNotify';
+import useScrollDismiss from '@/hooks/useScrollDismiss';
 import useConfirm from '@/hooks/useConfirm';
 import {
     createPlaylist, deletePlaylist, playlistIndex, refreshIndex, renamePlaylist,
@@ -115,6 +124,13 @@ const openMenu = (e: MouseEvent, pl: { id: string; name: string; system: boolean
     menu.value = { visible: true, x: e.clientX, y: e.clientY, id: pl.id, name: pl.name, count: pl.count };
 };
 const closeMenu = () => { menu.value.visible = false; };
+
+/** 与主网格右键菜单同一套：滚动即收（判据见 `utils/dismissOnScroll.ts`） */
+useScrollDismiss({
+    isOpen: () => menu.value.visible,
+    close: closeMenu,
+    inside: '.ctx-menu',
+});
 
 const startRename = () => {
     const m = menu.value;
@@ -358,10 +374,5 @@ const commitEdit = async (id: string) => {
 .pl-empty {
     grid-column: 1 / -1;
     padding: 24px 0;
-}
-
-.pl-menu-row {
-    display: flex;
-    gap: 6px;
 }
 </style>
