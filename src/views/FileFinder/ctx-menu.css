@@ -34,21 +34,43 @@
    ⇒ 整块改用压图材质的 `--ff-media-bar-*`（磨砂 + 发丝 + 顶缘高光 + 双层落影），见下方规则。
    这条规则对右键菜单和首页"选顶层"菜单是**同一份**（都命中 `.ctx-menu`）——
    两处各写一份底色，就是将来必定漂成两种。 */
-.n-popover:has(.ctx-menu) {
-    --n-padding: 2px !important;
-    /* 材质与 3D 漫游 HUD（`.hud-badge / .hud-btn / .hud-bottom-card`）同源：
-       磨砂底 + 发丝内描边 + 顶缘高光 + 双层落影，全在 `--ff-media-bar-*` 这一组里。
-       ⚠️ 底色因此是**半透明**的（浅色 0.68 白 / 深色 0.66 黑），压在封面上会透出一点底下 ——
-          这是"浮在内容之上"的代价，也正是它和 HUD 看起来是同一件东西的原因。
-       ⚠️ 发丝边只在 shadow 的 `inset 0 0 0 1px` 里：**不要再补真 border**（原来浅色那条
-          `1px solid var(--ff-line-strong)` 已删），否则会和 inset 那条叠成两道线。 */
+/* ════ 压在内容上的浮层壳 —— 全站**唯一**一份 ════
+   命中三类内容：右键菜单 `.ctx-menu`（主网格 / 首页盘卡片 / 收藏夹卡片三处共用同一个根类）、
+   多文件弹层 `.file-list`，以及下拉菜单 `.n-dropdown`（工具条两个 + 文件页「更多」+ 演员墙 +
+   演员详情，5 处全部压在网格或演员卡上）。
+   材质 = `--ff-media-bar-*`，与 3D 漫游 HUD（`.hud-badge / .hud-btn / .hud-bottom-card`）同源：
+   磨砂底 + 发丝内描边 + 顶缘高光 + 双层落影。
+
+   ⚠️ 判据是「压在什么上」，不是「是不是浮层」：压在封面/照片/3D 画布上 ⇒ 这一份（半透）；
+      压在实心面板或工具条上（如助手工作台里的换图浮层）⇒ 仍用 `--ff-popover`（实心）。
+      半透片压在实心面板上只会糊成一片灰雾，玻璃没有"内容可透"就没有意义。
+   ⚠️ 底色因此是**半透明**的（浅色 0.68 白 / 深色 0.66 黑），压在封面上会透出一点底下 ——
+      这是"浮在内容之上"的代价，也正是它和 HUD 看起来是同一件东西的原因。
+   ⚠️ 发丝边只在 shadow 的 `inset 0 0 0 1px` 里：**不要再补真 border**，否则叠成两道线。
+   ⚠️ `--n-*` 必须带 `!important`：naive 把主题变量**内联**写在浮层根节点上
+      （`PopoverBody.mjs:180`），普通声明赢不了内联值；属性再补一份兜住变量名变更。
+   ⚠️ `.n-dropdown` 用的是它自己的壳类（不是 `.n-popover`），所以单独列在选择器里。 */
+.n-popover:has(.ctx-menu),
+.n-popover:has(.file-list),
+.n-dropdown {
     --n-color: var(--ff-media-bar-bg) !important;
     --n-box-shadow: var(--ff-media-bar-shadow) !important;
     --n-border-radius: var(--ff-r-ctl) !important;
-    padding: 2px;
     background-color: var(--ff-media-bar-bg);
     box-shadow: var(--ff-media-bar-shadow);
     backdrop-filter: var(--ff-tip-backdrop);
+}
+
+/* 内衬按内容密度分两档，不是风格分歧：
+   纵向菜单行高 26 ⇒ 2px（越紧越像系统菜单）；带按钮的层（多文件 / 收藏夹）⇒ 4px。 */
+.n-popover:has(.ctx-menu) {
+    --n-padding: 2px !important;
+    padding: 2px;
+}
+
+.n-popover:has(.file-list) {
+    --n-padding: 4px !important;
+    padding: 4px;
 }
 
 .ctx-item {
@@ -139,27 +161,7 @@
 }
 
 /* ════ 多文件弹层 ════
-   壳材质与右键菜单、3D 漫游 HUD 同一套：`--ff-media-bar-*`
-   （磨砂 + 发丝内描边 + 顶缘高光 + 双层落影），不用 naive popover 的白底 + 小三角。
-   ⚠️ 底色因此是**半透明**的（浅 0.68 白 / 深 0.66 黑），压在封面上会透出一点底下。
-   ⚠️ 发丝边只在 shadow 的 `inset 0 0 0 1px` 里，**不要再补真 border**，否则叠成两道线。
-
-   ⚠️ 三件事必须一起做，少一件就退回 naive 的默认样子：
-     ① 模板 `:show-arrow="false"` —— 三角是独立 DOM，CSS 藏不干净
-     ② `--n-*` 必须带 `!important`：naive 把主题变量**内联**写在 popover 根节点上
-        （`PopoverBody.mjs:180`），普通声明赢不了内联值；属性再补一份兜住变量名变更
-     ③ 行内间距/颜色在 `styles/list.less`（本组件节点，scoped 够得到），这里只处理弹层壳 */
-.n-popover:has(.file-list) {
-    --n-padding: 4px !important;
-    --n-color: var(--ff-media-bar-bg) !important;
-    --n-text-color: var(--ff-tooltip-text) !important;
-    --n-border-radius: var(--ff-r-ctl) !important;
-    --n-box-shadow: var(--ff-media-bar-shadow) !important;
-    padding: 4px;
-    border-radius: var(--ff-r-ctl);
-    background: var(--ff-media-bar-bg);
-    color: var(--ff-tooltip-text);
-    box-shadow: var(--ff-media-bar-shadow);
-    backdrop-filter: var(--ff-tip-backdrop);
-}
+   壳材质在上方「压在内容上的浮层壳」那一份里（`.file-list` 已并入选择器），这里不再重复。
+   ⚠️ 模板必须 `:show-arrow="false"` —— 三角是独立 DOM，CSS 藏不干净。
+   ⚠️ 行内间距/颜色在 `styles/list.less`（本组件节点，scoped 够得到），这里只处理弹层壳。 */
 

@@ -12,9 +12,9 @@
  * 横排的 ←→ 与网格方向键同键不同义，4 个以上换行后 ←→ 还会跨行。
  * 现在照 `ctx-menu.css`（右键菜单，Apple PC 尺度）来做：行高 32、图标 16、名字左对齐。
  */
-import { computed, nextTick, ref, watch, onScopeDispose } from 'vue';
+import { computed, nextTick, ref } from 'vue';
 import type { FileInfoFiles, WiredFileInfo } from '../../../shared/contracts';
-import { bindScrollDismiss } from '@/utils/dismissOnScroll';
+import useScrollDismiss from '@/hooks/useScrollDismiss';
 import { playableVideosOf, type CardLike, type DirCard } from './openDecision';
 import { splitFileName } from './fileNameSplit';
 import { compareFileName } from './fileNameSort';
@@ -91,29 +91,15 @@ export function useFileListPopover(deps: FileListPopoverDeps) {
     };
 
     /**
-     * 弹层打开期间：**任何滚动都收起它**。判据与右键菜单共用 `utils/dismissOnScroll.ts`。
+     * 弹层打开期间：**任何滚动都收起它**。判据与挂卸都在 `utils/dismissOnScroll.ts` +
+     * `hooks/useScrollDismiss.ts`，与右键菜单共用那两份。
      * ⚠️ 不能靠下面那个 `clampIntoViewport`：它只在打开那一帧把弹层平移回视口，
      *    滚轮一动卡片就跑了，而弹层还钉在旧坐标上。
      */
-    let unbindScroll: (() => void) | null = null;
-    watch(
-        () => popover.value.visible,
-        (open) => {
-            if (open && !unbindScroll) {
-                unbindScroll = bindScrollDismiss({
-                    inside: '.file-list',
-                    active: () => popover.value.visible,
-                    close: closeFileList,
-                });
-            } else if (!open && unbindScroll) {
-                unbindScroll();
-                unbindScroll = null;
-            }
-        },
-    );
-    onScopeDispose(() => {
-        unbindScroll?.();
-        unbindScroll = null;
+    useScrollDismiss({
+        isOpen: () => popover.value.visible,
+        close: closeFileList,
+        inside: '.file-list',
     });
 
     /**

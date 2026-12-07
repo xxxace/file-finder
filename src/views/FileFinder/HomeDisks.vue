@@ -107,7 +107,7 @@ import { NButton, NIcon, NInput, NModal, NPopover } from 'naive-ui';
 import { ChevronDownOutline, CloseCircleOutline, CreateOutline, FolderOpenOutline, FolderOutline } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
 import { isGridKeyBlocked } from '@/utils';
-import { bindScrollDismiss } from '@/utils/dismissOnScroll';
+import useScrollDismiss from '@/hooks/useScrollDismiss';
 import { setDiskLabel } from '@/api/disks';
 import diskIcon from '@/assets/disk-hdd.svg';
 import type { DiskTop, HomeDisk } from './useHomeDisks';
@@ -249,29 +249,15 @@ const closeMenu = () => {
 };
 
 /**
- * 菜单打开期间：**任何滚动都收起它**。判据与右键菜单、多文件弹层共用 `utils/dismissOnScroll.ts`。
+ * 菜单打开期间：**任何滚动都收起它**。判据与挂卸共用 `utils/dismissOnScroll.ts` +
+ * `hooks/useScrollDismiss.ts`。
  * ⚠️ 下面那个 `clampIntoViewport` 只在打开那一帧把弹层平移回视口，滚轮一动卡片就跑了，
  *    而它仍然钉在旧坐标上。
  */
-let unbindScroll: (() => void) | null = null;
-watch(
-    () => menu.value.visible,
-    (open) => {
-        if (open && !unbindScroll) {
-            unbindScroll = bindScrollDismiss({
-                inside: '.ctx-menu',
-                active: () => menu.value.visible,
-                close: closeMenu,
-            });
-        } else if (!open && unbindScroll) {
-            unbindScroll();
-            unbindScroll = null;
-        }
-    },
-);
-onBeforeUnmount(() => {
-    unbindScroll?.();
-    unbindScroll = null;
+useScrollDismiss({
+    isOpen: () => menu.value.visible,
+    close: closeMenu,
+    inside: '.ctx-menu',
 });
 
 /**
