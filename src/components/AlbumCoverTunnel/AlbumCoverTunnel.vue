@@ -381,7 +381,11 @@ onBeforeUnmount(() => {
     height: 100%;
 }
 
-/* HUD 的统一材质：一处定义，六个面共用 */
+/* HUD 的**基础容器件**：材质 + 圆角 + 边框槽只有这一份来源，六个面共用。
+   判据：它们全浮在同一张 3D 画布上、彼此相邻可见，任何一项分成两档都会读成两套东西。
+   圆角取控件档 8px（不是卡片档 10px）—— 与压在同一画面里的 28px 按钮同角。
+   ⚠️ 边框是**透明槽位**，视觉上的发丝边来自 shadow 的 inset 那一层：
+      不写这条，状态切换时改 border-color 会让尺寸跳 2px（见 `.hud-btn.is-active`）。 */
 .hud-badge,
 .hud-btn,
 .hud-select-wrap,
@@ -392,6 +396,9 @@ onBeforeUnmount(() => {
     backdrop-filter: var(--ff-tip-backdrop);
     box-shadow: var(--ff-media-bar-shadow);
     color: var(--ff-text-1);
+    border: 1px solid transparent;
+    border-radius: var(--ff-r-ctl);
+    box-sizing: border-box;
 }
 
 /* 顶部 HUD */
@@ -421,8 +428,6 @@ onBeforeUnmount(() => {
     gap: 6px;
     height: var(--ff-h-ctl);
     padding: 0 10px;
-    border-radius: var(--ff-r-ctl);
-    box-sizing: border-box;
     font-size: var(--ff-fs-body);
 }
 
@@ -463,8 +468,6 @@ onBeforeUnmount(() => {
     display: inline-flex;
     align-items: center;
     height: var(--ff-h-ctl);
-    border-radius: var(--ff-r-ctl);
-    box-sizing: border-box;
 }
 
 .hud-select {
@@ -502,9 +505,6 @@ onBeforeUnmount(() => {
     gap: 6px;
     height: var(--ff-h-ctl);
     padding: 0 10px;
-    border: 1px solid transparent;
-    border-radius: var(--ff-r-ctl);
-    box-sizing: border-box;
     font-family: inherit;
     font-size: var(--ff-fs-meta);
     line-height: 1;
@@ -534,8 +534,8 @@ onBeforeUnmount(() => {
     align-items: center;
     height: 20px;
     padding: 0 6px;
+    /* 唯一一处圆角特例，判据是**尺寸**不是风格：20px 高的小读数块，8px 角会显得方、像按钮 */
     border-radius: var(--ff-r-pill);
-    box-sizing: border-box;
     font-size: var(--ff-fs-eyebrow);
     font-variant-numeric: tabular-nums;
     color: var(--ff-text-2);
@@ -548,7 +548,6 @@ onBeforeUnmount(() => {
     left: 50%;
     transform: translateX(-50%);
     padding: 6px 12px;
-    border-radius: var(--ff-r-ctl);
     font-size: var(--ff-fs-meta);
     color: var(--ff-text-2);
     letter-spacing: 0.01em;
@@ -573,7 +572,6 @@ onBeforeUnmount(() => {
     align-items: center;
     gap: var(--ff-sp-3);
     padding: 10px 12px;
-    border-radius: var(--ff-r-card);
     z-index: 15;
 }
 
