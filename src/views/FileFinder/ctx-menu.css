@@ -29,23 +29,26 @@
    ⚠️ 选择器用**后代** `:has(.ctx-menu)`：弹层根是 `.n-popover.n-popover-shared`，
    里面包着 `.ctx-menu`；不要假设它是 `body` 的直接子元素（上一版就是这么错判的）。
 
-   ⚠️⚠️ 底色**必须**单独指 `--ff-popover`，不能吃 naive 的 `popoverColor`（2026-11-11）：
-   那个 token 在浅色指向 `--ff-raised`（#eef0f2 灰面），而这类菜单经常压在**白卡片**上
-   —— 白 vs 灰只有约 4% 明度差，业主原话「都快和背景色融一起了」。
-   `--ff-popover` 浅色 = 面板白（#fff）、深色 = `--ff-raised`（#242424）⇒
-   **深色一个像素都不变**（两个 token 在深色是同一个值），只有浅色从灰变白。
+   ⚠️⚠️ 底色**不能**吃 naive 的 `popoverColor`：它在浅色指向 `--ff-raised`（#eef0f2 灰面），
+   而这类菜单常压在**白卡片**上 —— 白 vs 灰只差约 4% 明度，会糊成一片。
+   ⇒ 整块改用压图材质的 `--ff-media-bar-*`（磨砂 + 发丝 + 顶缘高光 + 双层落影），见下方规则。
    这条规则对右键菜单和首页"选顶层"菜单是**同一份**（都命中 `.ctx-menu`）——
-   两处各写一份底色，就是将来必定漂成两种白。 */
+   两处各写一份底色，就是将来必定漂成两种。 */
 .n-popover:has(.ctx-menu) {
     --n-padding: 2px !important;
-    --n-color: var(--ff-popover) !important;
+    /* 材质与 3D 漫游 HUD（`.hud-badge / .hud-btn / .hud-bottom-card`）同源：
+       磨砂底 + 发丝内描边 + 顶缘高光 + 双层落影，全在 `--ff-media-bar-*` 这一组里。
+       ⚠️ 底色因此是**半透明**的（浅色 0.68 白 / 深色 0.66 黑），压在封面上会透出一点底下 ——
+          这是"浮在内容之上"的代价，也正是它和 HUD 看起来是同一件东西的原因。
+       ⚠️ 发丝边只在 shadow 的 `inset 0 0 0 1px` 里：**不要再补真 border**（原来浅色那条
+          `1px solid var(--ff-line-strong)` 已删），否则会和 inset 那条叠成两道线。 */
+    --n-color: var(--ff-media-bar-bg) !important;
+    --n-box-shadow: var(--ff-media-bar-shadow) !important;
+    --n-border-radius: var(--ff-r-ctl) !important;
     padding: 2px;
-}
-
-/* 浅色下补一条发丝线：白面压在**白卡片**上，只靠明度差还是没有边界（前景白、背景白）。
-   深色**不加**：深底靠明度差就够，加线只会脏（tokens 里那条既有裁决）。 */
-:root:not([data-theme='dark']) .n-popover:has(.ctx-menu) {
-    border: 1px solid var(--ff-line-strong);
+    background-color: var(--ff-media-bar-bg);
+    box-shadow: var(--ff-media-bar-shadow);
+    backdrop-filter: var(--ff-tip-backdrop);
 }
 
 .ctx-item {
@@ -135,14 +138,11 @@
     background: var(--ff-line);
 }
 
-/* ════ 多文件弹层（2026-11-11）════
-   材质走 **tooltip 那一套**（`--ff-tooltip-*`：圆角 8 / 磨砂 / 发丝 + 落影），
-   不用 naive popover 的白底 + 小三角（业主 2026-11-11：「不要现在这种 n-popover 的样式，
-   还带小三角形不好看」）。
-   ⚠️ 2026-11-26 改判：这组 token 不再"永远反色"，改成**跟随主题**（浅色白磨砂片 / 深色深片）。
-      原文写"反色深片是唯一在任何底色上都立得住的材质"——那是当时提示**只有大黑影、没有发丝边**
-      的判断；现在这一套带了模糊 + 1px 发丝边 + 双层落影，浅片压在照片上同样立得住
-      （Windows 11 / macOS 的浅色浮层就是这么做的）。判据见 `styles/tokens.css` 那一组注释。
+/* ════ 多文件弹层 ════
+   壳材质与右键菜单、3D 漫游 HUD 同一套：`--ff-media-bar-*`
+   （磨砂 + 发丝内描边 + 顶缘高光 + 双层落影），不用 naive popover 的白底 + 小三角。
+   ⚠️ 底色因此是**半透明**的（浅 0.68 白 / 深 0.66 黑），压在封面上会透出一点底下。
+   ⚠️ 发丝边只在 shadow 的 `inset 0 0 0 1px` 里，**不要再补真 border**，否则叠成两道线。
 
    ⚠️ 三件事必须一起做，少一件就退回 naive 的默认样子：
      ① 模板 `:show-arrow="false"` —— 三角是独立 DOM，CSS 藏不干净
@@ -151,15 +151,15 @@
      ③ 行内间距/颜色在 `styles/list.less`（本组件节点，scoped 够得到），这里只处理弹层壳 */
 .n-popover:has(.file-list) {
     --n-padding: 4px !important;
-    --n-color: var(--ff-tooltip-bg) !important;
+    --n-color: var(--ff-media-bar-bg) !important;
     --n-text-color: var(--ff-tooltip-text) !important;
-    --n-border-radius: 8px !important;
-    --n-box-shadow: var(--ff-tooltip-shadow) !important;
+    --n-border-radius: var(--ff-r-ctl) !important;
+    --n-box-shadow: var(--ff-media-bar-shadow) !important;
     padding: 4px;
-    border-radius: 8px;
-    background: var(--ff-tooltip-bg);
+    border-radius: var(--ff-r-ctl);
+    background: var(--ff-media-bar-bg);
     color: var(--ff-tooltip-text);
-    box-shadow: var(--ff-tooltip-shadow);
-    backdrop-filter: var(--ff-tooltip-backdrop);
+    box-shadow: var(--ff-media-bar-shadow);
+    backdrop-filter: var(--ff-tip-backdrop);
 }
 
