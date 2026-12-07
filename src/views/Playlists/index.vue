@@ -58,7 +58,7 @@
                 自己再写一套 `.pl-menu-*` 就是又一份会漂的实现。 -->
         <n-popover :show="menu.visible" :x="menu.x" :y="menu.y" trigger="manual" placement="bottom-start"
             :show-arrow="false" @clickoutside="closeMenu">
-            <div class="ctx-menu">
+            <div ref="plMenuBox" class="ctx-menu" tabindex="-1" @mouseover="onMenuHover" @keydown.stop="onMenuKeydown">
                 <button type="button" class="ctx-item" @click="startRename">
                     <n-icon :size="16" :component="CreateOutline" />
                     <span class="ctx-label">重命名</span>
@@ -73,7 +73,7 @@
 </template>
 
 <script setup lang="ts">
-import { onActivated, onMounted, ref } from 'vue';
+import { onActivated, onMounted, ref, watch } from 'vue';
 import { NButton, NIcon, NInput, NPopover } from 'naive-ui';
 import { useRouter } from 'vue-router';
 import { AddOutline, BookmarkOutline, CreateOutline, TrashOutline } from '@vicons/ionicons5';
@@ -81,6 +81,7 @@ import EmptyState from '@/components/EmptyState.vue';
 import { thumbUrl } from '@/utils/thumb';
 import useNotify from '@/hooks/useNotify';
 import useScrollDismiss from '@/hooks/useScrollDismiss';
+import useMenuCursor from '@/hooks/useMenuCursor';
 import useConfirm from '@/hooks/useConfirm';
 import {
     createPlaylist, deletePlaylist, playlistIndex, refreshIndex, renamePlaylist,
@@ -124,6 +125,21 @@ const openMenu = (e: MouseEvent, pl: { id: string; name: string; system: boolean
     menu.value = { visible: true, x: e.clientX, y: e.clientY, id: pl.id, name: pl.name, count: pl.count };
 };
 const closeMenu = () => { menu.value.visible = false; };
+
+/** 键盘光标与移动音效：行为本体在 `hooks/useMenuCursor.ts`（与主网格、首页盘菜单同一份） */
+const plMenuBox = ref<HTMLDivElement | null>(null);
+const menuCursor = useMenuCursor({ container: plMenuBox, onEscape: closeMenu });
+const onMenuHover = menuCursor.onHover;
+const onMenuKeydown = menuCursor.onKeydown;
+watch(
+    () => menu.value.visible,
+    (open) => {
+        if (!open) return;
+        menuCursor.reset();
+        plMenuBox.value?.focus({ preventScroll: true });
+    },
+    { flush: 'post' },
+);
 
 /** 与主网格右键菜单同一套：滚动即收（判据见 `utils/dismissOnScroll.ts`） */
 useScrollDismiss({

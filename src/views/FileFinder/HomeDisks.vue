@@ -51,20 +51,19 @@
          同一个界面里两套浮层语言只会让人多学一遍。 -->
     <n-popover :show="menu.visible" :x="menu.x" :y="menu.y" trigger="manual" placement="bottom-start"
         :show-arrow="false" @clickoutside="onOutside">
-        <div class="ctx-menu" :class="{ 'ctx-menu--tops': menu.mode === 'tops' }" tabindex="-1" ref="menuBox" @keydown.stop="onMenuKeydown">
+        <div class="ctx-menu" :class="{ 'ctx-menu--tops': menu.mode === 'tops' }" tabindex="-1" ref="menuBox"
+            @mouseover="onMenuHover" @keydown.stop="onMenuKeydown">
             <template v-if="menu.mode === 'tops'">
-                <button v-for="(t, i) in menu.tops" :key="t.relPath || '__root__'" type="button" class="ctx-item"
-                    :class="{ 'is-cursor': cursorOn && i === cursor }"
-                    @mouseenter="hoverItem(i)" @click="pick(t)">
+                <button v-for="t in menu.tops" :key="t.relPath || '__root__'" type="button" class="ctx-item"
+                    @click="pick(t)">
                     <n-icon :size="16" :component="FolderOutline" />
                     <span class="ctx-label">{{ t.relPath || '盘根' }}</span>
                     <span class="ctx-count">{{ t.count }}</span>
                 </button>
             </template>
             <template v-else>
-                <button v-for="(item, i) in ctxItems" :key="item.key" type="button" class="ctx-item"
-                    :class="{ 'is-cursor': cursorOn && i === cursor }" :disabled="item.disabled"
-                    @mouseenter="hoverItem(i)" @click="onCtxAction(item.key)">
+                <button v-for="item in ctxItems" :key="item.key" type="button" class="ctx-item"
+                    :disabled="item.disabled" @click="onCtxAction(item.key)">
                     <n-icon :size="16" :component="item.icon" />
                     <span class="ctx-label">{{ item.label }}</span>
                 </button>
@@ -108,6 +107,7 @@ import { ChevronDownOutline, CloseCircleOutline, CreateOutline, FolderOpenOutlin
 import useNotify from '@/hooks/useNotify';
 import { isGridKeyBlocked } from '@/utils';
 import useScrollDismiss from '@/hooks/useScrollDismiss';
+import useMenuCursor from '@/hooks/useMenuCursor';
 import { setDiskLabel } from '@/api/disks';
 import diskIcon from '@/assets/disk-hdd.svg';
 import type { DiskTop, HomeDisk } from './useHomeDisks';
@@ -225,20 +225,6 @@ const aliasModal = ref<{ visible: boolean; disk: HomeDisk | null; draft: string;
     visible: false, disk: null, draft: '', saving: false,
 });
 const aliasInputEl = ref<{ focus?: () => void } | null>(null);
-const cursor = ref(0);
-/**
- * 高亮**只在实际交互之后出现**（业主 2026-11-11：浅色下这层的配色不对，参考右键菜单）。
- *
- * 右键菜单打开时**任何一行都不高亮**，而这一层原来一打开就把第 0 行涂上
- * `--ff-menu-hover` —— 浅色下那是 14% 黑压出来的**深灰块**，压在灰面上像"这项已被选中"，
- * 与右键菜单的观感差着一档。现在：鼠标移入 / 按方向键才亮，打开时干干净净。
- * `cursor` 仍从 0 起，所以**回车**照样能直接开第一项（看不见但可预期）。
- */
-const cursorOn = ref(false);
-const hoverItem = (i: number) => {
-    cursor.value = i;
-    cursorOn.value = true;
-};
 const menuBox = ref<HTMLDivElement | null>(null);
 
 const closeMenu = () => {
@@ -247,6 +233,15 @@ const closeMenu = () => {
     // 也不是可见元素 ⇒ 网格方向键会被 `isGridKeyBlocked` 静默挡死（fileList 那层踩过）。
     (document.activeElement as HTMLElement | null)?.blur?.();
 };
+
+/**
+ * 键盘光标与移动音效：行为本体在 `hooks/useMenuCursor.ts`，与主网格右键菜单、
+ * 收藏夹菜单共用同一份（含"打开时不高亮任何一行"那条裁决）。
+ * ⚠️ 必须写在 `closeMenu` 之后：`onEscape` 直接引用它。
+ */
+const menuCursor = useMenuCursor({ container: menuBox, onEscape: closeMenu });
+const onMenuHover = menuCursor.onHover;
+const onMenuKeydown = menuCursor.onKeydown;
 
 /**
  * 菜单打开期间：**任何滚动都收起它**。判据与挂卸共用 `utils/dismissOnScroll.ts` +
@@ -315,9 +310,8 @@ const openMenu = (e: MouseEvent | KeyboardEvent, d: HomeDisk, mode: 'tops' | 'ct
         disk: d,
         key: d.key,
     };
-    cursor.value = 0;
-    cursorOn.value = false;          // 打开时不高亮任何一行（见 `cursorOn` 的注释）
     void nextTick(() => {
+        menuCursor.reset();
         menuBox.value?.focus();
         requestAnimationFrame(clampIntoViewport);
     });
@@ -391,9 +385,8 @@ const onCtxAction = (action: MenuAction) => {
                 disk: d,
                 key: d.key,
             };
-            cursor.value = 0;
-            cursorOn.value = false;
             void nextTick(() => {
+                menuCursor.reset();
                 menuBox.value?.focus();
                 requestAnimationFrame(clampIntoViewport);
             });
@@ -563,40 +556,6 @@ const onOutside = (e?: MouseEvent) => {
     closeMenu();
 };
 
-/**
- * 弹层内键盘。
- * 监听挂在容器上并 `.stop`（不进 window），焦点又在这一层里 ⇒ 与网格的方向键不打架。
- * ⚠️ 四个方向都收：这一层是纵向的，但用户手上的肌肉记忆来自网格（←→），
- *    只收 ↑↓ 等于让他在最熟的方向上按不动（fileList 那层同一条裁决）。
- * ⚠️ 到头不环绕 —— 这是"选哪个目录"的短列表，环绕会点错。
- */
-const onMenuKeydown = (e: KeyboardEvent) => {
-    const n = menu.value.mode === 'tops' ? menu.value.tops.length : ctxItems.value.length;
-    if (!n) return;
-    if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
-        e.preventDefault();
-        cursor.value = Math.min(cursor.value + 1, n - 1);
-        cursorOn.value = true;
-    } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
-        e.preventDefault();
-        cursor.value = Math.max(cursor.value - 1, 0);
-        cursorOn.value = true;
-    } else if (e.key === 'Enter') {
-        // 长按回车会连开同一个目录（fileList 那边实测 1 秒 33 次）
-        if (e.repeat) return;
-        if (menu.value.mode === 'tops') {
-            const t = menu.value.tops[cursor.value];
-            if (t) pick(t);
-        } else {
-            const item = ctxItems.value[cursor.value];
-            if (item && !item.disabled) onCtxAction(item.key);
-        }
-        e.preventDefault();
-    } else if (e.key === 'Escape') {
-        closeMenu();
-        e.preventDefault();
-    }
-};
 </script>
 
 <style scoped>

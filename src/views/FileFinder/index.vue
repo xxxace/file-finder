@@ -429,7 +429,7 @@
             :show-arrow="false" @clickoutside="closeCtxMenu">
             <!-- 2026-11-09 重构：横排小按钮 → Apple 式纵向菜单（图标+标签+分组发丝线）。
                  内容被 n-popover teleport 到 body ⇒ 样式走文件末尾的非 scoped 块（.ctx-*）。 -->
-            <div class="ctx-menu" tabindex="-1" @keydown.stop="onCtxMenuKeydown">
+            <div ref="ctxMenuBox" class="ctx-menu" tabindex="-1" @mouseover="onCtxMenuHover" @keydown.stop="onCtxMenuKeydown">
                 <!-- 面包屑组（2026-11-14）：只有"对这一段做点什么"的两件事。
                      ⚠️ 刻意**不含**目录工具组（刷新 / 补封面 / 重新读取）：那一组作用于"当前这一层"，
                      挂在祖先段上会让人分不清补的是哪一层，而且"从这里重新读取"等于给读盘开了
@@ -590,6 +590,8 @@ import { buildMemberMap, playlistIndex, refreshIndex } from './playlist';
 import type { CardSnapshot } from '../../../shared/contracts';
 import folderIcon from '@/assets/fileTypeIcon/folder.png';
 import useNotify from '@/hooks/useNotify';
+import useScrollDismiss from '@/hooks/useScrollDismiss';
+import useMenuCursor from '@/hooks/useMenuCursor';
 import useConfirm from '@/hooks/useConfirm';
 import Banner from '@/components/Overlay/Banner.vue';
 import EmptyState from '@/components/EmptyState.vue';
@@ -1292,7 +1294,7 @@ const locateItemDir = (item: WiredFileInfo) => {
 
 const {
     ctxMenu, plPicker,
-    onContextMenu, onBlankContextMenu, onCtxMenuKeydown, closeCtxMenu,
+    onContextMenu, onBlankContextMenu, closeCtxMenu,
     copyNameStem, copyPath, revealInFolder, locateDir,
     addToFavorite, openPlPicker, onPickerAdded, onPickerFailed,
     removeFromCurrentPlaylist,
@@ -1327,6 +1329,26 @@ watch(
     },
     { flush: 'post' },
 );
+
+/**
+ * 右键菜单的键盘光标与移动音效 —— 行为本体在 `hooks/useMenuCursor.ts`，三处手写菜单共用。
+ * ⚠️ `flush: 'post'`：`reset()` 要在内容按当前 mode 渲染**之后**才能拿到第一行，
+ *    用默认的 pre-flush 会量到上一份菜单的元素（甚至空列表）。
+ */
+const ctxMenuBox = ref<HTMLDivElement | null>(null);
+const ctxCursor = useMenuCursor({ container: ctxMenuBox, onEscape: closeCtxMenu });
+watch(
+    () => ctxMenu.value.visible,
+    (open) => {
+        if (!open) return;
+        ctxCursor.reset();
+        // 焦点必须进容器，否则方向键根本到不了 `@keydown.stop` 那一层（首页盘 / 多文件弹层同一条）
+        ctxMenuBox.value?.focus({ preventScroll: true });
+    },
+    { flush: 'post' },
+);
+const onCtxMenuHover = ctxCursor.onHover;
+const onCtxMenuKeydown = ctxCursor.onKeydown;
 
 /**
  * 网格空白处的右键。

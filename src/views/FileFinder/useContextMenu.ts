@@ -120,17 +120,6 @@ export function useContextMenu(deps: ContextMenuDeps) {
         ctxMenu.value.crumbPath = '';
     };
 
-    /**
-     * 菜单内按键：只有 Esc 有用。`@keydown.stop` 只保证事件不到 window，
-     * 但方向键/回车在这个容器里按下去什么也不该发生 —— 显式吞掉是给将来加键盘导航留的入口。
-     */
-    const onCtxMenuKeydown = (e: KeyboardEvent) => {
-        if (e.key === 'Escape') {
-            closeCtxMenu();
-            e.preventDefault();
-        }
-    };
-
     /** 「复制文件名」= **去后缀**版（贴到搜索框找片用；带 `.mp4` 搜不到）。主人 2026-11-09 裁定只留这一种。 */
     const copyNameStem = async () => {
         const stem = ctxMenu.value.stem;
@@ -232,7 +221,7 @@ export function useContextMenu(deps: ContextMenuDeps) {
 
     return {
         ctxMenu, plPicker,
-        onContextMenu, onBlankContextMenu, onCtxMenuKeydown, closeCtxMenu,
+        onContextMenu, onBlankContextMenu, closeCtxMenu,
         copyNameStem, copyPath, revealInFolder, locateDir,
         addToFavorite, openPlPicker, onPickerAdded, onPickerFailed,
         removeFromCurrentPlaylist,
