@@ -635,7 +635,7 @@ import { useHomeDisks } from './useHomeDisks';
 import { consumeTarget } from './target';
 import { useRouter } from 'vue-router';
 import { ipcRenderer } from 'electron';
-import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, h, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue';
 import type { GlobalSearchSort, OpenMode, SortOrder, WiredFileInfo } from '../../../shared/contracts';
 /**
  * 预览层已改为**自绘浮层**（`WorkPreviewOverlay.vue`），不再需要 naive 的 `imageContext`
@@ -2451,6 +2451,10 @@ const moreOptions = computed(() => DIR_ACTIONS.map((a) => ({
     label: a.label(),
     key: a.key,
     disabled: a.disabled(),
+    /* ⚠️ 必须包成 render 函数：naive 用 `render(rawNode.icon)` 渲染前缀，
+       直接给组件对象会被 `normalizeVNode` 当成文本 ⇒ 一项图标都不显示（本下拉曾经如此）。
+       16px 与右键菜单的 `<n-icon :size="16">` 同尺寸 —— 这批动作两边是同一组图标。 */
+    icon: () => h(NIcon, { size: 16 }, { default: () => h(a.icon) }),
 })));
 
 /** 右键菜单的目录工具组：label/disabled 求值成普通值供模板渲染 */

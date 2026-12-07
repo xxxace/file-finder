@@ -77,7 +77,7 @@ const options = computed<DropdownOption[]>(() =>
     DENSITY_OPTIONS.map(o => ({
         key: o.key,
         label: `${o.key === props.modelValue ? '✓ ' : ''}${o.label} · ${o.cols} 列`,
-        icon: () => h(NIcon, null, { default: () => h(DENSITY_ICON[o.key]) }),
+        icon: () => h(NIcon, { size: 16 }, { default: () => h(DENSITY_ICON[o.key]) }),
     })),
 );
 

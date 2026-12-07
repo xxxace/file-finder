@@ -78,7 +78,8 @@ const options = computed<DropdownOption[]>(() =>
     visibleItems.value.map(item => ({
         key: item.key,
         label: `${item.key === props.modelValue ? '✓ ' : ''}${item.label}`,
-        icon: () => h(NIcon, null, { default: () => h(item.icon) }),
+        // 16px：与右键菜单、文件页「更多」下拉同一尺寸（同一类动作图标）
+        icon: () => h(NIcon, { size: 16 }, { default: () => h(item.icon) }),
     })),
 );
 
