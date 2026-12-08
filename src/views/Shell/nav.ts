@@ -11,6 +11,7 @@ export type RailKey = 'files' | 'library' | 'playlists' | 'cache' | 'tunnel' | '
 
 export const RAIL_ITEMS = [
     { key: 'files' as const, label: '文件', icon: HomeOutline },
+    { key: 'library' as const, label: '片库', icon: FilmOutline },
     // 「缓存记录」= 按时间留下来的历史扫描清单（每行还带"什么时候扫的 / 在线还是离线"），
     // 用时钟比脚印贴切：这是"记录"，不是"足迹"。
     { key: 'cache' as const, label: '缓存记录', icon: TimeOutline },
@@ -23,7 +24,6 @@ export const RAIL_ITEMS = [
      * 书签是一个**纵向长条**（288×464），填满画布高度、轮廓独一无二，
      * 小尺寸下不会糊成一团；而且它与 Playlists 页空态用的是同一个符号。
      */
-    { key: 'library' as const, label: '片库', icon: FilmOutline },
     { key: 'playlists' as const, label: '收藏', icon: BookmarkOutline },
     { key: 'tunnel' as const, label: '3D 漫游', icon: CubeOutline },
     // 「手气不错」= 随机抽一包。用 SparklesOutline（星芒）：避免 Shuffle 线条过细，

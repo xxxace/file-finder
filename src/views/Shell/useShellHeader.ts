@@ -25,6 +25,7 @@ import type { HistoryRouteKey } from './useGlobalHistory';
 export const SHELL_HEADER_SLOTS = {
     left: '#ff-header-left-slot',
     center: '#ff-header-center-slot',
+    omniboxSuffix: '#ff-header-omnibox-suffix-slot',
     actions: '#ff-header-actions-slot',
 } as const;
 

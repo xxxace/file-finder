@@ -2,7 +2,8 @@
     <!-- 放大预览浮层（自绘）：纯图片条目保持干净的居中大图；已入 `library.sqlite` 的作品可同时查看资料。 -->
     <teleport to="body">
         <transition name="wp">
-        <div v-if="show" class="wp" role="dialog" aria-modal="true"
+        <div v-if="show" ref="dialogRef" class="wp" role="dialog" aria-modal="true" tabindex="-1"
+            :aria-label="name ? `预览：${name}` : '图片预览'"
             :class="{ 'with-info': showMeta, 'is-bursting': bursting, 'is-burst-peak': (burstChain ?? 0) >= 3 }" @click.self="close">
             <!-- 高速氛围：置顶径向纵深穿越场，中心保持清晰可辨（见 `PreviewSpeedAura`） -->
             <PreviewSpeedAura :active="show" :chain="burstChain" :dir="burstDir"
@@ -56,6 +57,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { WorkDetailRow } from '@/api/library';
+import { useModalOverlay } from '@/hooks/useModalOverlay';
 import PreviewCapsuleBar from './PreviewCapsuleBar.vue';
 import { metaPanelBindings, type MetaPanelEmits } from './metaPanelBridge';
 import PreviewSpeedAura from './PreviewSpeedAura.vue';
@@ -122,6 +124,14 @@ const metaBindings = metaPanelBindings(emit, { onOpenActor: openActor });
 
 const close = () => emit('close');
 
+const dialogRef = ref<HTMLElement | null>(null);
+useModalOverlay({
+    open: () => props.show,
+    containerRef: dialogRef,
+    paused: () => Boolean(props.keysPaused),
+    onBackspace: close,
+});
+
 // ── 放大后拖动（含"以指针为锚"的缩放） ─────────────────────────────────
 const stageRef = ref<HTMLElement | null>(null);
 const imgRef = ref<HTMLImageElement | null>(null);
@@ -184,6 +194,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     position: fixed;
     inset: 0;
     z-index: 4000;
+    outline: 0;
     display: flex;
     /* 图 + 间距 + 资料卡作为一组居中（图已收成自身大小，见 `.wp-stage.is-sized`） */
     justify-content: center;
@@ -298,13 +309,20 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     width: 0;
     padding-left: 0;
     overflow: hidden;
+    visibility: hidden;
     transition:
         width 260ms var(--ff-ease-enter),
-        padding-left 260ms var(--ff-ease-enter);
+        padding-left 260ms var(--ff-ease-enter),
+        visibility 0s linear 260ms;
 
     &.on {
         width: 360px;
         padding-left: var(--ff-sp-4);
+        visibility: visible;
+        transition:
+            width 260ms var(--ff-ease-enter),
+            padding-left 260ms var(--ff-ease-enter),
+            visibility 0s linear 0s;
     }
 }
 
@@ -346,7 +364,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     scrollbar-width: none;
     padding: 0;
     box-sizing: border-box;
-    border-radius: var(--ff-radius-card);
+    border-radius: var(--ff-r-card);
     /* 与详情浮层的侧栏**同一块玻璃**：同一个东西（`WorkMetaPanel`）只有一份实现，
        材质也只能有一种 —— 否则"放大看"和"看详情"是两套观感。
        ⚠️ 原来是实心 `--ff-panel`，而里面的 tag/位置行已按"玻璃底"取值（2026-11-30 统一）。 */
@@ -415,7 +433,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
 }
 
 .wp.with-info .ptb-bar {
-    transform: translateX(calc(-50% - (360px + var(--ff-sp-4)) / 2));
+    transform: translateX(max(calc(12px - 50vw), calc(-50% - (360px + var(--ff-sp-4)) / 2)));
 }
 
 /* 连翻期间操作栏先于资料卡（0ms）带微蓄力曲率向下缩出，停手后再在资料卡弹出之后（95ms）由下向上 Q 弹冒出 */

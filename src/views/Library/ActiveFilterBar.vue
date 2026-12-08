@@ -15,13 +15,17 @@
     <!-- ⚠️ 没有任何内容时**整块不渲染**：它被 Teleport 进顶栏中间槽，而顶栏是按
          "槽里有没有子元素" 决定是否让位给默认页标题的（`.shell-center-slot:not(:empty)`）。
          只要留下一颗空 div，槽就永远"非空"，页面标题就再也回不来了。 -->
-    <div v-if="chips.length || emptyText || total !== undefined" class="chipbar">
+    <div v-if="chips.length || emptyText || titlePrefix || total !== undefined" class="chipbar">
         <div v-if="!chips.length" class="chipbar-empty">
             <span v-if="emptyText">{{ emptyText }}</span>
-            <template v-else-if="total !== undefined">
-                <span>共</span>
-                <span class="chipbar-badge">{{ total }}</span>
-                <span>项</span>
+            <template v-else>
+                <span v-if="titlePrefix" class="chipbar-title">{{ titlePrefix }}</span>
+                <span v-if="titlePrefix && total !== undefined" class="chipbar-sep" aria-hidden="true">›</span>
+                <template v-if="total !== undefined">
+                    <span>共</span>
+                    <span class="chipbar-badge">{{ total }}</span>
+                    <span>项</span>
+                </template>
             </template>
         </div>
 
@@ -55,6 +59,7 @@ defineProps<{
     chips: ActiveFilterChip[];
     total?: number;
     emptyText?: string;
+    titlePrefix?: string;
 }>();
 
 const emit = defineEmits<{
@@ -111,15 +116,31 @@ const onWheel = (e: WheelEvent) => {
     color: var(--ff-text-2);
 }
 
+.chipbar-title {
+    flex: 0 0 auto;
+    font-size: var(--ff-fs-body);
+    font-weight: 500;
+    color: var(--ff-text-1);
+}
+
+.chipbar-sep {
+    flex: 0 0 auto;
+    font-size: var(--ff-fs-body);
+    line-height: 1;
+    color: var(--ff-text-muted);
+    transform: translateY(-0.5px);
+    user-select: none;
+}
+
 .chipbar-badge {
     flex: 0 0 auto;
     height: 18px;
     min-width: 18px;
     padding: 0 6px;
     box-sizing: border-box;
-    border-radius: 9px;
-    background: var(--ff-danger-badge);
-    color: var(--ff-on-danger);
+    border-radius: 999px;
+    background: var(--ff-tag-bg);
+    color: var(--ff-text-1);
     font-size: var(--ff-fs-meta);
     line-height: 18px;
     font-weight: 500;

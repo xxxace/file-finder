@@ -13,9 +13,8 @@
             <button type="button" class="fsec-main" :aria-expanded="open" @click="open = !open">
                 <n-icon class="fsec-caret" :component="ChevronForwardOutline" :size="12" />
                 <span class="fsec-title">{{ title }}</span>
-                <span v-if="activeCount" class="fsec-badge is-on">已选 {{ activeCount }}</span>
-                <span v-else-if="count" class="fsec-badge">{{ count }}</span>
-                <span v-if="note" class="fsec-note">{{ note }}</span>
+                <span v-if="count" class="fsec-badge">{{ count }}</span>
+                <span v-if="note" class="fsec-note" :title="note">{{ note }}</span>
             </button>
             <div v-if="$slots.action" class="fsec-action">
                 <slot name="action" />
@@ -35,10 +34,8 @@ import { ChevronForwardOutline } from '@vicons/ionicons5';
 
 const props = withDefaults(defineProps<{
     title: string;
-    /** 可选：该维度的全部选项数（没选中时显示） */
+    /** 可选：该维度的全部选项数 */
     count?: number;
-    /** 可选：已选中的条目数（有值就顶掉 `count`，改口径为「已选 N」） */
-    activeCount?: number;
     /** 可选：折叠头右侧的轻量摘要（区间维度用它显示当前区间） */
     note?: string;
     defaultOpen?: boolean;
@@ -114,13 +111,6 @@ const open = ref(props.defaultOpen);
     font-size: var(--ff-fs-eyebrow);
     font-weight: 400;
     font-variant-numeric: tabular-nums;
-}
-
-/* 已选数用红底白字角标：它是"当前维度的生效条件数"，在收起态也能一眼扫出 */
-.fsec-badge.is-on {
-    background: var(--ff-danger-badge);
-    color: var(--ff-on-danger);
-    font-weight: 500;
 }
 
 .fsec-note {

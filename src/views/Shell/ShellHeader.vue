@@ -33,6 +33,7 @@
                 <span class="shell-title-text">{{ title }}</span>
                 <span v-if="subtitle" class="shell-title-sep" aria-hidden="true">›</span>
                 <span v-if="subtitle" class="shell-subtitle-text">{{ subtitle }}</span>
+                <div id="ff-header-omnibox-suffix-slot" class="shell-omnibox-suffix" />
             </div>
         </div>
 
@@ -203,7 +204,8 @@ onBeforeUnmount(() => {
 }
 
 .shell-actions {
-    flex: 0 0 auto;
+    flex: 0 1 auto;
+    min-width: 0;
 }
 
 .shell-omnibox {
@@ -275,13 +277,23 @@ onBeforeUnmount(() => {
 }
 
 .shell-subtitle-text {
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     min-width: 0;
     font-size: var(--ff-fs-meta);
     color: var(--ff-text-2);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+.shell-omnibox-suffix {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+
+    &:empty {
+        display: none;
+    }
 }
 
 /* 沉浸式页的悬浮返回胶囊。
@@ -324,6 +336,11 @@ onBeforeUnmount(() => {
     &:disabled {
         opacity: 0.35;
         cursor: default;
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--ff-highlight);
+        outline-offset: 2px;
     }
 }
 </style>

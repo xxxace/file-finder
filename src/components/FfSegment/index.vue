@@ -10,7 +10,7 @@
          而滑块宽 = (100% − 2·槽内边距) / 段数 ⇒ 任意段数、徽标数字变化都不破位。 -->
     <div class="ff-seg">
         <span class="ff-seg-thumb" :style="{
-            width: `calc((100% - 6px) / ${options.length})`,
+            width: `calc((100% - 4px) / ${options.length})`,
             transform: `translateX(${activeIndex * 100}%)`,
         }" aria-hidden="true" />
         <button v-for="o in options" :key="o.value" type="button" class="ff-seg-item"
@@ -56,8 +56,8 @@ const activeIndex = computed(() => {
     display: grid;
     grid-auto-flow: column;
     grid-auto-columns: 1fr;
-    padding: 3px;
-    border-radius: var(--ff-radius-ctl);
+    padding: 2px;
+    border-radius: var(--ff-r-ctl);
     background: var(--ff-seg-track-bg);
     box-shadow: var(--ff-seg-track-inset);
 }
@@ -66,10 +66,10 @@ const activeIndex = computed(() => {
    宽度用内联 style 算（不走 v-bind CSS）：段数是运行时值，内联最直白。 */
 .ff-seg-thumb {
     position: absolute;
-    top: 3px;
-    bottom: 3px;
-    left: 3px;
-    border-radius: var(--ff-radius-pill, 6px);
+    top: 2px;
+    bottom: 2px;
+    left: 2px;
+    border-radius: var(--ff-r-pill);
     background: var(--ff-seg-thumb-bg);
     box-shadow: var(--ff-seg-thumb-shadow);
     transition: transform var(--ff-dur-slide) var(--ff-ease-move);
@@ -82,7 +82,7 @@ const activeIndex = computed(() => {
     align-items: center;
     justify-content: center;
     gap: 6px;
-    height: 26px;
+    height: 24px;
     padding: 0 10px;
     min-width: 0;
     border: 0;

@@ -3,7 +3,8 @@
          详情在右（克制精简），底部还原 48px 全 icon 磨砂大胶囊工具条。 -->
     <teleport to="body">
         <transition name="wd">
-        <div v-if="show" class="wd" role="dialog" aria-modal="true"
+        <div v-if="show" ref="dialogRef" class="wd" role="dialog" aria-modal="true" tabindex="-1"
+            :aria-label="name ? `预览：${name}` : '作品详情'"
             :class="{ 'with-info': showInfo, 'is-bursting': bursting, 'is-burst-peak': (burstChain ?? 0) >= 3 }"
             @click.self="onBackdropClick" @wheel.prevent="onWheel">
             <!-- 高速氛围：置顶径向纵深穿越场，中心保持清晰可辨（见 `PreviewSpeedAura`）。
@@ -75,6 +76,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import type { WorkDetailRow } from '@/api/library';
+import { useModalOverlay } from '@/hooks/useModalOverlay';
 import PreviewCapsuleBar from './PreviewCapsuleBar.vue';
 import { metaPanelBindings, type MetaPanelEmits } from './metaPanelBridge';
 import PreviewSpeedAura from './PreviewSpeedAura.vue';
@@ -180,6 +182,14 @@ const toggleInfo = () => {
 
 const close = () => emit('close');
 
+const dialogRef = ref<HTMLElement | null>(null);
+useModalOverlay({
+    open: () => props.show,
+    containerRef: dialogRef,
+    paused: () => Boolean(props.suspended || props.keysPaused),
+    onBackspace: close,
+});
+
 // ── 放大后拖动（含"以指针为锚"的缩放） ─────────────────────────────────
 const stageRef = ref<HTMLElement | null>(null);
 const imgRef = ref<HTMLImageElement | null>(null);
@@ -248,6 +258,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     inset: 0;
     z-index: 3900;
     overflow: hidden;
+    outline: 0;
     background: var(--ff-lightbox-scrim);
 }
 
@@ -349,13 +360,20 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     width: 0;
     padding-left: 0;
     overflow: hidden;
+    visibility: hidden;
     transition:
         width 260ms var(--ff-ease-enter),
-        padding-left 260ms var(--ff-ease-enter);
+        padding-left 260ms var(--ff-ease-enter),
+        visibility 0s linear 260ms;
 
     &.on {
         width: 360px;
         padding-left: var(--ff-sp-4);
+        visibility: visible;
+        transition:
+            width 260ms var(--ff-ease-enter),
+            padding-left 260ms var(--ff-ease-enter),
+            visibility 0s linear 0s;
     }
 }
 
@@ -400,7 +418,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     scrollbar-width: none;
     padding: 0;
     box-sizing: border-box;
-    border-radius: var(--ff-radius-card);
+    border-radius: var(--ff-r-card);
     background: var(--ff-tip-bg);
     backdrop-filter: var(--ff-tip-backdrop);
     box-shadow: var(--ff-tip-shadow);
@@ -522,7 +540,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
 }
 
 .wd.with-info .ptb-bar {
-    transform: translateX(calc(-50% - (360px + var(--ff-sp-4)) / 2));
+    transform: translateX(max(calc(12px - 50vw), calc(-50% - (360px + var(--ff-sp-4)) / 2)));
 }
 
 /* 连翻期间操作栏先于资料卡（0ms）带微蓄力曲率向下缩出，停手后再在资料卡弹出之后（95ms）由下向上 Q 弹冒出 */

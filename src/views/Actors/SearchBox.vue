@@ -56,11 +56,13 @@ function onBlurKey(e: KeyboardEvent) {
     position: relative;
     display: flex;
     align-items: center;
+    flex: 0 1 220px;
     width: 220px;
-    height: 30px;
+    min-width: 120px;
+    height: var(--ff-h-ctl);
     padding: 0 10px;
     box-sizing: border-box;
-    border-radius: var(--ff-radius-ctl);
+    border-radius: var(--ff-r-ctl);
     background: var(--ff-field);
     border: 1px solid transparent;
     transition: border-color 140ms var(--ff-ease-move);
@@ -68,7 +70,7 @@ function onBlurKey(e: KeyboardEvent) {
 
 /* ⚠️ 不用 Less 的 `&:focus-within` 嵌套：本仓踩过「嵌套编译成祖先顺序反、静默失效」的坑 */
 .search-box:focus-within {
-    border-color: var(--ff-highlight-line);
+    border-color: var(--ff-highlight);
 }
 
 .search-ico {

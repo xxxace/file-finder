@@ -214,6 +214,11 @@ function onToolsLeave() {
     &:hover { color: var(--ff-media-icon-hover); }
     &:active { transform: scale(0.94); }
     &.is-active { background: var(--ff-media-bar-sel); }
+
+    &:focus-visible {
+        outline: 2px solid var(--ff-highlight);
+        outline-offset: -2px;
+    }
 }
 
 .ptb-sep {

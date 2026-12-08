@@ -3,23 +3,23 @@
         <!-- ⚠️ `.cache-panel` 包住整页（含页头）：样式块里几百行都以 `.cache-panel X` 打头，
              换一层祖先就得全改。它是"这一页的容器"，不再是一张卡。 -->
         <div class="cache-panel">
+        <Teleport v-if="isHeaderOwner && overviewTip" :to="SHELL_HEADER_SLOTS.omniboxSuffix">
+            <button type="button" class="cache-overview-info-btn" v-tip="overviewTip"
+                aria-label="查看缓存统计明细">
+                <n-icon :component="InformationCircleOutline" :size="14" />
+            </button>
+        </Teleport>
         <Teleport v-if="isHeaderOwner" :to="SHELL_HEADER_SLOTS.actions">
-            <div class="cache-g1-row">
-                <button v-if="overviewTip" type="button" class="cache-overview-info-btn" v-tip="overviewTip"
-                    aria-label="查看缓存统计明细">
-                    <n-icon :component="InformationCircleOutline" :size="14" />
-                </button>
-                <!-- ⚠️ 搜索框外面**必须**套这一层普通 div，用来接输入法的 composition 事件
-                     （NInput 内部显式绑定会顶掉外层同名 prop，需借冒泡捕获）。 -->
-                <div class="cache-g1-search" @compositionstart="onCompositionStart"
-                    @compositionend="onCompositionEnd">
-                    <n-input ref="searchRef" v-model:value="model.path" placeholder="搜索目录名（也可以直接输盘符）"
-                        clearable size="small" @keyup.enter="onSearch">
-                        <template #prefix>
-                            <n-icon :component="Search" />
-                        </template>
-                    </n-input>
-                </div>
+            <!-- ⚠️ 搜索框外面**必须**套这一层普通 div，用来接输入法的 composition 事件
+                 （NInput 内部显式绑定会顶掉外层同名 prop，需借冒泡捕获）。 -->
+            <div class="cache-g1-search" @compositionstart="onCompositionStart"
+                @compositionend="onCompositionEnd">
+                <n-input ref="searchRef" v-model:value="model.path" placeholder="搜索目录名（也可以直接输盘符）"
+                    clearable size="small" @keyup.enter="onSearch">
+                    <template #prefix>
+                        <n-icon :component="Search" />
+                    </template>
+                </n-input>
             </div>
         </Teleport>
             <!-- ⚠️ 只有**表格那一块**滚动，不是整个弹窗 body 滚动。
@@ -840,24 +840,11 @@ registerHeader('cache', {
     refreshing: computed(() => diskLoading.value || loading.value),
 });
 
-const focusSearch = async () => {
-    await nextTick();
-    if (!pageActive.value) return;
-    let input = searchRef.value;
-    if (!input) {
-        await nextTick();
-        input = searchRef.value;
-    }
-    if (pageActive.value) input?.focus();
-};
-
 const enterPage = () => {
     pageActive.value = true;
     globalHistory.markShown('cache');
     loadDisks();
     getHistrotyList();
-    // 键盘路径的第一落点：等待 Teleport 挂进顶栏后再把光标放进搜索框
-    void focusSearch();
 };
 onMounted(enterPage);
 onActivated(enterPage);
@@ -898,7 +885,7 @@ onUnmounted(() => ipcRenderer.off('ff-disks-changed', onDisksChangedIpc));
     min-height: 0;
     display: flex;
     flex-direction: column;
-    padding: var(--ff-sp-4) var(--ff-sp-6) var(--ff-sp-4);
+    padding: var(--ff-sp-4) var(--ff-content-inset) var(--ff-sp-4);
     box-sizing: border-box;
 }
 
@@ -914,6 +901,7 @@ onUnmounted(() => ipcRenderer.off('ff-disks-changed', onDisksChangedIpc));
     flex-direction: column;
 }
 
+/* 信息按钮与搜索框通过 Teleport 挂入全局顶栏，脱离 `.cache-panel` 祖先，改用独立 `cache-` 前缀类。 */
 .cache-overview-info-btn {
     display: inline-flex;
     align-items: center;
@@ -933,16 +921,11 @@ onUnmounted(() => ipcRenderer.off('ff-disks-changed', onDisksChangedIpc));
         background: var(--ff-ctl-hover);
         color: var(--ff-text-1);
     }
-}
 
-/* 搜索框与详情图标已通过 Teleport 挂入全局顶栏，脱离 `.cache-panel` 祖先，改用独立 `cache-` 前缀类。 */
-.cache-g1-row {
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: var(--ff-sp-2);
-    flex: 0 1 auto;
-    min-width: 0;
+    &:focus-visible {
+        outline: 2px solid var(--ff-highlight);
+        outline-offset: 1px;
+    }
 }
 
 /* 搜索框外面那层：为了接输入法的 composition 事件（见模板注释），右侧与顶栏动作区对齐 */
@@ -1026,7 +1009,7 @@ onUnmounted(() => ipcRenderer.off('ff-disks-changed', onDisksChangedIpc));
 }
 
 .cache-panel .disk-chip:focus-visible {
-    outline: 2px solid var(--ff-link);
+    outline: 2px solid var(--ff-highlight);
     outline-offset: 1px;
 }
 
@@ -1229,8 +1212,8 @@ onUnmounted(() => ipcRenderer.off('ff-disks-changed', onDisksChangedIpc));
     justify-content: space-between;
     gap: 8px 12px;
     height: 36px;
-    margin: 8px -24px -16px;
-    padding: 0 24px;
+    margin: 8px calc(-1 * var(--ff-content-inset)) calc(-1 * var(--ff-sp-4));
+    padding: 0 var(--ff-content-inset);
     background: var(--ff-chrome-bg);
     border-top: 1px solid var(--ff-line);
 }

@@ -137,7 +137,7 @@ onDeactivated(() => {
     min-height: 0;
     display: flex;
     flex-direction: column;
-    padding: var(--ff-sp-4) var(--ff-sp-6) 0;
+    padding: var(--ff-sp-4) var(--ff-content-inset) 0;
     box-sizing: border-box;
 }
 
@@ -181,6 +181,11 @@ onDeactivated(() => {
     &.is-active {
         background: var(--ff-glass-hi-bg);
         box-shadow: var(--ff-glass-hi-shadow);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--ff-highlight);
+        outline-offset: 1px;
     }
 }
 

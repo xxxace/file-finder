@@ -1,13 +1,9 @@
 <template>
-    <!-- 全幅演员主页：顶栏精简为「更换头像」与「⋯」更多菜单；所有破坏性操作均带二次确认防呆；
+    <!-- 全幅演员主页：动作按钮通过 Teleport 并入 ShellHeader 右侧动作槽；所有破坏性操作均带二次确认防呆；
          作品卡片操作统一为紧凑纯 icon 按钮组（播放 / 文件夹 / 视图 / 拆出）。 -->
     <div class="profile-page">
-        <header class="profile-nav">
-            <button type="button" class="back-btn" @click="emit('back')">
-                <n-icon :component="ArrowBackOutline" :size="15" />
-                <span>返回片库</span>
-            </button>
-            <div v-if="actor" class="nav-acts">
+        <Teleport v-if="headerOwner && actor" :to="SHELL_HEADER_SLOTS.actions">
+            <div class="nav-acts">
                 <!-- 在片库查看作品：切回作品视角并置为 [演员: 该人] -->
                 <button type="button" class="nav-btn" @click="emit('view-in-library', actor.actorId)">
                     <n-icon :component="FilmOutline" :size="14" />
@@ -30,7 +26,7 @@
                     </button>
                 </n-dropdown>
             </div>
-        </header>
+        </Teleport>
 
         <div ref="bodyRef" class="profile-body" @scroll.passive="onBodyScroll" @wheel.passive="cancelSnap"
             @pointerdown.passive="onBodyPointerDown">
@@ -219,13 +215,13 @@
 
                     <div v-else class="works-grid">
                         <article v-for="w in filteredWorks.slice(0, workLimit)" :key="w.workKey" :data-key="w.workKey" class="work-card">
-                            <div class="work-cover clickable" @click="onWorkCoverClick(w)">
+                            <button type="button" class="work-cover clickable" :aria-label="`查看作品详情：${w.workKey}`" @click="onWorkCoverClick(w)">
                                 <img v-if="w.coverThumb" :src="thumbUrl(w.coverThumb)" alt="" loading="lazy" decoding="async" />
                                 <div v-else class="cover-fallback">
                                     <n-icon :component="FilmOutline" :size="22" />
                                 </div>
                                 <span v-if="w.releaseDate" class="date-badge">{{ w.releaseDate }}</span>
-                            </div>
+                            </button>
 
                             <div class="work-info">
                                 <div class="work-code-row">
@@ -422,10 +418,11 @@ import { ipcRenderer, webUtils } from 'electron';
 import { NButton, NDropdown, NIcon, NInput, NModal, NPopconfirm } from 'naive-ui';
 import type { DropdownOption } from 'naive-ui';
 import {
-    ArrowBackOutline, CheckmarkOutline, CreateOutline, EllipsisHorizontal, EyeOutline, FemaleOutline,
+    CheckmarkOutline, CreateOutline, EllipsisHorizontal, EyeOutline, FemaleOutline,
     FilmOutline, FolderOpenOutline, GitMergeOutline, ImageOutline, LocateOutline, MaleOutline,
     PlayOutline, SparklesOutline, TrashOutline, UnlinkOutline,
 } from '@vicons/ionicons5';
+import { SHELL_HEADER_SLOTS } from '@/views/Shell/useShellHeader';
 import useNotify from '@/hooks/useNotify';
 import { useGridCursor } from '@/hooks/useGridCursor';
 import useProgressiveList from '@/hooks/useProgressiveList';
@@ -454,6 +451,7 @@ const props = defineProps<{
     actorId: string;
     filling?: boolean;
     refreshTick?: number;
+    headerOwner?: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -463,6 +461,7 @@ const emit = defineEmits<{
     renamed: [];
     /** 主名（加载完成 / 改名后）—— 父层顶栏面包屑的最后一段 */
     'actor-name': [string];
+    loading: [boolean];
     'fill-avatar': [string];
     'removed-from-wall': [];
     'open-actor': [string];
@@ -695,6 +694,18 @@ const hideConfirmShow = ref(false);
 /** 本次要标成什么性别 —— 确认弹窗与落库只差这一个字，不另开一套 */
 const hideGender = ref<'male' | 'female'>('male');
 
+defineExpose({
+    hasOpenOverlay: () => Boolean(
+        previewVisible.value
+        || profileEditor.value
+        || avatarModalShow.value
+        || deleteShow.value
+        || hideConfirmShow.value
+        || actorEditor.value
+        || metaEditor.value,
+    ),
+});
+
 function onMoreSelect(key: string) {
     if (!actor.value) return;
     if (key === 'edit') {
@@ -787,6 +798,8 @@ watch(() => props.actorId, () => {
     setCursorKey('');
     resetHeroMorph();
 });
+
+watch(loading, (v) => emit('loading', v), { immediate: true });
 
 watch(actor, () => {
     emit('actor-name', actor.value?.canonicalName ?? '');
@@ -1451,42 +1464,11 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     to { opacity: 1; transform: translateY(0); }
 }
 
-/* 与演员墙 / 文件视图同一套：`--ff-header-h`(44) + border-box，不画底边线。
-   导航里的控件都是 30 高 ⇒ 上下各 7px 留白，装得下。 */
-.profile-nav {
-    flex: 0 0 auto;
-    height: var(--ff-header-h);
-    box-sizing: border-box;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--ff-sp-3);
-    padding: 0 var(--ff-sp-6);
-    background: var(--ff-chrome-bg);
-}
-
-.back-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    height: 30px;
-    padding: 0 10px;
-    border: 0;
-    border-radius: var(--ff-radius-ctl);
-    background: transparent;
-    color: var(--ff-text-1);
-    font-size: var(--ff-fs-body);
-    font-weight: 500;
-    cursor: pointer;
-    transition: background-color 140ms var(--ff-ease-move);
-
-    &:hover { background: var(--ff-ctl-hover); }
-}
-
+/* 投射进 ShellHeader 右侧动作槽的演员动作钮（28px 无边框，与全局顶栏工具同规）。 */
 .nav-acts {
     display: flex;
     align-items: center;
-    gap: var(--ff-sp-2);
+    gap: 4px;
 }
 
 /* 编辑模式的常驻标识：导航是实心 chrome 面板 ⇒ 小片用 `--ff-tag-bg`（不用玻璃那套） */
@@ -1496,52 +1478,68 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     background: var(--ff-tag-bg);
     color: var(--ff-tag-text);
     font-size: var(--ff-fs-eyebrow);
+    white-space: nowrap;
 }
 
 .nav-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 6px;
-    height: 30px;
-    padding: 0 12px;
-    border: 1px solid var(--ff-line);
-    border-radius: var(--ff-radius-ctl);
-    background: var(--ff-panel);
-    color: var(--ff-text-1);
+    gap: 5px;
+    height: var(--ff-h-ctl);
+    padding: 0 8px;
+    border: 0;
+    border-radius: var(--ff-r-ctl);
+    background: transparent;
+    color: var(--ff-chrome-icon);
+    font-family: var(--ff-font);
     font-size: var(--ff-fs-meta);
     font-weight: 500;
+    white-space: nowrap;
     cursor: pointer;
-    transition: border-color 140ms var(--ff-ease-move), background-color 140ms var(--ff-ease-move);
+    transition: background-color 140ms var(--ff-ease-move), color 140ms var(--ff-ease-move);
 
     &:hover:not(:disabled) {
-        border-color: var(--ff-highlight-line);
-        background: var(--ff-highlight-weak);
+        background: var(--ff-ctl-hover);
+        color: var(--ff-text-1);
     }
 
-    &:disabled { opacity: 0.55; cursor: not-allowed; }
+    &:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    &:focus-visible {
+        outline: 2px solid var(--ff-highlight);
+        outline-offset: 1px;
+    }
 }
 
 .icon-menu-btn {
-    width: 30px;
-    height: 30px;
+    width: var(--ff-h-ctl);
+    height: var(--ff-h-ctl);
     padding: 0;
-    border: 1px solid var(--ff-line);
-    border-radius: var(--ff-radius-ctl);
-    background: var(--ff-panel);
-    color: var(--ff-text-1);
+    border: 0;
+    border-radius: var(--ff-r-ctl);
+    background: transparent;
+    color: var(--ff-chrome-icon);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    transition: background-color 140ms var(--ff-ease-move);
+    transition: background-color 140ms var(--ff-ease-move), color 140ms var(--ff-ease-move);
 
-    &:hover { background: var(--ff-ctl-hover); }
+    &:hover {
+        background: var(--ff-ctl-hover);
+        color: var(--ff-text-1);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--ff-highlight);
+        outline-offset: 1px;
+    }
 }
 
 /* 唯一滚动容器。⚠️ 不再用 `max-width + margin:auto` 收窄**整个容器** ——
    那样滚动条会停在 1280px 的右缘、在大窗口里浮在屏幕中间。
-   收窄交给左右 padding：`max(24px, (100% - 1280px)/2)`，滚动条永远贴窗口。
+   收窄交给左右 padding：`max(var(--ff-content-inset), (100% - 1280px)/2)`，滚动条永远贴窗口。
    ⚠️ 顶部 padding 移给首块元素（.hero / .profile-skeleton / 找不到演员的空态卡），
    确保 sticky bar 贴死 top: 0 不漏底缝。新增"直接挂在容器下"的首块时必须补上这条间距。 */
 .profile-body {
@@ -1552,7 +1550,7 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     min-height: 0;
     overflow-y: auto;
     box-sizing: border-box;
-    padding: 0 max(var(--ff-sp-6), calc((100% - 1280px) / 2)) var(--ff-sp-6);
+    padding: 0 max(var(--ff-content-inset), calc((100% - 1280px) / 2)) var(--ff-sp-6);
     display: flex;
     flex-direction: column;
     gap: var(--ff-sp-6);
@@ -1761,8 +1759,7 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
 .zodiac.is-air .zodiac-glyph { color: var(--ff-zx-air); }
 .zodiac.is-water .zodiac-glyph { color: var(--ff-zx-water); }
 
-/* 资料规格块：4 列定宽 ⇒ 两行八格的位置恒定，缺一项只是那一格不画。
-   数值用 tabular-nums，`88 - 58 - 86` 三个数才对齐；长文本（所属）省略号 + title。 */
+/* 资料规格块：5 列定宽，数值用 tabular-nums，`88 - 58 - 86` 三个数才对齐；长文本（所属）省略号 + title。 */
 .spec-block {
     display: flex;
     flex-direction: column;
@@ -2179,7 +2176,9 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
 .work-cover {
     flex: 0 0 156px;
     aspect-ratio: 16 / 10;
-    border-radius: var(--ff-radius-ctl);
+    padding: 0;
+    border: 0;
+    border-radius: var(--ff-r-ctl);
     overflow: hidden;
     background: var(--ff-raised);
     display: flex;
@@ -2187,6 +2186,11 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     justify-content: center;
 
     &.clickable { cursor: pointer; }
+
+    &:focus-visible {
+        outline: 2px solid var(--ff-highlight);
+        outline-offset: 2px;
+    }
 
     img {
         width: 100%;
@@ -2206,7 +2210,7 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     left: 6px;
     bottom: 6px;
     padding: 1px 6px;
-    border-radius: var(--ff-radius-pill, 6px);
+    border-radius: var(--ff-r-pill);
     background: var(--ff-badge-bg);
     backdrop-filter: var(--ff-badge-blur);
     color: var(--ff-on-highlight);

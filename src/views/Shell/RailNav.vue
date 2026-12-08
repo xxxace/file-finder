@@ -61,7 +61,7 @@ const emit = defineEmits<{
 const railRef = ref<HTMLElement | null>(null);
 const { tipY, tipWidth, tipOn, tipSnap, setButton, setRow, show, leave } = useRailTip(railRef);
 
-/** 胶囊里 5 行的顺序 = 上组 3 个 + 下组 2 个，必须与下面模板的排列一致 */
+/** 胶囊里的条目顺序 = RAIL_ITEMS + 下组 2 个（设置 / 主题），必须与下面模板的排列一致 */
 const SETTINGS_INDEX = RAIL_ITEMS.length;
 const THEME_INDEX = RAIL_ITEMS.length + 1;
 const TIP_LABELS = computed(() => [

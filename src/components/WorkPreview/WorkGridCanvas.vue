@@ -43,7 +43,7 @@
                     :data-key="w.workKey"
                     class="wgc-card"
                 >
-                    <div class="wgc-cover clickable" @click="onCoverClick(w)">
+                    <button type="button" class="wgc-cover clickable" :aria-label="`查看作品详情：${w.workKey}`" @click="onCoverClick(w)">
                         <img
                             v-if="w.coverThumb"
                             :src="thumbUrl(w.coverThumb)"
@@ -55,7 +55,7 @@
                             <n-icon :component="FilmOutline" :size="22" />
                         </div>
                         <span v-if="w.releaseDate" class="wgc-date-badge">{{ w.releaseDate }}</span>
-                    </div>
+                    </button>
 
                     <div class="wgc-info">
                         <div class="wgc-code-row">
@@ -516,6 +516,7 @@ defineExpose({
     setCursorKey,
     openDetail,
     closeDetail: closeWorkDetail,
+    isDetailOpen: () => detailVisible.value || actorEditor.value || metaEditor.value,
 });
 </script>
 
@@ -525,7 +526,7 @@ defineExpose({
     min-height: 0;
     overflow-y: auto;
     scrollbar-gutter: stable;
-    padding: var(--ff-sp-4) var(--ff-sp-6) var(--ff-sp-6);
+    padding: var(--ff-sp-4) var(--ff-content-inset) var(--ff-sp-6);
     box-sizing: border-box;
 }
 
@@ -567,7 +568,7 @@ defineExpose({
     display: flex;
     gap: var(--ff-sp-3);
     padding: var(--ff-sp-2);
-    border-radius: var(--ff-radius-card);
+    border-radius: var(--ff-r-card);
     background: var(--ff-panel);
     content-visibility: auto;
     contain-intrinsic-size: auto 160px;
@@ -621,7 +622,9 @@ defineExpose({
 .wgc-cover {
     flex: 0 0 156px;
     aspect-ratio: 16 / 10;
-    border-radius: var(--ff-radius-ctl);
+    padding: 0;
+    border: 0;
+    border-radius: var(--ff-r-ctl);
     overflow: hidden;
     background: var(--ff-raised);
     display: flex;
@@ -630,6 +633,11 @@ defineExpose({
 
     &.clickable {
         cursor: pointer;
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--ff-highlight);
+        outline-offset: 2px;
     }
 
     img {
@@ -650,7 +658,7 @@ defineExpose({
     left: 6px;
     bottom: 6px;
     padding: 1px 6px;
-    border-radius: var(--ff-radius-pill, 6px);
+    border-radius: var(--ff-r-pill);
     background: var(--ff-badge-bg);
     backdrop-filter: var(--ff-badge-blur);
     color: var(--ff-on-highlight);
@@ -747,7 +755,7 @@ defineExpose({
     height: 28px;
     padding: 0;
     border: 0;
-    border-radius: var(--ff-radius-ctl);
+    border-radius: var(--ff-r-ctl);
     background: var(--ff-field);
     color: var(--ff-text-1);
     display: inline-flex;

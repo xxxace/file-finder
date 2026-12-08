@@ -287,7 +287,7 @@ async function openLocation(loc: WorkLocationRow) {
     padding: 0 4px;
     margin: 0 -4px;
     border: 0;
-    border-radius: var(--ff-radius-ctl);
+    border-radius: var(--ff-r-ctl);
     background: transparent;
     color: inherit;
     font: inherit;
@@ -377,7 +377,7 @@ async function openLocation(loc: WorkLocationRow) {
 .link-btn {
     border: 0;
     padding: 2px 6px;
-    border-radius: var(--ff-radius-pill, 6px);
+    border-radius: var(--ff-r-pill);
     background: transparent;
     color: var(--ff-text-2);
     font-size: var(--ff-fs-meta);
@@ -461,7 +461,7 @@ async function openLocation(loc: WorkLocationRow) {
 .tag {
     padding: 2px 8px;
     border: 0;
-    border-radius: var(--ff-radius-pill, 6px);
+    border-radius: var(--ff-r-pill);
     /* ⚠️ 这一栏是**半透玻璃**（`--ff-tip-bg`，背后就是封面），不是实心面板：
        绝对灰在这里会翻面 —— 亮海报下不透明 #313131 反而比面板更暗，整片标签读作
        "背景脏了一块"（主人 2026-11-30 第二次报"tag 还是很难看清"）。
@@ -495,7 +495,7 @@ async function openLocation(loc: WorkLocationRow) {
 .loc-row {
     display: flex;
     align-items: stretch;
-    border-radius: var(--ff-radius-ctl);
+    border-radius: var(--ff-r-ctl);
     /* 同一条判据：这一行也长在玻璃栏上 ⇒ 相对薄涂，不用 `--ff-raised`（会随封面亮度翻面） */
     background: var(--ff-tag-glass-bg);
     box-shadow: inset 0 0 0 1px var(--ff-tag-glass-line);

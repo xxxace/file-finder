@@ -18,6 +18,8 @@
                 :class="`is-cols-${columns}`"
                 :style="panelStyle"
                 role="dialog"
+                aria-modal="true"
+                tabindex="-1"
                 :aria-label="`筛选${title}`"
             >
                 <header class="fdo-head">
@@ -27,24 +29,12 @@
                     </div>
 
                     <div class="fdo-head-right">
-                        <div v-if="supportsMode" class="fdo-seg" role="group" aria-label="组内匹配逻辑">
-                            <button
-                                type="button"
-                                class="fdo-seg-btn"
-                                :class="{ 'is-on': draftMode === 'all' }"
-                                @click="draftMode = 'all'"
-                            >
-                                全部 AND
-                            </button>
-                            <button
-                                type="button"
-                                class="fdo-seg-btn"
-                                :class="{ 'is-on': draftMode === 'any' }"
-                                @click="draftMode = 'any'"
-                            >
-                                任一 OR
-                            </button>
-                        </div>
+                        <FfSegment
+                            v-if="supportsMode"
+                            v-model="draftModeModel"
+                            :options="modeOptions"
+                            aria-label="组内匹配逻辑"
+                        />
 
                         <button
                             type="button"
@@ -161,6 +151,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { NIcon } from 'naive-ui';
 import { CheckmarkOutline, CloseCircleOutline, CloseOutline, SearchOutline } from '@vicons/ionicons5';
+import FfSegment from '@/components/FfSegment/index.vue';
+import { useModalOverlay } from '@/hooks/useModalOverlay';
 import type { FilterMatchMode } from '../../../shared/contracts';
 import type { FilterListOption } from './filterState';
 import { clamp } from '@/utils/math';
@@ -214,6 +206,22 @@ const listRef = ref<HTMLElement | null>(null);
 
 const draftSelected = ref<string[]>([]);
 const draftMode = ref<FilterMatchMode>('all');
+const modeOptions = [
+    { label: '全部 AND', value: 'all' },
+    { label: '任一 OR', value: 'any' },
+];
+const draftModeModel = computed({
+    get: () => draftMode.value,
+    set: (v: string) => {
+        draftMode.value = v === 'any' ? 'any' : 'all';
+    },
+});
+
+useModalOverlay({
+    open: () => props.open,
+    containerRef: panelRef,
+    autoFocus: false,
+});
 
 function syncDraft() {
     draftSelected.value = [...props.selected];
@@ -228,6 +236,7 @@ watch(
         await nextTick();
         if (listRef.value) listRef.value.scrollTop = 0;
         if (props.searchable) searchInputRef.value?.focus();
+        else panelRef.value?.focus({ preventScroll: true });
     },
     { immediate: true },
 );
@@ -266,7 +275,15 @@ const mergedOptions = computed<FilterListOption[]>(() => {
     return [...orphans, ...props.options];
 });
 
-const visibleOptions = computed(() => mergedOptions.value.slice(0, MAX_OVERLAY_ROWS));
+const visibleOptions = computed(() => {
+    const base = mergedOptions.value.slice(0, MAX_OVERLAY_ROWS);
+    if (mergedOptions.value.length <= MAX_OVERLAY_ROWS || !props.selected.length) return base;
+    // 已生效项若恰好排在 300 位之后，追加到末尾确保不从复选区隐身（基于 props.selected 不跳位）
+    const baseSet = new Set(base.map((o) => o.value));
+    const committedSet = new Set(props.selected);
+    const tail = mergedOptions.value.slice(MAX_OVERLAY_ROWS).filter((o) => committedSet.has(o.value) && !baseSet.has(o.value));
+    return tail.length ? [...base, ...tail] : base;
+});
 
 const panelStyle = computed(() => {
     const anchor = props.anchorRect;
@@ -308,11 +325,32 @@ function onConfirm() {
     });
 }
 
+function isDirty(): boolean {
+    if (props.supportsMode && draftMode.value !== (props.mode ?? 'all')) return true;
+    if (draftSelected.value.length !== props.selected.length) return true;
+    const cur = new Set(props.selected);
+    return draftSelected.value.some((v) => !cur.has(v));
+}
+
+function commitIfDirty(): boolean {
+    if (!props.open || !isDirty()) return false;
+    onConfirm();
+    return true;
+}
+
+defineExpose({ commitIfDirty });
+
 function onKeyDown(e: KeyboardEvent) {
     if (!props.open) return;
     if (e.key === 'Escape') {
         e.stopPropagation();
         emit('close');
+        return;
+    }
+    if (e.key === 'Enter' && !e.isComposing && (e.ctrlKey || e.metaKey || document.activeElement === searchInputRef.value)) {
+        e.preventDefault();
+        e.stopPropagation();
+        onConfirm();
     }
 }
 
@@ -346,13 +384,14 @@ onBeforeUnmount(() => {
     box-sizing: border-box;
     border: 0;
     border-radius: var(--ff-r-card);
-    background: var(--ff-media-bar-bg);
-    box-shadow: var(--ff-media-bar-shadow);
+    background: var(--ff-tip-bg);
+    box-shadow: var(--ff-tip-shadow);
     backdrop-filter: var(--ff-tip-backdrop);
     -webkit-backdrop-filter: var(--ff-tip-backdrop);
     color: var(--ff-text-1);
     font-family: var(--ff-font);
     overflow: hidden;
+    outline: 0;
 }
 
 .fdo-panel.is-cols-3 {
@@ -406,35 +445,6 @@ onBeforeUnmount(() => {
     flex: 0 0 auto;
 }
 
-.fdo-seg {
-    display: inline-flex;
-    align-items: center;
-    padding: 2px;
-    border-radius: var(--ff-r-pill);
-    background: var(--ff-seg-track-bg);
-    box-shadow: var(--ff-seg-track-inset);
-}
-
-.fdo-seg-btn {
-    height: 22px;
-    padding: 0 8px;
-    border: 0;
-    border-radius: calc(var(--ff-r-pill) - 2px);
-    background: transparent;
-    color: var(--ff-text-2);
-    font-family: var(--ff-font);
-    font-size: var(--ff-fs-eyebrow);
-    cursor: pointer;
-    transition: color var(--ff-dur-hover) ease, background var(--ff-dur-hover) ease;
-}
-
-.fdo-seg-btn.is-on {
-    background: var(--ff-seg-thumb-bg);
-    box-shadow: var(--ff-seg-thumb-shadow);
-    color: var(--ff-text-1);
-    font-weight: 500;
-}
-
 .fdo-close {
     width: 26px;
     height: 26px;
@@ -451,6 +461,18 @@ onBeforeUnmount(() => {
 .fdo-close:hover {
     background: var(--ff-ctl-hover);
     color: var(--ff-text-1);
+}
+
+.fdo-close:focus-visible,
+.fdo-search-clear:focus-visible,
+.fdo-chip:focus-visible,
+.fdo-picked-clear:focus-visible,
+.fdo-empty-btn:focus-visible,
+.fdo-btn-ghost:focus-visible,
+.fdo-btn-cancel:focus-visible,
+.fdo-btn-ok:focus-visible {
+    outline: 2px solid var(--ff-highlight);
+    outline-offset: 1px;
 }
 
 .fdo-search-bar {

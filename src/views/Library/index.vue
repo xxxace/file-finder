@@ -2,32 +2,36 @@
     <div class="lib-page">
         <ActorProfileView
             v-if="activeId"
+            ref="actorProfileRef"
             :actor-id="activeId"
             :filling="jobRunning"
             :refresh-tick="profileRefreshTick"
+            :header-owner="isHeaderOwner"
             @back="closeActor"
             @merge="onMerge"
             @fill-avatar="fillOne"
             @removed-from-wall="onRemovedFromWall"
             @renamed="onActorMutated"
             @actor-name="actorName = $event"
+            @loading="actorLoading = $event"
             @open-actor="switchActor"
             @view-in-library="viewActorWorksInLibrary"
             @filter-library="jumpToLibraryFilter"
             @locate-in-files="locateWorkInFiles"
         />
 
-        <!-- 双视图同步门控：进演员主页时立即摘除片库顶栏投射，避免与 .profile-nav 形成双顶栏 -->
+        <!-- 双视图同步门控：进演员主页时立即摘除片库控件，仅留中间面包屑与演员动作按钮 -->
         <Teleport v-if="isHeaderOwner && !activeId" :to="SHELL_HEADER_SLOTS.left">
             <FfSegment v-model="tabModel" :options="tabOptions" />
         </Teleport>
 
-        <!-- 演员主页：左/右槽仍然摘掉（页内 .profile-nav 自己带着返回与动作），
-             但**中间槽必须留一条路径**——否则顶栏回落成默认标题「片库」，
-             用户在演员页看不出自己在哪一层。 -->
+        <!-- 演员主页：中间槽显示返回路径面包屑，右侧动作由 ActorProfileView 投射 -->
         <Teleport v-if="isHeaderOwner && activeId" :to="SHELL_HEADER_SLOTS.center">
             <nav class="lib-crumbs" aria-label="当前位置">
-                <button type="button" class="lib-crumb is-link" @click="closeActor">片库</button>
+                <button type="button" class="lib-crumb is-link" @click="closeActor">
+                    <n-icon class="lib-crumb-icon" :size="14" :component="FilmOutline" />
+                    <span>片库</span>
+                </button>
                 <span class="lib-crumb-sep" aria-hidden="true">›</span>
                 <span class="lib-crumb is-group">演员详情</span>
                 <template v-if="actorName">
@@ -41,6 +45,7 @@
             <ActiveFilterBar
                 :chips="chips"
                 :total="tab === 'works' ? worksTotal : shownActorsCount"
+                :title-prefix="tab === 'works' ? '片库 · 作品' : '片库 · 演员'"
                 @remove="onRemoveChip"
                 @clear="onClearFilter"
             />
@@ -121,6 +126,7 @@
         <div v-show="!activeId" class="lib-shell">
             <LibraryFilterSidebar
                 v-if="facetsReady"
+                ref="sidebarRef"
                 :filter="filter"
                 :facets="facets"
                 :collapsed="sidebarCollapsed"
@@ -184,11 +190,6 @@
                                 <span>已移出</span>
                             </button>
                         </div>
-                        <span class="lib-scope-count">
-                            <span>共</span>
-                            <span class="head-badge">{{ shownActorsCount }}</span>
-                            <span>位</span>
-                        </span>
                     </div>
 
                     <template v-if="actorScope === 'wall'">
@@ -467,8 +468,11 @@ const sidebarCollapsed = ref(false);
 const activeId = ref('');
 /** 当前演员主页的主名 —— 只给顶栏面包屑用；名字由 ActorProfileView 取到后上报 */
 const actorName = ref('');
+const actorLoading = ref(false);
 const profileRefreshTick = ref(0);
+const actorProfileRef = ref<InstanceType<typeof ActorProfileView> | null>(null);
 const workGridRef = ref<InstanceType<typeof WorkGridCanvas> | null>(null);
+const sidebarRef = ref<InstanceType<typeof LibraryFilterSidebar> | null>(null);
 const actorsBodyRef = ref<HTMLElement | null>(null);
 
 let lastWorksScrollY = 0;
@@ -1078,17 +1082,32 @@ onBeforeUnmount(() => {
 registerHeader('library', {
     title: '片库',
     onRefresh: () => {
+        if (activeId.value) {
+            profileRefreshTick.value += 1;
+            return;
+        }
         void loadFacets();
         void reloadGovernance();
         void refreshCurrentTab();
     },
-    refreshing: computed(() => (tab.value === 'works' ? worksLoading.value : actorsLoading.value)),
+    refreshing: computed(() => (activeId.value ? actorLoading.value : tab.value === 'works' ? worksLoading.value : actorsLoading.value)),
     onBackShortcut: () => {
+        if (sidebarRef.value?.isOverlayOpen()) {
+            sidebarRef.value.closeOverlay();
+            return true;
+        }
+        if (workGridRef.value?.isDetailOpen()) {
+            return true;
+        }
+        if (aliasShow.value || taskPanelShow.value || newActorEditor.value || unknownCreate.value.show) {
+            return true;
+        }
         if (governanceOpen.value) {
             governanceOpen.value = false;
             return true;
         }
         if (activeId.value) {
+            if (actorProfileRef.value?.hasOpenOverlay()) return true;
             void closeActor();
             return true;
         }

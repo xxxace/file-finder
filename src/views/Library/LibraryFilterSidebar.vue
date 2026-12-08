@@ -20,20 +20,38 @@
             <button type="button" class="lf-reset" :disabled="!isFilterActive(filter)" @click="onReset">重置</button>
         </div>
 
-        <div class="lf-body">
+        <div class="lf-body" @scroll.passive="onViewportResize">
             <div class="lf-group">
                 <p class="lf-eyebrow">快捷状态</p>
 
-                <div class="lf-flag" :class="{ 'is-on': !!filter.onlineOnly }" @click="setFlag('onlineOnly', !filter.onlineOnly)">
+                <div
+                    class="lf-flag"
+                    :class="{ 'is-on': !!filter.onlineOnly }"
+                    role="switch"
+                    :aria-checked="!!filter.onlineOnly"
+                    tabindex="0"
+                    @click="setFlag('onlineOnly', !filter.onlineOnly)"
+                    @keydown.enter.prevent="setFlag('onlineOnly', !filter.onlineOnly)"
+                    @keydown.space.prevent="setFlag('onlineOnly', !filter.onlineOnly)"
+                >
                     <span class="lf-flag-text">仅看当前在线硬盘</span>
-                    <n-switch size="small" :value="!!filter.onlineOnly" @click.stop
+                    <n-switch size="small" :value="!!filter.onlineOnly" :tabindex="-1" @click.stop
                         @update:value="(v: boolean) => setFlag('onlineOnly', v)" />
                 </div>
 
-                <div v-if="showMissing" class="lf-flag" :class="{ 'is-on': !!filter.missingActorsOnly }"
-                    @click="setFlag('missingActorsOnly', !filter.missingActorsOnly)">
+                <div
+                    v-if="showMissing"
+                    class="lf-flag"
+                    :class="{ 'is-on': !!filter.missingActorsOnly }"
+                    role="switch"
+                    :aria-checked="!!filter.missingActorsOnly"
+                    tabindex="0"
+                    @click="setFlag('missingActorsOnly', !filter.missingActorsOnly)"
+                    @keydown.enter.prevent="setFlag('missingActorsOnly', !filter.missingActorsOnly)"
+                    @keydown.space.prevent="setFlag('missingActorsOnly', !filter.missingActorsOnly)"
+                >
                     <span class="lf-flag-text">待分配（缺演员）</span>
-                    <n-switch size="small" :value="!!filter.missingActorsOnly" @click.stop
+                    <n-switch size="small" :value="!!filter.missingActorsOnly" :tabindex="-1" @click.stop
                         @update:value="(v: boolean) => setFlag('missingActorsOnly', v)" />
                 </div>
             </div>
@@ -135,14 +153,15 @@
                 <!-- 四围合成一组：每维只有一行 min/max，直接在侧栏输入区间更顺手 -->
                 <FilterSection v-if="rangeDims.length" title="身高 / 三围 (cm)" :note="rangeNote" :default-open="false">
                     <RangeField v-for="d in rangeDims" :key="d.dim" :label="d.label" :bounds="facets.ranges[d.dim]"
-                        :range="filter.actorBody?.[d.dim]" @update:min="(v?: number) => applyRange(d.dim, 'min', v)"
-                        @update:max="(v?: number) => applyRange(d.dim, 'max', v)" />
+                        :range="filter.actorBody?.[d.dim]"
+                        @update:range="(min, max) => applyRange(d.dim, min, max)" />
                 </FilterSection>
             </div>
         </div>
 
         <FilterDimensionOverlay
             v-if="currentOverlay"
+            ref="overlayRef"
             :open="!!activeDim"
             :dimension-key="currentOverlay.key"
             :title="currentOverlay.title"
@@ -267,8 +286,10 @@ const setFlag = (key: 'onlineOnly' | 'missingActorsOnly', on: boolean) =>
 const modeLabel = (group: MultiFilterGroup) => (readMode(props.filter, group) === 'all' ? '全部 AND' : '任一 OR');
 const onToggleMode = (group: MultiFilterGroup) => emitFilter(toggleMode(props.filter, group));
 
-const applyRange = (dim: BodyRangeKey, end: 'min' | 'max', v: number | undefined) =>
-    emitFilter(setRange(props.filter, dim, end, v));
+const applyRange = (dim: BodyRangeKey, min: number | undefined, max: number | undefined) => {
+    const withMin = setRange(props.filter, dim, 'min', min);
+    emitFilter(setRange(withMin, dim, 'max', max));
+};
 
 const cupSelected = computed(() => props.filter.actorBody?.cups ?? []);
 
@@ -441,6 +462,10 @@ function openDimension(key: DimensionKey, event: MouseEvent) {
         closeOverlay();
         return;
     }
+    if (activeDim.value) {
+        // 切换维度前先提交上一个浮层的未保存草稿，避免静默丢失已勾选条件
+        overlayRef.value?.commitIfDirty();
+    }
     const rowEl = event.currentTarget as HTMLElement;
     activeRowEl.value = rowEl;
     anchorRect.value = measureAnchor(rowEl);
@@ -504,6 +529,13 @@ const onReset = () => {
     closeOverlay();
     emit('reset');
 };
+
+const overlayRef = ref<InstanceType<typeof FilterDimensionOverlay> | null>(null);
+
+defineExpose({
+    isOverlayOpen: () => Boolean(activeDim.value),
+    closeOverlay,
+});
 </script>
 
 <style lang="less" scoped src="./styles/sidebar.less"></style>

@@ -13,7 +13,9 @@
         </Teleport>
 
         <div class="pl-shelf">
-            <div v-for="pl in index.playlists" :key="pl.id" class="pl-card" @click="open(pl)"
+            <div v-for="pl in index.playlists" :key="pl.id" class="pl-card"
+                role="button" tabindex="0" :aria-label="`打开收藏夹：${pl.name}`"
+                @click="open(pl)" @keydown.enter.self="open(pl)" @keydown.space.self.prevent="open(pl)"
                 @contextmenu.prevent="openMenu($event, pl)">
                 <!-- 封面拼格：前 4 个有条目的缩略图（bin 仓取，零读盘）。
                      按张数换版式（1 张铺满 / 2 张并排 / 3 张左大右二 / 4 张田字）。 -->
@@ -31,7 +33,8 @@
                  ⚠️ 输入框必须长在这张卡里：以前只在 `v-for` 的已有清单上渲染
                  （`editing.id === pl.id`），而新建的 id 是 `'new'` —— 永远匹配不到，
                  点了什么都没发生（2026-10-21 主人报的"新建没反应"）。 -->
-            <div class="pl-card pl-card-new" @click="startCreate">
+            <div class="pl-card pl-card-new" role="button" tabindex="0" aria-label="新建收藏夹"
+                @click="startCreate" @keydown.enter.self="startCreate" @keydown.space.self.prevent="startCreate">
                 <div class="pl-cover pl-cover-new">
                     <n-icon :component="AddOutline" :size="24" />
                 </div>
@@ -47,7 +50,7 @@
                 v-if="!index.playlists.length && !editing"
                 variant="inline"
                 class="pl-empty"
-                title="还没有收藏夹 —— 点右边「新建收藏夹」开始"
+                title="还没有收藏夹 —— 点上方卡片或顶栏「新建收藏夹」开始"
             />
         </div>
 
@@ -215,7 +218,7 @@ const commitEdit = async (id: string) => {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
-    padding: var(--ff-sp-4) var(--ff-sp-6) var(--ff-sp-6);
+    padding: var(--ff-sp-4) var(--ff-content-inset) var(--ff-sp-6);
     box-sizing: border-box;
 }
 
@@ -246,6 +249,11 @@ const commitEdit = async (id: string) => {
     border-radius: calc(var(--ff-r-card) + 2px);
     cursor: pointer;
     transition: box-shadow .18s ease;
+
+    &:focus-visible {
+        outline: 2px solid var(--ff-highlight);
+        outline-offset: 2px;
+    }
 
     &:hover {
         /* 抬升阴影走 token：深色大而虚，浅色小而淡（浅底上的深投影会变成脏灰） */

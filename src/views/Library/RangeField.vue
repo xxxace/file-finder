@@ -16,12 +16,15 @@
             <input
                 type="number"
                 class="rng-in"
+                :class="{ 'is-invalid': inverted }"
                 min="1"
                 step="1"
                 inputmode="numeric"
                 :placeholder="minHint"
                 :value="draftMin"
                 :aria-label="`${label}最小值`"
+                :aria-invalid="inverted || undefined"
+                :title="inverted ? '最小值不能大于最大值' : undefined"
                 @input="onInput('min', $event)"
                 @blur="syncDrafts"
             />
@@ -29,12 +32,15 @@
             <input
                 type="number"
                 class="rng-in"
+                :class="{ 'is-invalid': inverted }"
                 min="1"
                 step="1"
                 inputmode="numeric"
                 :placeholder="maxHint"
                 :value="draftMax"
                 :aria-label="`${label}最大值`"
+                :aria-invalid="inverted || undefined"
+                :title="inverted ? '最小值不能大于最大值' : undefined"
                 @input="onInput('max', $event)"
                 @blur="syncDrafts"
             />
@@ -53,8 +59,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-    (e: 'update:min', value: number | undefined): void;
-    (e: 'update:max', value: number | undefined): void;
+    (e: 'update:range', min: number | undefined, max: number | undefined): void;
 }>();
 
 const format = (n: number | undefined) => (n === undefined ? '' : String(n));
@@ -72,22 +77,30 @@ const draftMax = ref(format(props.range?.max));
 const minHint = computed(() => (props.bounds.min === null ? '' : String(props.bounds.min)));
 const maxHint = computed(() => (props.bounds.max === null ? '' : String(props.bounds.max)));
 
+const inverted = computed(() => {
+    const lo = parse(draftMin.value);
+    const hi = parse(draftMax.value);
+    return lo !== undefined && hi !== undefined && lo > hi;
+});
+
 // 只回写「草稿与已提交值对不上」的那一端。无条件覆盖会把正在输入的中间态抹掉
 // （敲 `1` 就已提交 min=1，父级回传 1，若整体回写，光标后的 `70` 会被截断成 `1`）。
 watch(() => [props.range?.min, props.range?.max], () => {
+    if (inverted.value) return;
     if (parse(draftMin.value) !== props.range?.min) draftMin.value = format(props.range?.min);
     if (parse(draftMax.value) !== props.range?.max) draftMax.value = format(props.range?.max);
 });
 
 const onInput = (end: 'min' | 'max', e: Event) => {
     const raw = (e.target as HTMLInputElement).value;
-    if (end === 'min') {
-        draftMin.value = raw;
-        emit('update:min', parse(raw));
-    } else {
-        draftMax.value = raw;
-        emit('update:max', parse(raw));
-    }
+    if (end === 'min') draftMin.value = raw;
+    else draftMax.value = raw;
+
+    const lo = parse(draftMin.value);
+    const hi = parse(draftMax.value);
+    if (lo !== undefined && hi !== undefined && lo > hi) return;
+
+    emit('update:range', lo, hi);
 };
 
 /** 失焦把草稿拉回"已提交值"：`0` / `abc` 这类不进筛选的输入不该一直挂在框里 */
@@ -142,6 +155,10 @@ const syncDrafts = () => {
 
 .rng-in:focus {
     border-color: var(--ff-highlight-line);
+}
+
+.rng-in.is-invalid {
+    border-color: var(--ff-danger-badge);
 }
 
 /* 数字框的原生上下箭头会吃掉 6px 宽的输入区，窄栏里必须去掉 */
