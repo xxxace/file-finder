@@ -28,6 +28,8 @@ import {
     MANUAL_WORK_FIELDS, updateWorkMeta, upsertActorProfile,
 } from '../repos/libraryRepo';
 import type { ActorGender, ManualWorkField, WorkLocationRecord, WorkMetaPatch } from '../repos/libraryRepo';
+import { getLibraryFacets, queryLibraryActors, queryLibraryWorks } from '../repos/libraryQuery';
+import type { LibraryActorsQueryRequest, LibraryWorksQueryRequest } from '../../../shared/contracts';
 import { allDerivedWorkKeys, ensureLocationsReady, workKeyAt, workKeysAtPath } from '../services/locationIndex';
 import { locationPath, resolveWorkMediaFromCache } from '../services/workMedia';
 import { cacheAvatarBin, fetchAvatarToBin, startAvatarFillJob } from '../assistant/pipelines/actorMatch';
@@ -648,7 +650,31 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
         sendJson(res, { code: 200, data: { workKey: key, manualFields: out.manualFields } });
     }
 
+    async function worksQuery(req: ReqLike, res: http.ServerResponse) {
+        const body = (req.body || {}) as LibraryWorksQueryRequest;
+        await ensureLocationsReady();
+        const [roots, labels] = await Promise.all([readRoots(), readLabels()]);
+        const data = await queryLibraryWorks(body, { roots, labels, avatarThumbOf });
+        sendJson(res, { code: 200, data });
+    }
+
+    async function actorsQuery(req: ReqLike, res: http.ServerResponse) {
+        const body = (req.body || {}) as LibraryActorsQueryRequest;
+        if (body.filter?.onlineOnly) await ensureLocationsReady();
+        const roots = body.filter?.onlineOnly ? await readRoots() : new Map<string, string>();
+        const data = queryLibraryActors(body, { roots, avatarThumbOf });
+        sendJson(res, { code: 200, data });
+    }
+
+    async function facets(_req: ReqLike, res: http.ServerResponse) {
+        const data = getLibraryFacets(avatarThumbOf);
+        sendJson(res, { code: 200, data });
+    }
+
     return [
+        ['GET', '/library/facets', facets],
+        ['POST', '/library/works/query', worksQuery],
+        ['POST', '/library/actors/query', actorsQuery],
         ['GET', '/library/actors', actors],
         ['GET', '/library/actor', actor],
         ['POST', '/library/actors/merge', merge],

@@ -5,9 +5,14 @@
         <header class="profile-nav">
             <button type="button" class="back-btn" @click="emit('back')">
                 <n-icon :component="ArrowBackOutline" :size="15" />
-                <span>返回演员墙</span>
+                <span>返回片库</span>
             </button>
             <div v-if="actor" class="nav-acts">
+                <!-- 在片库查看作品：切回作品视角并置为 [演员: 该人] -->
+                <button type="button" class="nav-btn" @click="emit('view-in-library', actor.actorId)">
+                    <n-icon :component="FilmOutline" :size="14" />
+                    <span>在片库查看作品</span>
+                </button>
                 <!-- 编辑模式必须有常驻标识：否则用户不知道"为什么突然多了两个红按钮" -->
                 <span v-if="editing" class="edit-badge">编辑中</span>
                 <!-- 编辑资料放顶栏常驻（保留唯一明显入口，不再在 ⋯ 菜单里重复）。 -->
@@ -380,6 +385,7 @@
             :burst-chain="burstChain" :burst-dir="burstDir" :step-seq="stepSeq"
             :keys-paused="keysPaused"
             :show-locate="Boolean(previewItem)"
+            :active-actor-id="actorId"
             locate-tip="在关联作品中定位"
             @close="locateFromPreview"
             @prev="stepPreview(-1, $event)"
@@ -387,6 +393,12 @@
             @locate-grid="locateFromPreview"
             @zoom="stepZoom"
             @open-actor="openActorFromPreview"
+            @click-tag="(v) => emitLibraryFilter({ tags: { values: [v], mode: 'all' } })"
+            @click-studio="(v) => emitLibraryFilter({ studios: [v] })"
+            @click-series="(v) => emitLibraryFilter({ series: [v] })"
+            @click-year="(v) => emitLibraryFilter({ years: [v] })"
+            @click-director="(v) => emitLibraryFilter({ directors: [v] })"
+            @locate-in-files="locateLocationFromPreview"
             @refresh-work="previewItem && loadPreviewWorkByKey(previewItem.workKey)"
             @edit-actors="openActorEditor"
             @edit-meta="metaEditor = true"
@@ -421,6 +433,8 @@ import { normalizeActorName } from '@/utils/actorName';
 import { openInFiles } from '@/views/FileFinder/target';
 import WorkDetailOverlay from '@/components/WorkPreview/WorkDetailOverlay.vue';
 import WorkEditModals from '@/components/WorkPreview/WorkEditModals.vue';
+import { resolveLocationTarget } from '@/components/WorkPreview/locationTarget';
+import type { LibraryFilterState } from '../../../shared/contracts';
 import { useWorkDetailSession } from '@/components/WorkPreview/useWorkDetailSession';
 import { useBurstStep } from '@/components/WorkPreview/useBurstStep';
 import { useSharpLoader } from '@/components/WorkPreview/useSharpLoader';
@@ -448,6 +462,9 @@ const emit = defineEmits<{
     'fill-avatar': [string];
     'removed-from-wall': [];
     'open-actor': [string];
+    'view-in-library': [string];
+    'filter-library': [LibraryFilterState];
+    'locate-in-files': [payload: { workKey: string; path: string; focusKey?: string }];
 }>();
 
 const router = useRouter();
@@ -613,6 +630,23 @@ function openActorFromPreview(targetActorId: string) {
     if (targetActorId && targetActorId !== props.actorId) {
         emit('open-actor', targetActorId);
     }
+}
+
+function emitLibraryFilter(filter: LibraryFilterState) {
+    closeWorkDetail();
+    emit('filter-library', filter);
+}
+
+function locateLocationFromPreview(loc: WorkLocationRow) {
+    const workKey = previewItem.value?.workKey ?? previewWork.value?.workKey;
+    if (!workKey) return;
+    if (!loc.online) {
+        notify('info', '预览', `这块盘不在线，无法在文件页定位：${loc.path}`);
+        return;
+    }
+    const target = resolveLocationTarget(loc);
+    closeWorkDetail();
+    emit('locate-in-files', { workKey, path: target.path, focusKey: target.focusKey });
 }
 
 /** 大头像三态：真图 → 已跳过的内置占位图 → 首字 */
@@ -1012,8 +1046,8 @@ function measureMorphBounds() {
  *    两处各写一遍，改阈值时必然漏一处，症状是"预约了却不吸"或"没预约却突然跳一屏"。
  */
 function snapTargetAt(top: number, snapTop: number, startTop: number): number | null {
-    if (lastScrollDir > 0 && top >= Math.max(startTop + 6, snapTop - 64) && top < snapTop - 2) return snapTop;
-    if (lastScrollDir < 0 && top > 4 && top <= 56) return 0;
+    if (lastScrollDir > 0 && top >= Math.max(startTop + 6, snapTop - 64) && top < snapTop - 0.5) return snapTop;
+    if (lastScrollDir < 0 && top > 0.5 && top <= 56) return 0;
     return null;
 }
 
@@ -1044,8 +1078,8 @@ function syncHeroMorph(allowIdleSnap = true) {
         ? rawP * 0.78
         : 0.546 + ((rawP - 0.7) / 0.3) * 0.454;
     body.style.setProperty('--hero-p', p.toFixed(4));
-    // 2px 容差：避免亚像素 DPR 下刚好停在 snapTop - 0.5px 时未能锁定玻璃条
-    heroPinned.value = top >= snapTop - 2;
+    // 0.5px 容差仅兜底高 DPI 亚像素取整，避免提前 2px 点亮露缝
+    heroPinned.value = top >= snapTop - 0.5;
 
     if (!allowIdleSnap || snapping || pointerDragging || !canSnap) return;
     if (now < ignoreScrollUntil || prefersReducedMotion()) return;
@@ -1068,15 +1102,14 @@ function settleSnap() {
     if (target !== null) snapTo(target);
 }
 
-/** 二阶临界阻尼弹簧求解器（Semi-implicit Euler），继承滚动动量实现干脆磁吸 */
+/** 指数阻尼磁吸（Exponential Decay）：严格单调逼近目标，绝不过冲回弹 */
 function snapTo(target: number) {
     const body = bodyRef.value;
     if (!body) return;
-    const initialVelocity = snapping ? 0 : Math.max(-1400, Math.min(1400, scrollVelocity));
     cancelSnap();
 
     let pos = body.scrollTop;
-    if (Math.abs(target - pos) < 1) {
+    if (Math.abs(target - pos) < 0.5) {
         body.scrollTop = target;
         ignoreScrollUntil = performance.now() + 80;
         syncHeroMorph(false);
@@ -1084,10 +1117,7 @@ function snapTo(target: number) {
     }
 
     snapping = true;
-    let vel = initialVelocity;
-    // 高刚度临界阻尼（ζ ≈ 1.0）：爆发力强、吸附干脆，滚动条不撞墙
-    const stiffness = 480;
-    const damping = 44;
+    const decay = 22;
     let prev = performance.now();
 
     const step = (now: number) => {
@@ -1095,19 +1125,11 @@ function snapTo(target: number) {
         const dt = Math.min(0.032, Math.max(0.004, (now - prev) / 1000));
         prev = now;
 
-        const force = -stiffness * (pos - target) - damping * vel;
-        vel += force * dt;
-        pos += vel * dt;
-
-        // 钳制不越界，防止贴顶/贴底时出现无效负值
-        if ((target === 0 && pos <= 0) || (pos >= target && target > 0 && initialVelocity >= 0 && Math.abs(pos - target) < 0.6)) {
-            pos = target;
-        }
-
+        pos += (target - pos) * (1 - Math.exp(-decay * dt));
         body.scrollTop = pos;
         syncHeroMorph(false);
 
-        if (Math.abs(target - pos) < 0.45 && Math.abs(vel) < 12) {
+        if (Math.abs(target - pos) < 0.5) {
             body.scrollTop = target;
             syncHeroMorph(false);
             snapRaf = 0;
@@ -1218,7 +1240,7 @@ function jumpToView(w: ActorWorkRow) {
     const norm = loc.path.replace(/\\/g, '/').replace(/\/+$/, '');
     const cut = norm.lastIndexOf('/');
     const parentDir = cut > 0 ? norm.slice(0, cut) : norm;
-    openInFiles({ kind: 'path', path: parentDir, focusKey: norm });
+    openInFiles({ kind: 'path', path: parentDir, focusKey: norm, fromRoute: 'library' });
     void router.push('/');
 }
 
@@ -1868,7 +1890,9 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
 
 .works-bar {
     position: sticky;
-    top: 0;
+    /* 非整数 DPR（如 125% 缩放）下 top:0 会因亚像素取整与顶栏裂出 0.x~1px 漏底缝隙，
+       向上多贴 1px 由 .profile-body 的 overflow 裁剪边界自然切平。 */
+    top: -1px;
     z-index: 8;
     height: var(--ff-compact-bar-h);
     box-sizing: border-box;
@@ -1876,56 +1900,30 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     align-items: center;
     justify-content: space-between;
     gap: var(--ff-sp-3);
-    padding: var(--ff-sp-2) 0;
+    padding: var(--ff-sp-2) calc(var(--hero-p, 0) * var(--ff-sp-4));
     border-bottom: 1px solid transparent;
     border-radius: 0 0 var(--ff-radius-card) var(--ff-radius-card);
+    /* 独立合成层防亚像素 1px 抖动，不做任何 scaleY 伸缩 */
+    transform: translateZ(0);
+    will-change: transform;
     transition:
-        padding 160ms var(--ff-ease-move),
-        background 90ms var(--ff-ease-move),
-        border-color 90ms var(--ff-ease-move),
-        box-shadow 90ms var(--ff-ease-move),
-        backdrop-filter 90ms var(--ff-ease-move);
+        background 110ms var(--ff-ease-move),
+        border-color 110ms var(--ff-ease-move),
+        box-shadow 110ms var(--ff-ease-move),
+        backdrop-filter 110ms var(--ff-ease-move);
 
     &.is-pinned {
-        padding: var(--ff-sp-2) var(--ff-sp-4);
         background: var(--ff-glass-cover-bg);
         backdrop-filter: var(--ff-glass-cover-backdrop);
         border-bottom-color: var(--ff-line);
         box-shadow: var(--ff-overlay-shadow);
-
-        .bar-avatar {
-            animation: bar-avatar-snap 280ms var(--ff-ease-move);
-        }
-
-        .bar-identity {
-            animation: bar-identity-snap 260ms var(--ff-ease-move);
-        }
     }
-}
-
-@keyframes bar-avatar-snap {
-    0% { transform: translateY(0) scale(0.92); }
-    42% { transform: translateY(-1.5px) scale(1.05); }
-    74% { transform: translateY(0.8px) scale(0.99); }
-    100% { transform: translateY(0) scale(1); }
-}
-
-@keyframes bar-identity-snap {
-    0% { transform: translateY(0); }
-    45% { transform: translateY(-1px); }
-    78% { transform: translateY(0.5px); }
-    100% { transform: translateY(0); }
 }
 
 /* 减少动态效果：吸附动画与"弹一下"的入场都是纯装饰，直接关掉（磁吸本身由 JS 关，见 syncHeroMorph） */
 @media (prefers-reduced-motion: reduce) {
     .works-bar {
         transition: none;
-    }
-
-    .works-bar.is-pinned .bar-avatar,
-    .works-bar.is-pinned .bar-identity {
-        animation: none;
     }
 }
 

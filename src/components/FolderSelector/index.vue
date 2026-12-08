@@ -22,7 +22,7 @@
 </template>
 
 <script lang="ts">
-import { computed, defineComponent, ref } from 'vue';
+import { computed, defineComponent, onBeforeUnmount, ref } from 'vue';
 import FolderPng from '@/assets/folder.png';
 import { ipcRenderer } from 'electron';
 
@@ -55,7 +55,7 @@ export default defineComponent({
             emit('change', value);
         }
 
-        ipcRenderer.on('directory-changed', function (e, value) {
+        const onDirectoryChanged = (_e: unknown, value: string[]) => {
             if (!isFocus.value) return;
 
             // ⚠️ 取消 = **一个都没选** ⇒ 那是「算了，不改」，**不是「清空」**。
@@ -70,6 +70,11 @@ export default defineComponent({
                 return;
             }
             setValue(value[0]);
+        };
+
+        ipcRenderer.on('directory-changed', onDirectoryChanged);
+        onBeforeUnmount(() => {
+            ipcRenderer.off('directory-changed', onDirectoryChanged);
         });
 
         /* ⚠️ 原来 tag 里用 `foldPath` 把长路径折成"首段 + … + 末段"；tag 已经没有了，

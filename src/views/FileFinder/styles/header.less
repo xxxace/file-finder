@@ -369,9 +369,15 @@
         /* 收起态的输入框**留在 DOM 里**（只关可见与命中）：`v-if` 会让它没有"上一帧"，
            宽度动画就只能从 0 开始 —— 那正是"瞬间弹出"而不是"长出来"。 */
         .n-input {
+            width: 100%;
             opacity: 0;
             pointer-events: none;
             transition: opacity var(--ff-dur-exit) linear;
+
+            &:deep(.n-input-wrapper) {
+                /* 只为把 1px 字形的光学中心压回行盒中线 */
+                padding-top: 1px;
+            }
         }
 
         &.is-open .n-input {

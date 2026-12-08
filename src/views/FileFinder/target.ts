@@ -9,14 +9,15 @@
  * 所以刷新/再来一次不会重复触发。
  */
 import { ref } from 'vue';
+import type { HistoryRouteKey } from '@/views/Shell/useGlobalHistory';
 
 export type FileTarget =
-    | { kind: 'path'; path: string; focusKey?: string; nonce: number }
-    | { kind: 'playlist'; id: string; name: string; nonce: number };
+    | { kind: 'path'; path: string; focusKey?: string; fromRoute?: HistoryRouteKey; nonce: number }
+    | { kind: 'playlist'; id: string; name: string; fromRoute?: HistoryRouteKey; nonce: number };
 
 export type TargetInput =
-    | { kind: 'path'; path: string; focusKey?: string }
-    | { kind: 'playlist'; id: string; name: string };
+    | { kind: 'path'; path: string; focusKey?: string; fromRoute?: HistoryRouteKey }
+    | { kind: 'playlist'; id: string; name: string; fromRoute?: HistoryRouteKey };
 
 const pending = ref<FileTarget | null>(null);
 

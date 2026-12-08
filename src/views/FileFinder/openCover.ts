@@ -24,6 +24,8 @@ export interface OpenableCover {
     /** 显示名（封面条目是封面图名，不含扩展名） */
     name: string;
     ext?: string;
+    relPath?: string;
+    key?: string;
     files?: ReadonlyArray<{ name: string }>;
 }
 
@@ -47,6 +49,22 @@ export function pickFileName(src: OpenableCover): string {
 export function anchorOf(src: OpenableCover): string {
     const file = pickFileName(src);
     return `#${src.serial}/${src.dir ? `${src.dir}/` : ''}${file}`;
+}
+
+/** 计算「在文件页定位」所需的锚点目录与焦点键（3D 漫游 / 手气不错共用） */
+export function coverLocateTarget(src: OpenableCover): { path: string; focusKey: string } {
+    const toAnchor = (rel?: string) => {
+        const clean = (rel || '').replace(/^\/+/, '');
+        return `#${src.serial}${clean ? `/${clean}` : ''}`;
+    };
+    const relPath = src.relPath !== undefined
+        ? src.relPath
+        : (src.dir && src.dir.includes('/') ? src.dir.substring(0, src.dir.lastIndexOf('/')) : '');
+    const rawRelKey = src.key || `${src.dir ? `${src.dir}/` : ''}${src.name}`;
+    return {
+        path: toAnchor(relPath),
+        focusKey: toAnchor(rawRelKey),
+    };
 }
 
 /** 服务端抛的 `ApiError` 带 `kind`；没有就退回看文案（`resolveAnchor` 的旧写法）。 */

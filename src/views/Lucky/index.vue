@@ -124,6 +124,10 @@
                                     <div class="inspect-address-plate">
                                         <div class="inspect-address-header">
                                             <span class="inspect-address-tag">【存储地址】</span>
+                                            <button type="button" class="inspect-locate-btn" title="在文件页定位该作品"
+                                                @click.stop="locateInFiles(inspectingCard)">
+                                                在文件页定位
+                                            </button>
                                         </div>
                                         <div class="inspect-address-text" :title="getDisplayPath(inspectingCard)">
                                             <span v-if="isResolvingPath" class="inspect-resolving">正在解析挂载路径…</span>
@@ -210,7 +214,10 @@ import { useStage } from './useStage';
 import { nextSkin } from './packSkin';
 import { ipcRenderer } from 'electron';
 import { resolveAnchor as resolveAnchorApi } from '@/api/browse';
-import { anchorOf, openCover, pickFileName } from '@/views/FileFinder/openCover';
+import { anchorOf, coverLocateTarget, openCover, pickFileName } from '@/views/FileFinder/openCover';
+import { openInFiles } from '@/views/FileFinder/target';
+import { useShellHeader } from '@/views/Shell/useShellHeader';
+import { useGlobalHistory } from '@/views/Shell/useGlobalHistory';
 import { sleepVoices, voices } from './voices';
 import useNotify from '@/hooks/useNotify';
 import { thumbUrl } from '@/utils/thumb';
@@ -757,7 +764,34 @@ async function open(card: DrawCard) {
     notify('error', '打开失败', result.message);
 }
 
+// 接入全局顶栏（保留详情浮层开着时拦截 Backspace 避免误退页）
+const { registerHeader } = useShellHeader();
+const globalHistory = useGlobalHistory();
+registerHeader('lucky', {
+    title: '手气不错',
+    subtitle: computed(() => {
+        if (loading.value) return '正在汇总已缓存封面…';
+        if (loadError.value) return '本地服务连接异常';
+        if (!cards.value.length) return '暂无可抽封面';
+        if (phase.value === 'sealed') return '点击卡包拆封（Space / Enter）';
+        if (phase.value === 'opening') return '拆封中…';
+        return `已抽 ${cards.value.length} 张 · Enter 播放`;
+    }),
+    onRefresh: () => { void load(); },
+    refreshing: loading,
+    onBackShortcut: () => Boolean(inspectingCard.value),
+});
+
+/** 空态按钮前往文件页浏览（建立跨页返回边，可通过顶栏后退返回本页） */
 function goFiles() {
+    globalHistory.pushRailPortal('lucky', 'files');
+    void router.push('/');
+}
+
+function locateInFiles(card: DrawCard) {
+    const { path, focusKey } = coverLocateTarget(card.src);
+    closeInspect();
+    openInFiles({ kind: 'path', path, focusKey, fromRoute: 'lucky' });
     void router.push('/');
 }
 
@@ -799,11 +833,6 @@ function onKey(ev: KeyboardEvent) {
         return;
     }
 
-    if (ev.key === 'Escape') {
-        ev.preventDefault();
-        goFiles();
-        return;
-    }
     if (!cards.value.length) return;
 
     if (phase.value === 'sealed') {
@@ -895,6 +924,7 @@ onMounted(() => {
     window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('resize', onResize);
     ipcRenderer.on('ff-disks-changed', onDisksChangedIpc);
+    globalHistory.markShown('lucky');
 });
 
 onActivated(() => {
@@ -906,6 +936,7 @@ onActivated(() => {
     window.addEventListener('pointerdown', onPointerDown);
     window.addEventListener('resize', onResize);
     syncOrigin();
+    globalHistory.markShown('lucky');
     if (idleTimer !== null) {
         window.clearTimeout(idleTimer);
         idleTimer = null;
@@ -966,8 +997,9 @@ onBeforeUnmount(() => {
 /* 抽卡页：舞台 + 上下两条 chrome。舞台尺寸与 `usable` 无关 —— 只跟视口走 */
 .lucky {
     position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
     width: 100%;
-    height: 100%;
     overflow: hidden;
     background: var(--ff-canvas);
     color: var(--ff-text-1);
@@ -1536,6 +1568,29 @@ kbd {
     font-weight: 700;
     color: color-mix(in srgb, var(--ink) 70%, transparent);
     letter-spacing: 0.04em;
+}
+
+.inspect-locate-btn {
+    margin-left: auto;
+    height: 20px;
+    padding: 0 8px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--ink) 18%, transparent);
+    background: color-mix(in srgb, var(--ink) 8%, transparent);
+    color: color-mix(in srgb, var(--ink) 82%, transparent);
+    font-family: var(--ff-font);
+    font-size: var(--ff-fs-eyebrow);
+    cursor: pointer;
+    transition: background-color 140ms var(--ff-ease-move), border-color 140ms var(--ff-ease-move),
+        color 140ms var(--ff-ease-move);
+
+    &:hover,
+    &:focus-visible {
+        background: var(--ff-highlight-weak);
+        border-color: var(--ff-highlight-line);
+        color: var(--ff-highlight);
+        outline: none;
+    }
 }
 
 .inspect-address-text {

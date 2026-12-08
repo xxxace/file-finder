@@ -264,3 +264,173 @@ export interface MissingActorWorkRow {
     coverThumb: string | null;
     locations: WorkLocationRow[];
 }
+
+// ── 领域库 · Phase 2 归一化片库（作品 | 演员）跨层契约 ─────────────────────
+//
+// 筛选状态走 wire（请求体）而不是前端私有 UI 状态：后端检索、状态引擎与
+// 侧栏/胶囊条共用同一份定义，改字段名必须先改这里。
+
+export type FilterMatchMode = 'all' | 'any';
+
+export interface NumericRange {
+    min?: number;
+    max?: number;
+}
+
+export type LibrarySortMode = 'release_desc' | 'release_asc' | 'created_desc' | 'work_key_asc';
+
+export type LibraryTab = 'works' | 'actors';
+
+export interface LibraryMultiValueFilter {
+    values: string[];
+    /** 组内逻辑：`all` = AND，`any` = OR */
+    mode: FilterMatchMode;
+}
+
+/**
+ * 演员身材筛选。**不含年龄** —— 年龄不是身材字段。
+ * 三围/身高用区间而非枚举：facets 只下发 min/max 边界。
+ */
+export interface ActorBodyFilter {
+    cups?: string[];
+    heightCm?: NumericRange;
+    bustCm?: NumericRange;
+    waistCm?: NumericRange;
+    hipCm?: NumericRange;
+}
+
+/**
+ * 作品/演员检索的多维筛选状态（`q` 与各维度之间恒为 AND）。
+ * 判据：只有 `tags` / `actors` 带组内 `mode`；`years` / `studios` / `series` /
+ * `directors` 是纯字符串数组、**组内固定 OR** —— 四者都是作品上的单值字段，
+ * 组内 AND 必然恒空。
+ */
+export interface LibraryFilterState {
+    q?: string;
+    /** 前端根据 actorSearch 拼音首字母命中后附带的演员 ID 列表，协同 q 查片 */
+    pinyinActorIds?: string[];
+    tags?: LibraryMultiValueFilter;
+    actors?: LibraryMultiValueFilter;
+    years?: string[];
+    studios?: string[];
+    series?: string[];
+    directors?: string[];
+    actorBody?: ActorBodyFilter;
+    onlineOnly?: boolean;
+    missingActorsOnly?: boolean;
+}
+
+// ── GET /library/facets ────────────────────────────────────────────────────
+
+export interface LibraryFilterTagOption {
+    key: string;
+    label: string;
+    count: number;
+}
+
+export interface LibraryFilterTextOption {
+    value: string;
+    count: number;
+}
+
+export interface LibraryFacetActorOption {
+    actorId: string;
+    canonicalName: string;
+    aliasRaw: string[];
+    workCount: number;
+    avatarThumb: string | null;
+}
+
+export interface LibraryNumericBounds {
+    min: number | null;
+    max: number | null;
+}
+
+export interface LibraryFacetsResponse {
+    actors: LibraryFacetActorOption[];
+    tags: LibraryFilterTagOption[];
+    years: LibraryFilterTextOption[];
+    studios: LibraryFilterTextOption[];
+    series: LibraryFilterTextOption[];
+    directors: LibraryFilterTextOption[];
+    cups: LibraryFilterTextOption[];
+    /** 缺省维度（该库无数据）两端同为 `null`；UI 据 null 隐藏区间滑杆 */
+    ranges: {
+        heightCm: LibraryNumericBounds;
+        bustCm: LibraryNumericBounds;
+        waistCm: LibraryNumericBounds;
+        hipCm: LibraryNumericBounds;
+    };
+}
+
+// ── POST /library/works/query · POST /library/actors/query ──────────────────
+
+export interface LibraryWorkActorChip {
+    actorId: string;
+    canonicalName: string;
+    gender?: ActorGender;
+    avatarThumb?: string | null;
+}
+
+export interface LibraryWorkItem {
+    workKey: string;
+    title: string | null;
+    releaseDate: string | null;
+    duration: string | null;
+    director: string | null;
+    studio: string | null;
+    series: string | null;
+    tags: string[];
+    actors: LibraryWorkActorChip[];
+    coverThumb: string | null;
+    coverPreview: string | null;
+    playPath: string | null;
+    online: boolean;
+    locations: WorkLocationRow[];
+}
+
+export interface LibraryWorksQueryRequest {
+    filter?: LibraryFilterState;
+    sort?: LibrarySortMode;
+    offset?: number;
+    limit?: number;
+}
+
+export interface LibraryWorksQueryResponse {
+    items: LibraryWorkItem[];
+    total: number;
+    offset: number;
+    limit: number;
+}
+
+export interface LibraryActorsQueryRequest {
+    filter?: LibraryFilterState;
+    scope?: 'wall' | 'hidden';
+}
+
+export interface LibraryActorsQueryResponse {
+    actors: ActorSummaryRow[];
+    total: number;
+}
+
+// ── 已激活筛选胶囊（UI 侧复用） ─────────────────────────────────────────────
+
+export type ActiveFilterChipKind =
+    | 'q'
+    | 'tag'
+    | 'actor'
+    | 'year'
+    | 'studio'
+    | 'series'
+    | 'director'
+    | 'cup'
+    | 'range'
+    | 'flag';
+
+export interface ActiveFilterChip {
+    id: string;
+    group: string;
+    label: string;
+    kind: ActiveFilterChipKind;
+    value?: string;
+}

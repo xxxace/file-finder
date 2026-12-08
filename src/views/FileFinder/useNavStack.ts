@@ -1,20 +1,17 @@
 /**
- * 导航历史 = **一个数组 + 一个游标**（不是"进一屏压一屏、返回就 pop"的栈）。
+ * 文件页导航适配器 —— 复用壳层全局历史引擎 `useGlobalHistory` 的 `'files'` 轨道。
  *
- * 为什么要游标：栈一 pop，那一屏就连同它的 scrollY / 选择器 / 过滤词一起销毁了，
- * 于是"前进"无处可去。数组 + index 之后，后退只是 index--，那一屏还在 ⇒ 两个方向对称。
- *
- * ⚠️ 为什么**不用两个数组**（backStack + forwardStack）：2026-09-30 那次就是被
- *    "两个数组长度必须差 1"这个没有任何类型约束的隐式不变量坑的
- *    （`openStack` / `searchStack`，见 `docs/DESIGN-NAV-2026-09-30.md §2`）。
- *    一个数组 + 一个整数，错位在结构上不可能发生。
- * ⚠️ `index = -1` 与空数组**一一对应** = 「还没选文件夹」。别用 `length - 1` 推游标：
- *    那等于"当前屏由数组长度表达"，前进尾巴一存在就立刻错。
- * ⚠️ 本模块只认**导航**，不认界面：分屏取数（`loadScreen`）/ 恢复滚动 / 焦点意图
- *    都留在页面里 —— 那些要 DOM。这里只保证"哪一屏、什么顺序、记下的三样"。
+ * 保留 `NavEntry` / `HOME_PATH` / `homeEntry` 与 `useNavStack` 既有接口，
+ * 使得页内下钻、后退/前进、`shown` 防覆盖守卫与跨页传送链共用同一份状态机。
  */
-import { computed, ref } from 'vue';
+import { computed } from 'vue';
 import type { OpenMode } from '../../../shared/contracts';
+import {
+    createGlobalHistory,
+    useGlobalHistory,
+    type GlobalHistory,
+    type HistoryStepResult,
+} from '@/views/Shell/useGlobalHistory';
 
 /**
  * 一屏的历史条目。
@@ -92,86 +89,69 @@ export interface NavStackDeps {
      *    不该为了导航模型去倒排）⇒ 传值会当场 TDZ。函数在"离开那一刻"才求值。
      */
     snapshot: () => NavSnapshot;
+    history?: GlobalHistory;
+}
+
+function resolveHistory(explicit?: GlobalHistory): GlobalHistory {
+    if (explicit) return explicit;
+    try {
+        return useGlobalHistory();
+    } catch {
+        return createGlobalHistory('files');
+    }
 }
 
 export function useNavStack(deps: NavStackDeps) {
-    const entries = ref<NavEntry[]>([]);
-    /** -1 = 空。见文件头：不许用 `length - 1` 推 */
-    const index = ref(-1);
+    const history = resolveHistory(deps.history);
+    history.registerTrack('files', { snapshot: deps.snapshot });
 
-    /**
-     * ⚠️ 别写 `entries.value.at(index.value)`：`.at(-1)` 是**最后一个元素**，
-     *    空游标时会静默读到尾巴上那一屏（正是本模块要防的错）。
-     */
-    const current = computed<NavEntry | undefined>(
-        () => (index.value >= 0 ? entries.value[index.value] : undefined),
-    );
-    const hasAny = computed(() => entries.value.length > 0);
-    const canBack = computed(() => index.value > 0);
-    const canForward = computed(() => index.value < entries.value.length - 1);
+    const current = computed<NavEntry | undefined>(() => {
+        const t = history.currentOf('files');
+        return t?.kind === 'files' ? t.payload : undefined;
+    });
+    const hasAny = computed(() => history.hasAny('files'));
+    const canBack = computed(() => history.canBackOf('files'));
+    const canForward = computed(() => history.canForwardOf('files'));
 
-    /**
-     * 游标指着的那一屏**是不是真的画上去了**。
-     *
-     * ⚠️ 为什么必须有这个开关（探针里的 "连按两次后退" 场景）：`snapshot()` 读的是
-     * **画面上**那一屏（容器 scrollTop / 输入框的词 / 选择器）。而取数是异步的 ——
-     * 从 C 连按两次退到 A、B 的数据还没落地时，画面上**仍然是 C**：
-     * 若此时给 B 拍快照，B 就会被记上 C 的滚动位与过滤词（选择器却是 B 自己的）
-     * ⇒ 以后前进回 B 会**停在 C 的高度**。这正是 2026-10-04 那个"返回后停错高度"的同族病。
-     * ⇒ 规则：**只有真的画上过的那一屏才配拥有快照**，没画上去的保持原样（= 它上次被看见时的样子）。
-     */
-    let shown = false;
-
-    /** 数据真的落到这一屏了（页面在 `loadScreen` 成功之后调；失败不调） */
-    const markShown = () => { shown = true; };
-
-    /** 把"离开这一刻"的三样写到**当前这一屏自己**身上（不是写到要去的那一屏） */
-    const snapshotCurrent = () => {
-        const cur = current.value;
-        if (cur && shown) Object.assign(cur, deps.snapshot());
+    const markShown = () => {
+        history.markShown('files');
     };
 
-    /**
-     * 进新的一屏。**唯一压历史的入口**（选根 / 下钻 / 面包屑跳转 / 缓存跳转全走它）。
-     * 在中间位置进新屏 ⇒ 先砍掉游标右边的尾巴（浏览器语义：走了新路，旧的前进方向作废）。
-     */
-    const push = (entry: NavEntry) => {
-        snapshotCurrent();
-        if (index.value < entries.value.length - 1) entries.value.splice(index.value + 1);
-        entries.value.push(entry);
-        index.value = entries.value.length - 1;
-        shown = false;                       // 新屏还没画上去
-        return entry;
+    const push = (entry: NavEntry): NavEntry => {
+        const stored = history.pushInPage('files', { kind: 'files', payload: entry });
+        return stored.kind === 'files' ? stored.payload : entry;
     };
 
-    /**
-     * 后退（-1）/ 前进（+1）。**唯一的移动入口** —— 两个方向共用这一处快照，
-     * 于是"离开时记下这一屏"不需要在后退、前进里各写一遍（那两份必然漂移）。
-     * 越界返回 `undefined`，调用方只判一次，不必自己算边界。
-     */
-    const step = (delta: 1 | -1) => {
-        const next = index.value + delta;
-        if (next < 0 || next >= entries.value.length) return undefined;
-        snapshotCurrent();
-        index.value = next;
-        shown = false;                       // 目标屏的数据要等接口
-        return entries.value[next];
-    };
+    const step = (delta: 1 | -1): HistoryStepResult | undefined => history.step(delta);
 
-    /** 只换当前屏的字段、不动历史 —— 拔盘时把这一屏的地址换成离线锚点用 */
     const replaceCurrent = (patch: Partial<NavEntry>) => {
-        const cur = current.value;
-        if (cur) Object.assign(cur, patch);
+        history.replaceCurrent('files', patch);
     };
 
-    /** 清空全部历史（选根 / 换根 / 清空导航）—— "重新开始"，与 push 不是一回事。
-     *  ⚠️ 调用方**必须**在这之后立刻 `push(homeEntry())`（页面里的 `ensureHome`）：
-     *  首页常驻之后，`index = -1` 只应该是一个瞬态，不应该被渲染出来。 */
     const reset = () => {
-        entries.value = [];
-        index.value = -1;
-        shown = false;
+        history.resetRoute('files');
     };
 
-    return { current, hasAny, canBack, canForward, push, step, replaceCurrent, reset, markShown };
+    const freeze = (patch?: Partial<NavSnapshot>) => {
+        history.freezeSnapshot('files', patch);
+    };
+
+    const unfreeze = () => {
+        history.unfreeze('files');
+    };
+
+    return {
+        history,
+        current,
+        hasAny,
+        canBack,
+        canForward,
+        push,
+        step,
+        replaceCurrent,
+        reset,
+        markShown,
+        freeze,
+        unfreeze,
+    };
 }

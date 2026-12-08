@@ -38,8 +38,15 @@
                     <!-- `loading` 必须传：换片期间 work 是空的，不传就会把"暂无入库资料"闪一下 -->
                     <div ref="sheetInner" class="wp-meta-inner">
                         <div :key="bodyKey" class="wp-meta-body">
-                            <WorkMetaPanel :work="work" :loading="loading"
-                                @open-actor="openActor" @refresh-work="emit('refresh-work')"
+                            <WorkMetaPanel :work="work" :loading="loading" :active-actor-id="activeActorId"
+                                @open-actor="openActor"
+                                @click-tag="(v) => emit('click-tag', v)"
+                                @click-studio="(v) => emit('click-studio', v)"
+                                @click-series="(v) => emit('click-series', v)"
+                                @click-year="(v) => emit('click-year', v)"
+                                @click-director="(v) => emit('click-director', v)"
+                                @locate-in-files="(loc) => emit('locate-in-files', loc)"
+                                @refresh-work="emit('refresh-work')"
                                 @edit-actors="emit('edit-actors')" @edit-meta="emit('edit-meta')" />
                         </div>
                     </div>
@@ -56,7 +63,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import type { WorkDetailRow } from '@/api/library';
+import type { WorkDetailRow, WorkLocationRow } from '@/api/library';
 import PreviewCapsuleBar from './PreviewCapsuleBar.vue';
 import PreviewSpeedAura from './PreviewSpeedAura.vue';
 import WorkMetaPanel from './WorkMetaPanel.vue';
@@ -81,6 +88,8 @@ const props = defineProps<{
     stepSeq?: number;
     /** 本层之上还开着弹窗（演员/资料编辑）⇒ 捕获阶段键盘让位 */
     keysPaused?: boolean;
+    /** 当前正在查看的演员 ID（传入时禁用对应演员 chip 点击） */
+    activeActorId?: string;
 }>();
 
 /**
@@ -114,6 +123,12 @@ const emit = defineEmits<{
     'locate-grid': [];
     zoom: [number];
     'open-actor': [string];
+    'click-tag': [string];
+    'click-studio': [string];
+    'click-series': [string];
+    'click-year': [string];
+    'click-director': [string];
+    'locate-in-files': [WorkLocationRow];
     'refresh-work': [];
     'edit-actors': [];
     'edit-meta': [];

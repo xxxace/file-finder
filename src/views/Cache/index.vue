@@ -3,45 +3,25 @@
         <!-- ⚠️ `.cache-panel` 包住整页（含页头）：样式块里几百行都以 `.cache-panel X` 打头，
              换一层祖先就得全改。它是"这一页的容器"，不再是一张卡。 -->
         <div class="cache-panel">
-        <header class="page-head">
-            <div class="page-head-left">
-                <h1>缓存记录</h1>
-                <span v-if="overviewBrief" class="page-sub">{{ overviewBrief }}</span>
-                <button v-if="overviewTip" type="button" class="overview-info-btn" v-tip="overviewTip"
+        <Teleport v-if="isHeaderOwner" :to="SHELL_HEADER_SLOTS.actions">
+            <div class="cache-g1-row">
+                <button v-if="overviewTip" type="button" class="cache-overview-info-btn" v-tip="overviewTip"
                     aria-label="查看缓存统计明细">
                     <n-icon :component="InformationCircleOutline" :size="14" />
                 </button>
-            </div>
-            <!-- G1「找」= 搜索 + 刷新。
-                 用户原话是「方便查看，搜索」—— 搜索是第一诉求，所以它占满一行，不再挤在 170px 里。
-                 主界面早就是"输入即过滤"（index.vue 的 fileList computed），这里对齐，去掉「查询」按钮。
-                 容器用**裸 flex** 而不是 n-space：naive-ui 2.45.3 给每个子项写死同一个 key，
-                 子元素个数一变就会重复 key / 错位复用节点（先例 docs/FIX-2026-09-24-nspace-duplicate-keys.md）。
-                 本面板下面几组的子元素个数确实会变（盘选项、批量区），统一用裸容器。 -->
-            <div class="g1-row">
-                    <!-- ⚠️ 搜索框外面**必须**套这一层普通 div，用来接输入法的 composition 事件。
-                         理由（已核过 node_modules，不是猜的）：naive-ui 的 NInput 在**它自己的 render 里**
-                         把 `onCompositionstart/onCompositionend` 显式绑到内部 input 上（Input.mjs:928-929），
-                         外面再传同名 prop 会被它整个顶掉 —— 我们收不到。
-                         而 composition 事件**会冒泡**，所以在外面套一层接就行了。 -->
-                    <div class="g1-search" @compositionstart="onCompositionStart"
-                        @compositionend="onCompositionEnd">
-                        <n-input ref="searchRef" v-model:value="model.path" placeholder="搜索目录名（也可以直接输盘符）"
-                            clearable size="small" @keyup.enter="onSearch">
-                            <template #prefix>
-                                <n-icon :component="Search" />
-                            </template>
-                        </n-input>
-                    </div>
-                    <!-- 2026-11-08 图标化（主人裁决）：对齐主界面 11-08 顶栏语言（28×28 图标钮）。
-                         loading 态 naive 会把图标换成转圈，语义不丢；`v-tip` 补"刷新"二字的可发现性。
-                         ⚠️ 2026-11-14：它现在**不碰盘**（不传 `?refresh=true`），见 `refreshList` 的注释。 -->
-                    <n-button size="small" circle quaternary :loading="diskLoading || loading"
-                        @click="refreshList" v-tip="{ text: '刷新' }" aria-label="刷新">
-                        <template #icon><n-icon :component="RefreshOutline" /></template>
-                    </n-button>
+                <!-- ⚠️ 搜索框外面**必须**套这一层普通 div，用来接输入法的 composition 事件
+                     （NInput 内部显式绑定会顶掉外层同名 prop，需借冒泡捕获）。 -->
+                <div class="cache-g1-search" @compositionstart="onCompositionStart"
+                    @compositionend="onCompositionEnd">
+                    <n-input ref="searchRef" v-model:value="model.path" placeholder="搜索目录名（也可以直接输盘符）"
+                        clearable size="small" @keyup.enter="onSearch">
+                        <template #prefix>
+                            <n-icon :component="Search" />
+                        </template>
+                    </n-input>
                 </div>
-        </header>
+            </div>
+        </Teleport>
             <!-- ⚠️ 只有**表格那一块**滚动，不是整个弹窗 body 滚动。
                  上一版把 overflow 放在卡片内容上，结果滚动条出现在整个面板右侧 ——
                  搜索框、总览、盘筛选会跟着一起滚走，表格自己的表头也不吸顶。
@@ -168,7 +148,9 @@ import useNotify from '@/hooks/useNotify';
 import useConfirm from '@/hooks/useConfirm';
 import Banner from '@/components/Overlay/Banner.vue';
 import EmptyState from '@/components/EmptyState.vue';
-import { Search, RefreshOutline, TrashOutline, CloseCircleOutline, InformationCircleOutline } from '@vicons/ionicons5';
+import { Search, TrashOutline, CloseCircleOutline, InformationCircleOutline } from '@vicons/ionicons5';
+import { useShellHeader, SHELL_HEADER_SLOTS } from '@/views/Shell/useShellHeader';
+import { useGlobalHistory } from '@/views/Shell/useGlobalHistory';
 import {
     NInput, NButton, NPagination, NDataTable, NSpin, NIcon,
 } from 'naive-ui'
@@ -696,8 +678,8 @@ const openDir = (item: RowData) => {
         notify('warning', '打开失败', `这条记录（序列号 ${item.serial}）没有可用的地址。`)
         return;
     }
-    // 跨页不是父子关系：把"要打开哪个目录"写进模块级意图，再跳文件页
-    openInFiles({ kind: 'path', path: target });
+    // 跨页不是父子关系：把"要打开哪个目录"写进模块级意图，再跳文件页（带 fromRoute 支持一键退回）
+    openInFiles({ kind: 'path', path: target, fromRoute: 'cache' });
     void router.push('/');
 }
 
@@ -847,13 +829,35 @@ const onDeactivatedHook = () => {
  * 想看"现在插着什么"就点「刷新」。
  */
 const pageActive = ref(true);
+const { isOwner, registerHeader } = useShellHeader();
+const globalHistory = useGlobalHistory();
+const isHeaderOwner = isOwner('cache');
+
+registerHeader('cache', {
+    title: '缓存记录',
+    subtitle: overviewBrief,
+    onRefresh: () => { void refreshList(); },
+    refreshing: computed(() => diskLoading.value || loading.value),
+});
+
+const focusSearch = async () => {
+    await nextTick();
+    if (!pageActive.value) return;
+    let input = searchRef.value;
+    if (!input) {
+        await nextTick();
+        input = searchRef.value;
+    }
+    if (pageActive.value) input?.focus();
+};
 
 const enterPage = () => {
     pageActive.value = true;
+    globalHistory.markShown('cache');
     loadDisks();
     getHistrotyList();
-    // 键盘路径的第一落点：进来就把光标放进搜索框，直接打字就能筛
-    nextTick(() => searchRef.value?.focus());
+    // 键盘路径的第一落点：等待 Teleport 挂进顶栏后再把光标放进搜索框
+    void focusSearch();
 };
 onMounted(enterPage);
 onActivated(enterPage);
@@ -894,7 +898,7 @@ onUnmounted(() => ipcRenderer.off('ff-disks-changed', onDisksChangedIpc));
     min-height: 0;
     display: flex;
     flex-direction: column;
-    padding: 20px 24px 16px;
+    padding: var(--ff-sp-4) var(--ff-sp-6) var(--ff-sp-4);
     box-sizing: border-box;
 }
 
@@ -910,39 +914,7 @@ onUnmounted(() => ipcRenderer.off('ff-disks-changed', onDisksChangedIpc));
     flex-direction: column;
 }
 
-.cache-page .page-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px;
-    /* 骨架判据（desktop-ui-rebuild 第一层）：页头 44px 写死，缩窗口只有表格区变 */
-    height: var(--ff-header-h);
-    margin-bottom: 10px;
-}
-
-.cache-page .page-head-left {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-    min-width: 0;
-}
-
-.cache-page .page-head h1 {
-    margin: 0;
-    font-size: var(--ff-fs-title);
-    font-weight: 500;
-    color: var(--ff-text-1);
-    white-space: nowrap;
-}
-
-.cache-page .page-sub {
-    font-size: var(--ff-fs-meta);
-    color: var(--ff-text-2);
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-}
-
-.cache-page .overview-info-btn {
+.cache-overview-info-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -954,6 +926,7 @@ onUnmounted(() => ipcRenderer.off('ff-disks-changed', onDisksChangedIpc));
     background: transparent;
     color: var(--ff-text-2);
     cursor: pointer;
+    flex: 0 0 auto;
     transition: background-color var(--ff-dur-hover) ease, color var(--ff-dur-hover) ease;
 
     &:hover {
@@ -962,25 +935,26 @@ onUnmounted(() => ipcRenderer.off('ff-disks-changed', onDisksChangedIpc));
     }
 }
 
-.cache-panel .g1-row {
+/* 搜索框与详情图标已通过 Teleport 挂入全局顶栏，脱离 `.cache-panel` 祖先，改用独立 `cache-` 前缀类。 */
+.cache-g1-row {
     display: flex;
     align-items: center;
     justify-content: flex-end;
     gap: var(--ff-sp-2);
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     min-width: 0;
 }
 
-/* 搜索框外面那层：为了接输入法的 composition 事件（见模板注释），右侧与刷新按钮一起右对齐 */
-.cache-panel .g1-search {
-    flex: 0 1 320px;
-    width: 320px;
+/* 搜索框外面那层：为了接输入法的 composition 事件（见模板注释），右侧与顶栏动作区对齐 */
+.cache-g1-search {
+    flex: 0 1 280px;
+    width: 280px;
     max-width: 100%;
     display: flex;
     min-width: 0;
 }
 
-.cache-panel .g1-search .n-input {
+.cache-g1-search .n-input {
     flex: 1 1 auto;
 }
 

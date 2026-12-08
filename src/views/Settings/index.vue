@@ -4,15 +4,11 @@
          ⚠️ 身份纪律：这里只放「偏好」（低频、影响行为）；工作流命令留在工具现场
          —— 规则编辑器整体住在 SiteRulesPanel，录一遍/试跑等命令不进壳。 -->
     <div class="page">
-        <header class="page-head">
-            <h1>设置</h1>
-            <span class="page-sub">{{ current?.desc }}</span>
-        </header>
         <div class="settings-wrap">
             <nav class="settings-nav" aria-label="设置分类">
                 <button v-for="p in PANELS" :key="p.key" type="button" class="nav-row"
                     :class="{ 'is-active': panel === p.key }" :aria-current="panel === p.key ? 'page' : undefined"
-                    v-tip="p.tip" @click="panel = p.key">
+                    v-tip="p.tip" @click="selectPanel(p.key)">
                     <span class="nav-name">{{ p.name }}</span>
                     <span class="nav-desc">{{ p.desc }}</span>
                 </button>
@@ -27,9 +23,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onActivated, onDeactivated, onMounted, ref, watch } from 'vue';
+import { onBeforeRouteLeave } from 'vue-router';
 import GeneralPanel from './GeneralPanel.vue';
 import SiteRulesPanel from './SiteRulesPanel.vue';
+import { useShellHeader } from '@/views/Shell/useShellHeader';
+import { useGlobalHistory, type SettingsHistoryPayload } from '@/views/Shell/useGlobalHistory';
 
 type PaneKey = 'general' | 'rules';
 
@@ -55,6 +54,81 @@ watch(panel, (v) => {
 });
 
 const current = computed(() => PANELS.find((p) => p.key === panel.value));
+
+// 页头并入全局顶栏：副标题跟着左导航的当前分类走
+const { registerHeader } = useShellHeader();
+const globalHistory = useGlobalHistory();
+
+registerHeader('settings', {
+    title: '设置',
+    subtitle: computed(() => current.value?.desc),
+});
+
+globalHistory.registerTrack('settings', {
+    snapshot: () => ({ panel: panel.value }),
+});
+
+function selectPanel(key: PaneKey) {
+    if (panel.value === key) return;
+    globalHistory.pushInPage('settings', {
+        kind: 'settings',
+        payload: { panel: key },
+    });
+    panel.value = key;
+    globalHistory.markShown('settings');
+}
+
+function flushPendingRestore(): boolean {
+    const pending = globalHistory.consumePending('settings');
+    if (!pending) return false;
+    const targetPanel = pending.kind === 'settings'
+        ? pending.payload.panel
+        : (pending.payload as Partial<SettingsHistoryPayload>).panel;
+    if (targetPanel === 'general' || targetPanel === 'rules') {
+        panel.value = targetPanel;
+    }
+    globalHistory.markShown('settings');
+    return true;
+}
+
+const pageActive = ref(true);
+
+watch(
+    () => globalHistory.peekPending('settings'),
+    (pending) => {
+        if (pending && pageActive.value) flushPendingRestore();
+    },
+);
+
+onMounted(() => {
+    pageActive.value = true;
+    if (flushPendingRestore()) return;
+    if (!globalHistory.hasAny('settings')) {
+        globalHistory.pushInPage('settings', {
+            kind: 'settings',
+            payload: { panel: panel.value },
+        });
+    }
+    globalHistory.markShown('settings');
+});
+
+onBeforeRouteLeave(() => {
+    if (pageActive.value) {
+        globalHistory.freezeSnapshot('settings', { panel: panel.value });
+    }
+});
+
+onActivated(() => {
+    pageActive.value = true;
+    if (flushPendingRestore()) return;
+    globalHistory.unfreeze('settings');
+    globalHistory.markShown('settings');
+});
+
+onDeactivated(() => {
+    pageActive.value = false;
+    globalHistory.freezeSnapshot('settings', { panel: panel.value });
+});
 </script>
 
 <style lang="less" scoped>
@@ -63,26 +137,8 @@ const current = computed(() => PANELS.find((p) => p.key === panel.value));
     min-height: 0;
     display: flex;
     flex-direction: column;
-    padding: 20px 24px 0;
+    padding: var(--ff-sp-4) var(--ff-sp-6) 0;
     box-sizing: border-box;
-}
-
-.page-head {
-    display: flex;
-    align-items: baseline;
-    gap: 10px;
-    margin-bottom: 12px;
-
-    h1 {
-        margin: 0;
-        font-size: var(--ff-fs-title);
-        font-weight: 500;
-    }
-}
-
-.page-sub {
-    font-size: var(--ff-fs-meta);
-    color: var(--ff-text-2);
 }
 
 .settings-wrap {

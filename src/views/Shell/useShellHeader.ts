@@ -1,0 +1,171 @@
+/**
+ * 全局顶栏同步上下文（`provide/inject`）。
+ *
+ * 为什么必须靠 `route.name` 同步门控 `isOwner(routeName)`：
+ * 外层使用 `<KeepAlive>` 缓存页面；若各页用 `onActivated / onDeactivated` 开关 `<Teleport>`，
+ * 路由切换的同一渲染批次里旧页尚未失活、新页已激活，导致 `#ff-header-*` 瞬间出现双份按钮。
+ * 基于 `route.name` 的同步 ComputedRef 保证在同一渲染批次内严格互斥。
+ */
+import {
+    computed,
+    getCurrentScope,
+    inject,
+    onScopeDispose,
+    provide,
+    shallowReactive,
+    toValue,
+    type ComputedRef,
+    type InjectionKey,
+    type MaybeRefOrGetter,
+    type Ref,
+} from 'vue';
+import { useRoute } from 'vue-router';
+import type { HistoryRouteKey } from './useGlobalHistory';
+
+export const SHELL_HEADER_SLOTS = {
+    left: '#ff-header-left-slot',
+    center: '#ff-header-center-slot',
+    actions: '#ff-header-actions-slot',
+} as const;
+
+export type HeaderMode = 'standard' | 'immersive';
+
+export interface ShellHeaderSpec {
+    title: MaybeRefOrGetter<string>;
+    subtitle?: MaybeRefOrGetter<string | undefined>;
+    headerMode?: MaybeRefOrGetter<HeaderMode>;
+    onRefresh?: () => void;
+    refreshing?: MaybeRefOrGetter<boolean>;
+    canRefresh?: MaybeRefOrGetter<boolean>;
+    /** 激活页拦截 Backspace / Alt+←（如关闭预览、弹窗或拾取态），返回 true 表示已消费 */
+    onBackShortcut?: () => boolean;
+    /** 激活页拦截 Alt+→，返回 true 表示已消费 */
+    onForwardShortcut?: () => boolean;
+    /** 激活页拦截 F5，返回 true 表示已消费 */
+    onRefreshShortcut?: () => boolean;
+}
+
+export interface ShellHeaderContext {
+    activeRoute: ComputedRef<HistoryRouteKey>;
+    isOwner: (routeName: HistoryRouteKey) => ComputedRef<boolean>;
+    registerHeader: (routeName: HistoryRouteKey, spec: ShellHeaderSpec) => () => void;
+    title: ComputedRef<string>;
+    subtitle: ComputedRef<string>;
+    headerMode: ComputedRef<HeaderMode>;
+    isImmersive: ComputedRef<boolean>;
+    hasRefresh: ComputedRef<boolean>;
+    canRefresh: ComputedRef<boolean>;
+    refreshing: ComputedRef<boolean>;
+    triggerRefresh: () => void;
+    consumeBackShortcut: () => boolean;
+    consumeForwardShortcut: () => boolean;
+    consumeRefreshShortcut: () => boolean;
+}
+
+const SHELL_HEADER_KEY: InjectionKey<ShellHeaderContext> = Symbol('ff-shell-header');
+
+export function createShellHeaderContext(
+    activeRouteSource: Ref<HistoryRouteKey> | ComputedRef<HistoryRouteKey>,
+    defaultTitles: Partial<Record<HistoryRouteKey, string>> = {},
+): ShellHeaderContext {
+    const specs = shallowReactive<Partial<Record<HistoryRouteKey, ShellHeaderSpec>>>({});
+
+    const activeRoute = computed(() => activeRouteSource.value);
+    const activeSpec = computed(() => specs[activeRoute.value]);
+
+    const isOwner = (routeName: HistoryRouteKey): ComputedRef<boolean> =>
+        computed(() => activeRoute.value === routeName);
+
+    const registerHeader = (routeName: HistoryRouteKey, spec: ShellHeaderSpec): (() => void) => {
+        specs[routeName] = spec;
+        const unregister = () => {
+            if (specs[routeName] === spec) delete specs[routeName];
+        };
+        if (getCurrentScope()) {
+            onScopeDispose(unregister);
+        }
+        return unregister;
+    };
+
+    const title = computed(() => {
+        const spec = activeSpec.value;
+        const explicit = spec ? toValue(spec.title) : '';
+        return explicit || defaultTitles[activeRoute.value] || '';
+    });
+
+    const subtitle = computed(() => {
+        const spec = activeSpec.value;
+        return (spec?.subtitle !== undefined ? toValue(spec.subtitle) : undefined) ?? '';
+    });
+
+    const headerMode = computed<HeaderMode>(() => {
+        const spec = activeSpec.value;
+        return (spec?.headerMode !== undefined ? toValue(spec.headerMode) : undefined) ?? 'standard';
+    });
+
+    const isImmersive = computed(() => headerMode.value === 'immersive');
+
+    const refreshing = computed(() => {
+        const spec = activeSpec.value;
+        return Boolean(spec?.refreshing !== undefined ? toValue(spec.refreshing) : false);
+    });
+
+    const hasRefresh = computed(() => typeof activeSpec.value?.onRefresh === 'function');
+
+    const canRefresh = computed(() => {
+        const spec = activeSpec.value;
+        if (!spec || typeof spec.onRefresh !== 'function') return false;
+        const allowed = spec.canRefresh !== undefined ? Boolean(toValue(spec.canRefresh)) : true;
+        return allowed && !refreshing.value;
+    });
+
+    const triggerRefresh = () => {
+        const spec = activeSpec.value;
+        if (!spec || typeof spec.onRefresh !== 'function' || !canRefresh.value) return;
+        spec.onRefresh();
+    };
+
+    const consumeBackShortcut = (): boolean => activeSpec.value?.onBackShortcut?.() ?? false;
+    const consumeForwardShortcut = (): boolean => activeSpec.value?.onForwardShortcut?.() ?? false;
+    const consumeRefreshShortcut = (): boolean => activeSpec.value?.onRefreshShortcut?.() ?? false;
+
+    return {
+        activeRoute,
+        isOwner,
+        registerHeader,
+        title,
+        subtitle,
+        headerMode,
+        isImmersive,
+        hasRefresh,
+        canRefresh,
+        refreshing,
+        triggerRefresh,
+        consumeBackShortcut,
+        consumeForwardShortcut,
+        consumeRefreshShortcut,
+    };
+}
+
+export function provideShellHeader(options?: {
+    activeRoute?: Ref<HistoryRouteKey> | ComputedRef<HistoryRouteKey>;
+    defaultTitles?: Partial<Record<HistoryRouteKey, string>>;
+}): ShellHeaderContext {
+    const activeRoute =
+        options?.activeRoute ??
+        (() => {
+            const route = useRoute();
+            return computed(() => String(route.name || 'files') as HistoryRouteKey);
+        })();
+    const ctx = createShellHeaderContext(activeRoute, options?.defaultTitles);
+    provide(SHELL_HEADER_KEY, ctx);
+    return ctx;
+}
+
+export function useShellHeader(): ShellHeaderContext {
+    const ctx = inject(SHELL_HEADER_KEY, null);
+    if (!ctx) {
+        throw new Error('useShellHeader() called without provideShellHeader() in Shell.');
+    }
+    return ctx;
+}

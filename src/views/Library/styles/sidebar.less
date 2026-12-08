@@ -1,0 +1,166 @@
+/* 片库筛选侧栏（`views/Library/LibraryFilterSidebar.vue`）的 scoped 样式。
+   抽成独立文件的理由同 `views/FileFinder/styles/*.less`：SFC 里样式占一半篇幅时，
+   模板与逻辑会被挤到看不见的地方。 */
+
+.lf {
+    flex: 0 0 236px;
+    width: 236px;
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    background: var(--ff-panel);
+    border-right: 1px solid var(--ff-line);
+    color: var(--ff-text-1);
+    font-family: var(--ff-font);
+}
+
+/* 折叠是"不占位"：外层还能用 v-show 再控一次，两条路互不冲突 */
+.lf.is-collapsed {
+    display: none;
+}
+
+.lf-head {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 34px;
+    padding: 0 12px;
+}
+
+.lf-head-title {
+    font-size: var(--ff-fs-body);
+    font-weight: 500;
+}
+
+.lf-reset {
+    height: 22px;
+    padding: 0 8px;
+    border: 0;
+    border-radius: 999px;
+    background: transparent;
+    color: var(--ff-text-2);
+    font-family: var(--ff-font);
+    font-size: var(--ff-fs-eyebrow);
+    cursor: pointer;
+    transition: color var(--ff-dur-hover) ease, background-color var(--ff-dur-hover) ease;
+}
+
+.lf-reset:hover:not(:disabled) {
+    background: var(--ff-ctl-hover);
+    color: var(--ff-text-1);
+}
+
+.lf-reset:disabled {
+    opacity: 0.4;
+    cursor: default;
+}
+
+.lf-reset:focus-visible {
+    outline: 2px solid var(--ff-highlight);
+    outline-offset: 1px;
+}
+
+.lf-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 0 12px 20px;
+}
+
+.lf-eyebrow {
+    margin: 14px 0 2px;
+    font-size: var(--ff-fs-eyebrow);
+    color: var(--ff-text-2);
+}
+
+/* 第一段不留上边距：面板顶部已经有一条 34px 的头，再空 14px 会显得断开 */
+.lf-body > .lf-eyebrow:first-child {
+    margin-top: 2px;
+}
+
+.lf-flag {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    height: 30px;
+}
+
+.lf-flag-text {
+    min-width: 0;
+    font-size: var(--ff-fs-meta);
+    cursor: pointer;
+}
+
+/* 组内的「全部 AND / 任一 OR」换档键。做成一枚常驻胶囊而不是下拉：
+   它表达的是"当前口径"，必须一眼可见 —— 藏进菜单里就会有人筛出空结果还不知道为什么。 */
+.lf-mode {
+    height: 20px;
+    padding: 0 6px;
+    border: 0;
+    border-radius: 999px;
+    background: var(--ff-tag-bg);
+    color: var(--ff-text-2);
+    font-family: var(--ff-font);
+    font-size: var(--ff-fs-eyebrow);
+    line-height: 1;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: color var(--ff-dur-hover) ease, background-color var(--ff-dur-hover) ease;
+}
+
+.lf-mode:hover {
+    background: var(--ff-ctl-on);
+    color: var(--ff-text-1);
+}
+
+.lf-mode:focus-visible {
+    outline: 2px solid var(--ff-highlight);
+    outline-offset: 1px;
+}
+
+.lf-cups {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.lf-cup {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    height: 24px;
+    padding: 0 7px;
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: var(--ff-tag-bg);
+    color: var(--ff-text-1);
+    font-family: var(--ff-font);
+    font-size: var(--ff-fs-eyebrow);
+    line-height: 1;
+    cursor: pointer;
+    transition: background-color var(--ff-dur-hover) ease, border-color var(--ff-dur-hover) ease;
+}
+
+.lf-cup:hover {
+    background: var(--ff-ctl-on);
+}
+
+/* 选中态用高亮：设计系统里「选中」是允许出现彩色的三处之一 */
+.lf-cup.is-on {
+    border-color: var(--ff-highlight-line);
+    background: var(--ff-highlight-weak);
+}
+
+.lf-cup:focus-visible {
+    outline: 2px solid var(--ff-highlight);
+    outline-offset: 1px;
+}
+
+.lf-cup-n {
+    color: var(--ff-text-2);
+    font-variant-numeric: tabular-nums;
+}

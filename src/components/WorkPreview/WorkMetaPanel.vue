@@ -24,7 +24,11 @@
                     <span class="mono code-text">{{ work.workKey }}</span>
                     <template v-if="work.releaseDate">
                         <span class="dot">·</span>
-                        <span>{{ work.releaseDate }}</span>
+                        <button v-if="releaseYear" type="button" class="meta-link"
+                            :title="`在片库筛选 ${releaseYear} 年作品`" @click="emit('click-year', releaseYear)">
+                            {{ work.releaseDate }}
+                        </button>
+                        <span v-else>{{ work.releaseDate }}</span>
                     </template>
                     <template v-if="work.duration">
                         <span class="dot">·</span>
@@ -36,15 +40,24 @@
             <dl v-if="hasSpecs" class="mp-specs">
                 <div v-if="work.director" class="spec-row">
                     <dt>导演</dt>
-                    <dd :title="work.director">{{ work.director }}</dd>
+                    <dd :title="work.director">
+                        <button type="button" class="meta-link" :title="`在片库筛选导演：${work.director}`"
+                            @click="emit('click-director', work.director)">{{ work.director }}</button>
+                    </dd>
                 </div>
                 <div v-if="work.studio" class="spec-row">
                     <dt>片商</dt>
-                    <dd :title="work.studio">{{ work.studio }}</dd>
+                    <dd :title="work.studio">
+                        <button type="button" class="meta-link" :title="`在片库筛选片商：${work.studio}`"
+                            @click="emit('click-studio', work.studio)">{{ work.studio }}</button>
+                    </dd>
                 </div>
                 <div v-if="work.series" class="spec-row">
                     <dt>系列</dt>
-                    <dd :title="work.series">{{ work.series }}</dd>
+                    <dd :title="work.series">
+                        <button type="button" class="meta-link" :title="`在片库筛选系列：${work.series}`"
+                            @click="emit('click-series', work.series)">{{ work.series }}</button>
+                    </dd>
                 </div>
             </dl>
 
@@ -68,7 +81,10 @@
                 </div>
                 <div class="actor-chips">
                     <button v-for="a in work.actors" :key="a.actorId" type="button" class="chip"
-                        :title="`查看 ${a.canonicalName}`" @click="emit('open-actor', a.actorId)">
+                        :class="{ 'is-self': activeActorId === a.actorId }"
+                        :disabled="activeActorId === a.actorId"
+                        :title="activeActorId === a.actorId ? `当前正在查看 ${a.canonicalName}` : `查看 ${a.canonicalName}`"
+                        @click="emit('open-actor', a.actorId)">
                         <img v-if="a.avatarThumb" :src="thumbUrl(a.avatarThumb)" alt="" />
                         <span v-else class="chip-avatar-fallback">{{ a.canonicalName.slice(0, 1) }}</span>
                         <span class="chip-name">{{ a.canonicalName }}</span>
@@ -87,21 +103,29 @@
             <section v-if="work.tags.length" class="mp-block">
                 <div class="block-head"><h3>类型</h3></div>
                 <div class="mp-tags">
-                    <span v-for="t in work.tags" :key="t" class="tag">{{ t }}</span>
+                    <button v-for="t in work.tags" :key="t" type="button" class="tag"
+                        :title="`在片库筛选类型：${t}`" @click="emit('click-tag', t)">{{ t }}</button>
                 </div>
             </section>
 
             <section v-if="work.locations.length" class="mp-block">
                 <div class="block-head"><h3>位置</h3></div>
                 <div class="loc-list">
-                    <button v-for="loc in work.locations" :key="`${loc.serial}${loc.relPath}`" type="button"
-                        class="loc-row" :class="{ off: !loc.online }" :title="loc.path" @click="openLocation(loc)">
-                        <span class="loc-kind">{{ loc.kind === 'bare-file' ? '文件' : '目录' }}</span>
-                        <!-- 离线时 serial 是一串没人认得的数字 ⇒ 用主人录的盘别名；
-                             `loc.path` 仍是真正的锚点（#serial/...），只是**显示**换了脸。 -->
-                        <span class="loc-path mono">{{ loc.online ? loc.path : `#${loc.label || loc.serial}/${loc.relPath}` }}</span>
-                        <span class="loc-act">{{ loc.online ? (loc.kind === 'bare-file' ? '播放' : '打开') : '离线' }}</span>
-                    </button>
+                    <div v-for="loc in work.locations" :key="`${loc.serial}${loc.relPath}`"
+                        class="loc-row" :class="{ off: !loc.online }">
+                        <button type="button" class="loc-main" :title="loc.path" @click="openLocation(loc)">
+                            <span class="loc-kind">{{ loc.kind === 'bare-file' ? '文件' : '目录' }}</span>
+                            <!-- 离线时 serial 是一串没人认得的数字 ⇒ 用主人录的盘别名；
+                                 `loc.path` 仍是真正的锚点（#serial/...），只是**显示**换了脸。 -->
+                            <span class="loc-path mono">{{ loc.online ? loc.path : `#${loc.label || loc.serial}/${loc.relPath}` }}</span>
+                            <span class="loc-act">{{ loc.online ? (loc.kind === 'bare-file' ? '播放' : '打开') : '离线' }}</span>
+                        </button>
+                        <button type="button" class="loc-locate" v-tip="'在文件页定位'" aria-label="在文件页定位"
+                            @click="emit('locate-in-files', loc)">
+                            <n-icon :component="LocateOutline" :size="12" />
+                            <span>定位</span>
+                        </button>
+                    </div>
                 </div>
             </section>
         </template>
@@ -117,7 +141,7 @@
 import { computed } from 'vue';
 import { ipcRenderer } from 'electron';
 import { NIcon } from 'naive-ui';
-import { AddOutline, CreateOutline, FemaleOutline, MaleOutline } from '@vicons/ionicons5';
+import { AddOutline, CreateOutline, FemaleOutline, LocateOutline, MaleOutline } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
 import { thumbUrl } from '@/utils/thumb';
 import { durationLabel } from './durationLabel';
@@ -126,10 +150,18 @@ import type { WorkDetailRow, WorkLocationRow } from '@/api/library';
 const props = defineProps<{
     work: WorkDetailRow | null;
     loading?: boolean;
+    /** 在演员主页内预览作品时传入，禁用跳转到当前演员自己 */
+    activeActorId?: string;
 }>();
 
 const emit = defineEmits<{
     'open-actor': [string];
+    'click-tag': [string];
+    'click-studio': [string];
+    'click-series': [string];
+    'click-year': [string];
+    'click-director': [string];
+    'locate-in-files': [WorkLocationRow];
     'refresh-work': [];
     /** 演员区 ＋：交给宿主开编辑弹窗（这一层不持有"谁能改库"的判断） */
     'edit-actors': [];
@@ -138,6 +170,11 @@ const emit = defineEmits<{
 }>();
 
 const notify = useNotify();
+
+const releaseYear = computed(() => {
+    const match = /^(\d{4})/.exec(props.work?.releaseDate ?? '');
+    return match ? match[1] : '';
+});
 
 const hasSpecs = computed(() => Boolean(props.work?.director || props.work?.studio || props.work?.series));
 
@@ -238,10 +275,35 @@ async function openLocation(loc: WorkLocationRow) {
         margin: 0;
         flex: 1 1 auto;
         min-width: 0;
+        display: flex;
+        align-items: baseline;
         color: var(--ff-text-1);
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+    }
+}
+
+.meta-link {
+    display: inline-block;
+    max-width: 100%;
+    padding: 0 4px;
+    margin: 0 -4px;
+    border: 0;
+    border-radius: var(--ff-radius-ctl);
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    line-height: inherit;
+    text-align: left;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition: color 140ms var(--ff-ease-move), background-color 140ms var(--ff-ease-move);
+
+    &:hover,
+    &:focus-visible {
+        color: var(--ff-highlight);
+        background: var(--ff-highlight-weak);
+        outline: none;
     }
 }
 
@@ -348,9 +410,14 @@ async function openLocation(loc: WorkLocationRow) {
     font-size: var(--ff-fs-meta);
     transition: border-color 140ms var(--ff-ease-move), background-color 140ms var(--ff-ease-move);
 
-    &:hover {
+    &:hover:not(:disabled) {
         border-color: var(--ff-highlight-line);
         background: var(--ff-highlight-weak);
+    }
+
+    &.is-self {
+        cursor: default;
+        border-color: var(--ff-highlight-line);
     }
 
     img, .chip-avatar-fallback {
@@ -393,6 +460,7 @@ async function openLocation(loc: WorkLocationRow) {
 
 .tag {
     padding: 2px 8px;
+    border: 0;
     border-radius: var(--ff-radius-pill, 6px);
     /* ⚠️ 这一栏是**半透玻璃**（`--ff-tip-bg`，背后就是封面），不是实心面板：
        绝对灰在这里会翻面 —— 亮海报下不透明 #313131 反而比面板更暗，整片标签读作
@@ -400,9 +468,22 @@ async function openLocation(loc: WorkLocationRow) {
        ⇒ 相对薄涂 + 1px 发丝边，永远跟底走，不赌背后多亮。 */
     background: var(--ff-tag-glass-bg);
     box-shadow: inset 0 0 0 1px var(--ff-tag-glass-line);
+    font-family: inherit;
     font-size: var(--ff-fs-eyebrow);
     font-weight: 500;
+    line-height: 1.5;
     color: var(--ff-text-1);
+    cursor: pointer;
+    transition: background-color 140ms var(--ff-ease-move), box-shadow 140ms var(--ff-ease-move),
+        color 140ms var(--ff-ease-move);
+
+    &:hover,
+    &:focus-visible {
+        background: var(--ff-highlight-weak);
+        box-shadow: inset 0 0 0 1px var(--ff-highlight-line);
+        color: var(--ff-highlight);
+        outline: none;
+    }
 }
 
 .loc-list {
@@ -413,29 +494,71 @@ async function openLocation(loc: WorkLocationRow) {
 
 .loc-row {
     display: flex;
-    align-items: center;
-    gap: var(--ff-sp-2);
-    padding: 5px 8px;
-    border: 0;
+    align-items: stretch;
     border-radius: var(--ff-radius-ctl);
     /* 同一条判据：这一行也长在玻璃栏上 ⇒ 相对薄涂，不用 `--ff-raised`（会随封面亮度翻面） */
     background: var(--ff-tag-glass-bg);
     box-shadow: inset 0 0 0 1px var(--ff-tag-glass-line);
     color: var(--ff-text-1);
+    font-size: var(--ff-fs-meta);
+    overflow: hidden;
+}
+
+.loc-main {
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    gap: var(--ff-sp-2);
+    padding: 5px 8px;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
     text-align: left;
     cursor: pointer;
-    font-size: var(--ff-fs-meta);
     transition: background-color 140ms var(--ff-ease-move);
 
-    &:hover:not(.off) {
+    &:hover,
+    &:focus-visible {
         background: var(--ff-highlight-weak);
+        outline: none;
         .loc-act { color: var(--ff-highlight); }
     }
 
-    &.off {
+    .loc-row.off & {
         opacity: 0.65;
         color: var(--ff-text-2);
         cursor: default;
+
+        &:hover,
+        &:focus-visible {
+            background: transparent;
+            .loc-act { color: var(--ff-text-2); }
+        }
+    }
+}
+
+.loc-locate {
+    flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 0 8px;
+    border: 0;
+    border-left: 1px solid var(--ff-tag-glass-line);
+    background: transparent;
+    color: var(--ff-text-2);
+    font-family: inherit;
+    font-size: var(--ff-fs-eyebrow);
+    cursor: pointer;
+    transition: background-color 140ms var(--ff-ease-move), color 140ms var(--ff-ease-move);
+
+    &:hover,
+    &:focus-visible {
+        background: var(--ff-highlight-weak);
+        color: var(--ff-highlight);
+        outline: none;
     }
 }
 

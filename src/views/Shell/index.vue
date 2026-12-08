@@ -2,6 +2,7 @@
     <div class="shell">
         <RailNav :active="active" :is-dark="isDark" @select="go" @toggle-theme="toggleTheme" />
         <div class="shell-body">
+            <ShellHeader />
             <!-- KeepAlive：切页不销毁页面 ⇒ 文件页的导航栈 / 滚动位置 / 搜索词 / 焦点
                  在「去清单看一眼再回来」之后原样还在（这是本次改造的硬要求）。 -->
             <RouterView v-slot="{ Component }">
@@ -20,11 +21,14 @@
  * 页级切换交给 vue-router（hash 模式，file:// 下也能刷新）；
  * **页内**的位置（目录、滚动、焦点）仍由各页自己记 —— 两者不互相接管。
  */
-import { computed } from 'vue';
+import { computed, watch } from 'vue';
 import { RouterView, useRoute, useRouter } from 'vue-router';
 import RailNav from './RailNav.vue';
-import { RAIL_PATHS } from './nav';
+import ShellHeader from './ShellHeader.vue';
+import { RAIL_PATHS, RAIL_TITLES } from './nav';
 import type { RailKey } from './nav';
+import { provideGlobalHistory } from './useGlobalHistory';
+import { provideShellHeader } from './useShellHeader';
 import { useTheme } from '@/hooks/useTheme';
 import { playSfx } from '@/utils/sfx';
 
@@ -48,10 +52,33 @@ const active = computed<RailKey>(() => {
     return RAIL_KEYS.has(name) ? (name as RailKey) : 'files';
 });
 
+/**
+ * 全局历史 + 顶栏上下文。两者都以 `active` 为唯一的路由真相源：
+ * 页面自己不需要知道"我现在在哪条路由上"，注入即可。
+ */
+const globalHistory = provideGlobalHistory(active.value, {
+    resolveDefaultTarget: (routeName) => ({
+        kind: 'route',
+        payload: {
+            routeName,
+            path: RAIL_PATHS[routeName],
+            title: RAIL_TITLES[routeName],
+        },
+    }),
+});
+provideShellHeader({ activeRoute: active, defaultTitles: RAIL_TITLES });
+
+/**
+ * 路由变更同步 `activeRoute`；左轨切换走 `go()` 记录跨页往返边，
+ * 而直接改路由或前进/后退时仅同步轨标而不重复压栈。
+ */
+watch(active, (next) => globalHistory.switchRoute(next), { flush: 'sync' });
+
 const go = (key: RailKey) => {
     // 已在当前页 = 空点击，不响（路由也不推）。这里是全部菜单点击的唯一出口。
     if (active.value === key) return;
     playSfx('menu-click');
+    globalHistory.pushRailPortal(active.value, key);
     void router.push(RAIL_PATHS[key]);
 };
 </script>

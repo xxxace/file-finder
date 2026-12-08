@@ -470,6 +470,12 @@
   --ff-mask: rgba(0, 0, 0, 0.45);
   --ff-rail-w: 64px;
   --ff-grid-gap: 16px;
+  /* 内容左/右边缘 = 页边距 12 + 焦点环让位 6 = 18；顶栏与网格**共用这一个算式**，
+     所以它必须在全局：Shell 顶栏读不到 `.file-finder` 作用域里的局部变量，
+     读不到就只能再写一个 18px 魔法数 —— 那正是"顶栏和第一列封面对不齐"复发的方式。
+     ⚠️ `views/FileFinder/styles/shell.less` 里同值的那两条旧定义仍在，清理留待 P1-T3。 */
+  --ff-grid-ring-room: 6px;
+  --ff-content-inset: calc(var(--ff-sp-3) + var(--ff-grid-ring-room));
   /* 封面比例：改这一个值就能整体换比例（16/10、4/3 都行） */
   --ff-cover-ratio: 3 / 2;
 

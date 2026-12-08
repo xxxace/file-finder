@@ -178,6 +178,11 @@ function applyPragmasAndSchema(conn: DatabaseSync): void {
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
+
+        CREATE INDEX IF NOT EXISTS idx_works_release_date ON works (release_date);
+        CREATE INDEX IF NOT EXISTS idx_works_studio ON works (studio);
+        CREATE INDEX IF NOT EXISTS idx_works_series ON works (series);
+        CREATE INDEX IF NOT EXISTS idx_works_director ON works (director);
     `);
 
     const cols = conn.prepare('PRAGMA table_info(actors)').all() as Array<{ name: string }>;

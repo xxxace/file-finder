@@ -9,10 +9,20 @@ import {
     startAssistantJob,
 } from '@/api/assistant';
 import type {
+    ActiveFilterChip,
     ActorDetailRow,
     ActorGender,
     ActorSummaryRow,
     ActorWorkRow,
+    LibraryActorsQueryRequest,
+    LibraryActorsQueryResponse,
+    LibraryFacetsResponse,
+    LibraryFilterState,
+    LibrarySortMode,
+    LibraryTab,
+    LibraryWorkItem,
+    LibraryWorksQueryRequest,
+    LibraryWorksQueryResponse,
     MissingActorWorkRow,
     WorkActorRow,
     WorkDetailRow,
@@ -20,15 +30,41 @@ import type {
 } from '../../shared/contracts';
 
 export type {
+    ActiveFilterChip,
     ActorDetailRow,
     ActorGender,
     ActorSummaryRow,
     ActorWorkRow,
+    LibraryActorsQueryRequest,
+    LibraryActorsQueryResponse,
+    LibraryFacetsResponse,
+    LibraryFilterState,
+    LibrarySortMode,
+    LibraryTab,
+    LibraryWorkItem,
+    LibraryWorksQueryRequest,
+    LibraryWorksQueryResponse,
     MissingActorWorkRow,
     WorkActorRow,
     WorkDetailRow,
     WorkLocationRow,
 };
+
+export async function fetchLibraryFacets(): Promise<LibraryFacetsResponse> {
+    return apiGet<LibraryFacetsResponse>('/library/facets');
+}
+
+export async function queryLibraryWorks(
+    req: LibraryWorksQueryRequest,
+): Promise<LibraryWorksQueryResponse> {
+    return apiPost<LibraryWorksQueryResponse>('/library/works/query', req);
+}
+
+export async function queryLibraryActors(
+    req: LibraryActorsQueryRequest,
+): Promise<LibraryActorsQueryResponse> {
+    return apiPost<LibraryActorsQueryResponse>('/library/actors/query', req);
+}
 
 export async function fetchActors(): Promise<ActorSummaryRow[]> {
     const res = await apiGet<{ actors?: ActorSummaryRow[] }>('/library/actors');

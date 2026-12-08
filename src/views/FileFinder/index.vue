@@ -1,73 +1,14 @@
 <template>
     <div class="file-finder">
-        <div class="header-bar">
-            <!-- 顶栏三段 `[▤][←][→][↻] │ [地址槽 flex:1] │ [⌕][▦][⊞] | [⋯]`
-                 ⚠️ 地址槽是唯一弹性位、右边必须留空（否则面包屑增减会推着后面元素走）。
-                 ⚠️ 用裸 flex、不用 n-space：naive 的 Space 给子项写死 `key: 1`，子元素个数一变就
-                    重复 key（docs/FIX-2026-09-24-nspace-duplicate-keys.md）。槽里每子项都必须有 key。 -->
-            <!-- 左侧四颗常驻，**刻意不放进 TransitionGroup**（面包屑零位移的前提）。
-                 ⚠️ 后退/前进用 disabled 不用 v-if：按钮出现/消失会把整排推走 ~32px；28px 定宽 ⇒ 换字形 1px 不动。
-                 ⚠️ 原「末尾一颗三态变形（←/⨯/置灰）」已撤：加了前进后"不可用"与"该清空"是两件事。
-                    「清空导航历史」在右键菜单末尾单独一组。 -->
-            <div class="nav-btns">
-                <FolderSelector ref="folderSelector" v-model="dir" label="请选择文件夹" keys="D" @change="setRoot" />
-                <n-button size="small" :disabled="!canBack" aria-label="返回上一屏"
-                    v-tip="canBack ? { text: '返回上一屏', keys: 'Backspace' } : { text: '没有上一屏了' }"
-                    @click="onBack">
-                    <template #icon>
-                        <n-icon :component="ArrowBackOutline" />
-                    </template>
-                </n-button>
-                <n-button size="small" :disabled="!canForward" aria-label="前进到下一屏"
-                    v-tip="canForward ? { text: '前进到下一屏', keys: 'Alt+→' } : { text: '没有下一屏' }"
-                    @click="onForward">
-                    <template #icon>
-                        <n-icon :component="ArrowForwardOutline" />
-                    </template>
-                </n-button>
-                <!-- 刷新住在导航区、不搬去动作区：它重读的是**当前这个位置**，
-                     与「返回」同属位置动作。tooltip 只为说清它和「重读这一片」的分工。
-                     扫描期间禁掉：它带 noCache、会真的再读一次盘，与整片扫描并发就是两路读盘。
-                     只读层 / 清单屏也禁掉：那两种屏的源就是缓存，没有"重读"这回事。
-                     ⚠️ 首页**不禁**（2026-11-30 改）：首页的"刷新"= 重取盘卡片与顶层下拉
-                     （`/getDisks`，零读盘），不是重读某一层。原来连这里一起置灰，
-                     于是在盘里扫完退回首页 —— 卡片停在旧快照、F5 又按不动（业主报的那条）。 -->
-                <n-button size="small" :disabled="scanning || readOnlyLevel || playlistLevel"
-                    aria-label="刷新" v-tip="{ text: '刷新', keys: 'F5' }" @click="onRefresh">
-                    <template #icon>
-                        <n-icon :component="RefreshOutline" />
-                    </template>
-                </n-button>
-            </div>
+        <Teleport v-if="isHeaderOwner" :to="SHELL_HEADER_SLOTS.left">
+            <FolderSelector ref="folderSelector" v-model="dir" label="请选择文件夹" keys="D" @change="setRoot" />
+        </Teleport>
 
-            <!-- 地址槽（外层只管"一块面"，里层才是面包屑列表）—— 2026-11-08 第二轮。
-                 为什么拆成两层：galaxy 进度像素层要**铺满整个槽**，而 `TransitionGroup` 的子节点
-                 必须带 key、还会被 FLIP 挪来挪去 ⇒ 画布不能当它的兄弟。
-                 ⚠️ 类名仍然叫 `.nav-zone`：非 scoped 块里有 10 处 `.nav-zone .fx-*` 在兜作用域，
-                 面包屑挪进内层之后这些选择器**依旧命中**（后代选择器），一处都不用改。 -->
+        <Teleport v-if="isHeaderOwner" :to="SHELL_HEADER_SLOTS.center">
+            <!-- 地址槽（外层只管"一块面"，里层才是面包屑列表）。 -->
             <div class="nav-zone">
-                <!-- 进度效果的落点：铺满整条地址槽（主人 2026-11-08："用到地址栏的盒子中，占满整个盒子"）。
-                     进度**仍然以 naive 的 `.n-loading-bar` 为唯一真相源** —— 它现在只是
-                     `visibility: hidden`（见 App.vue），尺寸照常读得到，本层只负责"画得好看"。 -->
                 <GalaxyLoadingBar />
-
-                <!-- 面包屑 = 「此电脑」+ 当前路径的完整链，由 `ancestorsOf` 现算。
-                     ⚠️ 不能用导航栈拼：跳转到达的目录不是"栈顶子级"，会拼出物理上不存在的路径
-                        （docs/DESIGN-NAV-2026-09-30.md §12.3）。
-                     ⚠️ 不再按段数折叠（max=4 是"槽只占半条顶栏"时代的过期常量）：能放几段放几段，
-                        放不下由 CSS 逐段省略，当前段 `flex: 0 0 auto` 永不被压。 -->
-                <!-- ⚠️ 2026-11-08 重构：原来是 `v-if="crumbFold"` / `v-else` **两棵互斥的树**。
-                     层级跨过阈值的那一下，Vue 会销毁整棵子树、再重建另一棵 ⇒ 视觉上是
-                     "整排地址重新渲染一次"（主人原话）。现在统一由 `crumbRows` 这一个数组驱动。
-                     首段 / 其余段拆成两段渲染，是为了避开 `<template v-for>` + `v-if` 混用
-                     （TransitionGroup 的 FLIP 拿不到 fragment）。 -->
                 <TransitionGroup name="fx" tag="div" class="crumbs" @before-leave="pinLeaving">
-                <!-- 首段恒为「此电脑」：带首页图标。
-                     ⚠️ 它**不算** `crumb-root` —— 那个类同时带着"不可点"的含义（`cursor: default`），
-                     而这一段在非首页时是可以点的。盘符根（第二段）才是不可点的那个。
-                     ⚠️ 「此电脑」段**不给 title**：它没有"被截断的全路径"可看（path 是 `@home` 哨兵），
-                     而"点了会去哪"由 hover 底色 + 图标表达，多一句提示只是噪音；
-                     其余段的 `title` 是"看全文"，性质不同，不混用。 -->
                 <n-tag v-if="crumbLayout.head" :key="crumbLayout.head.key" class="crumb"
                     :class="{
                         'crumb-root': crumbLayout.head.kind === 'root' && crumbLayout.head.path !== HOME_PATH,
@@ -78,12 +19,6 @@
                     :data-count="crumbLayout.headCurrent ? crumbCount : null"
                     @click="onCrumbClick(crumbLayout.head)"
                     @contextmenu.prevent="onCrumbContextMenu($event, crumbLayout.head)">
-                    <!-- ⚠️ 首段必须绑 `@click`（2026-11-08 code review 找回的回归）：
-                         `onCrumbClick` 里 `kind === 'root'` 那支是**清单屏点根段回货架**的捷径。
-                         head / tail 拆成两段渲染后首段独立成 `head`，当时没绑 ⇒ 那支变死代码。
-                         磁盘根不必担心：`onCrumbClick` 自己会 return（点它不读盘）。 -->
-                    <!-- 首页图标（房子）：业主 2026-11-14 裁决 —— 不自绘，用能表达"首页"的现成图标。
-                         只给首段，其余段是纯文字路径。 -->
                     <n-icon v-if="crumbLayout.head.path === HOME_PATH" class="crumb-home-icon" :size="14"
                         :component="HomeOutline" />
                     <span class="crumb-text">{{ crumbLayout.head.name }}</span>
@@ -94,33 +29,13 @@
                     @click="onCrumbClick(row)"
                     @contextmenu.prevent="onCrumbContextMenu($event, row)">
                     <span class="crumb-text">{{ row.name }}</span>
-                    <!-- ⚠️ 2026-11-08 第七轮：这里原来有一个
-                         `<n-spin v-if="loading && i === last" :size="12" style="margin-left:8px" />`。
-                         删掉，因为它**就是**主人报的"videos 从上跳到下"：
-                         · 转圈是当前段的一个子元素，插进 `.n-tag__content` 后把**文字顶上去 7px**，
-                           加载完再掉回来（探针实测 `文字dy = 0 → -7 → 0`，`out.txt` 场景⑤）；
-                         · 它对宽度毫无贡献（实测 47.36 不变）⇒ 它连"在转"都没人看见，
-                           纯粹是个把这一格挤变形的副作用。
-                         · 而且它是**重复**的第二个指示器：`enterScreen` / `onBack` 里
-                           `loadingBar.start()/finish()` 一直在跑，顶部那条进度条才是正经的地方。
-                         要恢复"这一层在加载"的可见信号，请在**网格区**做，别塞进面包屑。 -->
                 </n-tag>
-
                 </TransitionGroup>
             </div>
-            <!-- 动作区：搜索 / 视图组 / 更多。
-                 顺序重排过一次（2026-11-08）：「更多」从**最左**挪到**最右** ——
-                 它是兜底入口，永远排在末端（Chrome `⋮`、资源管理器 `⋯` 同理）；
-                 原来它在最左、紧挨搜索框，等于"最不常用的东西占了最顺手的位置"。 -->
+        </Teleport>
+
+        <Teleport v-if="isHeaderOwner" :to="SHELL_HEADER_SLOTS.actions">
             <div class="toolbar">
-                <!-- 搜索：一颗图标 ⇄ 一个输入框（主人 2026-11-08 裁决：宽度从**地址槽**里挤，不做浮层）。
-                     为什么敢挤：面包屑**结构只跟路径走、不跟宽度走**（2026-11-10 起连段数折叠也去掉，
-                     见上面 `.crumbs` 那段）⇒ 挤压只会让各段文字收窄/省略，**绝不触发整排重排**；
-                     而右侧从 ~420px（⋯ + 搜索 260 + 3×28）降到 ~137px ⇒ 收起态面包屑多 +181px、
-                     展开态仍 ≈ 今天 ⇒ **没有任何一个状态比现状更挤**。
-                     账与前提：docs/DESIGN-HEADER-UPGRADE-2026-11-08.md §三。
-                     ⚠️ 输入框**常驻**、不 `v-if`：换节点就丢了上一帧，宽度动画只能从 0 开始。
-                     收起态它 `opacity:0` + `pointer-events:none`，点击由上面那颗图标按钮接住。 -->
                 <div ref="searchSlot" class="search-slot" :class="{ 'is-open': searchOpen }">
                     <n-input ref="searchInput" v-model:value="searchText"
                         :placeholder="inGlobalSearch || atHome ? '全盘搜索' : '搜索'" size="small" clearable
@@ -130,8 +45,6 @@
                             <n-icon :component="SearchOutline" />
                         </template>
                     </n-input>
-                    <!-- 快捷键键帽（原来在输入框内做 `kbd S`）挪进 tooltip：键帽只在"看得见输入框"时
-                         才有意义，而收起态根本没有框。提示没丢，也不再占输入框的右侧空间。 -->
                     <n-button class="search-btn" size="small" aria-label="搜索（S）" @click="openSearch"
                         v-tip="{ text: '搜索', keys: 'S' }">
                         <template #icon>
@@ -147,39 +60,17 @@
                 </button>
                 <SortMenu v-model="sortMode" :show-disk="inGlobalSearch"
                     :disabled="scanning || (atHome && !inGlobalSearch)" :menu-props="moreMenuProps" />
-                <!-- 视图密度：与下面「平铺」同属视图类动作，紧挨着放。
-                     常驻（任何目录都能切），与 flat 互不影响 —— flat 决定"摊开哪些条目"，
-                     密度决定"一屏铺几列"，两者正交。 -->
                 <GridDensityMenu v-model="density" :menu-props="moreMenuProps" />
-                <!-- 平铺视图切换：**任意层级**都能开（2026-11-10 放开，原来只许盘根）——
-                     跳过中间的女优/分类目录，把当前这一层下面所有作品摊开。 -->
-                <!-- 激活态见样式 `.toolbar :deep(.is-on)`（灰底 + text-1）。
-                     **不用 `type="primary"`**：那会让一个视图开关变成整条工具栏最响的东西
-                     （2026-11-07 截图里那块白方块就是它）。 -->
                 <n-button class="icon-lg" size="small" :class="{ 'is-on': isFlatView }"
                     :disabled="scanning || !canToggleFlat" @click="toggleFlatView"
                     v-tip="isFlatView ? { text: '平铺视图' } : (canToggleFlat ? { text: '平铺这一层' } : { text: '清单不支持平铺' })">
                     <template #icon>
-                        <!-- 2 列 × 3 行的**横向卡片** ⇒ "作品摊开成一片"，这就是平铺本身。
-                             ⚠️ 换过四版才有定论：`Layers` 画的是"层"、是**被摊的对象**而不是
-                             摊完的样子，当场被否；Fluent `GridDots` 是 3×3 **实心点**，与密度
-                             那颗的方格读起来像同一档。现在改为自绘、且刻意用**宽高比 1.65 的
-                             卡片**而不是正方形 —— 形状语言与密度三档（方格阵）分开，并排也
-                             不会再被读成"第四档密度"。画法与尺寸见 `components/icons/grid.ts`。
-                             旁边密度那颗也一并换成自绘方块阵（`GridDensityMenu.vue`）。 -->
                         <n-icon :component="FlatCards24" />
                     </template>
                 </n-button>
                 <span class="toolbar-sep" aria-hidden="true"></span>
                 <n-dropdown trigger="click" :options="moreOptions" :disabled="scanning" :menu-props="moreMenuProps"
                     @select="onMoreSelect">
-                    <!-- 只有图标，**不再带"更多"两个字**（主人 2026-11-08：不要两者并用）。
-                       三点是跨平台的"更多"惯例，图标本身就够；带文字只是把工具条撑宽。
-                       `aria-label` 补无障碍名字（没有文字时读屏会念不出来）。
-                       ⚠️ 位置固定在**最右**（2026-11-08）：兜底入口永远排末端。
-                       ⚠️ 同日换竖三点（Fluent `MoreVertical28Filled`）：竖的在最右端锚定更稳、不会
-                       往外"流"。它纵向墨迹只占 76.8%（原横三点 81%）⇒ 与上面那颗共用
-                       `.icon-lg` 的 20px 一起补回，别在这里单独写尺寸。 -->
                     <n-button class="icon-lg" size="small" :disabled="scanning" aria-label="更多">
                         <template #icon>
                             <n-icon>
@@ -189,7 +80,7 @@
                     </n-button>
                 </n-dropdown>
             </div>
-        </div>
+        </Teleport>
         <!-- 2026-10-21 主人裁决：次栏整条去掉。
              盘条：没有场景 —— 换盘用左上角的选择器就够，多一排是重复入口；
              换封面：不是高频动作，回到「更多」里（低频动作不该占常驻位置）。 -->
@@ -215,6 +106,7 @@
                 ref="imageBox"
                 :data-density="density"
                 :style="{ '--ff-grid-cols': gridCols }"
+                @scroll.passive="onImageBoxScroll"
             >
                 <!-- 首页（空白区，2026-11-11）：没有当前这一屏的时候，把"有缓存的盘"直接列出来，
                      点一块盘就进它缓存记录里**最上层**的那一屏 —— 省掉"先去缓存记录找一行"。
@@ -322,7 +214,7 @@
                      其余几种空（搜索没命中 / 收藏夹空 / 平铺未扫到）留一行浅灰小字。
                      底板/边框/按钮都不加：空态不该比网格里的封面更抢眼。 -->
                 <EmptyState v-if="emptyView" variant="inline" class="empty-tip" :title="emptyView.text">
-                    <template v-if="emptyView.pickIcon" #title>还没选文件夹 —— 点左上角<img class="icon-inline" :src="FolderPng" alt="选文件夹" />图标选一个</template>
+                    <template v-if="emptyView.pickIcon" #title>还没选文件夹 —— 点顶栏左侧<img class="icon-inline" :src="FolderPng" alt="选文件夹" />图标选一个</template>
                     <template v-if="emptyView.folder" #icon>
                         <img class="empty-folder" :src="FolderPng" alt="空文件夹" />
                     </template>
@@ -526,7 +418,14 @@
             :burst-chain="burstChain" :burst-dir="burstDir" :step-seq="stepSeq"
             :keys-paused="keysPaused"
             @close="closeDetail" @prev="stepPreview(-1, $event)" @next="stepPreview(1, $event)" @locate-grid="closeDetail"
-            @zoom="onPreviewZoom" @open-actor="jumpToActor" @refresh-work="loadPreviewWork"
+            @zoom="onPreviewZoom" @open-actor="jumpToActor"
+            @click-tag="(v) => jumpToLibraryFilter({ tags: { values: [v], mode: 'all' } })"
+            @click-studio="(v) => jumpToLibraryFilter({ studios: [v] })"
+            @click-series="(v) => jumpToLibraryFilter({ series: [v] })"
+            @click-year="(v) => jumpToLibraryFilter({ years: [v] })"
+            @click-director="(v) => jumpToLibraryFilter({ directors: [v] })"
+            @locate-in-files="locateWorkLocationInFiles"
+            @refresh-work="loadPreviewWork"
             @edit-actors="openActorEditor" @edit-meta="metaEditor = true" />
         <!-- 放大预览：自绘浮层（2026-11-27 Stage 4）。纯图片保持原样；已入库作品多一栏资料。 -->
         <WorkPreviewOverlay :show="previewOpen" :src="previewSrc" :name="previewFile?.name ?? ''"
@@ -535,7 +434,14 @@
             :burst-chain="burstChain" :burst-dir="burstDir" :step-seq="stepSeq"
             :keys-paused="keysPaused"
             @close="closePreview" @prev="stepPreview(-1, $event)" @next="stepPreview(1, $event)" @locate-grid="locateInGrid"
-            @zoom="onPreviewZoom" @open-actor="jumpToActor" @refresh-work="loadPreviewWork"
+            @zoom="onPreviewZoom" @open-actor="jumpToActor"
+            @click-tag="(v) => jumpToLibraryFilter({ tags: { values: [v], mode: 'all' } })"
+            @click-studio="(v) => jumpToLibraryFilter({ studios: [v] })"
+            @click-series="(v) => jumpToLibraryFilter({ series: [v] })"
+            @click-year="(v) => jumpToLibraryFilter({ years: [v] })"
+            @click-director="(v) => jumpToLibraryFilter({ directors: [v] })"
+            @locate-in-files="locateWorkLocationInFiles"
+            @refresh-work="loadPreviewWork"
             @edit-actors="openActorEditor" @edit-meta="metaEditor = true" />
         <!-- 清单 / 缓存 / 站点规则 2026-10-21 起是**独立页**（左轨切换），不再挂在这里。
              ⚠️ 别再往这个文件里塞页级弹窗 —— 判据见 docs/DESIGN-BILIBILI-2026-10-21.md： -->
@@ -600,7 +506,9 @@ import { usePreview } from './usePreview';
 import WorkPreviewOverlay from '@/components/WorkPreview/WorkPreviewOverlay.vue';
 import WorkDetailOverlay from '@/components/WorkPreview/WorkDetailOverlay.vue';
 import WorkEditModals from '@/components/WorkPreview/WorkEditModals.vue';
+import { resolveLocationTarget } from '@/components/WorkPreview/locationTarget';
 import { useWorkDetailSession } from '@/components/WorkPreview/useWorkDetailSession';
+import { serializeLibraryFilter } from '@/views/Library/filterState';
 import { fetchWorkByPath } from '@/api/library';
 import type { WorkDetailRow } from '@/api/library';
 import { useGridCursor } from '@/hooks/useGridCursor';
@@ -619,7 +527,7 @@ import type { NavEntry } from './useNavStack';
 import { HOME_PATH, homeEntry } from './useNavStack';
 import { dissolveGrid, fadeOutGrid } from './gridDissolve';
 import { decideOpen, isDirCard, isMultiFileCard, playableVideosOf } from './openDecision';
-import { SearchOutline, RefreshOutline, SyncOutline, ArrowBackOutline, ArrowForwardOutline, CloseOutline, CopyOutline, StarOutline, ChevronForwardOutline, LinkOutline, FolderOpenOutline, LocateOutline, CloudDownloadOutline, ImageOutline, PersonOutline, SettingsOutline, ImagesOutline, VideocamOutline, MusicalNotesOutline, DocumentOutline, HomeOutline, CreateOutline } from '@vicons/ionicons5';
+import { SearchOutline, RefreshOutline, SyncOutline, CloseOutline, CopyOutline, StarOutline, ChevronForwardOutline, LinkOutline, FolderOpenOutline, LocateOutline, CloudDownloadOutline, ImageOutline, PersonOutline, SettingsOutline, ImagesOutline, VideocamOutline, MusicalNotesOutline, DocumentOutline, HomeOutline, CreateOutline } from '@vicons/ionicons5';
 import { MoreVertical28Filled } from '@/components/icons/fluent';
 import { FlatCards24 } from '@/components/icons/grid';
 import { playSfx } from '@/utils/sfx';
@@ -633,10 +541,13 @@ import PlaylistPicker from './PlaylistPicker.vue';
 import HomeDisks from './HomeDisks.vue';
 import { useHomeDisks } from './useHomeDisks';
 import { consumeTarget } from './target';
-import { useRouter } from 'vue-router';
+import { onBeforeRouteLeave, useRouter } from 'vue-router';
+import { useGlobalHistory, type HistoryRouteKey, type HistoryTarget, type LibraryHistoryPayload } from '@/views/Shell/useGlobalHistory';
+import { useShellHeader, SHELL_HEADER_SLOTS } from '@/views/Shell/useShellHeader';
+import { RAIL_PATHS, RAIL_TITLES } from '@/views/Shell/nav';
 import { ipcRenderer } from 'electron';
 import { computed, h, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, watch } from 'vue';
-import type { GlobalSearchSort, OpenMode, SortOrder, WiredFileInfo } from '../../../shared/contracts';
+import type { GlobalSearchSort, LibraryFilterState, OpenMode, SortOrder, WiredFileInfo, WorkLocationRow } from '../../../shared/contracts';
 /**
  * 预览层已改为**自绘浮层**（`WorkPreviewOverlay.vue`），不再需要 naive 的 `imageContext`
  * 注入通道 —— 那条深导入（`naive-ui/es/image/src/interface.mjs`）随 2026-11-27 Stage 4 一起删掉。
@@ -659,6 +570,14 @@ const dir = ref('');
 /** 本页是不是在前台（KeepAlive 缓存后仍挂着 window 监听，键盘必须靠它收口） */
 const pageActive = ref(true);
 const router = useRouter();
+const globalHistory = useGlobalHistory();
+const { isOwner, registerHeader } = useShellHeader();
+const isHeaderOwner = isOwner('files');
+let lastScrollY = 0;
+const onImageBoxScroll = () => {
+    if (!pageActive.value || !imageBox.value) return;
+    lastScrollY = imageBox.value.scrollTop;
+};
 const assistantModal = ref<typeof AssistantCoverModal | null>(null)
 const showAvatarModal = ref(false);
 /**
@@ -749,18 +668,13 @@ const fileList = computed(() => {
  * 传值会当场 TDZ。它在"离开某一屏那一刻"才求值。
  */
 const nav = useNavStack({
+    history: globalHistory,
     snapshot: () => ({
-        scrollY: imageBox.value?.scrollTop ?? 0,
+        scrollY: imageBox.value?.scrollTop ?? lastScrollY,
         searchText: searchText.value,
         cursorKey: cursorKey.value,
     }),
 });
-/**
- * ⚠️ 模板**不会**解包 `nav.canBack` 这种成员访问：`:disabled="!nav.canBack"` 里
- * `!ComputedRef` 恒为 false ⇒ 两颗按钮永远置灰。所以模板只读下面这三个顶层名
- *（顶层 ref 才会被 `<script setup>` 展开）；脚本里仍然用 `nav.step()` 那一组方法。
- */
-const { canBack, canForward } = nav;
 /**
  * 当前这一屏的路径 —— 「位置」的一切都从它派生。
  * 因为它就是路径本身，所以**不可能**和界面显示的位置不一致（不存状态 ⇒ 不会不一致）。
@@ -979,7 +893,7 @@ const emptyView = computed<{ text?: string; folder?: boolean; pickIcon?: boolean
         // 2026-11-11：首页盘列表接住了这一屏 —— 有盘的时候由卡片说话，这句话必须让位；
         // 首次响应没回来之前也不说（先闪一句"还没选文件夹"、再变出五张卡，是最廉价的那种动效）。
         if (!homeReady.value || homeHasCards.value) return null;
-        return { text: '还没选文件夹 —— 点左上角那个图标选一个', pickIcon: true };
+        return { text: '还没选文件夹 —— 点顶栏左侧那个图标选一个', pickIcon: true };
     }
     // 清单屏的空态说的是另一件事：不是"目录里没东西"，是"还没收录过"，
     // 且要告诉用户下一步做什么（照 emptyView 的既有原则：空态给动作，不给空白）
@@ -1664,7 +1578,7 @@ const askCacheIfNeeded = async (path: string, mode: OpenMode): Promise<{ noSave:
  * ⚠️ 必须显式归零滚动：NavEntry.scrollY=0 只是数字，容器 scrollTop 不会自己归零 ⇒ 进新屏会停在上一屏的偏移（与面包屑矛盾）。
  * ⚠️ 归零要在取数之前（内容没渲染时 scrollTo 会被 clamp 或作用在旧内容上）。
  */
-const enterScreen = async (path: string, mode: OpenMode = 'cover', pl?: NavEntry['pl'], keepFlat?: boolean, focusKey?: string) => {
+const enterScreen = async (path: string, mode: OpenMode = 'cover', pl?: NavEntry['pl'], keepFlat?: boolean, focusKey?: string, portalFromRoute?: HistoryRouteKey) => {
     const myEnterSeq = ++enterSeq;
     globalSearchScope.value = false;
     resetGlobalSearchState(false);
@@ -1675,13 +1589,23 @@ const enterScreen = async (path: string, mode: OpenMode = 'cover', pl?: NavEntry
     }
     const { noSave, prompted } = cacheChoice;
 
-    // 进任何一屏之前先保证栈底是首页（2026-11-11）：冷启动直接吃一个跨页跳转时，
-    // 栈里原本一条都没有 ⇒ 那一屏会变成"第 0 条"，于是它**后面没有首页可回**。
     ensureHome();
-    // 新的一屏**从零开始**：选择器不继承上一屏的（它属于那一屏，不属于这一屏）
-    // pl = 清单屏标记（2026-10-21）：与 path 上的 `@pl:<id>` 前缀同进同退
-    // ⚠️ `push` 内部会先拍上一屏的快照，再砍掉"前进尾巴"（在中间位置进新屏的浏览器语义）
-    const entry = nav.push({ path, mode, pl, searchText: '', scrollY: 0, cursorKey: '', noSave });
+    const entryDraft: NavEntry = { path, mode, pl, searchText: '', scrollY: 0, cursorKey: '', noSave };
+    let entry: NavEntry;
+    if (portalFromRoute) {
+        const fromPath = (RAIL_PATHS as Record<string, string>)[portalFromRoute] ?? '/';
+        const fromTitle = (RAIL_TITLES as Record<string, string>)[portalFromRoute] ?? portalFromRoute;
+        const res = globalHistory.pushPortal(
+            portalFromRoute,
+            { kind: 'route', payload: { routeName: portalFromRoute, path: fromPath, title: fromTitle } },
+            'files',
+            { kind: 'files', payload: entryDraft },
+        );
+        globalHistory.consumePending('files');
+        entry = res.target.kind === 'files' ? res.target.payload : entryDraft;
+    } else {
+        entry = nav.push(entryDraft);
+    }
     if (path !== HOME_PATH) lockNavClickThrough();
     isFlatView.value = !!keepFlat;
     /**
@@ -1757,7 +1681,10 @@ const enterScreen = async (path: string, mode: OpenMode = 'cover', pl?: NavEntry
                 }, 80);
             });
         } else {
-            void nextTick(() => imageBox.value?.scrollTo(0, 0));
+            void nextTick(() => {
+                imageBox.value?.scrollTo(0, 0);
+                lastScrollY = 0;
+            });
         }
     });
 }
@@ -1771,8 +1698,8 @@ const openFolderInCover = (path: string) => {
  * 进清单详情屏。复用 enterScreen 这一个入口（多传一个 pl 标记）——
  * 视口归零 / 历史 / 焦点意图 / 取数序号全部走同一套，不另起一套导航。
  */
-const enterPlaylist = (id: string, name: string) => {
-    enterScreen(`${PL_PREFIX}${id}`, 'cover', { id, name });
+const enterPlaylist = (id: string, name: string, portalFromRoute?: HistoryRouteKey) => {
+    enterScreen(`${PL_PREFIX}${id}`, 'cover', { id, name }, undefined, undefined, portalFromRoute);
 }
 
 /**
@@ -2011,69 +1938,29 @@ const openFile = async (item: WiredFileInfo | string) => {
  * ⚠️ 越界（栈底 / 尾巴尽头）时 `step` 返回 `undefined`：静默，什么都不做。
  *    不许在这里自己算 `index` 边界 —— 那是模型的事。
  */
-const goStep = async (delta: 1 | -1) => {
-    const to = nav.step(delta);
-    if (!to) return;
+/**
+ * 按历史快照恢复某一屏（由全局历史引擎 `ShellHeader` 按钮/快捷键或跨页退回触发）。
+ *
+ * 保留 `myFetchSeq` 竞态校验与 `markShown` 守卫：快速连按两次后退时，
+ * 未落地的中间屏不会覆盖快照，也不会把上一屏的 scrollY 滚到新屏上。
+ */
+const restoreFileEntry = async (to: NavEntry) => {
     globalSearchScope.value = false;
     resetGlobalSearchState(false);
-    /**
-     * 回到**首页**（2026-11-11 业主："可以通过上一屏回到空白页"）。
-     *
-     * 首页没有数据要取、没有选择器要恢复、没有滚动位要还原 —— 它只有盘卡片。
-     * 所以走一条短路：`loadScreen` 的 home 分支负责"清列表 + 同拍清词 + 让过期响应作废"，
-     * 这里只管把视口归零（首页是从顶上开始看的）。
-     * ⚠️ 不能省掉 `loadScreen`：不清 `dataSource`，上一屏的卡片会留在首页卡片下面
-     *    （`fileList` 非空 ⇒ 网格照画）。
-     */
     if (to.path === HOME_PATH) {
-        /**
-         * ⚠️ 平铺必须复位（2026-11-11 code review 抓到）：从"平铺屏"按返回落到首页时
-         * `isFlatView` 还是 true ⇒ ① 首页那颗平铺按钮 `disabled` 却带着 `.is-on`，
-         * 禁用态显示成开启；② 从首页点盘卡走 `openHistory`，它会把 `wasFlat` 带进去，
-         * 于是进的是"平铺后的顶层"而不是那一层本身。两处都是同一个残留状态。
-         */
         isFlatView.value = false;
         void loadScreen(to, { adoptSearch: true });
         nav.markShown();
         imageBox.value?.scrollTo(0, 0);
+        lastScrollY = 0;
         return;
     }
-    // 恢复这一屏的搜索词 —— **不在这里写**。这是同一个病的方向相反那一半：
-    // 提前把词写回去 = 拿**子目录的数据** × **父目录的词** 渲染一次，等数据到了再换。
-    // 词与列表必须同一拍 ⇒ 交给 `loadScreen(to, { adoptSearch: true })`，由 `useScreenData.commit()`
-    // 在数据落地那一刻一起写（与 `enterScreen` 共用一份实现）。
-    //
-    // 恢复选择器。⚠️ **必须与scrollY 一起恢复** —— 只恢复滚动会让屏幕停在原来那一屏的
-    // 中间、选择器却跳回视口第一行（自相矛盾）。见 `NavEntry.cursorKey` 的注释。
-    // 那个 key 若不在这一屏里，DOM 里就找不到那一格 ⇒ `data-cursor` 打不上 ⇒ 不画高亮，
-    // 且下面那个指纹 watch 会发现"没有有效焦点" ⇒ 自动落一个到视口第一行。
-    //
-    // ⚠️⚠️ **必须声明"这一屏需要焦点"**（业主 2026-10-04 真机报"回来就不对，没记住"）。
-    // `dataSource` 换新会触发 `useGridCursor` 里的指纹 watch，那个 watch 只在
-    // `armed` 为真时才落焦点。而 `armed` 是**一次性**的 —— 进子目录那一刻
-    // `noteIntent()` 已经把它消费掉了 ⇒ 走到这里 `armed` 已是 false
-    // ⇒ 恢复出来的 key 若不在这屏（DOM 里没有那一格 ⇒ 打不上标记），就**没人补一个焦点**
-    // ⇒ 键盘用户在这一屏上完全失能（按方向键会激活，但那得先知道要按方向键）。
-    //
-    // ⇒ 顺序即依赖：必须在**会引起列表变化**的动作**之后**才声明，
-    //    否则会被那个 watch 提前消费掉（同 `enterScreen` 里那条纪律）。
     noteIntent();
     setCursorKey(to.cursorKey);
-    /**
-     * ⚠️ 记下"我这次请求"的序号 —— 后面两处恢复都要用它挡**过期**的那次
-     *（手法照抄 `enterScreen` 的 `myFetchSeq`，不新发明）。
-     *
-     * 为什么必须有：`waitForGridOf` 的判据是"**数据与 DOM 同屏**"，它回答的是
-     * "新内容铺上去了没"，**不回答"这还是不是我要回的那一屏"**。
-     * 而它最多等 20 帧（≈300ms），这期间用户完全可能再按一次返回、或点进别的目录
-     * ⇒ 判据对着**新屏**成立 ⇒ 把**上一个 `to` 的偏移**滚到**另一屏**上。
-     * 序号来源同 `enterScreen`：`getFetchSeq()`，写完 `loadScreen()` 才读。
-     */
     fadeOutGrid(imageBox.value);
     const done = loadScreen(to, { adoptSearch: true });
     const myFetchSeq = getFetchSeq();
     await done;
-    // 同上（enterScreen 里那段）：只有数据真的落到这一屏，它的快照才作数
     if (getFetchSeq() === myFetchSeq) {
         if (failKind.value) {
             dissolveGrid(imageBox.value);
@@ -2081,44 +1968,42 @@ const goStep = async (delta: 1 | -1) => {
             nav.markShown();
         }
     }
-    /**
-     * 恢复滚动位置 —— **无条件执行**，包括恢复成 0（goStep 绕过 enterScreen，
-     * 容器偏移会一直带着上一屏的）。归零不用等 DOM；恢复非 0 必须先等新屏铺好
-     * （判据见 waitForGridOf），否则旧内容上滚成功、回读还一致，新内容一铺上来白搭。
-     */
     const box = imageBox.value;
     if (!box) return;
     if (!to.scrollY) {
-        // 过期请求不许碰视口（理由见上面 `myFetchSeq` 那段）
         if (getFetchSeq() !== myFetchSeq) return;
         box.scrollTo(0, 0);
+        lastScrollY = 0;
         return;
     }
     const ready = await waitForGridOf(to.path);
-    /* ⚠️ **再查一次**：`waitForGridOf` 最多等 20 帧，它本身就是第二个窗口。 */
     if (getFetchSeq() !== myFetchSeq) return;
     if (!ready) {
-        // ⚠️ 没就位就**不恢复**（宁可不动，也不要恢复到一个错的位置 ——
-        //    那是"看起来恢复了一半"，比不恢复更难判断）。
-        //    真的会发生吗：目标屏是**空目录**时（`fileList` 为空）——
-        //    那种情况下 `to.scrollY` 本来就该是 0，所以正常不会进这里。
         notify('warning', '这一屏没能定位', `记=${to.scrollY} 现=${box.scrollTop}`);
         return;
     }
     box.scrollTo(0, to.scrollY);
-    // 回读确认：**clamp 是静默的**（`scrollTo` 不会报错）⇒ 必须回读。
-    // ⚠️ 目标超出新屏内容高度时会被 clamp 到更小 —— 那是**正确行为**
-    //（新屏本来就短，恢复不上去），此时补一帧再试一次即可。
+    lastScrollY = box.scrollTop;
     if (Math.abs(box.scrollTop - to.scrollY) > 2) {
         await nextTick();
         box.scrollTo(0, to.scrollY);
+        lastScrollY = box.scrollTop;
     }
-}
+};
 
-/** 后退一格（顶栏 ← / Backspace） */
-const onBack = () => goStep(-1);
-/** 前进一格（顶栏 → / Alt+→） */
-const onForward = () => goStep(1);
+const flushPendingRestore = async (): Promise<boolean> => {
+    const pending = globalHistory.consumePending('files');
+    if (!pending || pending.kind !== 'files') return false;
+    await restoreFileEntry(pending.payload);
+    return true;
+};
+
+watch(
+    () => globalHistory.peekPending('files'),
+    (pending) => {
+        if (pending && pageActive.value) void flushPendingRestore();
+    },
+);
 
 /**
  * 等新屏真的铺到 DOM 上（goStep 恢复滚动的前置条件）。
@@ -2292,10 +2177,10 @@ const resolveLivePath = async (path: string, focusKey?: string): Promise<{ path:
  *
  * ⚠️ 进来先过一遍 `resolveLivePath`：调用方给的多半是**快照地址**（见那个函数的注释）。
  */
-const openHistory = async (path: string, focusKey?: string) => {
+const openHistory = async (path: string, focusKey?: string, portalFromRoute?: HistoryRouteKey) => {
     const norm = (p: string) => (p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-    // 已经处于该目录：不重复处理/取数，直接保留当前展示并定位高亮
-    if (norm(currentPath.value) === norm(path)) {
+    // 已经处于该目录：不重复处理/取数，直接保留当前展示并定位高亮（跨页传送则补一条传送边）
+    if (!portalFromRoute && norm(currentPath.value) === norm(path)) {
         if (focusKey) {
             void nextTick(() => revealCursor(resolveFocusKey(focusKey)));
         }
@@ -2305,12 +2190,12 @@ const openHistory = async (path: string, focusKey?: string) => {
     const wasFlat = isFlatView.value;
     const live = await resolveLivePath(path, focusKey);
     // 解析期间他可能又点了别处 / 连点同一行 ⇒ 地址换算完再判一次"是不是已经在这一屏"
-    if (norm(currentPath.value) === norm(live.path)) {
+    if (!portalFromRoute && norm(currentPath.value) === norm(live.path)) {
         const fk = live.focusKey;
         if (fk) void nextTick(() => revealCursor(resolveFocusKey(fk)));
         return;
     }
-    enterScreen(live.path, 'cover', undefined, wasFlat, live.focusKey);
+    enterScreen(live.path, 'cover', undefined, wasFlat, live.focusKey, portalFromRoute);
 };
 
 /**
@@ -2732,11 +2617,63 @@ watch(bursting, (b) => {
     if (dirty) ensureWorkLoaded();
 });
 
-/** 演员 chip：先关预览与详情（释放键盘守卫），再跳「演员」页并打开这位演员 */
-const jumpToActor = (actorId: string) => {
+function currentFileHistoryTarget(): HistoryTarget {
+    const cur = nav.current.value ?? homeEntry();
+    return {
+        kind: 'files',
+        payload: {
+            ...cur,
+            scrollY: imageBox.value?.scrollTop ?? lastScrollY,
+            searchText: searchText.value,
+            cursorKey: cursorKey.value,
+        },
+    };
+}
+
+function pushPortalToLibrary(payload: LibraryHistoryPayload) {
     closePreview();
     closeDetail();
-    void router.push({ path: '/actors', query: { id: actorId } });
+    globalHistory.pushPortal(
+        'files',
+        currentFileHistoryTarget(),
+        'library',
+        { kind: 'library', payload },
+    );
+    void router.push('/library');
+}
+
+/** 演员 chip：建立跨页传送边，跳到「片库」页并打开这位演员 */
+const jumpToActor = (actorId: string) => {
+    if (!actorId) return;
+    pushPortalToLibrary({
+        tab: 'actors',
+        filterJson: serializeLibraryFilter({}),
+        actorId,
+        scrollY: 0,
+        cursorKey: '',
+    });
+};
+
+/** 元数据条件传送：建立跨页传送边，跳到「片库 · 作品」并以单一条件筛选 */
+const jumpToLibraryFilter = (filter: LibraryFilterState) => {
+    pushPortalToLibrary({
+        tab: 'works',
+        filterJson: serializeLibraryFilter(filter),
+        scrollY: 0,
+        cursorKey: '',
+    });
+};
+
+/** 位置行「定位」：关闭预览并在文件页定位该作品文件 */
+const locateWorkLocationInFiles = (loc: WorkLocationRow) => {
+    if (!loc.online) {
+        notify('info', '预览', `这块盘不在线，无法在文件页定位：${loc.path}`);
+        return;
+    }
+    const target = resolveLocationTarget(loc);
+    closePreview();
+    closeDetail();
+    void openHistory(target.path, target.focusKey);
 };
 
 const {
@@ -2782,67 +2719,57 @@ const onKeyup = (e: KeyboardEvent) => {
      * ⛔ 不做 DOM 探测（body 里找 .n-popover）：显隐与类名归 naive 管，探测它等于抄它的实现。
      */
     if (popover.value.visible || ctxMenu.value.visible) {
-        if (e.key === 'Escape' || e.key === 'Backspace') {
+        if (e.key === 'Escape') {
             e.preventDefault();
-            // ⚠️ 两个都要关：它们**互斥**（一个封面弹层、一个右键菜单），
-            //    但"哪个开着关哪个"这件事必须**明确写出来**，
-            //    否则将来某个时刻两者同时开着就会只关一个、另一个留在屏幕上。
             if (popover.value.visible) closeFileList();
             if (ctxMenu.value.visible) closeCtxMenu();
         }
-        return;                     // ★ 其余按键一律不穿透到背后那一屏
+        return;
     }
 
-    // 「换封面」模式态：Esc 退出，并**短路那几个会跑到别处去的单键**。
-    // 理由：模式态下用户手一直放在键盘上（点格子挑），误触 S / D / Backspace
-    // 会当场跳到搜索框、文件夹选择器、上一屏 —— 而屏幕上看不出是"跑偏了"。
-    // ⚠️ F5 刷新**不短路**：它是"我挑完想看看盘上现在什么样"，模式态里照样有用。
-    // ⚠️ `Alt+←/→` 也短路（2026-11-10 双向导航）：它是"跳屏"，与 Backspace 同族 ——
-    //    在挑选过程中把屏换掉，选中的那批格子还在、但你看不见它们了。
     if (picking.value) {
         if (e.key === 'Escape') {
             exitPick();
             return;
         }
-        if (e.key.toUpperCase() === 'S' || e.key.toUpperCase() === 'D' || e.key === 'Backspace') return;
-        if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp')) return;
+        if (e.key.toUpperCase() === 'S' || e.key.toUpperCase() === 'D') return;
+        if (e.altKey && e.key === 'ArrowUp') return;
     }
 
-    if (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
-        /**
-         * `Alt+←` / `Alt+→` = 后退 / 前进（资源管理器、浏览器的通用手势）。
-         *
-         * ⚠️ 必须在 `useGridCursor` 里挡掉同一组键的 keydown：那边不看修饰键，
-         *    `Alt+→` 会先被它吃成"选择器右移一格"；而 keydown 里 `preventDefault`
-         *    **挡不住 keyup** ⇒ 不加那条守卫就是"移动一格 + 跳屏"同时发生。
-         * ⚠️ 越界由 `goStep` 静默处理（栈底 / 尾巴尽头什么都不做），这里不判。
-         */
-        e.preventDefault();
-        void (e.key === 'ArrowLeft' ? onBack() : onForward());
-    } else if (e.altKey && e.key === 'ArrowUp') {
-        /**
-         * `Alt+↑` = 回父目录（2026-11-14）。走**层级**而不是历史，与上面那两个同族、同处处理。
-         *
-         * ⚠️ 不会和网格方向键打架：`useGridCursor` 的 keydown 开头就有 `if (e.altKey) return;`
-         *    ⇒ 带修饰键的上下左右它一律不接。所以这里不必像 `←/→` 那样再补一条守卫。
-         * ⚠️ 父级是盘根时不跳（`goParent` 内部判），与点面包屑同一条判据。
-         */
+    if (e.altKey && e.key === 'ArrowUp') {
         e.preventDefault();
         goParent();
     } else if (e.key.toUpperCase() === 'S') {
-        // 收起态它只是一颗图标 —— 先展开再聚焦（`openSearch` 内部 nextTick 才 focus）
         openSearch();
-    } else if (e.key === 'F5') {
-        onRefresh();
     } else if (e.key.toUpperCase() === 'D') {
         folderSelector.value!.handleClick();
-    } else if (e.key === 'Backspace') {
-        // 与 `S` / `D` / `F5` 同一个单键风格。只在**真有上一屏**时生效（onBack 自己会判），
-        // 且 `target === body` 的守卫已经在最上面 —— 在搜索框里按退格是删字，不是返回。
-        e.preventDefault();
-        onBack();
     }
 };
+
+/** 协同 ShellHeader 全局快捷键：保留 glow / previewOpen / popover / ctxMenu / picking 五层守卫 */
+registerHeader('files', {
+    title: '文件',
+    onRefresh: () => onRefresh(),
+    canRefresh: computed(() => !scanning.value && !readOnlyLevel.value && !playlistLevel.value),
+    onBackShortcut: () => {
+        if (!pageActive.value || glow.value || previewOpen.value) return true;
+        if (popover.value.visible || ctxMenu.value.visible) {
+            if (popover.value.visible) closeFileList();
+            if (ctxMenu.value.visible) closeCtxMenu();
+            return true;
+        }
+        if (picking.value) return true;
+        return false;
+    },
+    onForwardShortcut: () => {
+        if (!pageActive.value) return true;
+        return Boolean(glow.value || previewOpen.value || popover.value.visible || ctxMenu.value.visible || picking.value);
+    },
+    onRefreshShortcut: () => {
+        if (!pageActive.value) return true;
+        return Boolean(glow.value || previewOpen.value || popover.value.visible || ctxMenu.value.visible);
+    },
+});
 
 /**
  * 鼠标点过按钮后摘掉焦点：否则焦点残留，之后按回车会被当成"再点一次那个按钮"。
@@ -2858,6 +2785,7 @@ const onDocClickBlurButton = (e: MouseEvent) => {
 onMounted(() => {
     window.addEventListener('keyup', onKeyup);
     document.addEventListener('click', onDocClickBlurButton, true);
+    if (atHome.value) nav.markShown();
     // 首页盘列表：一次 `/getDisks`，**零读盘**（见 useHomeDisks 文件头）。
     // 取不到也只是没有卡片，不影响别的功能。（首页那条导航条目已在 setup 期补过，这里不再补。）
     void reloadHome();
@@ -2907,27 +2835,48 @@ watch(atHome, (now) => {
  * 一份模块级的 `pendingTarget` 比"把状态提到 router 的 meta 里"更直白，
  * 也不会在刷新后留下一条过期意图（取一次就清空）。
  */
-onActivated(() => {
+onBeforeRouteLeave(() => {
+    if (pageActive.value && imageBox.value) {
+        lastScrollY = imageBox.value.scrollTop;
+        nav.freeze({
+            scrollY: lastScrollY,
+            searchText: searchText.value,
+            cursorKey: cursorKey.value,
+        });
+    }
+});
+
+onActivated(async () => {
     pageActive.value = true;
     // 从别的页回来时栈里可能还是空的（本页首次挂载前就被路由切走过）—— 补一条首页。
     ensureHome();
     const t = consumeTarget();
-    if (!t) {
-        /**
-         * 回到本页且没有跨页意图：首页可能在别处被改过 ——
-         * 缓存记录页删过记录、插拔过盘、收藏页动过条目，都会让"哪些盘有缓存"变化。
-         * 只在这一屏确实是首页时重取（有当前屏时首页根本没渲染，取来是浪费）。
-         * 不带 `refresh=true`：那会重探 26 个盘符 —— 零读盘是这条路径的前提。
-         */
-        if (atHome.value) void reloadHome();
+    if (t) {
+        nav.unfreeze();
+        if (t.kind === 'path') openHistory(t.path, t.focusKey, t.fromRoute);
+        else enterPlaylist(t.id, t.name, t.fromRoute);
         return;
     }
-    if (t.kind === 'path') openHistory(t.path, t.focusKey);
-    else enterPlaylist(t.id, t.name);
+    if (await flushPendingRestore()) return;
+    // 左轨切回：Chromium 在 KeepAlive 移出 DOM 时会将 scrollTop 归零，需用冻结快照还原
+    const savedScrollY = nav.current.value?.scrollY ?? lastScrollY;
+    await nextTick();
+    if (pageActive.value && imageBox.value && savedScrollY > 0) {
+        imageBox.value.scrollTo(0, savedScrollY);
+        lastScrollY = imageBox.value.scrollTop;
+    }
+    nav.unfreeze();
+    nav.markShown();
+    if (atHome.value) void reloadHome();
 });
 
 onDeactivated(() => {
     pageActive.value = false;
+    nav.freeze({
+        scrollY: lastScrollY,
+        searchText: searchText.value,
+        cursorKey: cursorKey.value,
+    });
     closePreview();
     closeDetail();
 });

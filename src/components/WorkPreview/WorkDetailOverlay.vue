@@ -52,8 +52,15 @@
                             <!-- `:key` 换片即重建 ⇒ 新内容淡入（`.wd-info-body` 的动画）。
                                  高度变化交给外层（`useSheetHeight` 量内层），两者一起看才像"换了一页" -->
                             <div :key="bodyKey" class="wd-info-body">
-                                <WorkMetaPanel :work="work" :loading="loading"
-                                    @open-actor="(id) => emit('open-actor', id)" @refresh-work="emit('refresh-work')"
+                                <WorkMetaPanel :work="work" :loading="loading" :active-actor-id="activeActorId"
+                                    @open-actor="(id) => emit('open-actor', id)"
+                                    @click-tag="(v) => emit('click-tag', v)"
+                                    @click-studio="(v) => emit('click-studio', v)"
+                                    @click-series="(v) => emit('click-series', v)"
+                                    @click-year="(v) => emit('click-year', v)"
+                                    @click-director="(v) => emit('click-director', v)"
+                                    @locate-in-files="(loc) => emit('locate-in-files', loc)"
+                                    @refresh-work="emit('refresh-work')"
                                     @edit-actors="emit('edit-actors')" @edit-meta="emit('edit-meta')" />
                             </div>
                         </div>
@@ -75,7 +82,7 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import type { WorkDetailRow } from '@/api/library';
+import type { WorkDetailRow, WorkLocationRow } from '@/api/library';
 import PreviewCapsuleBar from './PreviewCapsuleBar.vue';
 import PreviewSpeedAura from './PreviewSpeedAura.vue';
 import WorkMetaPanel from './WorkMetaPanel.vue';
@@ -107,6 +114,8 @@ const props = withDefaults(defineProps<{
      *    所以 `@keydown.stop` 那种冒泡拦截对它无效 —— 不显式暂停，弹窗里打一个字就会翻页。
      */
     keysPaused?: boolean;
+    /** 当前正在查看的演员 ID（传入时禁用对应演员 chip 点击） */
+    activeActorId?: string;
 }>(), {
     suspended: false,
     showLocate: true,
@@ -123,6 +132,12 @@ const emit = defineEmits<{
     'locate-grid': [];
     zoom: [number];
     'open-actor': [string];
+    'click-tag': [string];
+    'click-studio': [string];
+    'click-series': [string];
+    'click-year': [string];
+    'click-director': [string];
+    'locate-in-files': [WorkLocationRow];
     'refresh-work': [];
     'edit-actors': [];
     'edit-meta': [];

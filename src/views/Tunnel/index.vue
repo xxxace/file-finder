@@ -56,13 +56,12 @@
         <AlbumCoverTunnel
             v-else
             :items="covers"
-            :show-back="true"
+            :show-back="false"
             :disks="disks"
             :selected-serial="selectedSerial"
             @select="handleSelect"
             @navigate-dir="handleNavigateDir"
             @change-serial="handleSerialChange"
-            @back="goHome"
         />
     </div>
 </template>
@@ -80,12 +79,17 @@ import { fetchAllCovers } from '@/api/covers';
 import { fetchDisks } from '@/api/disks';
 import { assetUrl } from '@/utils/thumb';
 import { openInFiles } from '@/views/FileFinder/target';
-import { openCover } from '@/views/FileFinder/openCover';
+import { coverLocateTarget, openCover } from '@/views/FileFinder/openCover';
+import { useShellHeader } from '@/views/Shell/useShellHeader';
+import { useGlobalHistory } from '@/views/Shell/useGlobalHistory';
 import useNotify from '@/hooks/useNotify';
 import { useDataStamp } from '@/utils/dataFresh';
 
 const router = useRouter();
 const notify = useNotify();
+
+const { registerHeader } = useShellHeader();
+const globalHistory = useGlobalHistory();
 
 const loading = ref(true);
 const covers = ref<TunnelCover[]>([]);
@@ -94,6 +98,18 @@ const selectedSerial = ref('');
 const selectedDiskName = computed(() => {
     const hit = disks.value.find(d => d.serial === selectedSerial.value);
     return hit ? hit.name : selectedSerial.value;
+});
+
+registerHeader('tunnel', {
+    title: '3D 漫游',
+    subtitle: computed(() => loading.value
+        ? '正在汇聚全库已缓存封面…'
+        : `${selectedSerial.value ? selectedDiskName.value : '全部磁盘'} · ${covers.value.length} 张封面`),
+    onRefresh: () => {
+        void loadDisks();
+        void loadAllCovers(selectedSerial.value || undefined);
+    },
+    refreshing: loading,
 });
 
 /**
@@ -200,28 +216,14 @@ function handleNavigateDir(cover: TunnelCover) {
     const raw = cover.raw;
     if (!raw) return;
 
-    const toAnchor = (rel?: string) => {
-        const clean = (rel || '').replace(/^\/+/, '');
-        return `#${raw.serial}${clean ? `/${clean}` : ''}`;
-    };
-
-    // 定位目标目录：对应实际扫描收录并具备 NeDB 缓存的目录层级 (doc.relPath)。
-    // 若封面属于收敛作品目录（如 Movies/Actor/ABC-123），其实际缓存所在目录是上一层父目录（Movies/Actor）。
-    const relPath = raw.relPath !== undefined
-        ? raw.relPath
-        : (raw.dir && raw.dir.includes('/') ? raw.dir.substring(0, raw.dir.lastIndexOf('/')) : '');
-    const targetPath = toAnchor(relPath);
-
-    // 与文件视图 keyOf(item) = `${item.dir}/${item.name}` 保持同一锚点坐标系，
-    // 这样离线直接命中，在线也能被 resolveLivePath 正确转换成实时盘符路径。
-    const rawRelKey = raw.key || `${raw.dir ? `${raw.dir}/` : ''}${raw.name}`;
-    const focusKey = toAnchor(rawRelKey);
-
-    openInFiles({ kind: 'path', path: targetPath, focusKey });
+    const { path: targetPath, focusKey } = coverLocateTarget(raw);
+    openInFiles({ kind: 'path', path: targetPath, focusKey, fromRoute: 'tunnel' });
     void router.push('/');
 }
 
+/** 空态跳转「文件」页浏览（建立跨页返回边，可用顶栏后退返回 3D 漫游） */
 function goHome() {
+    globalHistory.pushRailPortal('tunnel', 'files');
     void router.push('/');
 }
 
@@ -239,6 +241,7 @@ onMounted(() => {
     void loadAllCovers();
     // 首次加载拿到的就是当时最新的数据 ⇒ 游标对齐，避免切页回来白重拉一次
     loadedStamp = dataStamp.value;
+    globalHistory.markShown('tunnel');
 });
 
 onDeactivated(() => {
@@ -251,6 +254,7 @@ onActivated(() => {
         clearTimeout(idleTimer);
         idleTimer = null;
     }
+    globalHistory.markShown('tunnel');
     /**
      * 导入 / 还原 / 合并把缓存整体换过 ⇒ **不管有没有被回收都要重拉**。
      * 原来只在 `disposed` 时重拉，于是"导入完切过来看"还是旧封面，得关掉应用再开
@@ -279,8 +283,9 @@ onBeforeUnmount(() => {
 <style scoped>
 .tunnel-page {
     position: relative;
+    flex: 1 1 auto;
+    min-height: 0;
     width: 100%;
-    height: 100%;
     overflow: hidden;
     background: var(--ff-canvas);
 }

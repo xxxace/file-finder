@@ -3,16 +3,14 @@
          2026-10-21 从弹窗改成**路由页** —— 它是"目的地"，不是当前屏的一个动作。
          判据见 docs/DESIGN-BILIBILI-2026-10-21.md：关掉后要不要回到刚才那一屏。 -->
     <div class="page">
-        <header class="page-head">
-            <div class="page-head-left">
-                <h1>我的收藏</h1>
-                <span class="page-sub">{{ index.playlists.length }} 个 · 点卡片进入</span>
-            </div>
+        <!-- 页头并入全局顶栏：标题/副标题由 `registerHeader` 提供，唯一动作投射到右侧动作槽。
+             `isHeaderOwner` 是同步门控（KeepAlive 下不能用 activated/deactivated 开关 Teleport）。 -->
+        <Teleport v-if="isHeaderOwner" :to="SHELL_HEADER_SLOTS.actions">
             <n-button size="small" @click="startCreate">
                 <template #icon><n-icon :component="AddOutline" /></template>
                 新建收藏夹
             </n-button>
-        </header>
+        </Teleport>
 
         <div class="pl-shelf">
             <div v-for="pl in index.playlists" :key="pl.id" class="pl-card" @click="open(pl)"
@@ -73,7 +71,7 @@
 </template>
 
 <script setup lang="ts">
-import { onActivated, onMounted, ref, watch } from 'vue';
+import { computed, onActivated, onMounted, ref, watch } from 'vue';
 import { NButton, NIcon, NInput, NPopover } from 'naive-ui';
 import { useRouter } from 'vue-router';
 import { AddOutline, BookmarkOutline, CreateOutline, TrashOutline } from '@vicons/ionicons5';
@@ -87,12 +85,22 @@ import {
     createPlaylist, deletePlaylist, playlistIndex, refreshIndex, renamePlaylist,
 } from '@/views/FileFinder/playlist';
 import { openInFiles } from '@/views/FileFinder/target';
+import { useShellHeader, SHELL_HEADER_SLOTS } from '@/views/Shell/useShellHeader';
+import { useGlobalHistory } from '@/views/Shell/useGlobalHistory';
 
 const router = useRouter();
 const notify = useNotify();
 
 const index = playlistIndex();
 const dialog = useConfirm();
+
+const { isOwner, registerHeader } = useShellHeader();
+const globalHistory = useGlobalHistory();
+const isHeaderOwner = isOwner('playlists');
+registerHeader('playlists', {
+    title: '我的收藏',
+    subtitle: computed(() => `${index.playlists.length} 个 · 点卡片进入`),
+});
 
 /** 行内编辑：id = 'new' 表示新建，否则是清单 id */
 const editing = ref<{ id: string; name: string } | null>(null);
@@ -103,6 +111,7 @@ const menu = ref<{ visible: boolean; x: number; y: number; id: string; name: str
 // 索引还没取过（冷启动第一次进这页）就取一次 —— 之后共享模块级状态，不再重复取。
 // ⚠️ 首次挂载与"从别的页切回来"各调一次：`index.loaded` 是幂等闸门。
 const ensureIndex = () => {
+    globalHistory.markShown('playlists');
     if (!index.loaded) void refreshIndex().catch(() => undefined);
 };
 onMounted(ensureIndex);
@@ -114,8 +123,9 @@ const open = (pl: { id: string; name: string }) => {
     const now = performance.now();
     if (now < openLockUntil) return;
     openLockUntil = now + 1000;
-    // 详情是**文件页里的一种屏**（主网格 + 面包屑 + 返回），所以跳回文件页再开
-    openInFiles({ kind: 'playlist', id: pl.id, name: pl.name });
+    // 详情是**文件页里的一种屏**（主网格 + 面包屑 + 返回），所以跳回文件页再开；
+    // 带上 `fromRoute` ⇒ 文件页会建一条跨页回退边，顶栏 `[←]` 能一步退回本页。
+    openInFiles({ kind: 'playlist', id: pl.id, name: pl.name, fromRoute: 'playlists' });
     void router.push('/');
 };
 
@@ -199,39 +209,14 @@ const commitEdit = async (id: string) => {
 </script>
 
 <style lang="less" scoped>
-/* 页容器：整页自己滚（清单多起来不用把布局撑破） */
+/* 页容器：整页自己滚（清单多起来不用把布局撑破）。
+   顶部只留 16px：页头已在全局顶栏里，再压一层标题就会顶栏与标题叠两行。 */
 .page {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
-    padding: 20px 24px 24px;
+    padding: var(--ff-sp-4) var(--ff-sp-6) var(--ff-sp-6);
     box-sizing: border-box;
-}
-
-.page-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    margin-bottom: 16px;
-
-    .page-head-left {
-        display: flex;
-        align-items: baseline;
-        gap: 10px;
-    }
-
-    h1 {
-        margin: 0;
-        font-size: var(--ff-fs-title);
-        font-weight: 500;
-        color: var(--ff-text-1);
-    }
-
-    .page-sub {
-        font-size: var(--ff-fs-meta);
-        color: var(--ff-text-2);
-    }
 }
 
 .pl-shelf {

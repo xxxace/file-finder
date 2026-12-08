@@ -4,9 +4,10 @@
  *
  * 上面三个是"内容目的地"；设置放底部（B 站也是把设置压在最下面）。
  */
-import { BookmarkOutline, HomeOutline, PeopleOutline, TimeOutline, CubeOutline, SparklesOutline } from '@vicons/ionicons5';
+import type { Component } from 'vue';
+import { BookmarkOutline, HomeOutline, TimeOutline, CubeOutline, SparklesOutline, FilmOutline, SettingsOutline } from '@vicons/ionicons5';
 
-export type RailKey = 'files' | 'actors' | 'playlists' | 'cache' | 'tunnel' | 'lucky' | 'settings';
+export type RailKey = 'files' | 'library' | 'playlists' | 'cache' | 'tunnel' | 'lucky' | 'settings';
 
 export const RAIL_ITEMS = [
     { key: 'files' as const, label: '文件', icon: HomeOutline },
@@ -22,12 +23,7 @@ export const RAIL_ITEMS = [
      * 书签是一个**纵向长条**（288×464），填满画布高度、轮廓独一无二，
      * 小尺寸下不会糊成一团；而且它与 Playlists 页空态用的是同一个符号。
      */
-    /**
-     * 「演员」2026-11-27 新增（Stage 4）：以片推人之后的人物聚合与别名治理。
-     * 用 `PeopleOutline`（两个人形，填得满、轮廓独特）—— 与 Home / Time / Bookmark
-     * 在 20px 下不会糊成一团。
-     */
-    { key: 'actors' as const, label: '演员', icon: PeopleOutline },
+    { key: 'library' as const, label: '片库', icon: FilmOutline },
     { key: 'playlists' as const, label: '收藏', icon: BookmarkOutline },
     { key: 'tunnel' as const, label: '3D 漫游', icon: CubeOutline },
     // 「手气不错」= 随机抽一包。用 SparklesOutline（星芒）：避免 Shuffle 线条过细，
@@ -37,10 +33,36 @@ export const RAIL_ITEMS = [
 
 export const RAIL_PATHS: Record<RailKey, string> = {
     files: '/',
-    actors: '/actors',
+    library: '/library',
     playlists: '/playlists',
     cache: '/cache',
     tunnel: '/tunnel',
     lucky: '/lucky',
     settings: '/settings',
+};
+
+/**
+ * 顶栏默认标题（页面没有 `registerHeader` 时的兜底）。
+ *
+ * ⚠️ 与左轨 `label` 分开写、不派生：这两处各自演进（轨道要短，顶栏可以是全称），
+ * 合成一份就会为了改一处文案去动另一个页面的导航。
+ */
+export const RAIL_TITLES: Record<RailKey, string> = {
+    files: '文件',
+    cache: '缓存记录',
+    library: '片库',
+    playlists: '收藏',
+    tunnel: '3D 漫游',
+    lucky: '手气不错',
+    settings: '设置',
+};
+
+export const RAIL_ICONS: Record<RailKey, Component> = {
+    files: HomeOutline,
+    cache: TimeOutline,
+    library: FilmOutline,
+    playlists: BookmarkOutline,
+    tunnel: CubeOutline,
+    lucky: SparklesOutline,
+    settings: SettingsOutline,
 };
