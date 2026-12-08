@@ -18,7 +18,7 @@
             @click="emit('update:modelValue', o.value)">
             <n-icon v-if="o.icon" :component="o.icon" :size="13" :color="o.iconColor" class="ff-seg-ico" />
             <span class="ff-seg-label">{{ o.label }}</span>
-            <b v-if="o.badge !== undefined" class="ff-seg-badge">{{ o.badge }}</b>
+            <b v-if="o.badge !== undefined" class="ff-seg-badge" :class="{ 'is-zero': o.badge === 0 || o.badge === '0' }">{{ o.badge }}</b>
         </button>
     </div>
 </template>
@@ -33,7 +33,7 @@ export interface FfSegmentOption {
     /** 可选前置图标与颜色（只传 CSS 变量如 var(--ff-gender-female)） */
     icon?: Component;
     iconColor?: string;
-    /** 可选徽标数字（如「待分配 32」的 32）；与文字同色，不搞第二色 */
+    /** 可选徽标数字（如「待分配 32」的 32）；非零走红底白字角标，0 走中性灰胶囊 */
     badge?: string | number;
 }
 
@@ -106,10 +106,23 @@ const activeIndex = computed(() => {
 }
 
 .ff-seg-badge {
+    height: 16px;
+    min-width: 16px;
+    padding: 0 5px;
+    box-sizing: border-box;
+    border-radius: 999px;
+    background: var(--ff-danger-badge);
+    color: var(--ff-on-danger);
+    font-size: var(--ff-fs-eyebrow);
+    line-height: 16px;
     font-weight: 500;
     font-variant-numeric: tabular-nums;
-    /* 数字跟名字同色：一枚里出现两种颜色才叫"花"（缓存页同一条裁决） */
-    color: inherit;
+    text-align: center;
+
+    &.is-zero {
+        background: var(--ff-tag-bg);
+        color: var(--ff-text-2);
+    }
 }
 
 .ff-seg-ico {

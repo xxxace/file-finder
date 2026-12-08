@@ -11,6 +11,7 @@
 | `2_scrape_minnano.py` | ✅ 可跑 | 抽样 3 人字段 12/12 · 10/12 · 11/12 |
 | `3_import_results.py` | ✅ 已 --apply ×3 | site_refs 105 / aliases 426；备份 `library-before-minnano-20261130-205306.sqlite` |
 | 全量 108 人 | ✅ **收口：106 回收 / 2 废弃** | **106 / 108 回收（98%）**，另 2 人主人指定废弃（`unmatched.csv` 状态=已废弃）。剩 1 处库内重名待裁决：库内两个条目（2 部 / 1 部）是同一站点 id（纯数字，略），site_ref 只能挂一个。字段：罩杯 100%、身高/出道年/出演期 97~98%、生日 96%、所属 81%、趣味 63%、出身地 55%、血型 47% |
+| 12-07 人工裁决 | ✅ 已导入 | 主人补齐 17 条 `source_address` → `--manual` 全 ok；另 3 人「更正」（示例演员A / 示例演员B / 示例演员C，站点 id 略）：先删旧 minnano ref+别名+旧 bio 键再导入，旧记录的 20 条别名已清。`results.jsonl` 250 条（顺带删掉 2 条指向已删演员的孤儿）；`unmatched.csv` 267 = 已回收 250 / 已废弃 11 / 未匹配 6。备份 `library-before-minnano-fix-20261207-152700.sqlite` |
 | 12-02 增量 | ✅ 已导入 | 库涨到 263 人名单：已 ok 175 → 三批（30/30/18，`--gap 10`）新增 **56 回收**，累计 **231 / 263（88%）**；本篇无 blocked。剩 32 未回收（ambiguous 19 / not_found 13）→ `unmatched.csv` 手填地址走 `--manual`。本次 231 refs / 817 aliases，别名冲突 13 条跳过待裁决。备份 `library-before-minnano-20261202-164611.sqlite` |
 
 ## 清单怎么导出（别再手写一次性命令）

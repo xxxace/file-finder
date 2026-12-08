@@ -79,7 +79,7 @@ const open = ref(props.defaultOpen);
 }
 
 .fsec-main:hover {
-    background: var(--ff-ctl-hover);
+    background: var(--ff-glass-hi-bg);
 }
 
 .fsec-main:focus-visible {
@@ -108,17 +108,19 @@ const open = ref(props.defaultOpen);
     height: 16px;
     line-height: 16px;
     border-radius: 999px;
-    background: var(--ff-tag-bg);
+    background: var(--ff-tag-glass-bg);
+    box-shadow: inset 0 0 0 1px var(--ff-tag-glass-line);
     color: var(--ff-text-2);
     font-size: var(--ff-fs-eyebrow);
     font-weight: 400;
     font-variant-numeric: tabular-nums;
 }
 
-/* 已选数用高亮淡底：它是"你有条件生效在这里"的信号，跟选项行里的勾选框同一套语言 */
+/* 已选数用红底白字角标：它是"当前维度的生效条件数"，在收起态也能一眼扫出 */
 .fsec-badge.is-on {
-    background: var(--ff-highlight-weak);
-    color: var(--ff-text-1);
+    background: var(--ff-danger-badge);
+    color: var(--ff-on-danger);
+    font-weight: 500;
 }
 
 .fsec-note {

@@ -132,10 +132,12 @@
             </div>
         </template>
 
+        <!-- 底部胶囊条显示**作品编码**：标题在右侧资料卡里已有，编码才是这条栏的唯一标识；
+             演员页的同一浮层也传 workKey，两处一致。 -->
         <WorkDetailOverlay
             :show="detailVisible"
             :src="detailSrc"
-            :name="detailItem?.title || detailItem?.workKey || ''"
+            :name="detailItem?.workKey ?? ''"
             :index="detailIndex"
             :total="items.length"
             :zoom="zoomScale"

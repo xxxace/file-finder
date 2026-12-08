@@ -126,9 +126,9 @@ const syncDrafts = () => {
     height: 22px;
     padding: 0 6px;
     box-sizing: border-box;
-    border: 1px solid transparent;
+    border: 1px solid var(--ff-tag-glass-line);
     border-radius: var(--ff-r-pill);
-    background: var(--ff-field);
+    background: var(--ff-tag-glass-bg);
     color: var(--ff-text-1);
     font-family: var(--ff-font);
     font-size: var(--ff-fs-eyebrow);

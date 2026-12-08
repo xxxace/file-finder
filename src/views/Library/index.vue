@@ -10,6 +10,7 @@
             @fill-avatar="fillOne"
             @removed-from-wall="onRemovedFromWall"
             @renamed="onActorMutated"
+            @actor-name="actorName = $event"
             @open-actor="switchActor"
             @view-in-library="viewActorWorksInLibrary"
             @filter-library="jumpToLibraryFilter"
@@ -19,6 +20,21 @@
         <!-- 双视图同步门控：进演员主页时立即摘除片库顶栏投射，避免与 .profile-nav 形成双顶栏 -->
         <Teleport v-if="isHeaderOwner && !activeId" :to="SHELL_HEADER_SLOTS.left">
             <FfSegment v-model="tabModel" :options="tabOptions" />
+        </Teleport>
+
+        <!-- 演员主页：左/右槽仍然摘掉（页内 .profile-nav 自己带着返回与动作），
+             但**中间槽必须留一条路径**——否则顶栏回落成默认标题「片库」，
+             用户在演员页看不出自己在哪一层。 -->
+        <Teleport v-if="isHeaderOwner && activeId" :to="SHELL_HEADER_SLOTS.center">
+            <nav class="lib-crumbs" aria-label="当前位置">
+                <button type="button" class="lib-crumb is-link" @click="closeActor">片库</button>
+                <span class="lib-crumb-sep" aria-hidden="true">›</span>
+                <span class="lib-crumb is-group">演员详情</span>
+                <template v-if="actorName">
+                    <span class="lib-crumb-sep" aria-hidden="true">›</span>
+                    <span class="lib-crumb is-cur" :title="actorName">{{ actorName }}</span>
+                </template>
+            </nav>
         </Teleport>
 
         <Teleport v-if="isHeaderOwner && !activeId" :to="SHELL_HEADER_SLOTS.center">
@@ -118,7 +134,8 @@
                     <div v-if="filter.missingActorsOnly" class="lib-missing-bar">
                         <span>当前仅显示未关联演员的待分配作品（{{ worksTotal }} 部）</span>
                         <button type="button" class="lib-missing-btn" @click="openGovernance('missing')">
-                            打开批量分配工作台 ({{ missing.length }})
+                            <span>打开批量分配工作台</span>
+                            <span v-if="missing.length > 0" class="head-badge">{{ missing.length }}</span>
                         </button>
                     </div>
 
@@ -167,7 +184,11 @@
                                 <span>已移出</span>
                             </button>
                         </div>
-                        <span class="lib-scope-count">共 {{ shownActorsCount }} 位</span>
+                        <span class="lib-scope-count">
+                            <span>共</span>
+                            <span class="head-badge">{{ shownActorsCount }}</span>
+                            <span>位</span>
+                        </span>
                     </div>
 
                     <template v-if="actorScope === 'wall'">
@@ -373,12 +394,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
+import { computed, h, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch, type Component } from 'vue';
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
-import { NDrawer, NDrawerContent, NDropdown, NIcon } from 'naive-ui';
+import { NDrawer, NDrawerContent, NDropdown, NIcon, type DropdownOption } from 'naive-ui';
 import {
     AddOutline,
+    CalendarOutline,
     CheckmarkCircleOutline,
+    ConstructOutline,
+    DownloadOutline,
     EllipsisHorizontal,
     EyeOffOutline,
     FemaleOutline,
@@ -388,7 +412,9 @@ import {
     PeopleOutline,
     SparklesOutline,
     SwapVerticalOutline,
+    TimeOutline,
 } from '@vicons/ionicons5';
+import { SortNameAsc24 } from '@/components/icons/sort';
 import EmptyState from '@/components/EmptyState.vue';
 import FfSegment from '@/components/FfSegment/index.vue';
 import WorkGridCanvas from '@/components/WorkPreview/WorkGridCanvas.vue';
@@ -438,6 +464,8 @@ const isHeaderOwner = isOwner('library');
 const pageActive = ref(true);
 const sidebarCollapsed = ref(false);
 const activeId = ref('');
+/** 当前演员主页的主名 —— 只给顶栏面包屑用；名字由 ActorProfileView 取到后上报 */
+const actorName = ref('');
 const profileRefreshTick = ref(0);
 const workGridRef = ref<InstanceType<typeof WorkGridCanvas> | null>(null);
 const actorsBodyRef = ref<HTMLElement | null>(null);
@@ -501,15 +529,25 @@ const tabModel = computed<string>({
     },
 });
 
-const sortOptions: Array<{ label: string; key: LibrarySortMode }> = [
-    { label: '发行日最新', key: 'release_desc' },
-    { label: '发行日最早', key: 'release_asc' },
-    { label: '最新入库', key: 'created_desc' },
-    { label: '番号升序', key: 'work_key_asc' },
+const menuIcon = (comp: Component) => () => h(NIcon, { size: 16 }, { default: () => h(comp) });
+
+const SORT_DEFS: ReadonlyArray<{ label: string; key: LibrarySortMode; icon: Component }> = [
+    { label: '发行日最新', key: 'release_desc', icon: CalendarOutline },
+    { label: '发行日最早', key: 'release_asc', icon: TimeOutline },
+    { label: '最新入库', key: 'created_desc', icon: DownloadOutline },
+    { label: '番号升序', key: 'work_key_asc', icon: SortNameAsc24 },
 ];
 
+const sortOptions = computed<DropdownOption[]>(() =>
+    SORT_DEFS.map((o) => ({
+        label: `${o.key === sort.value ? '✓ ' : ''}${o.label}`,
+        key: o.key,
+        icon: menuIcon(o.icon),
+    })),
+);
+
 const currentSortLabel = computed(() => {
-    const hit = sortOptions.find((o) => o.key === sort.value);
+    const hit = SORT_DEFS.find((o) => o.key === sort.value);
     return `排序：${hit?.label ?? '发行日最新'}`;
 });
 
@@ -615,6 +653,11 @@ function switchActorScope(scope: 'wall' | 'hidden') {
 function openActor(a: ActorSummaryRow) {
     openActorById(a.actorId);
 }
+
+/** 换人先清名：新演员的名字要等 ActorProfileView 取回，别让上一位的名字在顶栏闪一下 */
+watch(activeId, () => {
+    actorName.value = '';
+});
 
 function openActorById(actorId: string) {
     if (!actorId) return;
@@ -908,20 +951,26 @@ async function onSkipActors(ids: string[]) {
     }
 }
 
-const wallMenuOptions = computed(() => {
+const wallMenuOptions = computed<DropdownOption[]>(() => {
     const scopeName = fillScope.value === 'hidden' ? '已移出' : '全部演员';
-    const items: Array<{ label: string; key: string; disabled?: boolean }> = [
+    const items: DropdownOption[] = [
         {
             label: jobRunning.value ? '补头像进行中…' : `补齐头像 · ${scopeName}`,
             key: 'fill-all',
             disabled: Boolean(filling.value || jobRunning.value),
+            icon: menuIcon(SparklesOutline),
         },
-        { label: '入库治理（待分配 / 未入库）', key: 'governance' },
+        {
+            label: '入库治理（待分配 / 未入库）',
+            key: 'governance',
+            icon: menuIcon(ConstructOutline),
+        },
     ];
     if (tab.value === 'actors') {
         items.push({
             label: actorScope.value === 'hidden' ? '切回全部演员' : '查看已移出名单',
             key: 'toggle-hidden',
+            icon: menuIcon(actorScope.value === 'hidden' ? PeopleOutline : EyeOffOutline),
         });
     }
     return items;

@@ -95,6 +95,24 @@ export function toggleValue(
     return next;
 }
 
+/** 批量写入标签 / 演员的已选项与组内逻辑（浮层点「确定」时一次提交，避免勾选过程反复重查） */
+export function setMultiFilter(
+    filter: LibraryFilterState,
+    group: MultiFilterGroup,
+    values: string[],
+    mode: FilterMatchMode,
+): LibraryFilterState {
+    const next = cloneFilter(filter);
+    const deduped = [...new Set(values)];
+    if (deduped.length === 0) {
+        if (mode === 'all') delete next[group];
+        else next[group] = { values: [], mode };
+    } else {
+        next[group] = { values: deduped, mode };
+    }
+    return next;
+}
+
 /** 年份 / 厂商 / 系列 / 导演：组内固定 OR，只读写字符串数组 */
 export function toggleText(filter: LibraryFilterState, group: TextFilterGroup, value: string): LibraryFilterState {
     const next = cloneFilter(filter);
@@ -102,6 +120,18 @@ export function toggleText(filter: LibraryFilterState, group: TextFilterGroup, v
     const picked = values.includes(value) ? values.filter((v) => v !== value) : [...values, value];
     if (picked.length === 0) delete next[group];
     else next[group] = picked;
+    return next;
+}
+
+export function setTextFilter(
+    filter: LibraryFilterState,
+    group: TextFilterGroup,
+    values: string[],
+): LibraryFilterState {
+    const next = cloneFilter(filter);
+    const deduped = [...new Set(values)];
+    if (deduped.length === 0) delete next[group];
+    else next[group] = deduped;
     return next;
 }
 
@@ -159,6 +189,15 @@ export function toggleCup(filter: LibraryFilterState, cup: string): LibraryFilte
     const picked = cups.includes(cup) ? cups.filter((c) => c !== cup) : [...cups, cup];
     if (picked.length === 0) delete body.cups;
     else body.cups = picked;
+    return assignBody(next, body);
+}
+
+export function setCupsFilter(filter: LibraryFilterState, cups: string[]): LibraryFilterState {
+    const next = cloneFilter(filter);
+    const body: ActorBodyFilter = next.actorBody ?? {};
+    const deduped = [...new Set(cups)];
+    if (deduped.length === 0) delete body.cups;
+    else body.cups = deduped;
     return assignBody(next, body);
 }
 

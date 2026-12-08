@@ -48,6 +48,9 @@
 
 .lib-missing-btn {
     flex: 0 0 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     height: 26px;
     padding: 0 10px;
     border: 1px solid var(--ff-line);
@@ -115,9 +118,68 @@
 }
 
 .lib-scope-count {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
     font-size: var(--ff-fs-meta);
     color: var(--ff-text-2);
     font-variant-numeric: tabular-nums;
+}
+
+/* 演员主页顶栏面包屑：观感对齐 `.shell-default-title`（字段底 / 30px / 同圆角 / **撑满中间槽**），
+   段间 `›` 分隔。「片库」可点返回；「演员详情」是分组层不可点；末段是当前演员名。
+   ⚠️ `flex: 1 1 auto` 不能少：中间槽是 flex 容器，缺了它这块只占文字宽度，
+   在顶栏里缩成一小条（与默认标题的满宽字段底对不上）。 */
+.lib-crumbs {
+    flex: 1 1 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    height: 30px;
+    padding: 0 10px;
+    box-sizing: border-box;
+    border-radius: var(--ff-r-ctl);
+    background: var(--ff-field);
+}
+
+.lib-crumb {
+    flex: 0 0 auto;
+    font-family: var(--ff-font);
+    font-size: var(--ff-fs-body);
+    color: var(--ff-text-2);
+    white-space: nowrap;
+
+    &.is-link {
+        padding: 0;
+        border: 0;
+        background: none;
+        color: var(--ff-text-1);
+        cursor: pointer;
+        transition: color var(--ff-dur-hover) ease;
+
+        &:hover {
+            color: var(--ff-highlight);
+        }
+    }
+
+    &.is-cur {
+        flex: 0 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        color: var(--ff-text-1);
+        font-weight: 500;
+    }
+}
+
+.lib-crumb-sep {
+    flex: 0 0 auto;
+    color: var(--ff-text-muted);
+    font-size: var(--ff-fs-body);
+    line-height: 1;
+    transform: translateY(-0.5px);
+    user-select: none;
 }
 
 .head-acts {
@@ -156,11 +218,13 @@
     padding: 0 5px;
     height: 16px;
     min-width: 16px;
+    box-sizing: border-box;
     border-radius: 999px;
-    background: var(--ff-tag-bg);
-    color: var(--ff-text-1);
-    font-size: 11px;
+    background: var(--ff-danger-badge);
+    color: var(--ff-on-danger);
+    font-size: var(--ff-fs-eyebrow);
     line-height: 16px;
+    font-weight: 500;
     text-align: center;
     font-variant-numeric: tabular-nums;
 }

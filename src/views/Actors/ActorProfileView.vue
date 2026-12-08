@@ -375,7 +375,7 @@
         <WorkDetailOverlay
             :show="previewVisible"
             :src="previewSrc"
-            :name="previewItem?.workKey || ''"
+            :name="previewItem?.workKey ?? ''"
             :index="Math.max(0, previewIndex)"
             :total="filteredWorks.length"
             :zoom="zoomScale"
@@ -416,14 +416,15 @@
 <script setup lang="ts">
 import SearchBox from './SearchBox.vue';
 import EmptyState from '@/components/EmptyState.vue';
-import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, ref, watch } from 'vue';
+import { computed, h, nextTick, onActivated, onBeforeUnmount, onDeactivated, ref, watch, type Component } from 'vue';
 import { useRouter } from 'vue-router';
 import { ipcRenderer, webUtils } from 'electron';
 import { NButton, NDropdown, NIcon, NInput, NModal, NPopconfirm } from 'naive-ui';
 import type { DropdownOption } from 'naive-ui';
 import {
-    ArrowBackOutline, CreateOutline, EllipsisHorizontal, FilmOutline, FolderOpenOutline,
-    ImageOutline, LocateOutline, PlayOutline, SparklesOutline, TrashOutline, UnlinkOutline,
+    ArrowBackOutline, CheckmarkOutline, CreateOutline, EllipsisHorizontal, EyeOutline, FemaleOutline,
+    FilmOutline, FolderOpenOutline, GitMergeOutline, ImageOutline, LocateOutline, MaleOutline,
+    PlayOutline, SparklesOutline, TrashOutline, UnlinkOutline,
 } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
 import { useGridCursor } from '@/hooks/useGridCursor';
@@ -459,6 +460,8 @@ const emit = defineEmits<{
     merge: [ActorDetailRow];
     /** 改过主名：父层要重取墙上那份（名字变了） */
     renamed: [];
+    /** 主名（加载完成 / 改名后）—— 父层顶栏面包屑的最后一段 */
+    'actor-name': [string];
     'fill-avatar': [string];
     'removed-from-wall': [];
     'open-actor': [string];
@@ -656,23 +659,37 @@ const faceUrl = computed(() => (actor.value ? actorFaceUrl(actor.value) : null))
  *  判据（2026-11-30 主人要求）：进这个页面是**看人**，不是来改数据的。 */
 const editing = ref(false);
 
+const menuIcon = (comp: Component) => () => h(NIcon, { size: 16 }, { default: () => h(comp) });
+
 /** 资料编辑弹窗（编辑当前这位；新建走演员页头部的 ＋） */
 const profileEditor = ref(false);
 const moreOptions = computed<DropdownOption[]>(() => {
     const base: DropdownOption[] = [
-        { label: editing.value ? '完成整理' : '整理作品与别名', key: 'edit' },
-        { label: '别名 / 合并…', key: 'merge' },
+        {
+            label: editing.value ? '完成整理' : '整理作品与别名',
+            key: 'edit',
+            icon: menuIcon(editing.value ? CheckmarkOutline : CreateOutline),
+        },
+        {
+            label: '别名 / 合并…',
+            key: 'merge',
+            icon: menuIcon(GitMergeOutline),
+        },
     ];
     // 已在墙外：只给「恢复」—— 再摆两条"移出"是死路，点多少次都不会有变化
     if (actor.value && actor.value.onWall === false) {
-        return [...base, { type: 'divider', key: 'd-sep' }, { label: '恢复到演员墙', key: 'restore' }];
+        return [
+            ...base,
+            { type: 'divider', key: 'd-sep' },
+            { label: '恢复到演员墙', key: 'restore', icon: menuIcon(EyeOutline) },
+        ];
     }
     // 两条只差一个字，中间必须有分隔：误点一次就是把人在墙上弄丢了
     return [
         ...base,
         { type: 'divider', key: 'd-sep' },
-        { label: '标为男演员并移出墙外', key: 'hide-male' },
-        { label: '标为女演员并移出墙外', key: 'hide-female' },
+        { label: '标为男演员并移出墙外', key: 'hide-male', icon: menuIcon(MaleOutline) },
+        { label: '标为女演员并移出墙外', key: 'hide-female', icon: menuIcon(FemaleOutline) },
     ];
 });
 
@@ -774,6 +791,7 @@ watch(() => props.actorId, () => {
 });
 
 watch(actor, () => {
+    emit('actor-name', actor.value?.canonicalName ?? '');
     void nextTick(() => syncHeroMorph(false));
 });
 
@@ -1961,8 +1979,18 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
 }
 
 .section-count {
+    height: 18px;
+    min-width: 18px;
+    padding: 0 6px;
+    box-sizing: border-box;
+    border-radius: 9px;
+    background: var(--ff-danger-badge);
+    color: var(--ff-on-danger);
     font-size: var(--ff-fs-meta);
-    color: var(--ff-text-2);
+    line-height: 18px;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
 }
 
 .works-bar-actor {
