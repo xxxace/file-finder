@@ -27,10 +27,37 @@ export interface FilterListOption {
 }
 
 export type MultiFilterGroup = 'tags' | 'actors';
-export type TextFilterGroup = 'years' | 'studios' | 'series' | 'directors';
 export type BodyRangeKey = 'heightCm' | 'bustCm' | 'waistCm' | 'hipCm';
 
-const RANGE_KEYS: BodyRangeKey[] = ['heightCm', 'bustCm', 'waistCm', 'hipCm'];
+/**
+ * 文本维度（组内固定 OR）的**唯一清单**。
+ *
+ * 克隆 / 计数 / 归一化 / 出胶囊 / 删胶囊五处都遍历它 —— 之前五处各自枚举一遍，
+ * 加一个维度要改五遍，漏一处不报错，只表现为"胶囊没出来 / 计数少 1 / 重置清不掉"。
+ */
+export const TEXT_DIMS = ['years', 'studios', 'series', 'directors'] as const;
+export type TextFilterGroup = (typeof TEXT_DIMS)[number];
+
+/** 文本维度的展示元数据：胶囊的分组名与 id/kind 前缀只在这里定义 */
+export const TEXT_DIM_META: Record<
+    TextFilterGroup,
+    { label: string; chipPrefix: 'year' | 'studio' | 'series' | 'director' }
+> = {
+    years: { label: '年份', chipPrefix: 'year' },
+    studios: { label: '厂商', chipPrefix: 'studio' },
+    series: { label: '系列', chipPrefix: 'series' },
+    directors: { label: '导演', chipPrefix: 'director' },
+};
+
+/** 身材区间维度表 —— 侧栏标题与胶囊分组名共用这一份，避免两边写成不同叫法 */
+export const RANGE_META: Array<{ dim: BodyRangeKey; label: string }> = [
+    { dim: 'heightCm', label: '身高' },
+    { dim: 'bustCm', label: '胸围' },
+    { dim: 'waistCm', label: '腰围' },
+    { dim: 'hipCm', label: '臀围' },
+];
+
+const RANGE_KEYS: BodyRangeKey[] = RANGE_META.map((m) => m.dim);
 
 function cloneMulti(src?: LibraryMultiValueFilter): LibraryMultiValueFilter | undefined {
     return src ? { values: [...src.values], mode: src.mode } : undefined;
@@ -56,17 +83,17 @@ function cloneBody(src?: ActorBodyFilter): ActorBodyFilter | undefined {
 }
 
 export function cloneFilter(filter: LibraryFilterState): LibraryFilterState {
-    return {
+    const next: LibraryFilterState = {
         ...filter,
         pinyinActorIds: filter.pinyinActorIds ? [...filter.pinyinActorIds] : undefined,
         tags: cloneMulti(filter.tags),
         actors: cloneMulti(filter.actors),
-        years: filter.years ? [...filter.years] : undefined,
-        studios: filter.studios ? [...filter.studios] : undefined,
-        series: filter.series ? [...filter.series] : undefined,
-        directors: filter.directors ? [...filter.directors] : undefined,
         actorBody: cloneBody(filter.actorBody),
     };
+    for (const key of TEXT_DIMS) {
+        if (filter[key]) next[key] = [...filter[key]];
+    }
+    return next;
 }
 
 export function readMode(filter: LibraryFilterState, group: MultiFilterGroup): FilterMatchMode {
@@ -138,19 +165,16 @@ export function setTextFilter(
 /**
  * 生效的**维度**数（不含关键词 `q` / 拼音演员 —— 那是顶栏搜索带进来的条件，不是侧栏维度）。
  *
- * ⚠️ 侧栏「N 项生效」与 `isFilterActive` 共用这一份枚举：新增维度只改这里。
- *    两处各写一遍的后果是"一处记得加、一处忘"，而这两处一个决定按钮亮不亮、
- *    一个决定标题上的数字 —— 漂了之后没人能一眼看出哪个才是对的。
+ * 遍历 `TEXT_DIMS` + 下面显式的多值/区间/开关项；新增维度只改维度清单本身。
  */
 export function countActiveDimensions(filter: LibraryFilterState): number {
     const body = filter.actorBody;
     let n = 0;
     if (filter.tags?.values.length) n++;
     if (filter.actors?.values.length) n++;
-    if (filter.years?.length) n++;
-    if (filter.studios?.length) n++;
-    if (filter.series?.length) n++;
-    if (filter.directors?.length) n++;
+    for (const key of TEXT_DIMS) {
+        if (filter[key]?.length) n++;
+    }
     if (body?.cups?.length) n++;
     if (RANGE_KEYS.some((key) => body !== undefined && body[key] !== undefined && !rangeIsEmpty(body[key]))) n++;
     if (filter.onlineOnly) n++;
@@ -227,13 +251,6 @@ export function setRange(
     return assignBody(next, body);
 }
 
-const RANGE_META: Array<{ dim: BodyRangeKey; label: string }> = [
-    { dim: 'heightCm', label: '身高' },
-    { dim: 'bustCm', label: '胸围' },
-    { dim: 'waistCm', label: '腰围' },
-    { dim: 'hipCm', label: '臀围' },
-];
-
 export function emptyFacets(): LibraryFacetsResponse {
     return {
         actors: [],
@@ -280,7 +297,7 @@ export function normalizeLibraryFilter(filter: LibraryFilterState): LibraryFilte
         if (values.length) out.actors = { values, mode: filter.actors.mode };
     }
 
-    for (const key of ['years', 'studios', 'series', 'directors'] as const) {
+    for (const key of TEXT_DIMS) {
         const arr = filter[key];
         if (arr?.length) {
             const values = [...new Set(arr.map((x) => x.trim()).filter(Boolean))];
@@ -375,17 +392,11 @@ export function buildActiveFilterChips(
         }
     }
 
-    for (const y of filter.years ?? []) {
-        chips.push({ id: `year:${y}`, group: '年份', label: y, kind: 'year', value: y });
-    }
-    for (const s of filter.studios ?? []) {
-        chips.push({ id: `studio:${s}`, group: '厂商', label: s, kind: 'studio', value: s });
-    }
-    for (const s of filter.series ?? []) {
-        chips.push({ id: `series:${s}`, group: '系列', label: s, kind: 'series', value: s });
-    }
-    for (const d of filter.directors ?? []) {
-        chips.push({ id: `director:${d}`, group: '导演', label: d, kind: 'director', value: d });
+    for (const key of TEXT_DIMS) {
+        const meta = TEXT_DIM_META[key];
+        for (const v of filter[key] ?? []) {
+            chips.push({ id: `${meta.chipPrefix}:${v}`, group: meta.label, label: v, kind: meta.chipPrefix, value: v });
+        }
     }
 
     for (const c of filter.actorBody?.cups ?? []) {
@@ -424,19 +435,17 @@ export function removeFilterChip(filter: LibraryFilterState, chipId: string): Li
     const prefix = chipId.slice(0, colon);
     const value = chipId.slice(colon + 1);
 
+    for (const key of TEXT_DIMS) {
+        if (TEXT_DIM_META[key].chipPrefix === prefix) {
+            return filter[key]?.includes(value) ? toggleText(filter, key, value) : cloneFilter(filter);
+        }
+    }
+
     switch (prefix) {
         case 'tag':
             return filter.tags?.values.includes(value) ? toggleValue(filter, 'tags', value) : cloneFilter(filter);
         case 'actor':
             return filter.actors?.values.includes(value) ? toggleValue(filter, 'actors', value) : cloneFilter(filter);
-        case 'year':
-            return filter.years?.includes(value) ? toggleText(filter, 'years', value) : cloneFilter(filter);
-        case 'studio':
-            return filter.studios?.includes(value) ? toggleText(filter, 'studios', value) : cloneFilter(filter);
-        case 'series':
-            return filter.series?.includes(value) ? toggleText(filter, 'series', value) : cloneFilter(filter);
-        case 'director':
-            return filter.directors?.includes(value) ? toggleText(filter, 'directors', value) : cloneFilter(filter);
         case 'cup':
             return filter.actorBody?.cups?.includes(value) ? toggleCup(filter, value) : cloneFilter(filter);
         case 'range': {

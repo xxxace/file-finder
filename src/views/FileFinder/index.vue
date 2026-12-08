@@ -418,14 +418,7 @@
             :burst-chain="burstChain" :burst-dir="burstDir" :step-seq="stepSeq"
             :keys-paused="keysPaused"
             @close="closeDetail" @prev="stepPreview(-1, $event)" @next="stepPreview(1, $event)" @locate-grid="closeDetail"
-            @zoom="onPreviewZoom" @open-actor="jumpToActor"
-            @click-tag="(v) => jumpToLibraryFilter({ tags: { values: [v], mode: 'all' } })"
-            @click-studio="(v) => jumpToLibraryFilter({ studios: [v] })"
-            @click-series="(v) => jumpToLibraryFilter({ series: [v] })"
-            @click-year="(v) => jumpToLibraryFilter({ years: [v] })"
-            @click-director="(v) => jumpToLibraryFilter({ directors: [v] })"
-            @locate-in-files="locateWorkLocationInFiles"
-            @refresh-work="loadPreviewWork"
+            @zoom="onPreviewZoom" v-bind="metaPanelHandlers"
             @edit-actors="openActorEditor" @edit-meta="metaEditor = true" />
         <!-- 放大预览：自绘浮层（2026-11-27 Stage 4）。纯图片保持原样；已入库作品多一栏资料。 -->
         <WorkPreviewOverlay :show="previewOpen" :src="previewSrc" :name="previewFile?.name ?? ''"
@@ -434,14 +427,7 @@
             :burst-chain="burstChain" :burst-dir="burstDir" :step-seq="stepSeq"
             :keys-paused="keysPaused"
             @close="closePreview" @prev="stepPreview(-1, $event)" @next="stepPreview(1, $event)" @locate-grid="locateInGrid"
-            @zoom="onPreviewZoom" @open-actor="jumpToActor"
-            @click-tag="(v) => jumpToLibraryFilter({ tags: { values: [v], mode: 'all' } })"
-            @click-studio="(v) => jumpToLibraryFilter({ studios: [v] })"
-            @click-series="(v) => jumpToLibraryFilter({ series: [v] })"
-            @click-year="(v) => jumpToLibraryFilter({ years: [v] })"
-            @click-director="(v) => jumpToLibraryFilter({ directors: [v] })"
-            @locate-in-files="locateWorkLocationInFiles"
-            @refresh-work="loadPreviewWork"
+            @zoom="onPreviewZoom" v-bind="metaPanelHandlers"
             @edit-actors="openActorEditor" @edit-meta="metaEditor = true" />
         <!-- 清单 / 缓存 / 站点规则 2026-10-21 起是**独立页**（左轨切换），不再挂在这里。
              ⚠️ 别再往这个文件里塞页级弹窗 —— 判据见 docs/DESIGN-BILIBILI-2026-10-21.md： -->
@@ -506,7 +492,7 @@ import { usePreview } from './usePreview';
 import WorkPreviewOverlay from '@/components/WorkPreview/WorkPreviewOverlay.vue';
 import WorkDetailOverlay from '@/components/WorkPreview/WorkDetailOverlay.vue';
 import WorkEditModals from '@/components/WorkPreview/WorkEditModals.vue';
-import { resolveLocationTarget } from '@/components/WorkPreview/locationTarget';
+import { locateInFiles } from '@/components/WorkPreview/locationTarget';
 import { useWorkDetailSession } from '@/components/WorkPreview/useWorkDetailSession';
 import { serializeLibraryFilter } from '@/views/Library/filterState';
 import { fetchWorkByPath } from '@/api/library';
@@ -2664,16 +2650,32 @@ const jumpToLibraryFilter = (filter: LibraryFilterState) => {
     });
 };
 
-/** 位置行「定位」：关闭预览并在文件页定位该作品文件 */
+/** 位置行「定位」：关闭预览并在文件页定位该作品文件（判定与文案见 `locationTarget.ts`） */
 const locateWorkLocationInFiles = (loc: WorkLocationRow) => {
-    if (!loc.online) {
-        notify('info', '预览', `这块盘不在线，无法在文件页定位：${loc.path}`);
-        return;
-    }
-    const target = resolveLocationTarget(loc);
-    closePreview();
-    closeDetail();
-    void openHistory(target.path, target.focusKey);
+    locateInFiles(loc, {
+        scope: '预览',
+        notify,
+        beforeNavigate: () => {
+            closePreview();
+            closeDetail();
+        },
+        navigate: (target) => void openHistory(target.path, target.focusKey),
+    });
+};
+
+/**
+ * 两个浮层（详情 / 放大）共用同一组资料卡事件 —— 点标签/厂商/系列/年份/导演跳片库筛选。
+ * 之前 7 条 handler 在两个浮层各写一遍、逐字相同，改一处必忘另一处。
+ */
+const metaPanelHandlers = {
+    onOpenActor: jumpToActor,
+    onClickTag: (v: string) => jumpToLibraryFilter({ tags: { values: [v], mode: 'all' } }),
+    onClickStudio: (v: string) => jumpToLibraryFilter({ studios: [v] }),
+    onClickSeries: (v: string) => jumpToLibraryFilter({ series: [v] }),
+    onClickYear: (v: string) => jumpToLibraryFilter({ years: [v] }),
+    onClickDirector: (v: string) => jumpToLibraryFilter({ directors: [v] }),
+    onLocateInFiles: locateWorkLocationInFiles,
+    onRefreshWork: loadPreviewWork,
 };
 
 const {

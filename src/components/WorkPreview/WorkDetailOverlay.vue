@@ -53,15 +53,7 @@
                                  高度变化交给外层（`useSheetHeight` 量内层），两者一起看才像"换了一页" -->
                             <div :key="bodyKey" class="wd-info-body">
                                 <WorkMetaPanel :work="work" :loading="loading" :active-actor-id="activeActorId"
-                                    @open-actor="(id) => emit('open-actor', id)"
-                                    @click-tag="(v) => emit('click-tag', v)"
-                                    @click-studio="(v) => emit('click-studio', v)"
-                                    @click-series="(v) => emit('click-series', v)"
-                                    @click-year="(v) => emit('click-year', v)"
-                                    @click-director="(v) => emit('click-director', v)"
-                                    @locate-in-files="(loc) => emit('locate-in-files', loc)"
-                                    @refresh-work="emit('refresh-work')"
-                                    @edit-actors="emit('edit-actors')" @edit-meta="emit('edit-meta')" />
+                                    v-bind="metaBindings" />
                             </div>
                         </div>
                     </aside>
@@ -82,8 +74,9 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import type { WorkDetailRow, WorkLocationRow } from '@/api/library';
+import type { WorkDetailRow } from '@/api/library';
 import PreviewCapsuleBar from './PreviewCapsuleBar.vue';
+import { metaPanelBindings, type MetaPanelEmits } from './metaPanelBridge';
 import PreviewSpeedAura from './PreviewSpeedAura.vue';
 import WorkMetaPanel from './WorkMetaPanel.vue';
 import { useImagePan } from './useImagePan';
@@ -131,17 +124,10 @@ const emit = defineEmits<{
     next: [repeat?: boolean];
     'locate-grid': [];
     zoom: [number];
-    'open-actor': [string];
-    'click-tag': [string];
-    'click-studio': [string];
-    'click-series': [string];
-    'click-year': [string];
-    'click-director': [string];
-    'locate-in-files': [WorkLocationRow];
-    'refresh-work': [];
-    'edit-actors': [];
-    'edit-meta': [];
-}>();
+} & MetaPanelEmits>();
+
+/** `WorkMetaPanel` 的 10 条事件上抛映射只有一份，见 `metaPanelBridge.ts` */
+const metaBindings = metaPanelBindings(emit);
 
 const infoVisible = ref(true);
 /**
@@ -266,17 +252,17 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
 }
 
 /**
- * 开合：进场 220ms 淡入、退场 140ms 只淡出（退出永远比进入短）。
+ * 开合：进场 220ms 淡入；**退场不做淡出**（`v-if` 一撤就卸载）。
  *
- * ⚠️ 两个方向都用 `<transition>` 一套机制，**不要**再给 `.wd` 挂 `animation` 做进场：
- *    两套并存时，220ms 内按 Esc 关掉，正在跑的 animation 会压住 leave 的 transition ⇒ 直接"啪"一下消失。
- * ⚠️ 退场必须是 `<transition>`（元素延后 140ms 卸载），不能靠 CSS 自己淡到 0：
- *    `v-if` 一撤元素就没了，后面的 keyframes 根本没机会播 —— 那正是"关闭是瞬时的"的成因。
+ * ⚠️ 退场一旦给 opacity 过渡，整棵子树（含全屏 WebGL 氛围层）会参与交叉淡化，
+ *    过渡结束时合成层被重建 ⇒ 关闭瞬间整屏闪白一帧。主人 2026-12-08：
+ *    「我只要之前的效果」⇒ 恢复"关闭即消失"。
+ * ⚠️ 进场仍走 `<transition>`：不要再给 `.wd` 挂 `animation` 做进场 —— 两套机制并存时
+ *    220ms 内按 Esc，正在跑的 animation 会压住 leave，变成"啪"一下消失。
  */
 .wd-enter-active { transition: opacity 220ms var(--ff-ease-enter); }
-.wd-leave-active { transition: opacity 140ms ease-out; }
-.wd-enter-from,
-.wd-leave-to { opacity: 0; }
+.wd-leave-active { transition: none; }
+.wd-enter-from { opacity: 0; }
 
 .wd-layout {
     position: relative;

@@ -435,7 +435,7 @@ import { menuIcon } from '@/utils/dropdown';
 import { openInFiles } from '@/views/FileFinder/target';
 import WorkDetailOverlay from '@/components/WorkPreview/WorkDetailOverlay.vue';
 import WorkEditModals from '@/components/WorkPreview/WorkEditModals.vue';
-import { resolveLocationTarget } from '@/components/WorkPreview/locationTarget';
+import { locateInFiles } from '@/components/WorkPreview/locationTarget';
 import type { LibraryFilterState } from '../../../shared/contracts';
 import { useWorkDetailSession } from '@/components/WorkPreview/useWorkDetailSession';
 import { useBurstStep } from '@/components/WorkPreview/useBurstStep';
@@ -644,13 +644,12 @@ function emitLibraryFilter(filter: LibraryFilterState) {
 function locateLocationFromPreview(loc: WorkLocationRow) {
     const workKey = previewItem.value?.workKey ?? previewWork.value?.workKey;
     if (!workKey) return;
-    if (!loc.online) {
-        notify('info', '预览', `这块盘不在线，无法在文件页定位：${loc.path}`);
-        return;
-    }
-    const target = resolveLocationTarget(loc);
-    closeWorkDetail();
-    emit('locate-in-files', { workKey, path: target.path, focusKey: target.focusKey });
+    locateInFiles(loc, {
+        scope: '预览',
+        notify,
+        beforeNavigate: closeWorkDetail,
+        navigate: (target) => emit('locate-in-files', { workKey, path: target.path, focusKey: target.focusKey }),
+    });
 }
 
 /** 大头像三态：真图 → 已跳过的内置占位图 → 首字 */

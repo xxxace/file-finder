@@ -166,7 +166,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { NIcon, NSwitch } from 'naive-ui';
 import { ChevronForwardOutline } from '@vicons/ionicons5';
 import type {
@@ -180,6 +180,9 @@ import FilterDimensionOverlay, { type AnchorRect } from './FilterDimensionOverla
 import FilterSection from './FilterSection.vue';
 import RangeField from './RangeField.vue';
 import {
+    RANGE_META,
+    TEXT_DIM_META,
+    TEXT_DIMS,
     countActiveDimensions,
     isFilterActive,
     readMode,
@@ -235,17 +238,20 @@ const emit = defineEmits<{
 const MODE_TIP = '组内逻辑：全部 = 同时具备（AND）；任一 = 满足其一（OR）';
 const MAX_SIDEBAR_CHIPS = 8;
 
-const RANGE_DIMS: Array<{ dim: BodyRangeKey; label: string }> = [
-    { dim: 'heightCm', label: '身高' },
-    { dim: 'bustCm', label: '胸围' },
-    { dim: 'waistCm', label: '腰围' },
-    { dim: 'hipCm', label: '臀围' },
-];
+/** 文本维度在侧栏的排版差异（标题与胶囊分组名统一取 filterState 的 TEXT_DIM_META） */
+const TEXT_DIM_UI: Record<TextFilterGroup, { columns: 2 | 3; placeholder: string; searchableAt: number }> = {
+    years: { columns: 3, placeholder: '搜索年份…', searchableAt: 15 },
+    studios: { columns: 2, placeholder: '搜索厂商名称…', searchableAt: 0 },
+    series: { columns: 2, placeholder: '搜索系列名称…', searchableAt: 0 },
+    directors: { columns: 2, placeholder: '搜索导演名称…', searchableAt: 0 },
+};
 
 const sidebarRef = ref<HTMLElement | null>(null);
 const activeDim = ref<DimensionKey | null>(null);
 const overlayQuery = ref('');
 const anchorRect = ref<AnchorRect | null>(null);
+/** 当前打开浮层的那一行 —— 窗口缩放后靠它重新量锚点（浮层是 fixed，不会自己跟着动） */
+const activeRowEl = ref<HTMLElement | null>(null);
 
 watch(() => props.collapsed, (isCollapsed) => {
     if (isCollapsed) closeOverlay();
@@ -305,10 +311,6 @@ const actorFilteredRows = computed<FilterListOption[]>(() => {
     }));
 });
 
-const yearAllRows = computed(() => rowsOf(props.facets.years, ''));
-const studioAllRows = computed(() => rowsOf(props.facets.studios, ''));
-const seriesAllRows = computed(() => rowsOf(props.facets.series, ''));
-const directorAllRows = computed(() => rowsOf(props.facets.directors, ''));
 const cupAllRows = computed<FilterListOption[]>(() =>
     props.facets.cups.map((c) => ({ value: c.value, label: `${c.value} 罩杯`, count: c.count })),
 );
@@ -366,68 +368,24 @@ const workDimensions = computed<DimensionConfig[]>(() => {
             filteredOptions: actorFilteredRows.value,
         });
     }
-    if (props.facets.years.length) {
-        const selected = props.filter.years ?? [];
+    for (const key of TEXT_DIMS) {
+        const list = props.facets[key];
+        if (!list.length) continue;
+        const ui = TEXT_DIM_UI[key];
+        const selected = props.filter[key] ?? [];
+        const allRows = rowsOf(list, '');
         dims.push({
-            key: 'years',
-            title: '年份',
-            totalCount: props.facets.years.length,
+            key,
+            title: TEXT_DIM_META[key].label,
+            totalCount: list.length,
             selected,
             selectedItems: itemsOf(selected),
             supportsMode: false,
-            searchable: props.facets.years.length > 15,
-            placeholder: '搜索年份…',
-            columns: 3,
-            allOptions: yearAllRows.value,
-            filteredOptions: activeDim.value === 'years' ? rowsOf(props.facets.years, overlayQuery.value) : yearAllRows.value,
-        });
-    }
-    if (props.facets.studios.length) {
-        const selected = props.filter.studios ?? [];
-        dims.push({
-            key: 'studios',
-            title: '厂商',
-            totalCount: props.facets.studios.length,
-            selected,
-            selectedItems: itemsOf(selected),
-            supportsMode: false,
-            searchable: true,
-            placeholder: '搜索厂商名称…',
-            columns: 2,
-            allOptions: studioAllRows.value,
-            filteredOptions: activeDim.value === 'studios' ? rowsOf(props.facets.studios, overlayQuery.value) : studioAllRows.value,
-        });
-    }
-    if (props.facets.series.length) {
-        const selected = props.filter.series ?? [];
-        dims.push({
-            key: 'series',
-            title: '系列',
-            totalCount: props.facets.series.length,
-            selected,
-            selectedItems: itemsOf(selected),
-            supportsMode: false,
-            searchable: true,
-            placeholder: '搜索系列名称…',
-            columns: 2,
-            allOptions: seriesAllRows.value,
-            filteredOptions: activeDim.value === 'series' ? rowsOf(props.facets.series, overlayQuery.value) : seriesAllRows.value,
-        });
-    }
-    if (props.facets.directors.length) {
-        const selected = props.filter.directors ?? [];
-        dims.push({
-            key: 'directors',
-            title: '导演',
-            totalCount: props.facets.directors.length,
-            selected,
-            selectedItems: itemsOf(selected),
-            supportsMode: false,
-            searchable: true,
-            placeholder: '搜索导演名称…',
-            columns: 2,
-            allOptions: directorAllRows.value,
-            filteredOptions: activeDim.value === 'directors' ? rowsOf(props.facets.directors, overlayQuery.value) : directorAllRows.value,
+            searchable: list.length > ui.searchableAt,
+            placeholder: ui.placeholder,
+            columns: ui.columns,
+            allOptions: allRows,
+            filteredOptions: activeDim.value === key ? rowsOf(list, overlayQuery.value) : allRows,
         });
     }
     return dims;
@@ -467,26 +425,43 @@ const currentOverlay = computed(() => {
     };
 });
 
+/** 锚点几何只在这里算一次 —— 打开时与窗口缩放时共用 */
+function measureAnchor(rowEl: HTMLElement): AnchorRect {
+    const sideRect = sidebarRef.value?.getBoundingClientRect();
+    const rowRect = rowEl.getBoundingClientRect();
+    return {
+        top: rowRect.top,
+        bottom: rowRect.bottom,
+        right: sideRect ? sideRect.right : rowRect.right,
+    };
+}
+
 function openDimension(key: DimensionKey, event: MouseEvent) {
     if (activeDim.value === key) {
         closeOverlay();
         return;
     }
-    const sideRect = sidebarRef.value?.getBoundingClientRect();
-    const rowRect = (event.currentTarget as HTMLElement).getBoundingClientRect();
-    anchorRect.value = {
-        top: rowRect.top,
-        bottom: rowRect.bottom,
-        right: sideRect ? sideRect.right : rowRect.right,
-    };
+    const rowEl = event.currentTarget as HTMLElement;
+    activeRowEl.value = rowEl;
+    anchorRect.value = measureAnchor(rowEl);
     overlayQuery.value = '';
     activeDim.value = key;
 }
 
 function closeOverlay() {
     activeDim.value = null;
+    activeRowEl.value = null;
     overlayQuery.value = '';
 }
+
+/** 浮层是 `position: fixed` 且按像素定位 ⇒ 窗口变化后必须重新量，否则停在旧位置被裁 */
+function onViewportResize() {
+    if (!activeDim.value || !activeRowEl.value) return;
+    anchorRect.value = measureAnchor(activeRowEl.value);
+}
+
+onMounted(() => window.addEventListener('resize', onViewportResize));
+onBeforeUnmount(() => window.removeEventListener('resize', onViewportResize));
 
 function onApplyOverlay(payload: { values: string[]; mode?: FilterMatchMode }) {
     const key = activeDim.value;
@@ -502,7 +477,7 @@ function onApplyOverlay(payload: { values: string[]; mode?: FilterMatchMode }) {
 }
 
 const rangeDims = computed(() =>
-    RANGE_DIMS.filter((d) => {
+    RANGE_META.filter((d) => {
         const b = props.facets.ranges[d.dim];
         return b.min !== null || b.max !== null;
     }),

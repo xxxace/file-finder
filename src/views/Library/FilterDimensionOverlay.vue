@@ -163,6 +163,7 @@ import { NIcon } from 'naive-ui';
 import { CheckmarkOutline, CloseCircleOutline, CloseOutline, SearchOutline } from '@vicons/ionicons5';
 import type { FilterMatchMode } from '../../../shared/contracts';
 import type { FilterListOption } from './filterState';
+import { clamp } from '@/utils/math';
 
 export interface AnchorRect {
     top: number;
@@ -272,7 +273,7 @@ const panelStyle = computed(() => {
     if (!anchor) return {};
     const left = anchor.right + 10;
     const maxTop = Math.max(HEADER_SAFE_TOP, window.innerHeight - PANEL_EST_HEIGHT - VIEWPORT_PAD);
-    const top = Math.min(Math.max(HEADER_SAFE_TOP, anchor.top - 12), maxTop);
+    const top = clamp(anchor.top - 12, HEADER_SAFE_TOP, maxTop);
     const maxWidth = Math.max(300, window.innerWidth - left - 16);
     const maxHeight = Math.max(260, window.innerHeight - top - VIEWPORT_PAD);
     return {

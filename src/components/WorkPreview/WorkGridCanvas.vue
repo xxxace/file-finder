@@ -193,7 +193,7 @@ import { useGridCursor } from '@/hooks/useGridCursor';
 import useNotify from '@/hooks/useNotify';
 import { useProgressiveList } from '@/hooks/useProgressiveList';
 import { previewUrl, thumbUrl } from '@/utils/thumb';
-import { resolveLocationTarget } from './locationTarget';
+import { locateInFiles } from './locationTarget';
 
 export interface WorkGridItem {
     workKey: string;
@@ -435,12 +435,11 @@ function forwardMetaClick(event: MetaClickEvent, value: string) {
 }
 
 function emitLocateLocation(workKey: string, loc: WorkLocationRow) {
-    if (!loc.online) {
-        notify('info', '片库', `所在磁盘当前不在线，无法在文件页定位：${loc.path}`);
-        return;
-    }
-    const target = resolveLocationTarget(loc);
-    emit('locate-in-files', { workKey, path: target.path, focusKey: target.focusKey });
+    locateInFiles(loc, {
+        scope: '片库',
+        notify,
+        navigate: (target) => emit('locate-in-files', { workKey, path: target.path, focusKey: target.focusKey }),
+    });
 }
 
 function locateLocationInFiles(loc: WorkLocationRow) {

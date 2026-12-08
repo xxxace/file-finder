@@ -39,15 +39,7 @@
                     <div ref="sheetInner" class="wp-meta-inner">
                         <div :key="bodyKey" class="wp-meta-body">
                             <WorkMetaPanel :work="work" :loading="loading" :active-actor-id="activeActorId"
-                                @open-actor="openActor"
-                                @click-tag="(v) => emit('click-tag', v)"
-                                @click-studio="(v) => emit('click-studio', v)"
-                                @click-series="(v) => emit('click-series', v)"
-                                @click-year="(v) => emit('click-year', v)"
-                                @click-director="(v) => emit('click-director', v)"
-                                @locate-in-files="(loc) => emit('locate-in-files', loc)"
-                                @refresh-work="emit('refresh-work')"
-                                @edit-actors="emit('edit-actors')" @edit-meta="emit('edit-meta')" />
+                                v-bind="metaBindings" />
                         </div>
                     </div>
                 </aside>
@@ -63,8 +55,9 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
-import type { WorkDetailRow, WorkLocationRow } from '@/api/library';
+import type { WorkDetailRow } from '@/api/library';
 import PreviewCapsuleBar from './PreviewCapsuleBar.vue';
+import { metaPanelBindings, type MetaPanelEmits } from './metaPanelBridge';
 import PreviewSpeedAura from './PreviewSpeedAura.vue';
 import WorkMetaPanel from './WorkMetaPanel.vue';
 import { useImagePan } from './useImagePan';
@@ -122,17 +115,10 @@ const emit = defineEmits<{
     next: [repeat?: boolean];
     'locate-grid': [];
     zoom: [number];
-    'open-actor': [string];
-    'click-tag': [string];
-    'click-studio': [string];
-    'click-series': [string];
-    'click-year': [string];
-    'click-director': [string];
-    'locate-in-files': [WorkLocationRow];
-    'refresh-work': [];
-    'edit-actors': [];
-    'edit-meta': [];
-}>();
+} & MetaPanelEmits>();
+
+/** 本层"点演员先关自己"是既有行为，用 overrides 保留；其余 9 条走共用映射 */
+const metaBindings = metaPanelBindings(emit, { onOpenActor: openActor });
 
 const close = () => emit('close');
 
@@ -214,12 +200,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     transition: padding-bottom 200ms var(--ff-ease-enter) 40ms;
 }
 
-/* 开合与详情浮层同一套（同一件事只有一条路径）：进场 220ms、退场 140ms 只淡出。
-   为什么不能靠 animation 做退场：`v-if` 一撤元素就没了，keyframes 没机会播 ⇒ 关闭是瞬时的。 */
+/* 开合与详情浮层同一套（同一件事只有一条路径）：进场 220ms 淡入，**退场不做淡出**。
+   为什么：给整棵子树（含 WebGL 氛围层）做 opacity 过渡，过渡结束时合成层重建会闪白一帧。
+   细节与裁决见 `WorkDetailOverlay.vue` 同名样式块。 */
 .wp-enter-active { transition: opacity 220ms var(--ff-ease-enter); }
-.wp-leave-active { transition: opacity 140ms ease-out; }
-.wp-enter-from,
-.wp-leave-to { opacity: 0; }
+.wp-leave-active { transition: none; }
+.wp-enter-from { opacity: 0; }
 
 .wp-stage {
     position: relative;   /* 离场的那张要 absolute 叠在原位 */
