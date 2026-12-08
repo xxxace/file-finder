@@ -21,12 +21,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, h } from 'vue';
+import { computed } from 'vue';
 import type { Component } from 'vue';
 import { NButton, NDropdown, NIcon } from 'naive-ui';
 import type { DropdownMenuProps, DropdownOption } from 'naive-ui';
 import { DensityNormal24, DensityTight24, DensityWide24 } from '@/components/icons/grid';
 import { playSfx } from '@/utils/sfx';
+import { menuIcon } from '@/utils/dropdown';
 import { DENSITY_OPTIONS, DEFAULT_DENSITY, labelOf } from './density';
 import type { Density } from './density';
 
@@ -77,7 +78,7 @@ const options = computed<DropdownOption[]>(() =>
     DENSITY_OPTIONS.map(o => ({
         key: o.key,
         label: `${o.key === props.modelValue ? '✓ ' : ''}${o.label} · ${o.cols} 列`,
-        icon: () => h(NIcon, { size: 16 }, { default: () => h(DENSITY_ICON[o.key]) }),
+        icon: menuIcon(DENSITY_ICON[o.key]),
     })),
 );
 

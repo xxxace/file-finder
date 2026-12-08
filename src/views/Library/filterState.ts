@@ -136,25 +136,34 @@ export function setTextFilter(
 }
 
 /**
+ * 生效的**维度**数（不含关键词 `q` / 拼音演员 —— 那是顶栏搜索带进来的条件，不是侧栏维度）。
+ *
+ * ⚠️ 侧栏「N 项生效」与 `isFilterActive` 共用这一份枚举：新增维度只改这里。
+ *    两处各写一遍的后果是"一处记得加、一处忘"，而这两处一个决定按钮亮不亮、
+ *    一个决定标题上的数字 —— 漂了之后没人能一眼看出哪个才是对的。
+ */
+export function countActiveDimensions(filter: LibraryFilterState): number {
+    const body = filter.actorBody;
+    let n = 0;
+    if (filter.tags?.values.length) n++;
+    if (filter.actors?.values.length) n++;
+    if (filter.years?.length) n++;
+    if (filter.studios?.length) n++;
+    if (filter.series?.length) n++;
+    if (filter.directors?.length) n++;
+    if (body?.cups?.length) n++;
+    if (RANGE_KEYS.some((key) => body !== undefined && body[key] !== undefined && !rangeIsEmpty(body[key]))) n++;
+    if (filter.onlineOnly) n++;
+    if (filter.missingActorsOnly) n++;
+    return n;
+}
+
+/**
  * 是否"有条件生效"。`q` / `pinyinActorIds` 也算 —— 重置按钮要能清掉顶栏搜索带进来的条件，
  * 只数侧栏自己的维度会让按钮在"只有关键词"时表现为不可点。
  */
 export function isFilterActive(filter: LibraryFilterState): boolean {
-    const body = filter.actorBody;
-    return Boolean(
-        filter.q?.trim()
-        || filter.pinyinActorIds?.length
-        || filter.tags?.values.length
-        || filter.actors?.values.length
-        || filter.years?.length
-        || filter.studios?.length
-        || filter.series?.length
-        || filter.directors?.length
-        || body?.cups?.length
-        || RANGE_KEYS.some((key) => body !== undefined && body[key] !== undefined && !rangeIsEmpty(body[key]))
-        || filter.onlineOnly
-        || filter.missingActorsOnly,
-    );
+    return Boolean(filter.q?.trim() || filter.pinyinActorIds?.length) || countActiveDimensions(filter) > 0;
 }
 
 export function toggleFlag(

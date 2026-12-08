@@ -416,7 +416,7 @@
 <script setup lang="ts">
 import SearchBox from './SearchBox.vue';
 import EmptyState from '@/components/EmptyState.vue';
-import { computed, h, nextTick, onActivated, onBeforeUnmount, onDeactivated, ref, watch, type Component } from 'vue';
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ipcRenderer, webUtils } from 'electron';
 import { NButton, NDropdown, NIcon, NInput, NModal, NPopconfirm } from 'naive-ui';
@@ -431,6 +431,7 @@ import { useGridCursor } from '@/hooks/useGridCursor';
 import useProgressiveList from '@/hooks/useProgressiveList';
 import { previewUrl, thumbUrl } from '@/utils/thumb';
 import { normalizeActorName } from '@/utils/actorName';
+import { menuIcon } from '@/utils/dropdown';
 import { openInFiles } from '@/views/FileFinder/target';
 import WorkDetailOverlay from '@/components/WorkPreview/WorkDetailOverlay.vue';
 import WorkEditModals from '@/components/WorkPreview/WorkEditModals.vue';
@@ -658,8 +659,6 @@ const faceUrl = computed(() => (actor.value ? actorFaceUrl(actor.value) : null))
 /** 编辑模式：默认只读 —— 移除别名 / 拆出 / 删除这些破坏性动作藏在里面。
  *  判据（2026-11-30 主人要求）：进这个页面是**看人**，不是来改数据的。 */
 const editing = ref(false);
-
-const menuIcon = (comp: Component) => () => h(NIcon, { size: 16 }, { default: () => h(comp) });
 
 /** 资料编辑弹窗（编辑当前这位；新建走演员页头部的 ＋） */
 const profileEditor = ref(false);

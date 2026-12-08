@@ -394,7 +394,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, h, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch, type Component } from 'vue';
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch, type Component } from 'vue';
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
 import { NDrawer, NDrawerContent, NDropdown, NIcon, type DropdownOption } from 'naive-ui';
 import {
@@ -422,6 +422,7 @@ import WorkMetaEditModal from '@/components/WorkPreview/WorkMetaEditModal.vue';
 import useNotify from '@/hooks/useNotify';
 import useProgressiveList from '@/hooks/useProgressiveList';
 import { thumbUrl } from '@/utils/thumb';
+import { menuIcon } from '@/utils/dropdown';
 import ActorAliasModal from '@/views/Actors/ActorAliasModal.vue';
 import ActorEditModal from '@/views/Actors/ActorEditModal.vue';
 import ActorProfileView from '@/views/Actors/ActorProfileView.vue';
@@ -528,8 +529,6 @@ const tabModel = computed<string>({
         void refreshCurrentTab().then(() => globalHistory.markShown('library'));
     },
 });
-
-const menuIcon = (comp: Component) => () => h(NIcon, { size: 16 }, { default: () => h(comp) });
 
 const SORT_DEFS: ReadonlyArray<{ label: string; key: LibrarySortMode; icon: Component }> = [
     { label: '发行日最新', key: 'release_desc', icon: CalendarOutline },

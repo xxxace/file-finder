@@ -180,6 +180,7 @@ import FilterDimensionOverlay, { type AnchorRect } from './FilterDimensionOverla
 import FilterSection from './FilterSection.vue';
 import RangeField from './RangeField.vue';
 import {
+    countActiveDimensions,
     isFilterActive,
     readMode,
     setCupsFilter,
@@ -521,23 +522,8 @@ const rangeNote = computed(() =>
         .join(' · '),
 );
 
-const activeDimCount = computed(() => {
-    let n = 0;
-    if (props.filter.onlineOnly) n++;
-    if (props.filter.missingActorsOnly) n++;
-    if (props.filter.tags?.values.length) n++;
-    if (props.filter.actors?.values.length) n++;
-    if (props.filter.years?.length) n++;
-    if (props.filter.studios?.length) n++;
-    if (props.filter.series?.length) n++;
-    if (props.filter.directors?.length) n++;
-    if (props.filter.actorBody?.cups?.length) n++;
-    if (rangeDims.value.some((d) => {
-        const r = props.filter.actorBody?.[d.dim];
-        return r && (r.min !== undefined || r.max !== undefined);
-    })) n++;
-    return n;
-});
+/** 标题上的「N 项生效」—— 与重置按钮的可用态共用 `filterState` 那一份枚举，别在这里重数 */
+const activeDimCount = computed(() => countActiveDimensions(props.filter));
 
 const onReset = () => {
     closeOverlay();

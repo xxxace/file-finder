@@ -532,6 +532,7 @@ import { MoreVertical28Filled } from '@/components/icons/fluent';
 import { FlatCards24 } from '@/components/icons/grid';
 import { playSfx } from '@/utils/sfx';
 import { RENDER_VIDEO_EXT_RE } from '@/utils/videoExt';
+import { menuIcon } from '@/utils/dropdown';
 import { NButton, NCheckbox, NInput, NIcon, NImage, NTag, NPopover, NSpin, NDropdown, NModal } from 'naive-ui';
 import FolderSelector from '@/components/FolderSelector/index.vue';
 import ScanGlow from './ScanGlow.vue';
@@ -2336,10 +2337,9 @@ const moreOptions = computed(() => DIR_ACTIONS.map((a) => ({
     label: a.label(),
     key: a.key,
     disabled: a.disabled(),
-    /* ⚠️ 必须包成 render 函数：naive 用 `render(rawNode.icon)` 渲染前缀，
-       直接给组件对象会被 `normalizeVNode` 当成文本 ⇒ 一项图标都不显示（本下拉曾经如此）。
-       16px 与右键菜单的 `<n-icon :size="16">` 同尺寸 —— 这批动作两边是同一组图标。 */
-    icon: () => h(NIcon, { size: 16 }, { default: () => h(a.icon) }),
+    /* naive 只认 render 函数：直接给组件对象会被 `normalizeVNode` 当成文本，一项图标都不显示。
+       统一走 `menuIcon`（16px，与右键菜单同一尺寸）—— 判据见 `@/utils/dropdown`。 */
+    icon: menuIcon(a.icon),
 })));
 
 /** 右键菜单的目录工具组：label/disabled 求值成普通值供模板渲染 */

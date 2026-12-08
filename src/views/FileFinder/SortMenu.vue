@@ -10,7 +10,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, h } from 'vue';
+import { computed } from 'vue';
 import type { Component } from 'vue';
 import { NButton, NDropdown, NIcon } from 'naive-ui';
 import type { DropdownMenuProps, DropdownOption } from 'naive-ui';
@@ -24,6 +24,7 @@ import {
     SortSizeDesc24,
 } from '@/components/icons/sort';
 import { playSfx } from '@/utils/sfx';
+import { menuIcon } from '@/utils/dropdown';
 
 export type SortMode =
     | 'default'
@@ -79,7 +80,7 @@ const options = computed<DropdownOption[]>(() =>
         key: item.key,
         label: `${item.key === props.modelValue ? '✓ ' : ''}${item.label}`,
         // 16px：与右键菜单、文件页「更多」下拉同一尺寸（同一类动作图标）
-        icon: () => h(NIcon, { size: 16 }, { default: () => h(item.icon) }),
+        icon: menuIcon(item.icon),
     })),
 );
 
