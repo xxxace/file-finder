@@ -261,7 +261,7 @@
                         ref="workGridRef"
                         :items="filteredWorks"
                         :get-key="(w) => w.workKey"
-                        :min-col-width="360"
+                        :min-col-width="380"
                         :row-height="WORK_CARD_HEIGHT"
                         :gap-x="12"
                         :gap-y="12"
@@ -574,7 +574,19 @@ const filteredWorks = computed<ActorWorkRow[]>(() => {
     return works.filter((w) => w.workKey.toLowerCase().includes(q) || (w.title ?? '').toLowerCase().includes(q));
 });
 
-const WORK_CARD_HEIGHT = 124;
+const WORK_CARD_HEIGHT = 144;
+
+/** 光标 key → 索引反查表。方向键每次都要反查，缺表就退化成 findIndex 线性扫描，
+ *  开销直接压在滚动动画帧里（片库/文件视图同一套做法）。 */
+const workIndexByKey = computed(() => {
+    const map = new Map<string, number>();
+    const list = filteredWorks.value;
+    for (let i = 0; i < list.length; i++) {
+        const item = list[i];
+        if (item) map.set(item.workKey, i);
+    }
+    return map;
+});
 
 const worksDataVersion = computed(() => {
     const first = filteredWorks.value[0];
@@ -615,6 +627,7 @@ const {
     fileList: filteredWorks,
     keyOf: (w) => w.workKey,
     gridRef: workGridRef,
+    indexOfKey: (k) => workIndexByKey.value.get(k) ?? -1,
     edgeAlign: false,
     isPreviewOpen: () => previewVisible.value || keysPaused.value,
     isActive: () => pageActive.value
@@ -1745,7 +1758,7 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
 }
 
 .sk-hero { height: 168px; }
-.sk-works { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: var(--ff-sp-3); }
+.sk-works { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: var(--ff-sp-3); }
 .sk-work-card { pointer-events: none; }
 .sk-static {
     display: block;
@@ -2276,20 +2289,22 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
 
 .work-card {
     position: relative;
-    height: 124px;
+    height: 144px;
     box-sizing: border-box;
     display: flex;
+    align-items: stretch;
     gap: var(--ff-sp-3);
-    padding: var(--ff-sp-2);
-    border-radius: var(--ff-radius-card);
-    background: var(--ff-panel);
+    padding: var(--ff-sp-3);
+    border-radius: var(--ff-r-card);
+    background: var(--ff-glass-bg);
+    box-shadow: var(--ff-glass-shadow);
     contain: layout style;
-    transition: opacity 0.12s ease, transform 60ms ease-out, box-shadow 60ms ease-out;
+    transition: opacity 0.12s ease, transform 160ms var(--ff-ease-move), box-shadow 160ms var(--ff-ease-move);
 
     &:hover {
         will-change: transform;
-        transform: translateY(-1px);
-        box-shadow: var(--ff-shadow-1);
+        transform: translateY(-2px);
+        box-shadow: var(--ff-shadow-1), inset 0 0 0 1px var(--ff-highlight-line);
     }
 
     &[data-cursor] {
@@ -2317,11 +2332,7 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
 .profile-body.is-scrolling .work-card:hover {
     will-change: auto;
     transform: none;
-    box-shadow: none;
-}
-
-.profile-body.is-scrolling .work-card:hover::after {
-    box-shadow: inset 0 0 0 1px var(--ff-card-outline);
+    box-shadow: var(--ff-glass-shadow);
 }
 
 .profile-body.is-locating .work-card:not([data-cursor]) {
@@ -2333,7 +2344,6 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
 }
 
 /* 描边环：盖在环境底与内容之上，圆角跟卡片一致（pointer-events 关掉，别抢点击） */
-.work-card::after,
 .hero::after {
     content: '';
     position: absolute;
@@ -2345,10 +2355,6 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     transition: box-shadow 160ms var(--ff-ease-move);
 }
 
-.work-card:hover::after {
-    box-shadow: inset 0 0 0 1px var(--ff-highlight-line);
-}
-
 .work-cover,
 .work-info {
     position: relative;
@@ -2356,15 +2362,17 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
 }
 
 .work-cover {
-    flex: 0 0 156px;
-    height: 98px;
-    align-self: center;
+    flex: 0 0 auto;
+    height: 100%;
+    aspect-ratio: var(--ff-cover-ratio);
     padding: 0;
     border: 0;
     border-radius: var(--ff-r-ctl);
     overflow: hidden;
-    contain: strict;
+    contain: layout style paint;
     background: var(--ff-raised);
+    outline: 1px solid var(--ff-card-outline);
+    outline-offset: -1px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -2412,16 +2420,23 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     opacity: 0.6;
 }
 
+/* 底是 45% 黑，白字可读性不依赖模糊（模糊只抹细节、不改平均亮度）。
+   ⚠️ 不要改回 `backdrop-filter: var(--ff-badge-blur)`：一屏常驻几十个角标，滚动每帧全部
+   重采样背景 ⇒ 拖影；也**不要**在滚动期动态摘掉 —— 跨帧切模糊会闪。 */
 .date-badge {
     position: absolute;
     left: 6px;
     bottom: 6px;
-    padding: 1px 6px;
-    border-radius: var(--ff-r-pill);
+    height: 18px;
+    line-height: 18px;
+    padding: 0 6px;
+    border-radius: calc(18px * 0.42);
     background: var(--ff-badge-bg);
+    box-shadow: var(--ff-badge-shadow);
     color: var(--ff-on-highlight);
-    font-size: 10px;
+    font-size: var(--ff-fs-eyebrow);
     font-variant-numeric: tabular-nums;
+    pointer-events: none;
     animation: pf-detail-in 160ms ease-out;
 }
 
@@ -2430,19 +2445,19 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     min-width: 0;
     height: 100%;
     box-sizing: border-box;
-    padding: 2px 4px 2px 0;
+    padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 4px;
     overflow: hidden;
     contain: layout style paint;
 }
 
 .work-code-row {
+    flex: 0 0 auto;
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    gap: var(--ff-sp-2);
 }
 
 .code-text {
@@ -2452,25 +2467,27 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     white-space: nowrap;
     font-size: var(--ff-fs-title);
     font-weight: 600;
-    line-height: 1.25;
+    line-height: 1.15;
     color: var(--ff-text-1);
 }
 
 .off-pill {
     flex-shrink: 0;
-    padding: 1px 6px;
+    padding: 2px 7px;
     border-radius: 999px;
-    /* 10px 小字 + 暗色近底色 = 读不出来，所以跟类型标签共用同一组 token（2026-11-29） */
-    background: var(--ff-tag-bg);
-    color: var(--ff-tag-text);
-    font-size: 10px;
+    background: var(--ff-tag-glass-bg);
+    box-shadow: inset 0 0 0 1px var(--ff-tag-glass-line);
+    color: var(--ff-text-1);
+    font-size: var(--ff-fs-eyebrow);
+    line-height: 1.1;
 }
 
 .work-title {
-    margin: 0;
+    margin: 4px 0 0;
     font-size: var(--ff-fs-meta);
     font-weight: 400;
     line-height: 1.4;
+    max-height: 34px;
     color: var(--ff-text-2);
     display: -webkit-box;
     -webkit-line-clamp: 2;
@@ -2483,7 +2500,7 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     margin-top: auto;
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--ff-sp-1);
     animation: pf-detail-in 160ms ease-out;
 }
 
@@ -2492,7 +2509,7 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     margin-top: auto;
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--ff-sp-1);
 
     span {
         width: 28px;
@@ -2526,26 +2543,25 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
 .acts-spacer { flex: 1 1 auto; }
 
 .act-ico {
-    width: 28px;
-    height: 28px;
+    width: var(--ff-h-ctl);
+    height: var(--ff-h-ctl);
     padding: 0;
     border: 0;
-    border-radius: var(--ff-radius-ctl);
-    /* ⚠️ 底不能再用 `--ff-raised`：它压在 `--ff-panel` 的卡片上只差 5 级，
-       深色下四颗按钮和卡面糊成一片（主人 2026-11-30："静态背景色太浅，没有对比"）。
-       小面积块压在不透明面板上 ⇒ 用 `--ff-field`（`--ff-tag-bg` 的同一个值，
-       判据就是"靠和所在面的明度差定界"，不是靠描边）。 */
-    background: var(--ff-field);
+    border-radius: var(--ff-r-ctl);
+    /* 玻璃卡内的小按钮采用相对薄涂 + 发丝边，与演员卡 / 片库主页视觉统一 */
+    background: var(--ff-tag-glass-bg);
+    box-shadow: inset 0 0 0 1px var(--ff-tag-glass-line);
     color: var(--ff-text-1);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    transition: background-color 140ms var(--ff-ease-move), transform 140ms var(--ff-ease-enter);
+    transition: background-color 140ms var(--ff-ease-move), box-shadow 140ms var(--ff-ease-move), transform 140ms var(--ff-ease-enter);
 
-    /* 底已经是 `--ff-field` ⇒ 悬停只能再离一档，用 `--ff-ctl-on`
-       （深色下 `--ff-ctl-hover` == `--ff-field` 同一个 #313131，悬停等于没反应） */
-    &:hover { background: var(--ff-ctl-on); }
+    &:hover {
+        background: var(--ff-ctl-on);
+        box-shadow: inset 0 0 0 1px var(--ff-line-strong);
+    }
     &:active { transform: scale(0.94); }
 
     /* 删除：只染图标和悬停底，**不涂整块红**（一块红在卡片里比内容还响） */

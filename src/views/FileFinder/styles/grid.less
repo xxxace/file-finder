@@ -425,12 +425,29 @@
     }
 }
 
-.image-box.is-scrolling .image-box-item,
-.image-box.is-scrolling .image-box-item .card-img,
-.image-box.is-scrolling .image-box-item .card-avatar {
+/* 滚动期间只掐掉**光标卡**的过渡。
+   ⚠️ 不要写成"整片 item 都 transition: none"：滚动态 class 挂在祖先上，撤除时浏览器
+   要对整棵宿主子树重算样式（38 卡 × 10~12 个节点 ≈ 400+ 元素，外加 76 处过渡表重建），
+   而这一刻正好是"视觉刚停下"的那一帧 —— 就是收尾那一下卡顿。
+   ⚠️ 也**不要**给 `.card-img` / `.card-avatar` 单独写 pointer-events: none：
+   `pointer-events: none` 会让整个子树不参与命中测试，父级一行就够；多写两条等于
+   在 class 切换时多算 76 个元素，白付。
+   ⚠️ 尤其别关 `.card-img` 的 transition：封面「加载完才淡入」是靠它跑的，
+   关掉之后图片会在滚动期间硬切、停下才补淡入，看起来就是"某一处忽然出现"。 */
+.image-box.is-scrolling .image-box-item {
     pointer-events: none;
+}
+
+.image-box.is-scrolling .image-box-item[data-cursor],
+.image-box.is-scrolling .image-box-item[data-cursor] .card-cover {
     transition: none;
 }
+
+/* ⚠️ 滚动态**不要**把 `[data-cursor]` 的 transform 抹成 none（2026-12-09 试过，已撤回）：
+   滚动态本来就用 `transition: none` 让光标迁移瞬间到位 —— 这是正确行为，位置先落定再滑。
+   抹成 1.0 的后果是：滚完 110ms 撤 class 时，还要用 0.18s 把 1.012 长回去，
+   等于每次按键额外多一次"停稳之后再鼓一下"的余震 —— 静止画面里这点变化最显眼，
+   比首帧那 2.6px 明显得多。位置归位置，尺寸归尺寸，别让尺寸在滚动前后各变一次。 */
 
 .image-box.is-scrolling .image-box-item:hover .card-img {
     transform: none;

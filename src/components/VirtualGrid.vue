@@ -1,7 +1,7 @@
 <template>
     <div
         ref="innerHostRef"
-        :class="externalScrollHost ? ['vg-embedded', hostClass] : ['vg-host', hostClass]"
+        :class="externalScrollHost ? ['vg-embedded', hostClass] : ['vg-host', hostClass, { 'is-snap': snapRows }]"
         :style="hostStyle"
         v-bind="$attrs"
         @scroll.passive="onInnerScroll"
@@ -18,7 +18,7 @@
             v-else
             ref="canvasRef"
             class="vg-canvas"
-            :class="[gridClass, { 'is-fast-bg': isFastScrolling }]"
+            :class="[gridClass, { 'is-fast-bg': isFastScrolling && !isFullyMounted }]"
             :style="{
                 height: `${metrics.totalHeight}px`,
                 '--vg-cols': metrics.cols,
@@ -118,6 +118,12 @@ const props = withDefaults(defineProps<{
     scrollIdleMs?: number;
     /** 极速拖拽时对新进入视口的已加载行传入 `lightweight=true`（保字延图），减速/停顿后无缝补全图片与按钮 */
     deferFastItems?: boolean;
+    /**
+     * 行级滚动吸附：把翻页动画交给浏览器的合成器（scroll-snap），主线程零参与。
+     * 这是"原生级丝滑"的唯一来源 —— JS 逐帧推 scrollTop 永远在主线程，主线程忙一帧就慢半拍。
+     * ⚠️ 只对**内嵌**滚动宿主（本组件自己就是滚动容器）有效；外部宿主由调用方自己加 snap 样式。
+     */
+    snapRows?: boolean;
 }>(), {
     gapX: 12,
     gapY: 12,
@@ -125,7 +131,7 @@ const props = withDefaults(defineProps<{
     paddingRight: 18,
     paddingBottom: 24,
     paddingLeft: 18,
-    overscanRows: 6,
+    overscanRows: 8,
     retainOverscanRows: 10,
     scrollMargin: 0,
     topInset: 6,
@@ -134,6 +140,7 @@ const props = withDefaults(defineProps<{
     fastScrollThreshold: 2200,
     scrollIdleMs: 60,
     deferFastItems: true,
+    snapRows: false,
 });
 
 const emit = defineEmits<{
@@ -156,6 +163,21 @@ const emptyMeasureRef = ref<HTMLElement | null>(null);
 
 const scrollHost = computed<HTMLElement | null>(() => props.externalScrollHost ?? innerHostRef.value);
 
+/** 吸附模式：仅内嵌滚动宿主可用（外部宿主的 snap 样式由调用方自己加） */
+const snapMode = computed(() => props.snapRows === true && !props.externalScrollHost);
+
+/**
+ * 所有行都已挂载（没有"还没渲染的空位"）。
+ * ⚠️ 这种时候绝不能挂 `is-fast-bg`：它存在的唯一目的是给**尚未挂载的行**垫出卡位剪影，
+ * 防止快速滚动时露底色；全挂载时根本没有空位，挂上去只是让整块画布（几万 px）换一次
+ * 双层渐变背景再重绘一次 —— 这正是"快速滚一下、画面灰一下又复原"的那一笔。
+ * 38 张卡（6 列 7 行）在任何滚动位置都满足这个条件。
+ */
+const isFullyMounted = computed(() => {
+    const w = renderWindow.value;
+    return w.count > 0 && w.renderStartRow <= 0 && w.renderEndRow >= metrics.value.totalRows - 1;
+});
+
 const hostStyle = computed<CSSProperties | undefined>(() => {
     if (props.externalScrollHost) return undefined;
     return {
@@ -163,7 +185,9 @@ const hostStyle = computed<CSSProperties | undefined>(() => {
         paddingRight: `${props.paddingRight}px`,
         paddingBottom: `${props.paddingBottom}px`,
         paddingLeft: `${props.paddingLeft}px`,
-    };
+        // 吸附点要对齐到网格行顶（行顶在 padding 之内），否则每次会多吸掉 paddingTop 那一截
+        '--vg-snap-pad': `${props.paddingTop}px`,
+    } as CSSProperties;
 });
 
 const contentWidth = ref(0);
@@ -227,7 +251,13 @@ const renderWindow = shallowRef<RenderWindowState>({
 /** 按列数缩放 overscan 行数，使 4/8/12 列宽屏下的总挂载卡片数与 2 列时同一量级，防止宽屏拖拽卡顿 */
 const scaledOverscanRows = computed(() => {
     const cols = resolvedCols.value;
-    return Math.max(2, Math.min(props.overscanRows, Math.ceil(18 / cols)));
+    const byCards = Math.ceil(18 / cols);
+    // ⚠️ 缓冲不能只按"每侧 18 张卡"算：视口行数随窗口高度变化（5~10 行都有），
+    // 固定 3 行在 10 行视口下只等于 30% 屏，一次甩动就跨出去、露底靠 is-fast-bg 兜。
+    // 所以再取一个"至少半屏"的下限 —— 甩半屏之内不需要补帧。
+    const viewportRows = Math.ceil(viewportHeight.value / Math.max(1, metrics.value.rowStride));
+    const byViewport = Math.ceil(viewportRows / 2);
+    return Math.max(2, Math.min(props.overscanRows, Math.max(byCards, byViewport)));
 });
 
 const scaledRetainRows = computed(() => {
@@ -403,6 +433,12 @@ let lastSampleTop = 0;
 let lastSampleTime = 0;
 let emaVelocity = 0;
 
+// 自控平滑滚动状态（见 startSmoothScroll）：smoothActive 期间 handleHostScroll 直接放过，
+// 不跑任何窗口计算 —— 目标区域已在 scrollToRow 里预挂载。
+let smoothRaf = 0;
+let smoothActive = false;
+let smoothLastWritten = -1;
+
 function clearIdleTimer() {
     if (idleTimer !== null) {
         clearTimeout(idleTimer);
@@ -419,14 +455,27 @@ function clearScrollingClass() {
     boundExternalHost?.classList.remove('is-scrolling');
 }
 
+/**
+ * 标记"正在滚动"。
+ * ⚠️ 这里**不设定时器**（2026-12-09）：原来每帧 clearTimeout + setTimeout 各一次，
+ * 加上 idleTimer 就是每帧 4 次定时器 API —— 一次手势下来几百次分配，全落在动画帧里。
+ * 现在只做幂等的 class 加，撤 class 统一交给"滚动静默"那条定时器（见 handleHostScroll 的 idleTimer）。
+ */
 function markHostScrolling() {
     const host = scrollHost.value;
     if (!host) return;
-    host.classList.add('is-scrolling');
+    if (!host.classList.contains('is-scrolling')) host.classList.add('is-scrolling');
+    if (boundExternalHost && !boundExternalHost.classList.contains('is-scrolling')) {
+        boundExternalHost.classList.add('is-scrolling');
+    }
+}
+
+/** 给"非滚动事件驱动"的路径（自控平滑动画收尾）留一个显式的撤 class 定时器 */
+function scheduleClearScrolling() {
     if (scrollingClassTimer !== null) clearTimeout(scrollingClassTimer);
-    scrollingClassTimer = setTimeout(() => {
+    scrollingClassTimer = window.setTimeout(() => {
         scrollingClassTimer = null;
-        scrollHost.value?.classList.remove('is-scrolling');
+        clearScrollingClass();
     }, 110);
 }
 
@@ -487,9 +536,12 @@ function flushHostScroll() {
     // 迟滞施密特阈值：冲过 fastScrollThreshold 才进轻量模式，降到约 40% 阈值以下或停顿才恢复完整卡片，消除边界震荡
     const enterThreshold = props.fastScrollThreshold;
     const exitThreshold = Math.round(props.fastScrollThreshold * 0.4);
-    const fast = isFastScrolling.value
-        ? emaVelocity >= exitThreshold
-        : emaVelocity > enterThreshold;
+    // ⚠️ 吸附模式下**永远不降级**：位移由合成器完成，主线程没有压力，测出来的"瞬时速度"
+    // 只是浏览器动画的速率，不代表需要降级。放它进来会误触发 is-fast-bg 条纹底与
+    // lightweight 骨架 —— 刚修掉的"发灰 + 骨架闪"就会原地复活。
+    const fast = snapMode.value
+        ? false
+        : (isFastScrolling.value ? emaVelocity >= exitThreshold : emaVelocity > enterThreshold);
 
     scrollTop.value = top;
     isFastScrolling.value = fast;
@@ -500,6 +552,20 @@ function handleHostScroll() {
     const host = scrollHost.value;
     if (!host) return;
     const top = host.scrollTop;
+
+    if (smoothActive) {
+        // 自控动画每帧都会产生 scroll 事件：位移是我们自己写的、窗口已预挂载，直接放过。
+        // ⚠️ 早退要放在 emit('scroll') **之前**：否则一次 380ms 翻页会让父组件收 20+ 次回调。
+        // 动画结束时 startSmoothScroll 会补发一次，父组件拿到的终值不会丢。
+        // 一旦 scrollTop 偏离最后一次写入值，说明滚轮 / 拖滚动条 / 其它输入接管了，
+        // 立刻撤销动画并落回下面的常规路径，绝不和用户抢方向。
+        if (smoothLastWritten >= 0 && Math.abs(top - smoothLastWritten) > 3) {
+            cancelSmoothScroll();
+        } else {
+            return;
+        }
+    }
+
     emit('scroll', top);
 
     if (expectedScrollTop !== null && Math.abs(top - expectedScrollTop) < 2) {
@@ -507,7 +573,6 @@ function handleHostScroll() {
         return;
     }
     expectedScrollTop = null;
-    markHostScrolling();
 
     // 若本次拖拽已跳出当前已挂载窗口，立刻同步补帧（消除等待下一帧 rAF 造成的露黑闪烁）；
     // 仍在缓冲区内的小幅滑动走非取消式 rAF 合帧，保持零多余重排。
@@ -523,9 +588,14 @@ function handleHostScroll() {
         effectiveCount.value,
         metrics.value.cols,
     );
+    // ⚠️ 判据必须拿"严格视口"直接和"已挂载窗口"比，不能带 ±1 偏置：
+    // 渲染窗口在首行/末行会被钳到 0 / totalRows-1，贴边后 rawRange 与 renderWindow 取到
+    // 同一个行号，`renderEndRow - 1` 这类带偏置的比较必然成立 ⇒ 每个滚动帧都 cancel rAF
+    // 并同步 flush，把浏览器的 smooth 滚动拖成掉帧（表现为只有贴顶/贴底翻页时卡、中间顺，
+    // 且长按连发因 expectedScrollTop 短路反而正常）。判据本意只有一条：视口真的越出窗口才补帧。
     const escapedMounted = curWin.renderEndRow >= curWin.renderStartRow
         && rawRange.endRow >= rawRange.startRow
-        && (rawRange.startRow < curWin.renderStartRow + 1 || rawRange.endRow > curWin.renderEndRow - 1);
+        && (rawRange.startRow < curWin.renderStartRow || rawRange.endRow > curWin.renderEndRow);
 
     if (escapedMounted) {
         cancelScrollRaf();
@@ -534,10 +604,18 @@ function handleHostScroll() {
         scrollRaf = requestAnimationFrame(flushHostScroll);
     }
 
+    // ⚠️ 改 class 放在最后：`is-scrolling` 挂在祖先上，一改就让整棵子树样式失效，
+    // 而上面两条分支都要读几何（flushHostScroll / 下一帧的 rAF）。先写 class 再读几何
+    // 就是"写后读"，浏览器被迫当场跑完整布局 —— 每个跨行滚动帧都会中一次。
+    markHostScrolling();
+
     clearIdleTimer();
     idleTimer = setTimeout(() => {
         idleTimer = null;
         emaVelocity = 0;
+        // 滚动静默 ⇒ 一并收掉滚动态 class（原来由 markHostScrolling 每帧重置的独立定时器负责，
+        // 现在合并到这里：每帧只维护 1 个定时器，且撤 class 的时机与"真的停了"严格一致）。
+        clearScrollingClass();
         if (isFastScrolling.value || Math.abs(scrollTop.value - host.scrollTop) >= 0.5) {
             scrollTop.value = host.scrollTop;
             isFastScrolling.value = false;
@@ -553,10 +631,15 @@ function onInnerScroll() {
 
 let boundExternalHost: HTMLElement | null = null;
 function bindObservers() {
+    // 换宿主/重建观察器时先掐掉待执行的 idle 定时器：
+    // 它的闭包捕获的是**旧宿主**，60ms 后到点会用旧 scrollTop 覆盖新状态。
+    clearIdleTimer();
     ro?.disconnect();
     ro = new ResizeObserver(() => {
         measureNow();
-        updateRenderWindowAndNotify(false, true);
+        // 不 forceEmit：尺寸变化时窗口若真变了，emitKey 自然会变；
+        // 强制发只会在 canvas 高度回灌引发的第二次 RO 回调里再白叫一次父组件。
+        updateRenderWindowAndNotify(false);
     });
     if (innerHostRef.value) ro.observe(innerHostRef.value);
     if (headerRef.value) ro.observe(headerRef.value);
@@ -607,6 +690,7 @@ onBeforeUnmount(() => {
     clearIdleTimer();
     clearScrollingClass();
     cancelScrollRaf();
+    cancelSmoothScroll();
     ro?.disconnect();
     ro = null;
     if (boundExternalHost) {
@@ -619,18 +703,149 @@ onBeforeUnmount(() => {
 const prefersReducedMotion = () =>
     window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
 
+/**
+ * cubic-bezier(x1, y1, x2, y2) → 缓动求值函数。
+ * 用贝塞尔而不是手写多项式：滚动曲线要精确表达"缓起、加速、末段不撞墙"，
+ * 多项式很难同时控住两端斜率，写歪了就会在段与段之间"顿一下"。
+ * 牛顿迭代 6 次解 x，足够精确且比查表便宜。
+ */
+function cubicBezier(x1: number, y1: number, x2: number, y2: number): (t: number) => number {
+    const cx = 3 * x1;
+    const bx = 3 * (x2 - x1) - cx;
+    const ax = 1 - cx - bx;
+    const cy = 3 * y1;
+    const by = 3 * (y2 - y1) - cy;
+    const ay = 1 - cy - by;
+    const sampleX = (t: number) => ((ax * t + bx) * t + cx) * t;
+    const sampleY = (t: number) => ((ay * t + by) * t + cy) * t;
+    const sampleDx = (t: number) => (3 * ax * t + 2 * bx) * t + cx;
+    const solveT = (x: number) => {
+        let t = x;
+        for (let i = 0; i < 6; i++) {
+            const d = sampleDx(t);
+            if (Math.abs(d) < 1e-6) break;
+            const err = sampleX(t) - x;
+            if (Math.abs(err) < 1e-6) break;
+            t -= err / d;
+        }
+        return Math.min(1, Math.max(0, t));
+    };
+    return (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : sampleY(solveT(t)));
+}
+
+function cancelSmoothScroll() {
+    if (smoothRaf) cancelAnimationFrame(smoothRaf);
+    smoothRaf = 0;
+    if (smoothActive) clearScrollingClass();
+    smoothActive = false;
+    smoothLastWritten = -1;
+}
+
 function scrollTo(y: number, opts?: { smooth?: boolean }) {
     const host = scrollHost.value;
     if (!host) return;
     const target = Math.max(0, y);
     if (opts?.smooth && !prefersReducedMotion()) {
-        host.scrollTo({ top: target, behavior: 'smooth' });
+        if (props.snapRows && !props.externalScrollHost) {
+            // 吸附模式：只报目标位置，动画由合成器完成（scroll-snap + behavior:smooth）。
+            // 这条路径上主线程一帧都不参与位移，所以不可能出现"某帧没跟上"的抖动。
+            cancelSmoothScroll();
+            cancelScrollRaf();
+            host.scrollTo({ top: target, behavior: 'smooth' });
+            return;
+        }
+        startSmoothScroll(host, target);
         return;
     }
+    cancelSmoothScroll();
     cancelScrollRaf();
     host.scrollTop = target;
-    expectedScrollTop = host.scrollTop;
-    syncScrollNow(false, true);
+    // ⚠️ 写完不要再读回来：`expectedScrollTop = host.scrollTop` 是"写几何后立刻读几何"，
+    // 浏览器必须当场把布局跑一遍才敢给值 —— 长按连发 30+/s，等于每拍一次强制重排。
+    // target 本身已是钳位后的值；万一被浏览器再钳一次，也只是这次短路失效、走常规路径。
+    expectedScrollTop = target;
+    // forceEmit 同理去掉：有变化 emitKey 自然会变，没变化就不用白叫父组件扫一遍 DOM。
+    syncScrollNow(false);
+}
+
+/**
+ * 自控平滑滚动，取代浏览器 `behavior:'smooth'`。
+ *
+ * 为什么不用原生：浏览器对短距离 smooth 只给 ~200ms（一行 156px 看着像"闪上去"），
+ * 时长与曲线都拿不到。这里自己定速：快起缓收 + 300ms（主人在按真实 6 列 38 张做的 demo 里选定）——
+ * 起步蓄力、中段冲、末端收住（主人 2026-12-09 在 A「先快后慢」与 B「先慢后急」之间
+ * 选的平衡版：纯 easeOut 像走马灯，纯 easeIn 末端像硬撞墙）。
+ *
+ * 三条边界必须守：
+ * 1. 新的一次定位直接接管旧动画，绝不叠加（cancelSmoothScroll 先执行）；
+ * 2. 滚轮 / 拖滚动条 / 其它输入让 scrollTop 偏离写入值 ⇒ handleHostScroll 里立刻让位；
+ * 3. 尊重"减少动画"偏好：该偏好下调用方走瞬时跳转，根本不进这里。
+ *
+ * 动画帧里只写 scrollTop 与滚动态 class，不跑窗口计算 —— 主线程全程空转。
+ */
+function startSmoothScroll(host: HTMLElement, target: number) {
+    const from = host.scrollTop;
+    const dist = Math.abs(target - from);
+    if (dist < 0.5) return;
+    cancelSmoothScroll();
+    cancelScrollRaf();
+    // 曲线与时长由主人在 demo 里实测选定（2026-12-09）：**快起缓收 + 380ms**。
+    // 那套 demo 是按 6 列 38 张、且位移占行高的百分比与这里一致做的，所以选出来的手感
+    // 搬进来是同一条。基准改为 380ms（主人对比后要求）。
+    // 时长仍随距离轻微加长（大跨度不拖沓），一行 216px 约 380ms、约每帧 4.4% 行高。
+    const duration = Math.min(400, 220 + dist * 0.28);
+    const t0 = performance.now();
+    smoothActive = true;
+    // 曲线：**快起 + 长收尾**（cubic-bezier(0.2, 0.72, 0.9, 1)）。
+    // 主人 2026-12-09 要的是"回弹的收尾手感、但不要真的过冲"：easeOutBack 的收尾之所以
+    // 那么"贴"，是因为它先冲过目标再慢慢压回来；不过冲就只能用**长尾**等价实现 ——
+    // 前 60% 时间冲掉 90%+ 的距离，剩下 40% 时间只走最后那几个百分点。
+    // 数据（216px 行、280ms）：28ms 26% / 84ms 57% / 154ms 80% / 210ms 92% / 252ms 98% / 280ms 100%。
+    // ⚠️ 想更"贴"把 P2.x 往 0.9 推；还嫌拖就把 duration 基准从 220 往下压。
+    const ease = cubicBezier(0.2, 0.72, 0.82, 1);
+    // 滚动态 class 只在首尾各动一次：原实现每帧调 markHostScrolling()，等于每帧
+    // clearTimeout + setTimeout + classList 检查，21 帧就是 21 次 timer 分配 ——
+    // 全部落在动画帧里，正是"卡卡的那一下"的来源之一。开始接管待移除的定时器，
+    // 结束时再交给 markHostScrolling 走原来的 110ms 收尾。
+    if (scrollingClassTimer !== null) {
+        clearTimeout(scrollingClassTimer);
+        scrollingClassTimer = null;
+    }
+    host.classList.add('is-scrolling');
+    const step = (now: number) => {
+        const p = Math.min(1, (now - t0) / duration);
+        const nextY = from + (target - from) * ease(p);
+        // ⚠️ 写完 scrollTop 绝不再读回来：`smoothLastWritten = host.scrollTop` 是一次
+        // 强制同步布局（往 DOM 写位置后立刻读几何 ⇒ 立刻 flush layout）。
+        // 21 帧就是 21 次强制重排，落在动画帧里会让帧间隔忽长忽短 —— 肉眼就是"抖动、晃眼"。
+        // target 已由 computeScrollTargetForRow 钳在 [0, maxScroll]，不需要读回来校正。
+        const y = p >= 1 ? target : nextY;
+        // 亚像素级无变化的帧直接不写：赋值本身会失效滚动区域
+        if (p >= 1 || Math.abs(y - (smoothLastWritten < 0 ? from : smoothLastWritten)) >= 0.4) {
+            host.scrollTop = y;
+            smoothLastWritten = y;
+        }
+        if (p < 1) {
+            smoothRaf = requestAnimationFrame(step);
+        } else {
+            smoothRaf = 0;
+            smoothActive = false;
+            smoothLastWritten = -1;
+            // ⚠️ 顺序要紧：**先同步状态（内部要读 scrollTop），再动 class**。
+            // 反过来就是"改完 class 立刻读几何" ⇒ 浏览器被迫在这一帧跑完整样式计算 + 布局，
+            // 而这一帧正是"刚停下"的那一帧 —— 用户感到的"某一刻卡一下"就在这里。
+            // ⚠️ 也不要 forceEmit：38 张全挂载时渲染窗口整段动画没变，强制 emit 会白叫一次
+            // 父组件的 `@visible-range`（它再进 nextTick 做全宿主 DOM 扫描）。有变化自然会发。
+            syncScrollNow(false);
+            markHostScrolling();
+            // 动画期间 handleHostScroll 早退、不再发 scroll 事件 ⇒ 这里必须补发一次终值。
+            // 父组件靠它记"返回时回到哪"（FileFinder 的 lastScrollY），缺了会停在动画起点。
+            emit('scroll', target);
+            // 自控动画不走滚动事件的 idle 路径 ⇒ 这里显式安排撤 class
+            scheduleClearScrolling();
+        }
+    };
+    smoothRaf = requestAnimationFrame(step);
 }
 
 function scrollToRow(
@@ -647,7 +862,11 @@ function scrollToRow(
         rowHeight: m.rowHeight,
         gapY: m.gapY,
         totalRows: m.totalRows,
-        scrollHeight: host.scrollHeight,
+        // ⚠️ 不要传 host.scrollHeight：读它要等浏览器把**整个网格**布局一遍（38 张卡就是
+        // 38 次布局），是按键那一帧里最贵的一次强制同步布局 —— 手感上就是"按下去先顿一下"。
+        // 缺省公式 scrollMargin + 网格总高 + bottomInset 与真实 scrollHeight 逐项相同
+        // （paddingTop + header + totalHeight + paddingBottom，见下方 computeScrollTargetForRow 的推算），
+        // 所以不需要读 DOM。
         scrollMargin: effectiveScrollMargin.value,
         topInset: props.topInset,
         bottomInset: props.bottomInset,
@@ -655,6 +874,48 @@ function scrollToRow(
         edgeAlign: opts?.edgeAlign ?? false,
     });
     if (Math.abs(target - host.scrollTop) < 0.5) return;
+
+    // 预挂载（smooth 滚动专用）：先把目标位置要用的行纳入渲染窗口，让 patch 落在动画开始之前。
+    // 道理很硬：无虚拟化的列表滚起来之所以丝滑，是因为滚动全程主线程一次 patch 都没有。
+    // 键盘翻页的目标行是已知的，滚动前先把窗口并集扩到目标，动画帧里就只剩合成器在动。
+    if (opts?.smooth) {
+        const pre = visibleRowRange(
+            target,
+            host.clientHeight,
+            m.totalRows,
+            m.rowStride,
+            scaledOverscanRows.value,
+            effectiveScrollMargin.value,
+            props.gapY,
+            effectiveCount.value,
+            m.cols,
+        );
+        const cur = renderWindow.value;
+        if (
+            pre.renderEndRow >= pre.renderStartRow
+            && cur.cols === m.cols
+            && cur.count === effectiveCount.value
+        ) {
+            const mergedStart = Math.min(cur.renderStartRow, pre.renderStartRow);
+            const mergedEnd = Math.max(cur.renderEndRow, pre.renderEndRow);
+            // 提前把"即将进入的视口"报给上层：跨页时数据能在动画期间到达，不会在滑行途中露骨架。
+            emit('visible-range', {
+                ...pre,
+                cols: m.cols,
+                scrollTop: target,
+                isFastScrolling: false,
+            });
+            if (mergedStart !== cur.renderStartRow || mergedEnd !== cur.renderEndRow) {
+                renderWindow.value = {
+                    renderStartRow: mergedStart,
+                    renderEndRow: mergedEnd,
+                    cols: m.cols,
+                    count: effectiveCount.value,
+                };
+            }
+        }
+    }
+
     scrollTo(target, { smooth: opts?.smooth });
 }
 
@@ -714,6 +975,24 @@ defineExpose({
     overflow-anchor: none;
     box-sizing: border-box;
     position: relative;
+
+    /* 行级吸附：翻页动画交给合成器（见 snapRows 说明）。
+       `proximity` 而不是 `mandatory` —— 平时拖滚动条/滚轮仍是连续自由滚动，
+       只在快对齐到某一行时被轻轻吸住，不会把用户的手感切成"一格格"。
+       scroll-padding-top 把吸附点从容器顶挪到网格行顶（行顶在 paddingTop 之内）。 */
+    &.is-snap {
+        scroll-snap-type: y proximity;
+        scroll-padding-top: var(--vg-snap-pad, 0px);
+
+        /* 吸附点双保险：行本身 + 行内每一格都标一次。
+           行是绝对定位元素，个别 Chromium 版本对绝对定位框的 snap area 判定不稳定；
+           行内格子是 grid 项、同一行顶部齐平，两个都标不会有第二个吸附位置，
+           但能保证"至少有一个被认"。 */
+        .vg-row,
+        .vg-row > * {
+            scroll-snap-align: start;
+        }
+    }
 }
 
 .vg-embedded {
@@ -739,7 +1018,12 @@ defineExpose({
 
     /* 极速甩动超过主线程挂载步幅时，由 GPU 合成器直接铺出等距卡位剪影，消除底色露黑闪屏 */
     &.is-fast-bg {
-        background-color: color-mix(in srgb, var(--ff-panel) 62%, var(--ff-canvas));
+        /* ⚠️ 整块底色必须与静止态严格同色（页面底 --ff-canvas）：
+           卡片是 alpha 0.04~0.075 的玻璃，底下垫任何比 --ff-canvas 亮/暗的色都会透出来，
+           表现为"滚动时整卡发灰变亮、停 60ms 又复原"（2026-12-09 三段对照已锁定：
+           连发走同步滚动强制 fast=false 故永不发灰，单点/拖拽走测速会短暂进入 fast）。
+           卡位剪影只由下面的间缝条纹负责，不靠底色差。 */
+        background-color: var(--ff-canvas);
         background-image:
             linear-gradient(
                 to bottom,

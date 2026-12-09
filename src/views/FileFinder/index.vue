@@ -562,6 +562,21 @@ const { searchText, searchOpen, searchSlot, searchInput, openSearch, onSearchFoc
 const fileGridRef = ref<VirtualGridExpose | null>(null);
 const imageBox = computed<HTMLElement | null>(() => fileGridRef.value?.getHostEl() ?? null);
 const gridItemKey = (item: WiredFileInfo) => `${item.dir}/${item.name}`;
+
+/** 光标 key → 索引的反查表。
+ *  `useVirtualGridCursor` 的 resolveCursorIndex 在每次方向键、每次数据刷新都会被调用；
+ *  不给这张表就退化成 `findIndex` 线性扫描，而且 keyOf 每次还要现拼 `${dir}/${name}` 字符串 ——
+ *  列表上千条时这套开销直接压在滚动动画帧里，是文件视图"时不时卡一下"的来源之一。
+ *  片库早就用 map 反查了，这里补齐同一套。 */
+const fileIndexByKey = computed(() => {
+    const map = new Map<string, number>();
+    const list = fileList.value;
+    for (let i = 0; i < list.length; i++) {
+        const item = list[i];
+        if (item) map.set(keyOf(item), i);
+    }
+    return map;
+});
 const hasBottomBar = computed(() => (!glow.value && scanning.value) || picking.value);
 const calcFileRowHeight = ({ colWidth }: { colWidth: number }) => {
     const coverH = colWidth > 0 ? (colWidth * 2) / 3 : 160;
@@ -1085,21 +1100,39 @@ const getSize = (size: number | undefined) => {
  *    `@load` 时字节已在 HTTP 缓存里 ⇒ 零额外请求。
  * ⚠️ 直接 `style.setProperty` 不动响应式状态：一屏几百张卡没必要为这个变量重渲染。
  */
-const onCoverLoad = (e: Event) => {
-    const img = e.target as HTMLImageElement | null;
-    if (!img) return;
+const applyCoverLoaded = (img: HTMLImageElement) => {
     // 走 closest：目录的脸是 `n-image`，它的 `<img>` 外面还套一层 `.n-image`
     const cover = img.closest<HTMLElement>('.card-cover');
     if (cover) {
         cover.style.setProperty('--cover-src', `url("${img.currentSrc || img.src}")`);
     }
     const markLoaded = () => {
-        if (img.isConnected) img.dataset.loaded = '1';
+        if (!img.isConnected) return;
+        img.dataset.loaded = '1';
+        // 图已经就绪 ⇒ 让封面把模糊底那一层撤掉（见 list.less 的 `.card-cover[data-loaded]::before`）。
+        // 每张卡的模糊底是一个真实 GPU 模糊表面（38 张 = 38 个，滚动时每帧重合成），
+        // 它存在的唯一意义只是"图没来之前别空着"，图到了就该退场。
+        if (cover) cover.dataset.loaded = '1';
     };
     if (typeof img.decode === 'function') {
         void img.decode().then(markLoaded, markLoaded);
     } else {
         markLoaded();
+    }
+};
+
+const onCoverLoad = (e: Event) => {
+    const img = e.target as HTMLImageElement | null;
+    if (!img) return;
+    // ⚠️ 图片就绪的处理（写 `--cover-src`、打 `data-loaded` 撤掉模糊底、触发封面淡入）
+    // 全是"改样式 → 重绘"。它由 `<img>` 的 load 事件触发，时机完全不可控 ——
+    // 一旦落在滚动动画的帧里，就是"某一刻忽然顿一下 / 某处忽然出现"。
+    // 交给浏览器空闲回调：滚动期间它不会被执行，滚完立刻补上（最多等 400ms）。
+    const run = () => applyCoverLoaded(img);
+    if (typeof requestIdleCallback === 'function') {
+        requestIdleCallback(run, { timeout: 400 });
+    } else {
+        window.setTimeout(run, 180);
     }
 };
 
@@ -2432,6 +2465,7 @@ const {
     focusCursor, revealCursor, setCursorKey, refreshMark: refreshCursorMark, noteIntent, dispose: disposeGridCursor,
 } = useVirtualGridCursor({
     fileList, keyOf,
+    indexOfKey: (k: string) => fileIndexByKey.value.get(k) ?? -1,
     gridRef: fileGridRef,
     isPreviewOpen: () => previewOpen.value || detailOpen.value,
     // 扫描动效期间连方向键也让出去：遮罩底下那层网格是糊的，

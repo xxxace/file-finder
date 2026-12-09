@@ -37,7 +37,7 @@
             :total-count="effectiveTotal"
             :get-item="resolveItem"
             :get-key="(w) => w.workKey"
-            :min-col-width="360"
+            :min-col-width="380"
             :row-height="WORK_CARD_HEIGHT"
             :gap-x="12"
             :gap-y="12"
@@ -62,6 +62,10 @@
                             <span class="sk wgc-sk-code" />
                             <span class="sk wgc-sk-title" />
                             <span class="sk wgc-sk-title wgc-sk-short" />
+                            <div class="wgc-sk-acts">
+                                <span class="sk wgc-sk-btn" />
+                                <span class="sk wgc-sk-btn" />
+                            </div>
                         </div>
                     </div>
                 </div>
@@ -86,6 +90,10 @@
                         <span class="sk wgc-sk-code" />
                         <span class="sk wgc-sk-title" />
                         <span class="sk wgc-sk-title wgc-sk-short" />
+                        <div class="wgc-sk-acts">
+                            <span class="sk wgc-sk-btn" />
+                            <span class="sk wgc-sk-btn" />
+                        </div>
                     </div>
                 </div>
             </template>
@@ -115,7 +123,7 @@
 
                     <div class="wgc-info">
                         <div class="wgc-code-row">
-                            <span class="wgc-code-text mono">{{ w.workKey }}</span>
+                            <span class="wgc-code-text mono" :title="w.workKey">{{ w.workKey }}</span>
                             <span
                                 v-if="!lightweight && !isWorkOnline(w)"
                                 class="wgc-off-pill"
@@ -125,15 +133,15 @@
 
                         <h3 v-if="w.title" class="wgc-title" :title="w.title">{{ w.title }}</h3>
 
-                        <div v-if="!lightweight && w.actors?.length" class="wgc-actors">
+                        <div v-if="!lightweight && visibleActors(w).length" class="wgc-actors">
                             <button
-                                v-for="a in w.actors.slice(0, 3)"
+                                v-for="a in visibleActors(w).slice(0, 3)"
                                 :key="a.actorId"
                                 type="button"
                                 class="wgc-actor-chip"
                                 @click.stop="emit('click-actor', a.actorId)"
                             >{{ a.canonicalName }}</button>
-                            <span v-if="w.actors.length > 3" class="wgc-actor-more">+{{ w.actors.length - 3 }}</span>
+                            <span v-if="visibleActors(w).length > 3" class="wgc-actor-more">+{{ visibleActors(w).length - 3 }}</span>
                         </div>
 
                         <div v-if="!lightweight" class="wgc-acts">
@@ -235,8 +243,8 @@ import { previewUrl, thumbUrl } from '@/utils/thumb';
 import type { VirtualGridExpose, VirtualRangePayload } from '@/utils/virtualGrid';
 import { locateInFiles } from './locationTarget';
 
-/** 作品卡严格固定高度：156x98 封面 + 标题/单行演员/底部操作栏 + 16px 上下内边距 */
-const WORK_CARD_HEIGHT = 140;
+/** 作品卡固定高度：12px 上下内边距 + 120px 内容区（左 180x120 3:2 封面，右 番号/标题/演员/操作栏，与演员页视觉统一） */
+const WORK_CARD_HEIGHT = 144;
 
 export interface WorkGridItem {
     workKey: string;
@@ -552,6 +560,10 @@ function primaryLoc(w: WorkGridItem): WorkLocationRow | undefined {
     return w.locations.find((l) => l.online) ?? w.locations[0];
 }
 
+function visibleActors(w: WorkGridItem) {
+    return (w.actors ?? []).filter((a) => a.gender !== 'male');
+}
+
 function isWorkOnline(w: WorkGridItem): boolean {
     if (typeof w.online === 'boolean') return w.online;
     return w.locations.some((l) => l.online);
@@ -628,7 +640,7 @@ defineExpose({
 
 .wgc-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(380px, 1fr));
     gap: var(--ff-sp-3);
 }
 
@@ -640,22 +652,22 @@ defineExpose({
 
 .wgc-card {
     position: relative;
-    height: 140px;
+    height: 144px;
     box-sizing: border-box;
     display: flex;
+    align-items: stretch;
     gap: var(--ff-sp-3);
-    padding: var(--ff-sp-2);
-    border: 1px solid var(--ff-card-outline);
+    padding: var(--ff-sp-3);
     border-radius: var(--ff-r-card);
-    background: var(--ff-panel);
+    background: var(--ff-glass-bg);
+    box-shadow: var(--ff-glass-shadow);
     contain: layout style;
-    transition: transform 60ms ease-out, box-shadow 60ms ease-out, border-color 60ms ease-out;
+    transition: transform 160ms var(--ff-ease-move), box-shadow 160ms var(--ff-ease-move);
 
     &:hover {
         will-change: transform;
-        transform: translateY(-1px);
-        box-shadow: var(--ff-shadow-1);
-        border-color: var(--ff-highlight-line);
+        transform: translateY(-2px);
+        box-shadow: var(--ff-shadow-1), inset 0 0 0 1px var(--ff-highlight-line);
     }
 
     &[data-cursor] {
@@ -681,8 +693,7 @@ defineExpose({
 .wgc-embedded.is-scrolling .wgc-card:hover {
     will-change: auto;
     transform: none;
-    box-shadow: none;
-    border-color: var(--ff-card-outline);
+    box-shadow: var(--ff-glass-shadow);
 }
 
 .wgc-scroll.is-locating .wgc-card,
@@ -702,15 +713,17 @@ defineExpose({
 }
 
 .wgc-cover {
-    flex: 0 0 156px;
-    height: 98px;
-    align-self: center;
+    flex: 0 0 auto;
+    height: 100%;
+    aspect-ratio: var(--ff-cover-ratio);
     padding: 0;
     border: 0;
     border-radius: var(--ff-r-ctl);
     overflow: hidden;
-    contain: strict;
+    contain: layout style paint;
     background: var(--ff-raised);
+    outline: 1px solid var(--ff-card-outline);
+    outline-offset: -1px;
     display: flex;
     align-items: center;
     justify-content: center;
@@ -743,10 +756,9 @@ defineExpose({
     min-width: 0;
     height: 100%;
     box-sizing: border-box;
-    padding: 2px 4px 2px 0;
+    padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 4px;
     overflow: hidden;
     contain: layout style paint;
 }
@@ -782,16 +794,24 @@ defineExpose({
     opacity: 0.6;
 }
 
+/* 底是 45% 黑，白字可读性不依赖模糊：模糊只抹细节、不改平均亮度，去掉后观感几乎不变。
+   ⚠️ 不要改回 `backdrop-filter: var(--ff-badge-blur)`：宽屏 4~6 列一屏常驻 60+ 个角标，
+   每帧全部重采样背景 ⇒ 滚动拖影、卡片越多越重。也**不要**在滚动期动态摘掉它 ——
+   跨帧切模糊本身就会闪一下，两个方案都不成立。 */
 .wgc-date-badge {
     position: absolute;
     left: 6px;
     bottom: 6px;
-    padding: 1px 6px;
-    border-radius: var(--ff-r-pill);
+    height: 18px;
+    line-height: 18px;
+    padding: 0 6px;
+    border-radius: calc(18px * 0.42);
     background: var(--ff-badge-bg);
+    box-shadow: var(--ff-badge-shadow);
     color: var(--ff-on-highlight);
-    font-size: 10px;
+    font-size: var(--ff-fs-eyebrow);
     font-variant-numeric: tabular-nums;
+    pointer-events: none;
 }
 
 .wgc-code-row {
@@ -799,7 +819,8 @@ defineExpose({
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: 6px;
+    gap: var(--ff-sp-2);
+    min-width: 0;
 }
 
 .wgc-code-text {
@@ -809,21 +830,23 @@ defineExpose({
     white-space: nowrap;
     font-size: var(--ff-fs-title);
     font-weight: 600;
-    line-height: 1.25;
+    line-height: 1.15;
     color: var(--ff-text-1);
 }
 
 .wgc-off-pill {
     flex-shrink: 0;
-    padding: 1px 6px;
+    padding: 2px 7px;
     border-radius: 999px;
-    background: var(--ff-tag-bg);
-    color: var(--ff-tag-text);
-    font-size: 10px;
+    background: var(--ff-tag-glass-bg);
+    box-shadow: inset 0 0 0 1px var(--ff-tag-glass-line);
+    color: var(--ff-text-1);
+    font-size: var(--ff-fs-eyebrow);
+    line-height: 1.1;
 }
 
 .wgc-title {
-    margin: 0;
+    margin: 4px 0 0;
     flex: 0 1 auto;
     font-size: var(--ff-fs-meta);
     font-weight: 400;
@@ -838,10 +861,11 @@ defineExpose({
 
 .wgc-actors {
     flex: 0 0 auto;
+    margin-top: 6px;
     display: flex;
     flex-wrap: nowrap;
     align-items: center;
-    gap: 4px;
+    gap: var(--ff-sp-1);
     overflow: hidden;
 }
 
@@ -852,24 +876,32 @@ defineExpose({
     text-overflow: ellipsis;
     white-space: nowrap;
     border: 0;
-    padding: 1px 6px;
+    padding: 1px 8px;
     border-radius: 999px;
-    background: var(--ff-tag-bg);
-    color: var(--ff-tag-text);
+    background: var(--ff-tag-glass-bg);
+    box-shadow: inset 0 0 0 1px var(--ff-tag-glass-line);
+    color: var(--ff-text-1);
     font-family: var(--ff-font);
-    font-size: 10px;
-    line-height: 1.5;
+    font-size: var(--ff-fs-eyebrow);
+    line-height: 1.55;
     cursor: pointer;
-    transition: background-color var(--ff-dur-hover) ease;
+    transition: background-color var(--ff-dur-hover) ease, box-shadow var(--ff-dur-hover) ease;
 
     &:hover {
         background: var(--ff-ctl-on);
+        box-shadow: inset 0 0 0 1px var(--ff-line-strong);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--ff-highlight);
+        outline-offset: 1px;
     }
 }
 
 .wgc-actor-more {
     flex: 0 0 auto;
-    font-size: 10px;
+    font-size: var(--ff-fs-eyebrow);
+    font-variant-numeric: tabular-nums;
     color: var(--ff-text-2);
 }
 
@@ -878,29 +910,36 @@ defineExpose({
     margin-top: auto;
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: var(--ff-sp-1);
 }
 
 .wgc-act-ico {
-    width: 28px;
-    height: 28px;
+    width: var(--ff-h-ctl);
+    height: var(--ff-h-ctl);
     padding: 0;
     border: 0;
     border-radius: var(--ff-r-ctl);
-    background: var(--ff-field);
+    background: var(--ff-tag-glass-bg);
+    box-shadow: inset 0 0 0 1px var(--ff-tag-glass-line);
     color: var(--ff-text-1);
     display: inline-flex;
     align-items: center;
     justify-content: center;
     cursor: pointer;
-    transition: background-color 140ms var(--ff-ease-move), transform 140ms var(--ff-ease-enter);
+    transition: background-color 140ms var(--ff-ease-move), box-shadow 140ms var(--ff-ease-move), transform 140ms var(--ff-ease-enter);
 
     &:hover {
         background: var(--ff-ctl-on);
+        box-shadow: inset 0 0 0 1px var(--ff-line-strong);
     }
 
     &:active {
         transform: scale(0.94);
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--ff-highlight);
+        outline-offset: 1px;
     }
 }
 
@@ -927,11 +966,26 @@ defineExpose({
     display: block;
     width: 100%;
     height: 12px;
+    margin-top: 6px;
     border-radius: 4px;
 }
 
 .wgc-sk-short {
     width: 66%;
+}
+
+.wgc-sk-acts {
+    margin-top: auto;
+    display: flex;
+    align-items: center;
+    gap: var(--ff-sp-1);
+}
+
+.wgc-sk-btn {
+    display: block;
+    width: var(--ff-h-ctl);
+    height: var(--ff-h-ctl);
+    border-radius: var(--ff-r-ctl);
 }
 
 .sk {

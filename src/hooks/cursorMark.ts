@@ -9,8 +9,8 @@ const ATTR = 'data-cursor';
 const KEY_ATTR = 'data-key';
 
 export interface CursorMark {
-    /** 把标记移到 `key` 那一格。幂等：目标没变时不写 DOM。 */
-    apply(key: string): void;
+    /** 把标记移到 `key` 那一格。幂等：目标没变时不写 DOM。返回目标是否在 DOM 里。 */
+    apply(key: string): boolean;
     /** 元素可能被整批重建过 ⇒ 丢掉上一格记忆并重打一次。 */
     refresh(key: string): void;
     /** 卸载时摘掉标记（防止 KeepAlive 保留旧环）。 */
@@ -27,12 +27,16 @@ export function useCursorMark(root: () => HTMLElement | null): CursorMark {
         return box.querySelector<HTMLElement>(`[${KEY_ATTR}="${CSS.escape(key)}"]`);
     };
 
-    const apply = (key: string) => {
+    const apply = (key: string): boolean => {
         const next = find(key);
-        if (next === last) return;
-        last?.removeAttribute(ATTR);
-        next?.setAttribute(ATTR, '');
-        last = next;
+        if (next !== last) {
+            last?.removeAttribute(ATTR);
+            next?.setAttribute(ATTR, '');
+            last = next;
+        }
+        // 把"有没有找到"交给调用方：它本来还要再 querySelector 一遍确认，
+        // 一次按键就是一次全宿主扫描，能省则省。
+        return next !== null;
     };
 
     return {

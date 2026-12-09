@@ -111,15 +111,20 @@ export function useVirtualGridCursor<T>(deps: {
         return idx >= 0 ? readItem(idx) : undefined;
     });
 
+    let syncedKey = '';
     const syncMark = () => {
-        if (!cursorKey.value) {
+        const key = cursorKey.value;
+        if (!key) {
             mark.dispose();
+            syncedKey = '';
             return;
         }
-        mark.apply(cursorKey.value);
-        // 仅当目标节点尚未在 DOM 中时（如大跨度跳页后）再等 nextTick 补刷，避免重复拆装属性
-        const box = gridRef.value?.getHostEl();
-        if (!box?.querySelector(`[data-key="${CSS.escape(cursorKey.value)}"]`)) {
+        // apply 内部已经查过一次 DOM，把命中结果带出来 —— 别再为了"确认节点在不在"
+        // 全宿主 querySelector 第二遍（一次按键 4~6 次扫描，38 张卡就是上千次节点比较）。
+        const hit = mark.apply(key);
+        syncedKey = key;
+        // 仅当目标节点尚未在 DOM 中时（如大跨度跳页后）再等 nextTick 补刷
+        if (!hit) {
             void nextTick(() => {
                 if (cursorKey.value) mark.refresh(cursorKey.value);
             });
@@ -134,6 +139,9 @@ export function useVirtualGridCursor<T>(deps: {
     };
 
     watch(cursorKey, () => {
+        // focusCursorByIndex 结尾已经同步 syncMark 过同一个 key ⇒ 这次 post 回调直接跳过。
+        // 不加这道判断就是每次按键多扫一遍宿主 DOM（38 张卡 ≈ 300+ 节点）。
+        if (syncedKey === cursorKey.value) return;
         syncMark();
     }, { flush: 'post' });
 
@@ -294,16 +302,19 @@ export function useVirtualGridCursor<T>(deps: {
         if (isGridKeyBlocked(e)) return;
         if (isPreviewOpen()) return;
         e.preventDefault();
-        if (e.repeat) {
+        // ⚠️ 顺序要紧：**先移动（内部要读 scrollTop / clientHeight），再改 class**。
+        // 反过来就是"改完 class 立刻读几何" —— class 落在祖先上会让整棵子树样式失效，
+        // 紧接着的几何读取就被迫跑一次完整布局。长按连发 30+/s，每拍一次。
+        const repeat = e.repeat;
+        if (repeat) {
             const now = performance.now();
             if (now - lastMoveAt < MOVE_REPEAT_MIN_MS) return;
             lastMoveAt = now;
-            markKeyRepeat();
-        } else {
-            clearRepeatClass();
         }
         // 长按连发走同步同帧滚动，保证蓝框锁定在视口边缘同一位置不滞后抽搐；单击保留平滑过渡
-        moveCursor(dir, !e.repeat);
+        moveCursor(dir, !repeat);
+        if (repeat) markKeyRepeat();
+        else clearRepeatClass();
     };
 
     const onGridKeyup = (e: KeyboardEvent) => {
