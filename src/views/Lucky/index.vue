@@ -779,7 +779,15 @@ registerHeader('lucky', {
     }),
     onRefresh: () => { void load(); },
     refreshing: loading,
-    onBackShortcut: () => Boolean(inspectingCard.value),
+    // 检视层开着时后退 = 关掉它（`return true` 必须伴随动作，否则就是死键）；
+    // 前进与刷新只拦截不动作：卡片层刚被重排/重抽，底下的检视内容就作废了。
+    onBackShortcut: () => {
+        if (!inspectingCard.value) return false;
+        closeInspect();
+        return true;
+    },
+    onForwardShortcut: () => Boolean(inspectingCard.value),
+    onRefreshShortcut: () => Boolean(inspectingCard.value),
 });
 
 /** 空态按钮前往文件页浏览（建立跨页返回边，可通过顶栏后退返回本页） */

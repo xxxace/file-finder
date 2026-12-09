@@ -1310,14 +1310,33 @@ registerHeader('library', {
     },
     refreshing: computed(() => (activeId.value ? actorLoading.value : tab.value === 'works' ? worksLoading.value : actorsLoading.value)),
     onBackShortcut: () => {
+        /**
+         * ⚠️ 每个 `return true` 都必须伴随一次实际动作 —— 返回值语义是"这一步我消费了"。
+         * 原来多处 `return true` 什么都不做（详情浮层、编辑弹窗、演员主页内的浮层）⇒
+         * 那些状态下按 `Alt+←` / 点顶栏后退会**静默无响应**，看起来就是"全局快捷键失效"。
+         */
         if (sidebarRef.value?.isOverlayOpen()) {
             sidebarRef.value.closeOverlay();
             return true;
         }
         if (workGridRef.value?.isDetailOpen()) {
+            workGridRef.value.closeDetail();
             return true;
         }
-        if (aliasShow.value || taskPanelShow.value || newActorEditor.value || unknownCreate.value.show) {
+        if (aliasShow.value) {
+            aliasShow.value = false;
+            return true;
+        }
+        if (taskPanelShow.value) {
+            taskPanelShow.value = false;
+            return true;
+        }
+        if (newActorEditor.value) {
+            newActorEditor.value = false;
+            return true;
+        }
+        if (unknownCreate.value.show) {
+            unknownCreate.value = { ...unknownCreate.value, show: false };
             return true;
         }
         if (governanceOpen.value) {
@@ -1325,7 +1344,8 @@ registerHeader('library', {
             return true;
         }
         if (activeId.value) {
-            if (actorProfileRef.value?.hasOpenOverlay()) return true;
+            // 演员主页内部的浮层先关一层；关不掉才继续退到墙面
+            if (actorProfileRef.value?.closeTopOverlay()) return true;
             void closeActor();
             return true;
         }

@@ -861,9 +861,27 @@ defineExpose({
         || avatarModalShow.value
         || deleteShow.value
         || hideConfirmShow.value
-        || actorEditor.value
+        // ⚠️ `actorEditor` 是 `{ show, workKey, title }` 对象：写 `|| actorEditor.value`
+        // 会恒为真（对象永远 truthy）⇒ 父页的 `onBackShortcut` 永远 `return true` 却什么都不做
+        // ⇒ 演员主页里"点返回不动"、前进/刷新也一起失效。
+        || actorEditor.value.show
         || metaEditor.value,
     ),
+    /**
+     * 关掉最上面那层浮层，返回"有没有真关掉什么"。
+     * 父页的 `onBackShortcut` 靠它保证 `return true` 一定伴随动作 ——
+     * 否则"有浮层"时按后退会静默无响应（消费了却没做事 = 死键）。
+     */
+    closeTopOverlay: () => {
+        if (actorEditor.value.show) { actorEditor.value = { ...actorEditor.value, show: false }; return true; }
+        if (metaEditor.value) { metaEditor.value = false; return true; }
+        if (previewVisible.value) { previewOpen.value = false; return true; }
+        if (profileEditor.value) { profileEditor.value = false; return true; }
+        if (avatarModalShow.value) { avatarModalShow.value = false; return true; }
+        if (deleteShow.value) { deleteShow.value = false; return true; }
+        if (hideConfirmShow.value) { hideConfirmShow.value = false; return true; }
+        return false;
+    },
 });
 
 function onMoreSelect(key: string) {

@@ -628,7 +628,10 @@ defineExpose({
     setCursorKey,
     openDetail,
     closeDetail: closeWorkDetail,
-    isDetailOpen: () => detailVisible.value || actorEditor.value || metaEditor.value,
+    // ⚠️ `actorEditor` 是 `{ show, workKey, title }` 对象，不是布尔 —— 直接写
+    // `|| actorEditor.value` 恒为真（对象永远 truthy）⇒ `isDetailOpen()` 永远 true
+    // ⇒ 父页把"前进/后退/刷新"全当成"有浮层"吃掉，表现为整页快捷键失灵。
+    isDetailOpen: () => detailVisible.value || actorEditor.value.show || metaEditor.value,
 });
 </script>
 

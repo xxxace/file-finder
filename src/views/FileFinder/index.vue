@@ -2806,13 +2806,41 @@ registerHeader('files', {
     onRefresh: () => onRefresh(),
     canRefresh: computed(() => !scanning.value && !readOnlyLevel.value && !playlistLevel.value),
     onBackShortcut: () => {
-        if (!pageActive.value || hasBlockingOverlay()) return true;
-        if (popover.value.visible || ctxMenu.value.visible) {
-            if (popover.value.visible) closeFileList();
-            if (ctxMenu.value.visible) closeCtxMenu();
+        if (!pageActive.value) return true;
+        /**
+         * ⚠️ **每个 `return true` 必须伴随一次实际动作**：这里的返回值语义是
+         * "这一步后退我消费了"。原来 `hasBlockingOverlay()` 一成立就 `return true` 却什么都不做
+         * ⇒ 开着预览/详情/重命名时按 `Alt+←` 静默无响应，看起来就是"全局快捷键失效"。
+         * 判据改成"能关得掉才拦"，关不掉的（glow 扫描动效等）一律放行给历史。
+         */
+        if (popover.value.visible) {
+            closeFileList();
             return true;
         }
-        if (picking.value) return true;
+        if (ctxMenu.value.visible) {
+            closeCtxMenu();
+            return true;
+        }
+        if (picking.value) {
+            exitPick();
+            return true;
+        }
+        if (renameModal.value.visible) {
+            renameModal.value.visible = false;
+            return true;
+        }
+        if (showAvatarModal.value) {
+            showAvatarModal.value = false;
+            return true;
+        }
+        if (previewOpen.value) {
+            closePreview();
+            return true;
+        }
+        if (detailOpen.value) {
+            closeDetail();
+            return true;
+        }
         return false;
     },
     onForwardShortcut: () => {

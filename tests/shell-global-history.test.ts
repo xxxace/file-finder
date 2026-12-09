@@ -423,6 +423,8 @@ test('useShellHeader 同步门控：isOwner 互斥切换与 registerHeader 元�
     assert.equal(header.title.value, '我的收藏');
     assert.equal(header.subtitle.value, '3 个收藏夹');
     assert.equal(header.isImmersive.value, false);
+    assert.equal(header.hasRefresh.value, true);
+    assert.equal(header.refreshAllowed.value, true);
     assert.equal(header.canRefresh.value, true);
 
     count.value = 5;
@@ -432,6 +434,8 @@ test('useShellHeader 同步门控：isOwner 互斥切换与 registerHeader 元�
     assert.equal(refreshed, 1);
 
     refreshing.value = true;
+    // refreshing 期间保持 refreshAllowed=true 避免 UI 短请求闪灰，但 canRefresh=false 阻止重复触发
+    assert.equal(header.refreshAllowed.value, true);
     assert.equal(header.canRefresh.value, false);
     header.triggerRefresh();
     assert.equal(refreshed, 1);

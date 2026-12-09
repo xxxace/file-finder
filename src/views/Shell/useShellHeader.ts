@@ -55,6 +55,8 @@ export interface ShellHeaderContext {
     headerMode: ComputedRef<HeaderMode>;
     isImmersive: ComputedRef<boolean>;
     hasRefresh: ComputedRef<boolean>;
+    /** 当前页/视图在业务上是否允许刷新（不含瞬时 refreshing，供 UI 避免短请求按钮闪烁与提示误判） */
+    refreshAllowed: ComputedRef<boolean>;
     canRefresh: ComputedRef<boolean>;
     refreshing: ComputedRef<boolean>;
     triggerRefresh: () => void;
@@ -113,12 +115,13 @@ export function createShellHeaderContext(
 
     const hasRefresh = computed(() => typeof activeSpec.value?.onRefresh === 'function');
 
-    const canRefresh = computed(() => {
+    const refreshAllowed = computed(() => {
         const spec = activeSpec.value;
         if (!spec || typeof spec.onRefresh !== 'function') return false;
-        const allowed = spec.canRefresh !== undefined ? Boolean(toValue(spec.canRefresh)) : true;
-        return allowed && !refreshing.value;
+        return spec.canRefresh !== undefined ? Boolean(toValue(spec.canRefresh)) : true;
     });
+
+    const canRefresh = computed(() => refreshAllowed.value && !refreshing.value);
 
     const triggerRefresh = () => {
         const spec = activeSpec.value;
@@ -139,6 +142,7 @@ export function createShellHeaderContext(
         headerMode,
         isImmersive,
         hasRefresh,
+        refreshAllowed,
         canRefresh,
         refreshing,
         triggerRefresh,

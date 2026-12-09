@@ -239,17 +239,32 @@ function onKeydown(e: KeyboardEvent) {
     }
 }
 
+function onKeyup(e: KeyboardEvent) {
+    if (!current.value) return;
+    // 确认弹窗默认聚焦按钮，不会触发输入框白名单；需在捕获期截住导航与刷新键，防止穿透到顶栏或背景页。
+    const isNavOrRefresh =
+        e.key === 'F5'
+        || (e.key === 'Backspace' && !e.altKey && !e.ctrlKey && !e.metaKey)
+        || (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp'));
+    if (isNavOrRefresh) {
+        e.preventDefault();
+        e.stopPropagation();
+    }
+}
+
 watch(
     current,
     async (c) => {
         if (c) {
             restoreTo = document.activeElement instanceof HTMLElement ? document.activeElement : null;
             window.addEventListener('keydown', onKeydown, true);
+            window.addEventListener('keyup', onKeyup, true);
             await nextTick();
             // 破坏性操作的默认落点放在**取消**上：误按回车的代价太大
             (cancelRef.value ?? okRef.value)?.focus();
         } else {
             window.removeEventListener('keydown', onKeydown, true);
+            window.removeEventListener('keyup', onKeyup, true);
             restoreTo?.focus?.();
             restoreTo = null;
             pending.value = false;
@@ -292,6 +307,7 @@ async function ok() {
 
 onBeforeUnmount(() => {
     window.removeEventListener('keydown', onKeydown, true);
+    window.removeEventListener('keyup', onKeyup, true);
     if (tickHandle) {
         clearInterval(tickHandle);
         tickHandle = null;
