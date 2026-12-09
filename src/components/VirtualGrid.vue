@@ -427,7 +427,9 @@ const renderedRows = computed<RenderedRow<T>[]>(() => {
 let ro: ResizeObserver | null = null;
 let scrollRaf = 0;
 let idleTimer: ReturnType<typeof setTimeout> | null = null;
-let scrollingClassTimer: ReturnType<typeof setTimeout> | null = null;
+/** 只由 `window.setTimeout` 赋值（返回 number）；写成 `ReturnType<typeof setTimeout>`
+ *  在装了 @types/node 的工程里会解析成 `Timeout`，与 number 互不兼容。 */
+let scrollingClassTimer: number | null = null;
 let expectedScrollTop: number | null = null;
 let lastSampleTop = 0;
 let lastSampleTime = 0;

@@ -2682,8 +2682,6 @@ const jumpToLibraryFilter = (filter: LibraryFilterState) => {
 /** 位置行「定位」：关闭预览并在文件页定位该作品文件（判定与文案见 `locationTarget.ts`） */
 const locateWorkLocationInFiles = (loc: WorkLocationRow) => {
     locateInFiles(loc, {
-        scope: '预览',
-        notify,
         beforeNavigate: () => {
             closePreview();
             closeDetail();

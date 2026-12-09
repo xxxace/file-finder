@@ -289,9 +289,10 @@
 
                         <template #item="{ item: w, index, lightweight }">
                             <article
-                                v-memo="[w, editing, lightweight]"
+                                v-memo="[w, editing, lightweight, index]"
                                 :data-key="w.workKey"
                                 class="work-card"
+                                @click="onWorkCardClick(index)"
                             >
                                 <button type="button" class="work-cover clickable" :aria-label="`查看作品详情：${w.workKey}`" @click="onWorkCoverClick(w, index)">
                                     <div v-if="lightweight" class="work-cover-sk" aria-hidden="true" />
@@ -325,17 +326,19 @@
                                     <div v-if="lightweight" class="work-acts-sk" aria-hidden="true">
                                         <span /><span /><span />
                                     </div>
+                                    <!-- ⚠️ 每个动作按钮都要 `.stop`：卡片体自己挂了点击落光标，
+                                         不拦就会"点一下动作顺带改选中"，与片库网格的行为相反。 -->
                                     <div v-else class="work-acts">
                                         <button v-if="w.playPath || hasOnlineLoc(w)" type="button" class="act-ico"
-                                            title="播放影片" aria-label="播放影片" @click="playWork(w)">
+                                            title="播放影片" aria-label="播放影片" @click.stop="playWork(w)">
                                             <svg width="15" height="15" aria-hidden="true"><use href="#pf-ico-play" /></svg>
                                         </button>
                                         <button v-if="hasOnlineLoc(w)" type="button" class="act-ico"
-                                            title="打开所在文件夹" aria-label="定位文件夹" @click="openFolder(w)">
+                                            title="打开所在文件夹" aria-label="定位文件夹" @click.stop="openFolder(w)">
                                             <svg width="15" height="15" aria-hidden="true"><use href="#pf-ico-folder" /></svg>
                                         </button>
                                         <button v-if="w.locations.length" type="button" class="act-ico"
-                                            title="在文件视图中定位" aria-label="定位到视图" @click="jumpToView(w)">
+                                            title="在文件视图中定位" aria-label="定位到视图" @click.stop="jumpToView(w)">
                                             <svg width="15" height="15" aria-hidden="true"><use href="#pf-ico-locate" /></svg>
                                         </button>
 
@@ -348,7 +351,7 @@
                                             @positive-click="unlinkWork(w)">
                                             <template #trigger>
                                                 <button type="button" class="act-ico" title="从该演员名下拆出"
-                                                    aria-label="拆出影片">
+                                                    aria-label="拆出影片" @click.stop>
                                                     <svg width="14" height="14" aria-hidden="true"><use href="#pf-ico-unlink" /></svg>
                                                 </button>
                                             </template>
@@ -356,7 +359,7 @@
                                         </n-popconfirm>
 
                                         <button v-if="editing" type="button" class="act-ico is-danger"
-                                            title="删除这部影片的资料" aria-label="删除影片资料" @click="askDelete(w)">
+                                            title="删除这部影片的资料" aria-label="删除影片资料" @click.stop="askDelete(w)">
                                             <svg width="14" height="14" aria-hidden="true"><use href="#pf-ico-trash" /></svg>
                                         </button>
                                     </div>
@@ -644,6 +647,16 @@ function onWorksVisibleRange() {
     refreshMark();
 }
 
+/**
+ * 单击卡片任意非交互区 = 把光标落到这一格 —— 与片库网格、文件页 `onItemClick` 同一条判据。
+ *
+ * ⚠️ 闭包里用了 `index` ⇒ `v-memo` 必须把它列进去：这页列表是客户端 `filteredWorks`，
+ * 搜索/筛选会让条目挪位，memo 漏了 index 就会复用旧闭包、把光标落到隔壁那格。
+ */
+function onWorkCardClick(index: number) {
+    focusCursorByIndex(index, { scroll: false });
+}
+
 function onWorkCoverClick(w: ActorWorkRow, index: number) {
     focusCursorByIndex(index, { scroll: false });
     openWorkDetail(w);
@@ -791,8 +804,6 @@ function locateLocationFromPreview(loc: WorkLocationRow) {
     const workKey = previewItem.value?.workKey ?? previewWork.value?.workKey;
     if (!workKey) return;
     locateInFiles(loc, {
-        scope: '预览',
-        notify,
         beforeNavigate: closeWorkDetail,
         navigate: (target) => emit('locate-in-files', { workKey, path: target.path, focusKey: target.focusKey }),
     });
@@ -1435,14 +1446,16 @@ async function openFolder(w: ActorWorkRow) {
     if (err) notify('error', '演员', String(err));
 }
 
+/** 卡片上的「定位」按钮：地址换算只走 `locationTarget` 一份（离线给只读锚点，照样能进文件页） */
 function jumpToView(w: ActorWorkRow) {
     const loc = primaryLoc(w);
     if (!loc) return;
-    const norm = loc.path.replace(/\\/g, '/').replace(/\/+$/, '');
-    const cut = norm.lastIndexOf('/');
-    const parentDir = cut > 0 ? norm.slice(0, cut) : norm;
-    openInFiles({ kind: 'path', path: parentDir, focusKey: norm, fromRoute: 'library' });
-    void router.push('/');
+    locateInFiles(loc, {
+        navigate: (target) => {
+            openInFiles({ kind: 'path', path: target.path, focusKey: target.focusKey, fromRoute: 'library' });
+            void router.push('/');
+        },
+    });
 }
 
 const avatarModalShow = ref(false);

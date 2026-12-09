@@ -103,6 +103,7 @@
                     v-memo="[w, index, lightweight]"
                     :data-key="w.workKey"
                     class="wgc-card"
+                    @click="onCardClick(index)"
                 >
                     <button type="button" class="wgc-cover clickable" :aria-label="`查看作品详情：${w.workKey}`" @click="onCoverClick(w, index)">
                         <img
@@ -520,8 +521,6 @@ function forwardMetaClick(event: MetaClickEvent, value: string) {
 
 function emitLocateLocation(workKey: string, loc: WorkLocationRow) {
     locateInFiles(loc, {
-        scope: '片库',
-        notify,
         navigate: (target) => emit('locate-in-files', { workKey, path: target.path, focusKey: target.focusKey }),
     });
 }
@@ -531,6 +530,16 @@ function locateLocationInFiles(loc: WorkLocationRow) {
     if (!workKey) return;
     closeWorkDetail();
     emitLocateLocation(workKey, loc);
+}
+
+/**
+ * 单击卡片任意非交互区 = 把光标落到这一格 —— 与文件页 `onItemClick` 同一条判据。
+ *
+ * 封面自己负责开详情；演员胶囊与操作按钮各自 `.stop`（点动作不顺带改选中）。
+ * ⚠️ 闭包用了 `index` ⇒ `v-memo` 必须把它列进去，否则复用旧闭包会落错格。
+ */
+function onCardClick(index: number) {
+    focusCursorByIndex(index, { scroll: false });
 }
 
 function onCoverClick(w: WorkGridItem, index: number) {
