@@ -120,6 +120,7 @@
                 :style="{ '--ff-grid-cols': gridCols }"
                 @scroll="onImageBoxScroll"
                 @visible-range="refreshCursorMark"
+                @layout-change="onGridLayoutChange"
             >
                 <!-- 首页（空白区，2026-11-11）：没有当前这一屏的时候，把"有缓存的盘"直接列出来，
                      点一块盘就进它缓存记录里**最上层**的那一屏 —— 省掉"先去缓存记录找一行"。
@@ -2462,7 +2463,8 @@ const gridDataVersion = computed(() => {
 
 const {
     cursorKey,
-    focusCursor, revealCursor, setCursorKey, refreshMark: refreshCursorMark, noteIntent, dispose: disposeGridCursor,
+    focusCursor, revealCursor, setCursorKey, refreshMark: refreshCursorMark, onGridLayoutChange,
+    restoreView, noteIntent, dispose: disposeGridCursor,
 } = useVirtualGridCursor({
     fileList, keyOf,
     indexOfKey: (k: string) => fileIndexByKey.value.get(k) ?? -1,
@@ -2893,10 +2895,12 @@ onActivated(async () => {
     // 左轨切回：Chromium 在 KeepAlive 移出 DOM 时会将 scrollTop 归零，需用冻结快照还原
     const savedScrollY = nav.current.value?.scrollY ?? lastScrollY;
     await nextTick();
-    if (pageActive.value && fileGridRef.value && savedScrollY > 0) {
+    if (pageActive.value && fileGridRef.value) {
         fileGridRef.value.syncMeasure();
-        fileGridRef.value.scrollTo(savedScrollY);
-        lastScrollY = fileGridRef.value.getScrollTop();
+        // 滚动 + 光标环一起还原（与片库同一个实现）：数据若在这次回页被重建，
+        // `restoreView` 会等新行挂上再把环打回去，而不是只恢复位置。
+        void restoreView({ scrollY: savedScrollY, cursorKey: cursorKey.value });
+        lastScrollY = savedScrollY;
     }
     nav.unfreeze();
     nav.markShown();

@@ -76,7 +76,7 @@
  * - 编程式定位（键盘/返回恢复）同步刷新窗口，保证 `await nextTick()` 当帧即可挂载目标节点；
  * - 行节点严禁设置 `overflow: hidden` 或 `transform` 独立层叠上下文，保证外圈焦点环零裁切。
  */
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type CSSProperties } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, type CSSProperties } from 'vue';
 import {
     computeColWidth,
     computeGridCols,
@@ -146,6 +146,12 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
     scroll: [scrollTop: number];
     'visible-range': [payload: VirtualRangePayload];
+    /**
+     * 滚动宿主的**尺寸**变了：窗口缩放 / 侧栏折叠 / 筛选栏展开。
+     * 它不产生"数据变了"或"滚动变了"的事件，却会让卡片相对视口整体位移
+     * （列数重排、行高按比例缩放、光标行被回收）⇒ 上层在这里把光标带回视口。
+     */
+    'layout-change': [];
 }>();
 
 defineSlots<{
@@ -631,18 +637,32 @@ function onInnerScroll() {
     handleHostScroll();
 }
 
+/**
+ * 滚动宿主尺寸变化（窗口缩放 / 侧栏折叠）→ `layout-change`。
+ *
+ * ⚠️ 判据是"**量到的尺寸变了**"，不是"几何签名变了"：密度切档、数据变化同样会改列数与行高，
+ * 但那是内容变化，不该把视线拽回光标。只有宿主自己被重新测量过才说明视口变了。
+ * ⚠️ 事件放 `nextTick`：新列数 / 行高要等这一帧 patch 完才落到 DOM，
+ * 那时的 `clientHeight` 与行顶才是真值，上层据此复位才不会算错位置。
+ */
+function handleHostResize() {
+    const prevWidth = contentWidth.value;
+    const prevHeight = viewportHeight.value;
+    measureNow();
+    const hostResized = contentWidth.value !== prevWidth || viewportHeight.value !== prevHeight;
+    // 不 forceEmit：尺寸变化时窗口若真变了，emitKey 自然会变；
+    // 强制发只会在 canvas 高度回灌引发的第二次 RO 回调里再白叫一次父组件。
+    updateRenderWindowAndNotify(false);
+    if (hostResized) void nextTick(() => emit('layout-change'));
+}
+
 let boundExternalHost: HTMLElement | null = null;
 function bindObservers() {
     // 换宿主/重建观察器时先掐掉待执行的 idle 定时器：
     // 它的闭包捕获的是**旧宿主**，60ms 后到点会用旧 scrollTop 覆盖新状态。
     clearIdleTimer();
     ro?.disconnect();
-    ro = new ResizeObserver(() => {
-        measureNow();
-        // 不 forceEmit：尺寸变化时窗口若真变了，emitKey 自然会变；
-        // 强制发只会在 canvas 高度回灌引发的第二次 RO 回调里再白叫一次父组件。
-        updateRenderWindowAndNotify(false);
-    });
+    ro = new ResizeObserver(handleHostResize);
     if (innerHostRef.value) ro.observe(innerHostRef.value);
     if (headerRef.value) ro.observe(headerRef.value);
     if (canvasRef.value) ro.observe(canvasRef.value);

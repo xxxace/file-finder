@@ -273,6 +273,7 @@
                         :bottom-inset="16"
                         :data-version="worksDataVersion"
                         @visible-range="onWorksVisibleRange"
+                        @layout-change="onGridLayoutChange"
                     >
                         <template #skeleton>
                             <div class="work-card pf-vg-sk" aria-hidden="true">
@@ -626,6 +627,7 @@ const {
     revealCursorByIndex,
     setCursorKey,
     refreshMark,
+    onGridLayoutChange,
 } = useVirtualGridCursor<ActorWorkRow>({
     fileList: filteredWorks,
     keyOf: (w) => w.workKey,

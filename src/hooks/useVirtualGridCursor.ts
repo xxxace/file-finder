@@ -19,10 +19,22 @@ export interface VirtualGridHostHandle {
         index: number,
         opts?: { align?: 'nearest' | 'center' | 'start' | 'end'; smooth?: boolean; edgeAlign?: boolean },
     ) => void;
+    /** 还原整屏状态用（`VirtualGrid` 已 expose；外部宿主模式同样可用） */
+    scrollTo?: (y: number, opts?: { smooth?: boolean }) => void;
+    getScrollTop?: () => number;
     getCols: () => number;
     getHostEl: () => HTMLElement | null;
     getFirstVisibleIndex?: () => number;
 }
+
+/** `restoreView` 的等待上限（帧）。40 帧 ≈ 0.66s，覆盖一次分页 IPC 往返 + 卡片重建。 */
+const RESTORE_FRAMES = 40;
+/**
+ * `restoreView` 的总时间预算（ms）。
+ * ⚠️ 光有帧数不够：窗口隐藏时 rAF 停摆、`setTimeout` 也被钳到 1s/次 —— 没有总预算的话
+ * 40 帧能拖到几十秒，期间 `restoring` 一直为 true，调用方的 `onActivated` 收不了尾。
+ */
+const RESTORE_BUDGET_MS = 700;
 
 export function useVirtualGridCursor<T>(deps: {
     /** 全量条目数组（密集数组模式） */
@@ -71,6 +83,12 @@ export function useVirtualGridCursor<T>(deps: {
     const cursorKey = ref('');
     const cursorIdx = ref(-1);
     const mark = useCursorMark(() => gridRef.value?.getHostEl() ?? null);
+    /**
+     * 正在按快照还原整屏（`restoreView` 期间）。
+     * 期间**不许任何"自动落光标"的逻辑插手** —— 典型是数据从 0 变回 N 时，
+     * 计数监听会把光标落到首个可见格（`activateCursor`），正好把刚还原的 key 冲掉。
+     */
+    let restoring = false;
 
     const effectiveCount = computed(() => {
         if (totalCount) return Math.max(0, totalCount.value);
@@ -208,6 +226,28 @@ export function useVirtualGridCursor<T>(deps: {
         syncMark();
     };
 
+    /**
+     * 网格几何变化（窗口缩放 / 侧栏折叠）后的光标复位。
+     *
+     * 虚拟化把"光标在哪"只留在 `[data-cursor]` 这一个 DOM 标记上，而几何一变：
+     * - 列数变 ⇒ 光标所在行换号，整行卡片被重建，标记跟着节点一起消失；
+     * - 行高变 ⇒ 行顶按比例缩放，光标行可能整体滑出视口。
+     * 这两种变化都不产生"光标变了 / 滚动变了"的事件 ⇒ 没人复位，
+     * 表现就是"聚焦后缩放窗口，光标跑到视口外面去了"。
+     *
+     * 这里复活的是虚拟化之前那条路（`useGridCursor` 的
+     * `onWindowResize → invalidateLayout + scheduleEnsureVisible`）：
+     * 缩放窗口就应当把光标重新带回视口。`nearest` 对齐对已经可见的行返回当前
+     * scrollTop 并早退，所以只有真被挤出去时才写滚动。
+     */
+    const onGridLayoutChange = () => {
+        const key = cursorKey.value;
+        const idx = resolveCursorIndex();
+        if (!key || idx < 0) return;
+        scrollToIdx(idx, { align: 'nearest' });
+        refreshMark();
+    };
+
     const startLocatingFlash = () => {
         const box = gridRef.value?.getHostEl();
         if (!box) return;
@@ -238,9 +278,13 @@ export function useVirtualGridCursor<T>(deps: {
     };
 
     const activateCursor = () => {
+        if (restoring) return;
         if (effectiveCount.value <= 0) return;
         const firstIdx = gridRef.value?.getFirstVisibleIndex?.() ?? 0;
         const safeIdx = Math.max(0, Math.min(effectiveCount.value - 1, firstIdx));
+        // 数据还没到（稀疏分页）就别动光标：`focusCursorByIndex` 会因为读不到条目把 key 清空，
+        // 等于把"页切回来还记得的那一格"直接抹掉。等数据到了，计数监听会再叫一次。
+        if (!readItem(safeIdx)) return;
         focusCursorByIndex(safeIdx, { scroll: false });
     };
 
@@ -388,6 +432,86 @@ export function useVirtualGridCursor<T>(deps: {
         refreshMark();
     };
 
+    /**
+     * 还原"离开这一屏时的样子"：滚动位置精确回到 `scrollY`，环回到原来那一格。
+     *
+     * ⚠️ 与 `revealCursor` 的语义差别：这里**不把光标滚进视口**。判据是"还原当时状态"——
+     * 离开前它在视口外，回来也该在视口外（环照打，视图不动）。所以全程只写 `scrollY`。
+     *
+     * 为什么要按帧轮询、不能写一次 scrollTop 就完事 —— 三个异步源：
+     * 1. 稀疏分页：`indexOfKey` 只认**已加载的页**，光标那格的数据可能还没回来；
+     * 2. 卡片重建：数据到达 / 缓存失效会让行节点重建，命令式 `[data-cursor]` 跟着消失；
+     * 3. 高度会被钳：条数或查询桶变了，同一个 scrollY 指向的位置也会变。
+     *
+     * 用户在这期间自己动了（换了光标 / 滚动偏离我们写的值）⇒ 立刻让位，绝不跟人抢。
+     */
+    const restoreView = async (state: {
+        scrollY: number;
+        cursorKey: string;
+    }): Promise<{ scrollY: number; after: number; frames: number; marked: boolean }> => {
+        const key = state.cursorKey;
+        const targetY = Math.max(0, state.scrollY);
+        let frames = 0;
+        let marked = false;
+        restoring = true;
+        // 还原就是"用户要回到那一格"，之前攒下的"落光标"意图作废 —— 否则数据从 0 变回 N 时
+        // 计数监听会把光标落到首个可见格，正好冲掉刚还原的 key。
+        armed = false;
+        /** 让出一帧；⚠️ 窗口隐藏/最小化时 rAF **不回调**，裸等会永远卡住（`finally` 也跑不到，
+         *  `restoring` 永久 true、调用方的 `await` 永不返回）⇒ 必须带超时兜底。 */
+        const yieldFrame = () => new Promise<void>((resolve) => {
+            let done = false;
+            const finish = () => {
+                if (done) return;
+                done = true;
+                resolve();
+            };
+            requestAnimationFrame(finish);
+            window.setTimeout(finish, 48);
+        });
+        const deadline = performance.now() + RESTORE_BUDGET_MS;
+        try {
+            setCursorKey(key);
+            gridRef.value?.scrollTo?.(targetY);
+            let written = gridRef.value?.getScrollTop?.() ?? targetY;
+            let writes = 0;
+            for (let i = 0; i < RESTORE_FRAMES && performance.now() < deadline; i++) {
+                frames = i + 1;
+                await nextTick();
+                if (key && cursorKey.value !== key) {
+                    return { scrollY: targetY, after: gridRef.value?.getScrollTop?.() ?? 0, frames, marked };
+                }
+                const now = gridRef.value?.getScrollTop?.() ?? targetY;
+                const positionOk = Math.abs(now - targetY) <= 2;
+                marked = !key || mark.apply(key);
+                if (positionOk && marked) {
+                    return { scrollY: targetY, after: now, frames, marked };
+                }
+                if (!positionOk) {
+                    // 只在需要判"内容够不够长 / 是不是被钳住"时才读几何（读 scrollHeight 要跑布局）
+                    const host = gridRef.value?.getHostEl?.() ?? null;
+                    const maxScroll = host ? Math.max(0, host.scrollHeight - host.clientHeight) : targetY;
+                    // 偏离我们写入的值 = 有人接管了滚动。唯一例外是内容变短被浏览器钳到底 —— 那不是人干的。
+                    if (Math.abs(now - written) > 8 && Math.abs(now - maxScroll) > 2) {
+                        return { scrollY: targetY, after: now, frames, marked };
+                    }
+                    // 内容还不够长时写了也会被钳回去，白跑一次布局；等分页把它撑起来再写
+                    if (maxScroll >= targetY - 2 && writes < 8) {
+                        writes += 1;
+                        gridRef.value?.scrollTo?.(targetY);
+                        written = gridRef.value?.getScrollTop?.() ?? targetY;
+                    }
+                }
+                // 分页请求是 IPC / 网络往返 ⇒ 必须让出真正的宏任务时间，只等微任务会空转
+                await yieldFrame();
+            }
+            refreshMark();
+            return { scrollY: targetY, after: gridRef.value?.getScrollTop?.() ?? 0, frames, marked };
+        } finally {
+            restoring = false;
+        }
+    };
+
     return {
         cursorKey,
         cursorItem,
@@ -404,7 +528,9 @@ export function useVirtualGridCursor<T>(deps: {
         revealCursorByIndex,
         setCursorKey,
         setCursorByIndex,
+        restoreView,
         refreshMark,
+        onGridLayoutChange,
         noteIntent,
         dispose,
     };

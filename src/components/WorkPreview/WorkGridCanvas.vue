@@ -53,6 +53,7 @@
             :data-version="dataVersion"
             @scroll="emit('scroll', $event)"
             @visible-range="onVisibleRange"
+            @layout-change="onGridLayoutChange"
         >
             <template #empty>
                 <div v-if="loading" class="wgc-grid" aria-busy="true">
@@ -341,6 +342,8 @@ const {
     setCursorKey,
     setCursorByIndex,
     refreshMark,
+    onGridLayoutChange,
+    restoreView,
 } = useVirtualGridCursor<WorkGridItem>({
     totalCount: effectiveTotal,
     getItem: resolveItem,
@@ -618,6 +621,8 @@ function getScrollTop(): number {
 defineExpose({
     scrollTo,
     getScrollTop,
+    /** 还原整屏（滚动 + 光标环）：回页 / 后退时由页面统一调用 */
+    restoreView,
     focusCursor,
     revealCursor,
     setCursorKey,
