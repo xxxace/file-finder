@@ -330,3 +330,46 @@ test('身材过滤 + 坏 bio_json 容错 + 作品维度反查演员 + facets 统
         assert.deepEqual(facets.ranges.heightCm, { min: 152, max: 168 });
     });
 });
+
+test('Stage 1 查询缓存：跳页复用且写库后自动失效', async () => {
+    await withTempDb(async () => {
+        const call = makeRoutes([]);
+
+        await upsertWorkAndActors({
+            workKey: 'CACHE-001',
+            title: '第一部',
+            releaseDate: '2024-01-01',
+            metaSource: 'javbus',
+            markMetaComplete: true,
+        });
+        await upsertWorkAndActors({
+            workKey: 'CACHE-002',
+            title: '第二部',
+            releaseDate: '2024-02-01',
+            metaSource: 'javbus',
+            markMetaComplete: true,
+        });
+
+        const p0 = await call('POST', '/library/works/query', {}, { sort: 'work_key_asc', offset: 0, limit: 1 });
+        assert.equal(p0.body.data.total, 2);
+        assert.deepEqual(p0.body.data.items.map((x: any) => x.workKey), ['CACHE-001']);
+
+        // 命中 Stage 1 缓存切取第二页
+        const p1 = await call('POST', '/library/works/query', {}, { sort: 'work_key_asc', offset: 1, limit: 1 });
+        assert.equal(p1.body.data.total, 2);
+        assert.deepEqual(p1.body.data.items.map((x: any) => x.workKey), ['CACHE-002']);
+
+        // 写入新作品后 total_changes() 递增，Stage 1 自动失效并返回最新 total=3
+        await upsertWorkAndActors({
+            workKey: 'CACHE-003',
+            title: '第三部',
+            releaseDate: '2024-03-01',
+            metaSource: 'javbus',
+            markMetaComplete: true,
+        });
+
+        const afterWrite = await call('POST', '/library/works/query', {}, { sort: 'work_key_asc', offset: 2, limit: 1 });
+        assert.equal(afterWrite.body.data.total, 3);
+        assert.deepEqual(afterWrite.body.data.items.map((x: any) => x.workKey), ['CACHE-003']);
+    });
+});

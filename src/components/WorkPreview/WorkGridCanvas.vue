@@ -1,75 +1,131 @@
 <template>
     <!--
       公共纯作品画布（领域库作品模型专用，绝不接入 FileFinder 异构文件网格）。
-
-      ⚠️ 滚动容器常驻纪律：未传外置 `scrollHost` 时，`.wgc-scroll` **禁止使用 `v-if`**：
-         `useGridCursor` 在 `onMounted` 时将 `scroll` 监听绑到该宿主上，若空态/加载态把容器销毁，
-         后续切回有数据态时 `scroll` 监听将永久丢失。加载态与空态一律留在容器内部切换。
+      通过 VirtualGrid 常驻滚动宿主按行虚拟渲染，消除顺序 append 与 content-visibility 估算造成的滚动条漂移。
     -->
-    <div
-        ref="innerHostRef"
-        :class="scrollHost ? 'wgc-embedded' : 'wgc-scroll'"
-        @scroll.passive="onHostScroll"
-    >
-        <div v-if="loading && !items.length" class="wgc-grid" aria-busy="true">
-            <div v-for="i in 8" :key="i" class="wgc-card wgc-sk-card">
-                <div class="wgc-cover sk" />
-                <div class="wgc-info">
-                    <span class="sk wgc-sk-code" />
-                    <span class="sk wgc-sk-title" />
-                    <span class="sk wgc-sk-title wgc-sk-short" />
+    <div :class="scrollHost ? 'wgc-root-embedded' : 'wgc-root'">
+        <svg class="wgc-sprite" aria-hidden="true">
+            <symbol id="wgc-ico-film" viewBox="0 0 512 512">
+                <rect x="48" y="96" width="416" height="320" rx="28" ry="28" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="32" />
+                <rect x="384" y="336" width="80" height="80" rx="28" ry="28" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="32" />
+                <rect x="384" y="256" width="80" height="80" rx="28" ry="28" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="32" />
+                <rect x="384" y="176" width="80" height="80" rx="28" ry="28" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="32" />
+                <rect x="384" y="96" width="80" height="80" rx="28" ry="28" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="32" />
+                <rect x="48" y="336" width="80" height="80" rx="28" ry="28" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="32" />
+                <rect x="48" y="256" width="80" height="80" rx="28" ry="28" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="32" />
+                <rect x="48" y="176" width="80" height="80" rx="28" ry="28" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="32" />
+                <rect x="48" y="96" width="80" height="80" rx="28" ry="28" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="32" />
+                <path d="M128 256h256" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="32" />
+            </symbol>
+            <symbol id="wgc-ico-play" viewBox="0 0 512 512">
+                <path d="M112 111v290c0 17.44 17 28.52 31 20.16l247.9-148.37c12.12-7.25 12.12-26.33 0-33.58L143 90.84c-14-8.36-31 2.72-31 20.16z" fill="none" stroke="currentColor" stroke-miterlimit="10" stroke-width="32" />
+            </symbol>
+            <symbol id="wgc-ico-folder" viewBox="0 0 512 512">
+                <path d="M64 192v-72a40 40 0 0 1 40-40h75.89a40 40 0 0 1 22.19 6.72l27.84 18.56a40 40 0 0 0 22.19 6.72H408a40 40 0 0 1 40 40v40" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="32" />
+                <path d="M47.99 226.23L63.8 392.41A32 32 0 0 0 95.67 422h320.66a32 32 0 0 0 31.87-29.59l15.81-166.18A32 32 0 0 0 432.14 192H79.86a32 32 0 0 0-31.87 34.23z" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="32" />
+            </symbol>
+            <symbol id="wgc-ico-locate" viewBox="0 0 512 512">
+                <path d="M256 96V56M256 456v-40M416 256h40M56 256h40" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="32" />
+                <circle cx="256" cy="256" r="144" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="32" />
+                <circle cx="256" cy="256" r="48" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="32" />
+            </symbol>
+        </svg>
+
+        <VirtualGrid
+            ref="gridRef"
+            :items="items"
+            :total-count="effectiveTotal"
+            :get-item="resolveItem"
+            :get-key="(w) => w.workKey"
+            :min-col-width="360"
+            :row-height="WORK_CARD_HEIGHT"
+            :gap-x="12"
+            :gap-y="12"
+            :padding-top="16"
+            :padding-right="18"
+            :padding-bottom="24"
+            :padding-left="18"
+            :overscan-rows="6"
+            :top-inset="12"
+            :bottom-inset="12"
+            :external-scroll-host="scrollHost"
+            :host-class="scrollHost ? 'wgc-embedded' : 'wgc-scroll'"
+            :data-version="dataVersion"
+            @scroll="emit('scroll', $event)"
+            @visible-range="onVisibleRange"
+        >
+            <template #empty>
+                <div v-if="loading" class="wgc-grid" aria-busy="true">
+                    <div v-for="i in 8" :key="i" class="wgc-card wgc-sk-card">
+                        <div class="wgc-cover sk" />
+                        <div class="wgc-info">
+                            <span class="sk wgc-sk-code" />
+                            <span class="sk wgc-sk-title" />
+                            <span class="sk wgc-sk-title wgc-sk-short" />
+                        </div>
+                    </div>
                 </div>
-            </div>
-        </div>
+                <div v-else class="wgc-empty">
+                    <slot name="empty">
+                        <EmptyState
+                            :title="emptyTitle || (hasFilter ? '没有匹配的作品' : '暂无入库作品')"
+                            :desc="emptyDesc || (hasFilter ? '试试放宽或清空筛选条件后再看看。' : '在「文件」浏览并补全作品资料后，作品会汇总到这里。')"
+                        >
+                            <template v-if="hasFilter" #actions>
+                                <slot name="empty-actions" />
+                            </template>
+                        </EmptyState>
+                    </slot>
+                </div>
+            </template>
 
-        <div v-else-if="!items.length" class="wgc-empty">
-            <slot name="empty">
-                <EmptyState
-                    :title="emptyTitle || (hasFilter ? '没有匹配的作品' : '暂无入库作品')"
-                    :desc="emptyDesc || (hasFilter ? '试试放宽或清空筛选条件后再看看。' : '在「文件」浏览并补全作品资料后，作品会汇总到这里。')"
-                >
-                    <template v-if="hasFilter" #actions>
-                        <slot name="empty-actions" />
-                    </template>
-                </EmptyState>
-            </slot>
-        </div>
+            <template #skeleton>
+                <div class="wgc-card wgc-sk-card" aria-hidden="true">
+                    <div class="wgc-cover sk" />
+                    <div class="wgc-info">
+                        <span class="sk wgc-sk-code" />
+                        <span class="sk wgc-sk-title" />
+                        <span class="sk wgc-sk-title wgc-sk-short" />
+                    </div>
+                </div>
+            </template>
 
-        <template v-else>
-            <div class="wgc-grid">
+            <template #item="{ item: w, index, lightweight }">
                 <article
-                    v-for="w in visibleItems"
-                    :key="w.workKey"
+                    v-memo="[w, index, lightweight]"
                     :data-key="w.workKey"
                     class="wgc-card"
                 >
-                    <button type="button" class="wgc-cover clickable" :aria-label="`查看作品详情：${w.workKey}`" @click="onCoverClick(w)">
+                    <button type="button" class="wgc-cover clickable" :aria-label="`查看作品详情：${w.workKey}`" @click="onCoverClick(w, index)">
                         <img
-                            v-if="w.coverThumb"
+                            v-if="!lightweight && w.coverThumb"
+                            :key="w.coverThumb"
+                            class="wgc-cover-img"
                             :src="thumbUrl(w.coverThumb)"
                             alt=""
-                            loading="lazy"
                             decoding="async"
+                            @load="onThumbLoad"
+                            @error="onThumbError"
                         />
-                        <div v-else class="wgc-cover-fallback">
-                            <n-icon :component="FilmOutline" :size="22" />
+                        <div v-else-if="!lightweight" class="wgc-cover-fallback">
+                            <svg width="22" height="22" aria-hidden="true"><use href="#wgc-ico-film" /></svg>
                         </div>
-                        <span v-if="w.releaseDate" class="wgc-date-badge">{{ w.releaseDate }}</span>
+                        <span v-if="!lightweight && w.releaseDate" class="wgc-date-badge">{{ w.releaseDate }}</span>
                     </button>
 
                     <div class="wgc-info">
                         <div class="wgc-code-row">
                             <span class="wgc-code-text mono">{{ w.workKey }}</span>
                             <span
-                                v-if="!isWorkOnline(w)"
+                                v-if="!lightweight && !isWorkOnline(w)"
                                 class="wgc-off-pill"
-                                v-tip="primaryLoc(w) ? `#${primaryLoc(w)!.label || primaryLoc(w)!.serial}/${primaryLoc(w)!.relPath}` : '所在磁盘当前未连接'"
+                                :title="primaryLoc(w) ? `#${primaryLoc(w)!.label || primaryLoc(w)!.serial}/${primaryLoc(w)!.relPath}` : '所在磁盘当前未连接'"
                             >离线</span>
                         </div>
 
                         <h3 v-if="w.title" class="wgc-title" :title="w.title">{{ w.title }}</h3>
 
-                        <div v-if="w.actors?.length" class="wgc-actors">
+                        <div v-if="!lightweight && w.actors?.length" class="wgc-actors">
                             <button
                                 v-for="a in w.actors.slice(0, 3)"
                                 :key="a.actorId"
@@ -80,69 +136,54 @@
                             <span v-if="w.actors.length > 3" class="wgc-actor-more">+{{ w.actors.length - 3 }}</span>
                         </div>
 
-                        <div class="wgc-acts">
+                        <div v-if="!lightweight" class="wgc-acts">
                             <button
                                 v-if="w.playPath || isWorkOnline(w)"
                                 type="button"
                                 class="wgc-act-ico"
-                                v-tip="'播放影片'"
+                                title="播放影片"
                                 aria-label="播放影片"
                                 @click.stop="playWork(w)"
                             >
-                                <n-icon :component="PlayOutline" :size="15" />
+                                <svg width="15" height="15" aria-hidden="true"><use href="#wgc-ico-play" /></svg>
                             </button>
                             <button
                                 v-if="isWorkOnline(w)"
                                 type="button"
                                 class="wgc-act-ico"
-                                v-tip="'打开所在文件夹'"
+                                title="打开所在文件夹"
                                 aria-label="打开所在文件夹"
                                 @click.stop="openFolder(w)"
                             >
-                                <n-icon :component="FolderOpenOutline" :size="15" />
+                                <svg width="15" height="15" aria-hidden="true"><use href="#wgc-ico-folder" /></svg>
                             </button>
                             <button
                                 v-if="w.locations.length"
                                 type="button"
                                 class="wgc-act-ico"
-                                v-tip="'在文件视图中定位'"
+                                title="在文件视图中定位"
                                 aria-label="在文件视图中定位"
                                 @click.stop="locateWorkInFiles(w)"
                             >
-                                <n-icon :component="LocateOutline" :size="15" />
+                                <svg width="15" height="15" aria-hidden="true"><use href="#wgc-ico-locate" /></svg>
                             </button>
                         </div>
                     </div>
                 </article>
-            </div>
-
-            <div
-                v-if="items.length > renderLimit"
-                ref="progressiveSentinel"
-                class="wgc-sentinel"
-                aria-hidden="true"
-            />
-            <div
-                v-if="canLoadMore"
-                ref="loadMoreSentinel"
-                class="wgc-load-more"
-                aria-hidden="true"
-            >
-                <span v-if="loadingMore" class="wgc-loading-more">正在加载更多作品…</span>
-            </div>
-        </template>
+            </template>
+        </VirtualGrid>
 
         <!-- 底部胶囊条显示**作品编码**：标题在右侧资料卡里已有，编码才是这条栏的唯一标识；
              演员页的同一浮层也传 workKey，两处一致。 -->
         <WorkDetailOverlay
             :show="detailVisible"
             :src="detailSrc"
-            :name="detailItem?.workKey ?? ''"
+            :name="detailItem?.workKey ?? (detailKey || '正在加载…')"
             :index="detailIndex"
-            :total="items.length"
+            :total="effectiveTotal"
             :zoom="zoomScale"
             :work="detailWork"
-            :loading="detailLoading"
+            :loading="detailLoading || !detailItem"
             :bursting="bursting"
             :burst-chain="burstChain"
             :burst-dir="burstDir"
@@ -176,24 +217,26 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { ipcRenderer } from 'electron';
-import { NIcon } from 'naive-ui';
-import { FilmOutline, FolderOpenOutline, LocateOutline, PlayOutline } from '@vicons/ionicons5';
 import type { ActorGender, WorkDetailRow, WorkLocationRow } from '../../../shared/contracts';
 import { fetchWorkDetail } from '@/api/library';
 import EmptyState from '@/components/EmptyState.vue';
+import VirtualGrid from '@/components/VirtualGrid.vue';
 import WorkDetailOverlay from './WorkDetailOverlay.vue';
 import WorkEditModals from './WorkEditModals.vue';
 import { useBurstStep } from './useBurstStep';
 import { useSharpLoader } from './useSharpLoader';
 import { useWorkDetailSession } from './useWorkDetailSession';
 import { useZoomScale } from './useZoomScale';
-import { useGridCursor } from '@/hooks/useGridCursor';
+import { useVirtualGridCursor } from '@/hooks/useVirtualGridCursor';
 import useNotify from '@/hooks/useNotify';
-import { useProgressiveList } from '@/hooks/useProgressiveList';
 import { previewUrl, thumbUrl } from '@/utils/thumb';
+import type { VirtualGridExpose, VirtualRangePayload } from '@/utils/virtualGrid';
 import { locateInFiles } from './locationTarget';
+
+/** 作品卡严格固定高度：156x98 封面 + 标题/单行演员/底部操作栏 + 16px 上下内边距 */
+const WORK_CARD_HEIGHT = 140;
 
 export interface WorkGridItem {
     workKey: string;
@@ -212,25 +255,29 @@ export interface WorkGridItem {
 }
 
 const props = withDefaults(defineProps<{
-    items: WorkGridItem[];
+    items?: WorkGridItem[];
     total?: number;
+    getItem?: (index: number) => WorkGridItem | undefined;
+    indexOfKey?: (workKey: string) => number;
+    dataVersion?: number | string;
+    ensureIndex?: (index: number) => Promise<void> | void;
     loading?: boolean;
-    loadingMore?: boolean;
     scrollHost?: HTMLElement | null;
     active?: boolean;
     hasFilter?: boolean;
     emptyTitle?: string;
     emptyDesc?: string;
 }>(), {
+    items: () => [],
     loading: false,
-    loadingMore: false,
     scrollHost: null,
     active: true,
     hasFilter: false,
+    dataVersion: 0,
 });
 
 const emit = defineEmits<{
-    'load-more': [];
+    'visible-range': [payload: VirtualRangePayload];
     scroll: [scrollTop: number];
     'cursor-change': [workKey: string];
     updated: [work: WorkDetailRow];
@@ -244,75 +291,68 @@ const emit = defineEmits<{
 }>();
 
 const notify = useNotify();
-const innerHostRef = ref<HTMLElement | null>(null);
-const effectiveHost = computed<HTMLElement | null>(() => props.scrollHost ?? innerHostRef.value);
+const gridRef = ref<VirtualGridExpose | null>(null);
 
-const itemsRef = computed(() => props.items);
-const { limit: renderLimit, sentinel: progressiveSentinel, ensureIndex } = useProgressiveList(
-    computed(() => props.items.length),
-);
-const visibleItems = computed(() => props.items.slice(0, renderLimit.value));
-
-const canLoadMore = computed(
-    () => props.total !== undefined
-        && props.items.length < props.total
-        && props.items.length >= renderLimit.value - 24,
-);
-const loadMoreSentinel = ref<HTMLElement | null>(null);
-let loadMoreIo: IntersectionObserver | null = null;
-
-onMounted(() => {
-    loadMoreIo = new IntersectionObserver(
-        (entries) => {
-            if (!entries.some((e) => e.isIntersecting)) return;
-            if (props.loading || props.loadingMore) return;
-            if (props.total !== undefined && props.items.length < props.total) {
-                emit('load-more');
-            }
-        },
-        { rootMargin: '480px' },
-    );
-});
-
-watch(loadMoreSentinel, (el) => {
-    loadMoreIo?.disconnect();
-    if (el) loadMoreIo?.observe(el);
-});
-
-onBeforeUnmount(() => {
-    loadMoreIo?.disconnect();
-    loadMoreIo = null;
-});
+const effectiveTotal = computed(() => props.total ?? props.items.length);
+const resolveItem = (index: number): WorkGridItem | undefined => {
+    if (props.getItem) return props.getItem(index);
+    return props.items[index];
+};
+const resolveIndexByKey = (workKey: string): number => {
+    if (!workKey) return -1;
+    if (props.indexOfKey) return props.indexOfKey(workKey);
+    return props.items.findIndex((w) => w.workKey === workKey);
+};
 
 // ── 网格键盘导航 ──────────────────────────────────────────────────────────
 const detailOpen = ref(false);
 const detailKey = ref('');
-const detailIndex = computed(() =>
-    detailKey.value ? props.items.findIndex((w) => w.workKey === detailKey.value) : -1,
-);
-const detailItem = computed<WorkGridItem | null>(() =>
-    detailIndex.value >= 0 ? props.items[detailIndex.value] : null,
-);
-const detailVisible = computed(() => detailOpen.value && detailIndex.value >= 0);
+const detailIndex = ref(-1);
+
+const detailItem = computed<WorkGridItem | null>(() => {
+    void props.dataVersion;
+    if (detailIndex.value >= 0 && detailIndex.value < effectiveTotal.value) {
+        const atIdx = resolveItem(detailIndex.value);
+        if (atIdx) return atIdx;
+    }
+    if (detailKey.value) {
+        const idx = resolveIndexByKey(detailKey.value);
+        if (idx >= 0) return resolveItem(idx) ?? null;
+    }
+    return null;
+});
+const detailVisible = computed(() => detailOpen.value && detailIndex.value >= 0 && detailIndex.value < effectiveTotal.value);
 
 const {
     cursorKey,
     focusCursor,
+    focusCursorByIndex,
     revealCursor,
+    revealCursorByIndex,
     setCursorKey,
-} = useGridCursor({
-    fileList: itemsRef,
+    setCursorByIndex,
+    refreshMark,
+} = useVirtualGridCursor<WorkGridItem>({
+    totalCount: effectiveTotal,
+    getItem: resolveItem,
     keyOf: (w) => w.workKey,
-    imageBox: effectiveHost,
-    itemSelector: '.wgc-card',
+    indexOfKey: resolveIndexByKey,
+    gridRef,
     edgeAlign: !props.scrollHost,
+    ensureIndexLoaded: props.ensureIndex,
+    dataVersion: computed(() => props.dataVersion),
     isPreviewOpen: () => detailVisible.value || keysPaused.value,
     isActive: () => props.active,
-    onConfirm: (w) => openDetailByItem(w),
-    onPreview: (w) => openDetailByItem(w),
+    onConfirm: (w, idx) => openDetailByItem(w, idx),
+    onPreview: (w, idx) => openDetailByItem(w, idx),
 });
 
 watch(cursorKey, (k) => emit('cursor-change', k));
+
+function onVisibleRange(payload: VirtualRangePayload) {
+    emit('visible-range', payload);
+    refreshMark();
+}
 
 // ── 作品详情浮层 ──────────────────────────────────────────────────────────
 const { zoomScale, resetZoom, stepZoom } = useZoomScale();
@@ -351,20 +391,37 @@ const {
     onUpdated: (fresh) => emit('updated', fresh),
 });
 
+async function hydrateSparseDetailAt(index: number) {
+    if (!props.ensureIndex) return;
+    await props.ensureIndex(index);
+    if (!detailOpen.value || detailIndex.value !== index) return;
+    const loaded = resolveItem(index);
+    if (!loaded) return;
+    detailKey.value = loaded.workKey;
+    setCursorKey(loaded.workKey, index);
+    scheduleSharpUpgrade(loaded);
+    void loadDetailByKey(loaded.workKey);
+}
+
 watch(bursting, (b) => {
     if (b || !detailVisible.value) return;
+    const item = detailItem.value;
+    if (!item) {
+        void hydrateSparseDetailAt(detailIndex.value);
+        return;
+    }
     if (burstWorkDirty) {
         burstWorkDirty = false;
-        void loadDetailByKey(detailKey.value);
+        void loadDetailByKey(item.workKey);
     }
-    const item = detailItem.value;
-    if (item && sharpKey.value !== item.workKey) scheduleSharpUpgrade(item);
+    if (sharpKey.value !== item.workKey) scheduleSharpUpgrade(item);
 });
 
-function openDetailByItem(w: WorkGridItem) {
+function openDetailByItem(w: WorkGridItem, indexHint?: number) {
     resetBurst();
     burstWorkDirty = false;
     detailKey.value = w.workKey;
+    detailIndex.value = indexHint ?? resolveIndexByKey(w.workKey);
     detailOpen.value = true;
     resetZoom();
     scheduleSharpUpgrade(w);
@@ -372,8 +429,9 @@ function openDetailByItem(w: WorkGridItem) {
 }
 
 function openDetail(workKey: string) {
-    const hit = props.items.find((w) => w.workKey === workKey);
-    if (hit) openDetailByItem(hit);
+    const idx = resolveIndexByKey(workKey);
+    const hit = idx >= 0 ? resolveItem(idx) : undefined;
+    if (hit) openDetailByItem(hit, idx);
 }
 
 function closeWorkDetail() {
@@ -388,13 +446,32 @@ watch(() => props.active, (on) => {
 });
 
 function stepDetail(delta: -1 | 1, holding = false) {
-    const list = props.items;
-    if (list.length <= 1 || detailIndex.value < 0) return;
+    const total = effectiveTotal.value;
+    if (total <= 1 || detailIndex.value < 0) return;
     noteStep(delta, holding);
-    const next = list[(detailIndex.value + delta + list.length) % list.length];
-    detailKey.value = next.workKey;
-    setCursorKey(next.workKey);
+    const nextIdx = (detailIndex.value + delta + total) % total;
+    // 连按翻页接近分页边界时提前静默预取下一段，避免跨页停顿
+    if (props.ensureIndex && total > 200) {
+        const ahead = (nextIdx + delta * 40 + total) % total;
+        void props.ensureIndex(ahead);
+    }
+    detailIndex.value = nextIdx;
+    const next = resolveItem(nextIdx);
     resetZoom();
+    if (!next) {
+        detailKey.value = '';
+        setCursorByIndex(nextIdx);
+        resetSharp();
+        if (bursting.value) {
+            burstWorkDirty = true;
+            return;
+        }
+        burstWorkDirty = false;
+        void hydrateSparseDetailAt(nextIdx);
+        return;
+    }
+    detailKey.value = next.workKey;
+    setCursorKey(next.workKey, nextIdx);
     if (bursting.value) {
         resetSharp();
         burstWorkDirty = true;
@@ -406,15 +483,14 @@ function stepDetail(delta: -1 | 1, holding = false) {
 }
 
 async function locateFromDetail() {
-    const item = detailItem.value;
     const idx = detailIndex.value;
+    const key = detailItem.value?.workKey ?? detailKey.value;
     closeWorkDetail();
-    if (!item) return;
     if (idx >= 0) {
-        ensureIndex(idx);
-        await nextTick();
+        await revealCursorByIndex(idx, 'center');
+    } else if (key) {
+        await revealCursor(key, 'center');
     }
-    revealCursor(item.workKey);
 }
 
 function onOverlayOpenActor(actorId: string) {
@@ -449,9 +525,26 @@ function locateLocationInFiles(loc: WorkLocationRow) {
     emitLocateLocation(workKey, loc);
 }
 
-function onCoverClick(w: WorkGridItem) {
-    focusCursor(w.workKey, { scroll: false });
-    openDetailByItem(w);
+function onCoverClick(w: WorkGridItem, index: number) {
+    focusCursorByIndex(index, { scroll: false });
+    openDetailByItem(w, index);
+}
+
+function onThumbLoad(e: Event) {
+    const img = e.currentTarget as HTMLImageElement | null;
+    if (!img) return;
+    if (typeof img.decode === 'function') {
+        void img.decode().catch(() => {}).finally(() => {
+            if (img.isConnected) img.dataset.loaded = '1';
+        });
+    } else {
+        img.dataset.loaded = '1';
+    }
+}
+
+function onThumbError(e: Event) {
+    const img = e.currentTarget as HTMLImageElement | null;
+    if (img) img.dataset.loaded = '1';
 }
 
 // ── 卡片辅助操作 ──────────────────────────────────────────────────────────
@@ -493,19 +586,12 @@ function locateWorkInFiles(w: WorkGridItem) {
     emitLocateLocation(w.workKey, loc);
 }
 
-function onHostScroll() {
-    if (!props.scrollHost && innerHostRef.value) {
-        emit('scroll', innerHostRef.value.scrollTop);
-    }
-}
-
 function scrollTo(y: number) {
-    const host = effectiveHost.value;
-    if (host) host.scrollTo(0, y);
+    gridRef.value?.scrollTo(y);
 }
 
 function getScrollTop(): number {
-    return effectiveHost.value?.scrollTop ?? 0;
+    return gridRef.value?.getScrollTop() ?? 0;
 }
 
 defineExpose({
@@ -521,17 +607,23 @@ defineExpose({
 </script>
 
 <style lang="less" scoped>
-.wgc-scroll {
+.wgc-root {
     flex: 1 1 auto;
     min-height: 0;
-    overflow-y: auto;
-    scrollbar-gutter: stable;
-    padding: var(--ff-sp-4) var(--ff-content-inset) var(--ff-sp-6);
-    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
 }
 
-.wgc-embedded {
+.wgc-root-embedded {
     min-width: 0;
+}
+
+.wgc-sprite {
+    position: absolute;
+    width: 0;
+    height: 0;
+    overflow: hidden;
+    pointer-events: none;
 }
 
 .wgc-grid {
@@ -546,41 +638,28 @@ defineExpose({
     margin: 48px auto;
 }
 
-.wgc-sentinel {
-    height: 1px;
-}
-
-.wgc-load-more {
-    display: flex;
-    justify-content: center;
-    padding: var(--ff-sp-4) 0 var(--ff-sp-2);
-    min-height: 24px;
-}
-
-.wgc-loading-more {
-    font-size: var(--ff-fs-meta);
-    color: var(--ff-text-2);
-}
-
 .wgc-card {
     position: relative;
-    overflow: hidden;
+    height: 140px;
+    box-sizing: border-box;
     display: flex;
     gap: var(--ff-sp-3);
     padding: var(--ff-sp-2);
+    border: 1px solid var(--ff-card-outline);
     border-radius: var(--ff-r-card);
     background: var(--ff-panel);
-    content-visibility: auto;
-    contain-intrinsic-size: auto 160px;
-    scroll-margin-block: var(--ff-sp-3);
-    transition: opacity 0.12s ease, transform 160ms var(--ff-ease-move), box-shadow 160ms var(--ff-ease-move);
+    contain: layout style;
+    transition: transform 60ms ease-out, box-shadow 60ms ease-out, border-color 60ms ease-out;
 
     &:hover {
+        will-change: transform;
         transform: translateY(-1px);
         box-shadow: var(--ff-shadow-1);
+        border-color: var(--ff-highlight-line);
     }
 
     &[data-cursor] {
+        will-change: transform;
         transform: scale(1.012);
         z-index: 1;
         outline: 2px solid var(--ff-highlight);
@@ -591,21 +670,24 @@ defineExpose({
             color: var(--ff-highlight);
         }
     }
+}
 
-    &::after {
-        content: '';
-        position: absolute;
-        inset: 0;
-        z-index: 2;
-        border-radius: inherit;
-        box-shadow: inset 0 0 0 1px var(--ff-card-outline);
-        pointer-events: none;
-        transition: box-shadow 160ms var(--ff-ease-move);
-    }
+.wgc-scroll.is-key-repeat .wgc-card,
+.wgc-embedded.is-key-repeat .wgc-card {
+    transition: none;
+}
 
-    &:hover::after {
-        box-shadow: inset 0 0 0 1px var(--ff-highlight-line);
-    }
+.wgc-scroll.is-scrolling .wgc-card:hover,
+.wgc-embedded.is-scrolling .wgc-card:hover {
+    will-change: auto;
+    transform: none;
+    box-shadow: none;
+    border-color: var(--ff-card-outline);
+}
+
+.wgc-scroll.is-locating .wgc-card,
+.wgc-embedded.is-locating .wgc-card {
+    transition: opacity 0.12s ease, transform 60ms ease-out;
 }
 
 .wgc-scroll.is-locating .wgc-card:not([data-cursor]),
@@ -621,11 +703,13 @@ defineExpose({
 
 .wgc-cover {
     flex: 0 0 156px;
-    aspect-ratio: 16 / 10;
+    height: 98px;
+    align-self: center;
     padding: 0;
     border: 0;
     border-radius: var(--ff-r-ctl);
     overflow: hidden;
+    contain: strict;
     background: var(--ff-raised);
     display: flex;
     align-items: center;
@@ -640,11 +724,56 @@ defineExpose({
         outline-offset: 2px;
     }
 
-    img {
+    .wgc-cover-img {
         width: 100%;
         height: 100%;
         object-fit: cover;
         display: block;
+        opacity: 0;
+        transition: opacity 180ms var(--ff-ease-size);
+
+        &[data-loaded] {
+            opacity: 1;
+        }
+    }
+}
+
+.wgc-info {
+    flex: 1 1 auto;
+    min-width: 0;
+    height: 100%;
+    box-sizing: border-box;
+    padding: 2px 4px 2px 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    overflow: hidden;
+    contain: layout style paint;
+}
+
+.wgc-date-badge,
+.wgc-off-pill,
+.wgc-actors,
+.wgc-acts {
+    animation: wgc-detail-in 160ms ease-out;
+}
+
+@keyframes wgc-detail-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .wgc-cover .wgc-cover-img {
+        opacity: 1;
+        transition: none;
+    }
+
+    .wgc-date-badge,
+    .wgc-off-pill,
+    .wgc-actors,
+    .wgc-acts {
+        animation: none;
     }
 }
 
@@ -660,22 +789,13 @@ defineExpose({
     padding: 1px 6px;
     border-radius: var(--ff-r-pill);
     background: var(--ff-badge-bg);
-    backdrop-filter: var(--ff-badge-blur);
     color: var(--ff-on-highlight);
     font-size: 10px;
     font-variant-numeric: tabular-nums;
 }
 
-.wgc-info {
-    flex: 1 1 auto;
-    min-width: 0;
-    padding: 2px 4px 2px 0;
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-}
-
 .wgc-code-row {
+    flex: 0 0 auto;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -704,9 +824,11 @@ defineExpose({
 
 .wgc-title {
     margin: 0;
+    flex: 0 1 auto;
     font-size: var(--ff-fs-meta);
     font-weight: 400;
     line-height: 1.4;
+    max-height: 34px;
     color: var(--ff-text-2);
     display: -webkit-box;
     -webkit-line-clamp: 2;
@@ -715,13 +837,20 @@ defineExpose({
 }
 
 .wgc-actors {
+    flex: 0 0 auto;
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
     gap: 4px;
+    overflow: hidden;
 }
 
 .wgc-actor-chip {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     border: 0;
     padding: 1px 6px;
     border-radius: 999px;
@@ -739,11 +868,13 @@ defineExpose({
 }
 
 .wgc-actor-more {
+    flex: 0 0 auto;
     font-size: 10px;
     color: var(--ff-text-2);
 }
 
 .wgc-acts {
+    flex: 0 0 auto;
     margin-top: auto;
     display: flex;
     align-items: center;
@@ -775,6 +906,14 @@ defineExpose({
 
 .wgc-sk-card {
     pointer-events: none;
+
+    .sk {
+        animation: none;
+    }
+}
+
+.wgc-grid .wgc-sk-card .sk {
+    animation: wgc-sk 1.2s ease-in-out infinite;
 }
 
 .wgc-sk-code {

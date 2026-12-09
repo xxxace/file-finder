@@ -79,11 +79,10 @@
  * 没这个人 → 加别名（`addActorAlias`，只加写法）。写法与某人完全一致时自动选中那一行 ——
  * 同一写法不可能属于两个人（alias_norm 是主键），那时唯一合理的结果就是合并。
  */
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { NButton, NIcon, NInput, NModal, NSpin } from 'naive-ui';
 import { AddOutline, CheckmarkOutline, SearchOutline } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
-import useProgressiveList from '@/hooks/useProgressiveList';
 import FfSegment, { type FfSegmentOption } from '@/components/FfSegment/index.vue';
 import { actorFaceUrl } from './actorFace';
 import { buildIndex, matchIndex } from './actorSearch';
@@ -149,8 +148,32 @@ const visible = computed(() => {
         .map(x => x.r);
 });
 
-const { limit, sentinel } = useProgressiveList(computed(() => visible.value.length), 30, '160px');
+const LIST_STEP = 30;
+const limit = ref(LIST_STEP);
+const sentinel = ref<HTMLElement | null>(null);
 const shown = computed(() => visible.value.slice(0, limit.value));
+watch(() => visible.value.length, () => {
+    limit.value = LIST_STEP;
+});
+watch(selIndex, (i) => {
+    if (i >= limit.value) limit.value = Math.min(visible.value.length, i + LIST_STEP);
+});
+let sentinelObserver: IntersectionObserver | null = null;
+watch([sentinel, () => visible.value.length], ([el]) => {
+    sentinelObserver?.disconnect();
+    sentinelObserver = null;
+    if (!el) return;
+    sentinelObserver = new IntersectionObserver((entries) => {
+        if (entries.some((e) => e.isIntersecting) && limit.value < visible.value.length) {
+            limit.value = Math.min(visible.value.length, limit.value + LIST_STEP);
+        }
+    }, { root: listRef.value, rootMargin: '160px' });
+    sentinelObserver.observe(el);
+}, { flush: 'post' });
+onBeforeUnmount(() => {
+    sentinelObserver?.disconnect();
+    sentinelObserver = null;
+});
 
 /** 选中项可能被过滤掉了 —— 不能留一个看不见的选中态让主按钮可点 */
 function setFilter(v: string) {

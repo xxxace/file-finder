@@ -443,8 +443,77 @@ function stage1MatchedWorks(
     return { rows: filtered, cachedLocations: locs };
 }
 
+interface Stage1CacheEntry {
+    cacheKey: string;
+    conn: DatabaseSync;
+    changes: number;
+    rootsKey: string;
+    onlineOnly: boolean;
+    cachedAt: number;
+    result: { rows: WorkRowRaw[]; cachedLocations: Map<string, WorkLocationRecord[]> | null };
+}
+
+const STAGE1_CACHE_LIMIT = 6;
+const ONLINE_STAGE1_TTL_MS = 2000;
+const stage1Cache = new Map<string, Stage1CacheEntry>();
+
+function readDbChanges(conn: DatabaseSync): number {
+    const row = conn.prepare('SELECT total_changes() AS n').get() as { n?: number } | undefined;
+    return typeof row?.n === 'number' ? row.n : -1;
+}
+
+function getOrRunStage1(
+    conn: DatabaseSync,
+    filter: LibraryFilterState | undefined,
+    sort: LibrarySortMode,
+    roots: Map<string, string>,
+): { rows: WorkRowRaw[]; cachedLocations: Map<string, WorkLocationRecord[]> | null } {
+    const changes = readDbChanges(conn);
+    const onlineOnly = Boolean(filter?.onlineOnly);
+    const rootsKey = onlineOnly
+        ? Array.from(roots.entries())
+            .sort((a, b) => a[0].localeCompare(b[0]))
+            .map(([k, v]) => `${k}=${v}`)
+            .join('|')
+        : '';
+    const cacheKey = `${sort}::${JSON.stringify(filter ?? null)}`;
+
+    const hit = stage1Cache.get(cacheKey);
+    if (
+        hit
+        && hit.conn === conn
+        && hit.changes === changes
+        && (!onlineOnly || (hit.rootsKey === rootsKey && Date.now() - hit.cachedAt < ONLINE_STAGE1_TTL_MS))
+    ) {
+        stage1Cache.delete(cacheKey);
+        stage1Cache.set(cacheKey, hit);
+        return hit.result;
+    }
+
+    const result = stage1MatchedWorks(conn, filter, sort, roots, true);
+    if (hit && hit.conn !== conn) {
+        stage1Cache.clear();
+    }
+    stage1Cache.delete(cacheKey);
+    stage1Cache.set(cacheKey, {
+        cacheKey,
+        conn,
+        changes,
+        rootsKey,
+        onlineOnly,
+        cachedAt: Date.now(),
+        result,
+    });
+    if (stage1Cache.size > STAGE1_CACHE_LIMIT) {
+        const oldest = stage1Cache.keys().next().value;
+        if (oldest !== undefined) stage1Cache.delete(oldest);
+    }
+    return result;
+}
+
 /**
- * 作品多维查询：Stage 1 过滤排序算出全量 `total`，Stage 2 仅对分页切片水合封面、播放路径、演员与标签。
+ * 作品多维查询：Stage 1 过滤排序算出全量 `total`（同库版本多页切片复用有序结果），
+ * Stage 2 仅对分页切片水合封面、播放路径、演员与标签。
  */
 export async function queryLibraryWorks(
     req: LibraryWorksQueryRequest,
@@ -459,13 +528,7 @@ export async function queryLibraryWorks(
     const offset = Math.max(0, Math.floor(Number(req.offset) || 0));
     const limit = Math.min(500, Math.max(1, Math.floor(Number(req.limit) || 200)));
 
-    const { rows: matched, cachedLocations } = stage1MatchedWorks(
-        conn,
-        req.filter,
-        sort,
-        opts.roots,
-        true,
-    );
+    const { rows: matched, cachedLocations } = getOrRunStage1(conn, req.filter, sort, opts.roots);
     const total = matched.length;
     const slice = matched.slice(offset, offset + limit);
     if (slice.length === 0) {

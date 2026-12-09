@@ -147,13 +147,15 @@
 
                     <WorkGridCanvas
                         ref="workGridRef"
-                        :items="works"
                         :total="worksTotal"
+                        :get-item="state.getWorkAt"
+                        :index-of-key="state.indexOfWorkKey"
+                        :data-version="worksVersion"
+                        :ensure-index="state.ensureWorkIndex"
                         :loading="worksLoading"
-                        :loading-more="worksLoadingMore"
                         :active="pageActive && !activeId && tab === 'works' && !governanceOpen"
                         :has-filter="hasFilter"
-                        @load-more="fetchWorks({ append: true })"
+                        @visible-range="onWorkVisibleRange"
                         @scroll="onWorkGridScroll"
                         @cursor-change="onWorkCursorChange"
                         @updated="onWorkUpdated"
@@ -171,91 +173,47 @@
                     </WorkGridCanvas>
                 </div>
 
-                <div v-show="tab === 'actors'" ref="actorsBodyRef" class="lib-actors-body" @scroll.passive="onActorsBodyScroll">
-                    <div class="lib-scope-bar">
-                        <div class="lib-scope-pills" role="tablist" aria-label="演员视角名单">
-                            <button
-                                type="button"
-                                class="lib-scope-pill"
-                                :class="{ 'is-on': actorScope === 'wall' }"
-                                @click="switchActorScope('wall')"
-                            >全部演员</button>
-                            <button
-                                type="button"
-                                class="lib-scope-pill"
-                                :class="{ 'is-on': actorScope === 'hidden' }"
-                                @click="switchActorScope('hidden')"
-                            >
-                                <n-icon :component="EyeOffOutline" :size="12" />
-                                <span>已移出</span>
-                            </button>
-                        </div>
-                    </div>
-
-                    <template v-if="actorScope === 'wall'">
-                        <div v-if="actorsLoading && !actors.length" class="actor-grid" aria-busy="true">
-                            <div v-for="i in 12" :key="i" class="actor-card sk-card">
-                                <div class="face sk" />
-                                <div class="card-foot">
-                                    <span class="sk sk-name" />
-                                    <span class="sk sk-badge" />
+                <div v-show="tab === 'actors'" class="lib-actors-pane">
+                    <VirtualGrid
+                        ref="actorGridRef"
+                        :items="actorGridItems"
+                        :get-key="(a) => a.actorId"
+                        :min-col-width="actorScope === 'wall' ? 120 : 140"
+                        :max-cols="actorScope === 'wall' ? 8 : 6"
+                        :row-height="actorRowHeight"
+                        :gap-x="12"
+                        :gap-y="12"
+                        :padding-top="16"
+                        :padding-right="18"
+                        :padding-bottom="24"
+                        :padding-left="18"
+                        :overscan-rows="6"
+                        :data-version="actorsDataVersion"
+                        host-class="lib-actors-body"
+                        @scroll="onActorsGridScroll"
+                    >
+                        <template #header>
+                            <div class="lib-scope-bar">
+                                <div class="lib-scope-pills" role="tablist" aria-label="演员视角名单">
+                                    <button
+                                        type="button"
+                                        class="lib-scope-pill"
+                                        :class="{ 'is-on': actorScope === 'wall' }"
+                                        @click="switchActorScope('wall')"
+                                    >全部演员</button>
+                                    <button
+                                        type="button"
+                                        class="lib-scope-pill"
+                                        :class="{ 'is-on': actorScope === 'hidden' }"
+                                        @click="switchActorScope('hidden')"
+                                    >
+                                        <n-icon :component="EyeOffOutline" :size="12" />
+                                        <span>已移出</span>
+                                    </button>
                                 </div>
                             </div>
-                        </div>
 
-                        <EmptyState
-                            v-else-if="!actors.length"
-                            class="empty-center"
-                            :title="hasFilter ? '没有匹配的演员' : '还没有入库演员'"
-                            :desc="hasFilter ? '试试调整搜索词或左侧筛选条件。' : '在文件页运行「补封面」或「补全影片资料」后，演员会自动聚合到这里。'"
-                        >
-                            <template #icon><n-icon :component="PeopleOutline" :size="24" /></template>
-                            <template v-if="hasFilter" #actions>
-                                <button type="button" class="ffo-btn ffo-btn--outline" @click="onClearFilter">清空筛选</button>
-                            </template>
-                        </EmptyState>
-
-                        <template v-else>
-                            <div class="actor-grid">
-                                <button
-                                    v-for="a in actors.slice(0, actorLimit)"
-                                    :key="a.actorId"
-                                    type="button"
-                                    class="actor-card"
-                                    @click="openActor(a)"
-                                >
-                                    <div class="face">
-                                        <img v-if="actorFaceUrl(a)" :src="actorFaceUrl(a)" alt="" loading="lazy" decoding="async" />
-                                        <div v-else class="face-placeholder">
-                                            <span>{{ a.canonicalName.slice(0, 1) }}</span>
-                                        </div>
-                                    </div>
-                                    <div class="card-foot">
-                                        <span class="name" :title="a.canonicalName">{{ a.canonicalName }}</span>
-                                        <span class="work-badge">{{ a.workCount }} 部</span>
-                                    </div>
-                                </button>
-                            </div>
-                            <div v-if="actors.length > actorLimit" ref="wallSentinel" class="grid-sentinel" aria-hidden="true" />
-                        </template>
-                    </template>
-
-                    <template v-else>
-                        <div v-if="actorsLoading && !actors.length" class="hide-none">正在读取…</div>
-
-                        <EmptyState
-                            v-else-if="!actors.length"
-                            class="empty-center"
-                            :title="hasFilter ? '没有匹配的演员' : '没有移出的演员'"
-                            :desc="hasFilter
-                                ? '试试调整搜索词或筛选条件查看全部已移出的演员。'
-                                : '在演员主页的 ⋯ 菜单里可以把人「移出墙外」，之后都会出现在这里，随时能恢复。'"
-                        >
-                            <template #icon><n-icon :component="EyeOffOutline" :size="24" /></template>
-                        </EmptyState>
-
-                        <template v-else>
-                            <div class="hide-filter" role="group" aria-label="按性别筛选已移出的演员">
+                            <div v-if="actorScope === 'hidden' && actors.length" class="hide-filter" role="group" aria-label="按性别筛选已移出的演员">
                                 <button
                                     v-for="f in hideFilterOptions"
                                     :key="f.value"
@@ -274,49 +232,150 @@
                                     <span class="hide-chip-n">{{ f.count }}</span>
                                 </button>
                             </div>
+                        </template>
 
-                            <div v-if="!hiddenShown.length" class="hide-none">
-                                {{ `没有${hideFilter === 'female' ? '女' : '男'}演员` }}
-                            </div>
-                            <div v-else class="actor-grid off-grid">
-                                <div v-for="a in hiddenShown" :key="a.actorId" class="actor-card">
-                                    <button type="button" class="off-open" @click="openActor(a)">
-                                        <div class="face">
-                                            <img v-if="actorFaceUrl(a)" :src="actorFaceUrl(a)" alt="" loading="lazy" decoding="async" />
-                                            <div v-else class="face-placeholder">
-                                                <span>{{ a.canonicalName.slice(0, 1) }}</span>
-                                            </div>
-                                        </div>
+                        <template #empty>
+                            <template v-if="actorScope === 'wall'">
+                                <div v-if="actorsLoading && !actors.length" class="actor-grid" aria-busy="true">
+                                    <div v-for="i in 12" :key="i" class="actor-card sk-card">
+                                        <div class="face sk" />
                                         <div class="card-foot">
-                                            <span class="name" :title="a.canonicalName">{{ a.canonicalName }}</span>
-                                            <span class="work-badge">{{ a.workCount }} 部</span>
+                                            <span class="sk sk-name" />
+                                            <span class="sk sk-badge" />
                                         </div>
-                                    </button>
-
-                                    <button
-                                        v-if="!actorFaceUrl(a)"
-                                        type="button"
-                                        class="face-fill"
-                                        v-tip="'补这位的头像'"
-                                        aria-label="补这位的头像"
-                                        @click="fillHiddenAvatar(a)"
-                                    >
-                                        <n-icon :component="SparklesOutline" :size="12" />
-                                    </button>
-
-                                    <div class="off-acts">
-                                        <button
-                                            type="button"
-                                            class="sex-tag sex-btn"
-                                            :title="sexTip(a)"
-                                            @click="flipHiddenGender(a)"
-                                        >{{ sexLabel(a) }}</button>
-                                        <button type="button" class="restore-btn" @click="restoreToWall(a)">恢复</button>
                                     </div>
+                                </div>
+
+                                <EmptyState
+                                    v-else
+                                    class="empty-center"
+                                    :title="hasFilter ? '没有匹配的演员' : '还没有入库演员'"
+                                    :desc="hasFilter ? '试试调整搜索词或左侧筛选条件。' : '在文件页运行「补封面」或「补全影片资料」后，演员会自动聚合到这里。'"
+                                >
+                                    <template #icon><n-icon :component="PeopleOutline" :size="24" /></template>
+                                    <template v-if="hasFilter" #actions>
+                                        <button type="button" class="ffo-btn ffo-btn--outline" @click="onClearFilter">清空筛选</button>
+                                    </template>
+                                </EmptyState>
+                            </template>
+
+                            <template v-else>
+                                <div v-if="actorsLoading && !actors.length" class="actor-grid" aria-busy="true">
+                                    <div v-for="i in 12" :key="i" class="actor-card sk-card">
+                                        <div class="face sk" />
+                                        <div class="card-foot">
+                                            <span class="sk sk-name" />
+                                            <span class="sk sk-badge" />
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <EmptyState
+                                    v-else-if="!actors.length"
+                                    class="empty-center"
+                                    :title="hasFilter ? '没有匹配的演员' : '没有移出的演员'"
+                                    :desc="hasFilter
+                                        ? '试试调整搜索词或筛选条件查看全部已移出的演员。'
+                                        : '在演员主页的 ⋯ 菜单里可以把人「移出墙外」，之后都会出现在这里，随时能恢复。'"
+                                >
+                                    <template #icon><n-icon :component="EyeOffOutline" :size="24" /></template>
+                                </EmptyState>
+
+                                <div v-else class="hide-none">
+                                    {{ `没有${hideFilter === 'female' ? '女' : '男'}演员` }}
+                                </div>
+                            </template>
+                        </template>
+
+                        <template #skeleton>
+                            <div class="actor-card sk-card vg-sk-card" aria-hidden="true">
+                                <div class="face sk" />
+                                <div class="card-foot">
+                                    <span class="sk sk-name" />
+                                    <span class="sk sk-badge" />
                                 </div>
                             </div>
                         </template>
-                    </template>
+
+                        <template #item="{ item: a, lightweight }">
+                            <button
+                                v-if="actorScope === 'wall'"
+                                v-memo="[a, actorScope, lightweight]"
+                                type="button"
+                                class="actor-card"
+                                @click="openActor(a)"
+                            >
+                                <div class="face">
+                                    <div v-if="lightweight" class="face-sk" aria-hidden="true" />
+                                    <img
+                                        v-else-if="actorFaceUrl(a)"
+                                        :key="actorFaceUrl(a)!"
+                                        :src="actorFaceUrl(a)!"
+                                        alt=""
+                                        decoding="async"
+                                        @load="onFaceLoad"
+                                        @error="onFaceError"
+                                    />
+                                    <div v-else class="face-placeholder">
+                                        <span>{{ a.canonicalName.slice(0, 1) }}</span>
+                                    </div>
+                                </div>
+                                <div class="card-foot">
+                                    <span class="name" :title="a.canonicalName">{{ a.canonicalName }}</span>
+                                    <span class="work-badge">{{ a.workCount }} 部</span>
+                                </div>
+                            </button>
+
+                            <div v-else v-memo="[a, actorScope, lightweight]" class="actor-card">
+                                <button type="button" class="off-open" @click="openActor(a)">
+                                    <div class="face">
+                                        <div v-if="lightweight" class="face-sk" aria-hidden="true" />
+                                        <img
+                                            v-else-if="actorFaceUrl(a)"
+                                            :key="actorFaceUrl(a)!"
+                                            :src="actorFaceUrl(a)!"
+                                            alt=""
+                                            decoding="async"
+                                            @load="onFaceLoad"
+                                            @error="onFaceError"
+                                        />
+                                        <div v-else class="face-placeholder">
+                                            <span>{{ a.canonicalName.slice(0, 1) }}</span>
+                                        </div>
+                                    </div>
+                                    <div class="card-foot">
+                                        <span class="name" :title="a.canonicalName">{{ a.canonicalName }}</span>
+                                        <span class="work-badge">{{ a.workCount }} 部</span>
+                                    </div>
+                                </button>
+
+                                <button
+                                    v-if="!lightweight && !actorFaceUrl(a)"
+                                    type="button"
+                                    class="face-fill"
+                                    title="补这位的头像"
+                                    aria-label="补这位的头像"
+                                    @click="fillHiddenAvatar(a)"
+                                >
+                                    <n-icon :component="SparklesOutline" :size="12" />
+                                </button>
+
+                                <div v-if="lightweight" class="off-acts-sk" aria-hidden="true">
+                                    <span class="sk-static sk-sex" />
+                                    <span class="sk-static sk-restore" />
+                                </div>
+                                <div v-else class="off-acts">
+                                    <button
+                                        type="button"
+                                        class="sex-tag sex-btn"
+                                        :title="sexTip(a)"
+                                        @click="flipHiddenGender(a)"
+                                    >{{ sexLabel(a) }}</button>
+                                    <button type="button" class="restore-btn" @click="restoreToWall(a)">恢复</button>
+                                </div>
+                            </div>
+                        </template>
+                    </VirtualGrid>
                 </div>
             </main>
         </div>
@@ -418,11 +477,12 @@ import {
 import { SortNameAsc24 } from '@/components/icons/sort';
 import EmptyState from '@/components/EmptyState.vue';
 import FfSegment from '@/components/FfSegment/index.vue';
+import VirtualGrid from '@/components/VirtualGrid.vue';
 import WorkGridCanvas from '@/components/WorkPreview/WorkGridCanvas.vue';
 import WorkMetaEditModal from '@/components/WorkPreview/WorkMetaEditModal.vue';
 import useNotify from '@/hooks/useNotify';
-import useProgressiveList from '@/hooks/useProgressiveList';
 import { thumbUrl } from '@/utils/thumb';
+import type { VirtualGridExpose, VirtualRangePayload } from '@/utils/virtualGrid';
 import { menuIcon } from '@/utils/dropdown';
 import ActorAliasModal from '@/views/Actors/ActorAliasModal.vue';
 import ActorEditModal from '@/views/Actors/ActorEditModal.vue';
@@ -472,8 +532,8 @@ const actorLoading = ref(false);
 const profileRefreshTick = ref(0);
 const actorProfileRef = ref<InstanceType<typeof ActorProfileView> | null>(null);
 const workGridRef = ref<InstanceType<typeof WorkGridCanvas> | null>(null);
+const actorGridRef = ref<VirtualGridExpose | null>(null);
 const sidebarRef = ref<InstanceType<typeof LibraryFilterSidebar> | null>(null);
-const actorsBodyRef = ref<HTMLElement | null>(null);
 
 let lastWorksScrollY = 0;
 let lastActorsScrollY = 0;
@@ -489,10 +549,9 @@ const {
     filter,
     facets,
     facetsReady,
-    works,
     worksTotal,
     worksLoading,
-    worksLoadingMore,
+    worksVersion,
     actors,
     actorsTotal,
     actorsLoading,
@@ -558,13 +617,15 @@ function onSelectSort(key: string) {
     const mode = key as LibrarySortMode;
     if (sort.value === mode) return;
     sort.value = mode;
-    void fetchWorks({ append: false });
+    workGridRef.value?.scrollTo(0);
+    lastWorksScrollY = 0;
+    void fetchWorks();
 }
 
 // ── 历史记录同步 ──────────────────────────────────────────────────────────
 function currentScrollY(): number {
     if (tab.value === 'works') return workGridRef.value?.getScrollTop() ?? lastWorksScrollY;
-    return actorsBodyRef.value?.scrollTop ?? lastActorsScrollY;
+    return actorGridRef.value?.getScrollTop() ?? lastActorsScrollY;
 }
 
 function currentSnapshot(): LibraryHistoryPayload {
@@ -580,7 +641,6 @@ function pushHistoryEntry(nextTab = tab.value, nextFilter = filter.value, nextAc
             actorId: nextActorId || undefined,
             scrollY: 0,
             cursorKey: '',
-            loadedCount: nextTab === 'works' ? Math.max(200, works.value.length) : undefined,
         },
     });
 }
@@ -589,13 +649,17 @@ globalHistory.registerTrack('library', {
     snapshot: () => currentSnapshot(),
 });
 
+function onWorkVisibleRange(payload: VirtualRangePayload) {
+    state.ensureVisibleWorkRange(payload.startIndex, payload.endIndex, payload.isFastScrolling);
+}
+
 function onWorkGridScroll(y: number) {
     lastWorksScrollY = y;
 }
 
-function onActorsBodyScroll() {
-    if (pageActive.value && actorsBodyRef.value) {
-        lastActorsScrollY = actorsBodyRef.value.scrollTop;
+function onActorsGridScroll(y: number) {
+    if (pageActive.value) {
+        lastActorsScrollY = y;
     }
 }
 
@@ -605,17 +669,36 @@ function onWorkCursorChange(key: string) {
 
 function onSidebarFilterUpdate(next: LibraryFilterState) {
     setFilter(next);
-    if (tab.value === 'works') lastWorksScrollY = 0;
-    else lastActorsScrollY = 0;
+    if (tab.value === 'works') {
+        workGridRef.value?.scrollTo(0);
+        lastWorksScrollY = 0;
+    } else {
+        actorGridRef.value?.scrollTo(0);
+        lastActorsScrollY = 0;
+    }
 }
 
 function onRemoveChip(id: string) {
     removeChip(id);
+    if (tab.value === 'works') {
+        workGridRef.value?.scrollTo(0);
+        lastWorksScrollY = 0;
+    } else {
+        actorGridRef.value?.scrollTo(0);
+        lastActorsScrollY = 0;
+    }
 }
 
 function onClearFilter() {
     queryInput.value = '';
     clearFilter();
+    if (tab.value === 'works') {
+        workGridRef.value?.scrollTo(0);
+        lastWorksScrollY = 0;
+    } else {
+        actorGridRef.value?.scrollTo(0);
+        lastActorsScrollY = 0;
+    }
 }
 
 // ── 演员视角：已移出、性别筛选与渐进渲染 ──────────────────────────────────
@@ -642,19 +725,47 @@ watch(actors, (rows) => {
     }
 });
 
-const { limit: actorLimit, sentinel: wallSentinel } = useProgressiveList(computed(() => actors.value.length));
+const actorGridItems = computed(() =>
+    actorScope.value === 'wall' ? actors.value : hiddenShown.value,
+);
+
+const actorsDataVersion = computed(() => {
+    const list = actorGridItems.value;
+    const first = list[0];
+    return `${actorScope.value}:${hideFilter.value}:${list.length}:${first ? first.actorId : ''}:${filter.value.q ?? ''}`;
+});
+
+const actorRowHeight = ({ colWidth }: { colWidth: number }) =>
+    Math.round(colWidth + (actorScope.value === 'wall' ? 30 : 62));
 
 function switchActorScope(scope: 'wall' | 'hidden') {
     if (actorScope.value === scope) return;
     actorScope.value = scope;
     hideFilter.value = null;
-    if (actorsBodyRef.value) actorsBodyRef.value.scrollTop = 0;
+    actorGridRef.value?.scrollTo(0);
     lastActorsScrollY = 0;
     void refreshCurrentTab();
 }
 
 function openActor(a: ActorSummaryRow) {
     openActorById(a.actorId);
+}
+
+function onFaceLoad(e: Event) {
+    const img = e.currentTarget as HTMLImageElement | null;
+    if (!img) return;
+    if (typeof img.decode === 'function') {
+        void img.decode().catch(() => {}).finally(() => {
+            if (img.isConnected) img.dataset.loaded = '1';
+        });
+    } else {
+        img.dataset.loaded = '1';
+    }
+}
+
+function onFaceError(e: Event) {
+    const img = e.currentTarget as HTMLImageElement | null;
+    if (img) img.dataset.loaded = '1';
 }
 
 /** 换人先清名：新演员的名字要等 ActorProfileView 取回，别让上一位的名字在顶栏闪一下 */
@@ -664,7 +775,7 @@ watch(activeId, () => {
 
 function openActorById(actorId: string) {
     if (!actorId) return;
-    lastActorsScrollY = actorsBodyRef.value?.scrollTop ?? lastActorsScrollY;
+    lastActorsScrollY = actorGridRef.value?.getScrollTop() ?? lastActorsScrollY;
     pushHistoryEntry(tab.value, filter.value, actorId);
     activeId.value = actorId;
     void nextTick(() => globalHistory.markShown('library'));
@@ -686,7 +797,7 @@ async function closeActor() {
     activeId.value = '';
     if (route.query.id) void router.replace({ path: '/library' });
     await nextTick();
-    if (actorsBodyRef.value) actorsBodyRef.value.scrollTop = lastActorsScrollY;
+    actorGridRef.value?.scrollTo(lastActorsScrollY);
     void loadFacets();
     void refreshCurrentTab();
 }
@@ -726,8 +837,9 @@ async function restoreToWall(a: ActorSummaryRow) {
     try {
         await setActorWallHiddenApi(a.actorId, false);
         notify('success', '片库', `已将「${a.canonicalName}」恢复到演员墙`);
+        state.invalidateAllCaches();
         void loadFacets();
-        await refreshCurrentTab();
+        await refreshCurrentTab({ force: true });
     } catch (e) {
         notify('error', '片库', String(e));
     }
@@ -745,7 +857,8 @@ async function flipHiddenGender(a: ActorSummaryRow) {
     const next = a.gender === 'female' ? 'male' : 'female';
     try {
         await setActorWallHiddenApi(a.actorId, true, next);
-        await refreshCurrentTab();
+        state.invalidateAllCaches();
+        await refreshCurrentTab({ force: true });
     } catch (e) {
         notify('error', '片库', String(e));
     }
@@ -793,7 +906,8 @@ function openGovernance(initialTab: 'missing' | 'unknown' = 'missing') {
 }
 
 async function onGovernanceMutated() {
-    await Promise.all([reloadGovernance(), loadFacets(), refreshCurrentTab()]);
+    state.invalidateAllCaches();
+    await Promise.all([reloadGovernance(), loadFacets(), refreshCurrentTab({ force: true })]);
 }
 
 const unknownCreate = ref({ show: false, workKey: '', fromPath: '' });
@@ -822,29 +936,34 @@ function onMerge(actor: ActorDetailRow) {
 }
 
 async function onAliasChanged(target: ActorDetailRow | null) {
-    await Promise.all([loadFacets(), refreshCurrentTab()]);
+    state.invalidateAllCaches();
+    await Promise.all([loadFacets(), refreshCurrentTab({ force: true })]);
     if (target) activeId.value = target.actorId;
     profileRefreshTick.value += 1;
 }
 
 function onActorCreated(actorId: string) {
+    state.invalidateAllCaches();
     void loadFacets();
-    void refreshCurrentTab();
+    void refreshCurrentTab({ force: true });
     if (actorId) openActorById(actorId);
 }
 
 function onActorMutated() {
+    state.invalidateAllCaches();
     void loadFacets();
-    void refreshCurrentTab();
+    void refreshCurrentTab({ force: true });
 }
 
 function onRemovedFromWall() {
+    state.invalidateAllCaches();
     void closeActor();
 }
 
 function onWorkUpdated() {
+    state.invalidateAllCaches();
     void loadFacets();
-    void refreshCurrentTab();
+    void refreshCurrentTab({ force: true });
     void reloadMissing();
 }
 
@@ -887,7 +1006,8 @@ async function pollJob(jobId: string) {
         activeJob.value = snap;
         if (snap && snap.progress.hits > lastObservedHits) {
             lastObservedHits = snap.progress.hits;
-            void refreshCurrentTab();
+            state.invalidateAllCaches();
+            void refreshCurrentTab({ force: true });
             profileRefreshTick.value += 1;
         }
         if (snap && (snap.status === 'running' || snap.status === 'paused')) {
@@ -896,8 +1016,9 @@ async function pollJob(jobId: string) {
         }
         if (snap) {
             notify(snap.status === 'error' ? 'error' : 'success', '片库', snap.message || '头像补齐已结束');
+            state.invalidateAllCaches();
             void loadFacets();
-            await refreshCurrentTab();
+            await refreshCurrentTab({ force: true });
             profileRefreshTick.value += 1;
         }
     } catch {
@@ -948,7 +1069,8 @@ async function onSkipActors(ids: string[]) {
     try {
         await Promise.all(ids.map((id) => setActorAvatarSkipApi(id, true)));
         notify('success', '片库', `已标记 ${ids.length} 位不再自动补，墙上显示默认占位图`);
-        await refreshCurrentTab();
+        state.invalidateAllCaches();
+        await refreshCurrentTab({ force: true });
     } catch (e) {
         notify('error', '片库', String(e));
     }
@@ -998,8 +1120,8 @@ async function applyHistoryPayload(payload: LibraryHistoryPayload) {
                 workGridRef.value?.setCursorKey(payload.cursorKey);
                 lastCursorKey = payload.cursorKey;
             }
-        } else if (actorsBodyRef.value) {
-            actorsBodyRef.value.scrollTop = payload.scrollY;
+        } else {
+            actorGridRef.value?.scrollTo(payload.scrollY);
             lastActorsScrollY = payload.scrollY;
         }
     }
@@ -1059,18 +1181,20 @@ onActivated(async () => {
         if (tab.value === 'works' && saved.payload.scrollY > 0) {
             workGridRef.value?.scrollTo(saved.payload.scrollY);
             lastWorksScrollY = saved.payload.scrollY;
-        } else if (tab.value === 'actors' && actorsBodyRef.value && saved.payload.scrollY > 0) {
-            actorsBodyRef.value.scrollTop = saved.payload.scrollY;
+        } else if (tab.value === 'actors' && saved.payload.scrollY > 0) {
+            actorGridRef.value?.scrollTo(saved.payload.scrollY);
             lastActorsScrollY = saved.payload.scrollY;
         }
     }
     globalHistory.unfreeze('library');
-    await refreshCurrentTab();
+    state.invalidateAllCaches();
+    await refreshCurrentTab({ force: true });
     globalHistory.markShown('library');
 });
 
 onDeactivated(() => {
     pageActive.value = false;
+    state.clearQueryTimer();
     globalHistory.freezeSnapshot('library', currentSnapshot());
 });
 
@@ -1079,6 +1203,18 @@ onBeforeUnmount(() => {
     state.clearQueryTimer();
 });
 
+const hasBlockingOverlay = () =>
+    Boolean(
+        sidebarRef.value?.isOverlayOpen()
+        || workGridRef.value?.isDetailOpen()
+        || aliasShow.value
+        || taskPanelShow.value
+        || newActorEditor.value
+        || unknownCreate.value.show
+        || governanceOpen.value
+        || (activeId.value && actorProfileRef.value?.hasOpenOverlay()),
+    );
+
 registerHeader('library', {
     title: '片库',
     onRefresh: () => {
@@ -1086,9 +1222,10 @@ registerHeader('library', {
             profileRefreshTick.value += 1;
             return;
         }
+        state.invalidateAllCaches();
         void loadFacets();
         void reloadGovernance();
-        void refreshCurrentTab();
+        void refreshCurrentTab({ force: true });
     },
     refreshing: computed(() => (activeId.value ? actorLoading.value : tab.value === 'works' ? worksLoading.value : actorsLoading.value)),
     onBackShortcut: () => {
@@ -1113,6 +1250,8 @@ registerHeader('library', {
         }
         return false;
     },
+    onForwardShortcut: () => hasBlockingOverlay(),
+    onRefreshShortcut: () => hasBlockingOverlay(),
 });
 </script>
 

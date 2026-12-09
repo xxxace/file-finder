@@ -20,13 +20,9 @@
  * 默认 6 兜底（`var(--ff-grid-cols, 6)`）只防"变量没绑上"这一种情况。
  */
 .image-box-item {
-    /* 宽度全部交给 grid 的 `1fr`（见 `.image-box`）。
-       `min-width: 0` 是 grid item 的必要项 —— 默认 `auto` 会被内容撑破列宽。 */
     min-width: 0;
-    /* ⚠️ 别删：`scrollIntoView({ block: 'nearest' })` 只保证**边框盒**可见，而焦点环画在格子外。
-       容器横向 `overflow: hidden` 靠 padding 兜住，纵向的 padding 一滚动就出了视口
-       ⇒ 顶行/底行的环会被削掉。`scroll-margin` 让浏览器在判"看得见"时就把这圈余量算进去。
-       值来自 `.image-box`，与那边的 padding 共用 —— 改一处即可，别在这里写死数字。 */
+    height: 100%;
+    contain: layout style;
     scroll-margin-block: var(--ff-grid-ring-room);
     padding: 0 0 var(--item-pad-b);
     display: flex;
@@ -35,10 +31,6 @@
     box-sizing: border-box;
     border: 0;
     user-select: none;
-    /* ⚠️ 必须短于方向键连发间隔。真正管这件事的是 `useGridCursor.MOVE_REPEAT_MIN_MS = 60ms`
-       （长按只节流 `e.repeat`，单击零延迟），不是 `usePreview.KEY_REPEAT_MIN_MS = 100ms`
-       —— 那个是**预览层**翻页的节流，2026-11-08 核对时发现原注释引错了对象。
-       原来是 .18s，比间隔还长 ⇒ 每次过渡都跑不完就被下一次打断，快移时等于没有反馈。 */
     transition: transform .08s ease-out;
 
     /* 封面：16:9 定比例 + 圆角 token。裁切交给这一层，图片自己只负责填满。
@@ -97,6 +89,24 @@
            尺寸规则于是**直接写在这个类上**，不再需要 `:deep` —— 它是本组件的节点，带 scoped 属性。
            宽高都撑满 + `contain` + `object-position:center`：
            比例不一致时**上下或左右留白，但图始终居中**（留白由封面底色兜住）。 */
+        .card-cover-sk {
+            position: relative;
+            width: 100%;
+            height: 100%;
+            background: var(--ff-raised);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+
+            &::after {
+                content: '';
+                width: 34%;
+                height: 36%;
+                border-radius: var(--ff-radius-ctl);
+                background: color-mix(in srgb, var(--ff-panel) 55%, var(--ff-raised));
+            }
+        }
+
         .card-img {
             position: relative;
             z-index: var(--z-cover-img);
@@ -105,26 +115,30 @@
             height: 100%;
             object-fit: contain;
             object-position: center;
-            transition: transform .25s ease;
+            opacity: 0;
+            transition: transform .25s ease, opacity 180ms var(--ff-ease-size);
+
+            &[data-loaded] {
+                opacity: 1;
+            }
         }
 
-        /* 目录的脸**仍然是 `n-image`**（它要 `preview-disabled` + 70%/100% 那套 `transform`），
-           而 naive 内部的 `<img>` 拿不到本组件的 scoped 属性 ⇒ 下面两条必须留 `:deep`。
-           ⚠️ 别再给图片/视频封面写 `:deep(.n-image)`：那类卡片里已经没有这个节点了。 */
-        :deep(.n-image) {
+        /* 目录自定义封面图：原生 img，零 n-image 包装与观察器开销 */
+        .card-avatar {
             position: relative;
             z-index: var(--z-cover-img);
-            width: 100%;
-            height: 100%;
-        }
-
-        :deep(.n-image img) {
             display: block;
             width: 100%;
             height: 100%;
             object-fit: contain;
             object-position: center;
-            transition: transform .25s ease;
+            opacity: 0;
+            transform: scale(0.7);
+            transition: transform var(--ff-dur-move) var(--ff-ease-move), opacity 180ms var(--ff-ease-size);
+
+            &[data-loaded] {
+                opacity: 1;
+            }
         }
 
         /* 目录/未知类型：图标按封面的比例缩，不撑满（70% 在密网格里太抢眼）
@@ -158,6 +172,7 @@
         display: flex;
         justify-content: space-between;
         pointer-events: none;
+        animation: fx-badge-in 160ms ease-out;
 
         .badge {
             max-width: 62%;
@@ -255,10 +270,12 @@
 
     /* hover：图轻微放大 + 标题变蓝，**不加边框不加底色** */
     &:hover {
-        /* 两条都要：`.card-img` = 图片/视频封面（原生 img），`:deep(.n-image img)` = 目录的脸 */
-        .card-img,
-        :deep(.n-image img) {
+        .card-img {
             transform: scale(1.03);
+        }
+
+        .card-avatar {
+            transform: scale(0.72);
         }
 
         .card-title {
@@ -266,25 +283,17 @@
         }
     }
 
-    /* 目录的脸：70%（常态）↔ 100%（换封面，要看得清）。
-       ⚠️ 2026-11-08：原来是模板里的内联 `width/height: 70% ↔ 100%` —— 那是**布局动画**：
-       进/出「换封面」会让一屏几百个目录同时改宽高，每帧重排几百张卡片，必然发涩。
-       改成「盒子恒 100% + `transform: scale()`」：视觉结果**完全一样**
-       （`object-fit: contain` 在 100% 的盒子里按比例缩满，再整体乘 0.7 = 原来的 70% 盒子），
-       但 `transform` 不触发布局，只重绘自己那一层。
-       ⚠️ 曲线与时长直接用"一拍"：它和面包屑、底部条是同一个节奏，不是另开一套。
-       ⚠️ 别改回内联宽高 —— 那样连过渡都没法写（内联值是字符串拼接，每次切换都是硬跳）。 */
-    .card-avatar {
-        transform: scale(0.7);
-        transition: transform var(--ff-dur-move) var(--ff-ease-move);
-    }
-
     &.pickable .card-avatar {
         transform: scale(1);
     }
 
+    &.pickable:hover .card-avatar {
+        transform: scale(1.03);
+    }
+
     @media (prefers-reduced-motion: reduce) {
         .card-avatar {
+            opacity: 1;
             transition: none;
         }
     }
@@ -475,5 +484,16 @@
 
     to {
         opacity: 1;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .image-box-item .card-cover .card-img {
+        opacity: 1;
+        transition: transform .25s ease;
+    }
+
+    .image-box-item .card-badges {
+        animation: none;
     }
 }

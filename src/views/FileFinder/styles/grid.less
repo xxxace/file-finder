@@ -401,48 +401,20 @@
 
 .image-box {
     flex: 1;
-    /* 列数**必须精确等于密度档给的 N**，一个都不能少。
-       理由不是观感 —— `useGridCursor` 的 `deps.cols` 用"列数变了"来判定行结构缓存失效；
-       实际渲染 7 列而配置是 8 时，这个判据永远不触发，方向键会一直用旧的行结构 ⇒ 错位。
-       ⚠️ 不要用 `auto-fill` + `minmax(min-cell, 1fr)` 那套"窄窗少放几列"的写法：
-       它既是"某些宽度下右边留白"的来源，又会让实际列数 ≠ N。
-       窗口窄就格子小（12 列在 1024 窗下约 63px），这是固定列数的代价，不是 bug。
-       ⚠️ 行距 6px 来自原来 margin-top 的值，列距仍是 `--ff-grid-gap` —— 别把两者并成一个值。 */
-    display: grid;
-    grid-template-columns: repeat(var(--ff-grid-cols, 6), minmax(0, 1fr));
-    gap: 6px var(--ff-grid-gap);
-    align-content: start;
-    /* 焦点环让位量（6）定义在 `.file-finder`：顶栏也要用它算左边缘，放这里顶栏读不到。
-       环画在格子**外面**，横向靠这里的 padding 兜住；
-       纵向的 padding 滚动后就跑到视口外了 ⇒ 还要靠 `.image-box-item` 的 `scroll-margin-block`。
-       上 / 左 / 右三边共用 `--ff-content-inset`（= 页边距 12 + 环让位 6 = 18）：顶栏、状态条、
-       网格的缩进必须是**同一个算式**，否则"顶栏和第一列封面对不齐"会复发。
-       ⚠️ 底边那 6px **单独给**，不是同一个算式：它是环让位而不是页边距 ——
-       环 3 + 缝 2 = 5px 画在格子外面，滚到底时最后一行贴着 `overflow` 的裁剪边
-       ⇒ 少这 6px 就会把环切掉半圈。 */
-    padding: var(--ff-content-inset) var(--ff-content-inset) var(--ff-grid-ring-room);
+    display: block;
     box-sizing: border-box;
     overflow: hidden auto;
+    overscroll-behavior-y: contain;
+    overflow-anchor: none;
 
-    &.has-bar {
-        padding-bottom: calc(var(--ff-grid-ring-room) + 56px);
-    }
-    /* ── 卡片尺寸变量：**按密度档位在这里改，子元素只读** ──────────────────────────
-       为什么做成变量而不是给紧凑档另写一套 `.card-title` 规则：
-       标题高/字号/行高必须**一起**换（高换了字号没换 = 两行塞不下成省略号；
-       字号换了高没换 = 下方留一块空）。写成一组变量，档位就是一处覆盖。
-       ⚠️ 这一组值只允许在这里出现一次 —— 别在 `.card-title` 里再写死 40px。 */
+    /* 卡片尺寸变量：按密度档位切换，行高与列宽由 VirtualGrid 精确计算。 */
     --item-pad-b: 6px;
     --item-title-h: 40px;
-    /* 15 / 20：字高比 1.33。原来是 14 —— 换字体后 MiSans 的中宫比雅黑略收，
-       同样 14px 看起来更小，所以抬到 15。行高不动 ⇒ 两行仍是 40，网格行高零变化。 */
     --item-title-fs: 15px;
     --item-title-lh: 20px;
     --item-badge-h: 18px;
     --item-badge-fs: 12px;
 
-    /* 紧凑档（12 列，格宽 147px）：标题占封面的比例从 30% 降到 26%，
-       字号收到 12px —— 14px 在 147px 宽里一行只剩 10 个字，两行就是"半截标题"。 */
     &[data-density='tight'] {
         --item-pad-b: 4px;
         --item-title-h: 34px;
@@ -451,12 +423,30 @@
         --item-badge-h: 16px;
         --item-badge-fs: 11px;
     }
+}
 
-    /* 2026-11-07 起改成 `grid` + `gap`（见上面 `grid-template-columns`）——
-       原来那套「`calc(100%/N − gap)` + 左右各 gap/2 margin + 容器外扩 gap/2」的补偿算法
-       已整段删除：它在 `min-width` 触发换行时会少放一格，而剩下的空间没人接
-       （现象就是"标准 8 / 紧凑 12 在某些宽度下右边留白"）。grid 下边缘天然为 0，不需要补偿。
-       ⚠️ `probes/grid-cursor/` 的几何数据是**旧布局**的，下次动列宽/贴边必须重跑那两个探针。 */
+.image-box.is-scrolling .image-box-item,
+.image-box.is-scrolling .image-box-item .card-img,
+.image-box.is-scrolling .image-box-item .card-avatar {
+    pointer-events: none;
+    transition: none;
+}
+
+.image-box.is-scrolling .image-box-item:hover .card-img {
+    transform: none;
+}
+
+.image-box.is-scrolling .image-box-item:hover .card-avatar {
+    transform: scale(0.7);
+}
+
+.image-box.is-scrolling .image-box-item.pickable:hover .card-avatar {
+    transform: scale(1);
+}
+
+.image-box.is-key-repeat .image-box-item,
+.image-box.is-key-repeat .image-box-item .card-cover {
+    transition: none !important;
 }
 
 /* 文案里嵌的那个图标（"点左上角 [图标] 图标选一个"）：18 宽、基线压 3px 对齐 14px 的字。
@@ -485,9 +475,50 @@
       而本文件在构建产物里排在组件样式之后 ⇒ 写 `display:grid` 会把它顶掉。纵向居中只加
       `justify-content`。 */
 .empty-tip {
-    /* grid 下 `width:100%` 只是一列宽 ⟹ 必须跨满整行 */
-    grid-column: 1 / -1;
     width: 100%;
     min-height: 52vh;
     justify-content: center;
+}
+
+.ff-sk-grid {
+    display: grid;
+    grid-template-columns: repeat(var(--ff-grid-cols, 6), minmax(0, 1fr));
+    gap: 6px var(--ff-grid-gap);
+    width: 100%;
+}
+
+.ff-sk-card {
+    display: flex;
+    flex-direction: column;
+    padding-bottom: var(--item-pad-b);
+    pointer-events: none;
+}
+
+.ff-sk-cover {
+    width: 100%;
+    aspect-ratio: var(--ff-cover-ratio);
+    border-radius: var(--ff-radius-card);
+}
+
+.ff-sk-line {
+    display: block;
+    width: 88%;
+    height: 12px;
+    margin-top: 8px;
+    border-radius: 4px;
+
+    &.ff-sk-short {
+        width: 58%;
+        margin-top: 6px;
+    }
+}
+
+.ff-sk-grid .sk {
+    background: var(--ff-raised);
+    animation: ff-sk-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes ff-sk-pulse {
+    0%, 100% { opacity: 0.55; }
+    50% { opacity: 0.95; }
 }

@@ -2,6 +2,42 @@
     <!-- 全幅演员主页：动作按钮通过 Teleport 并入 ShellHeader 右侧动作槽；所有破坏性操作均带二次确认防呆；
          作品卡片操作统一为紧凑纯 icon 按钮组（播放 / 文件夹 / 视图 / 拆出）。 -->
     <div class="profile-page">
+        <svg class="pf-sprite" aria-hidden="true">
+            <symbol id="pf-ico-film" viewBox="0 0 512 512">
+                <rect x="48" y="96" width="416" height="320" rx="28" ry="28" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="32" />
+                <rect x="384" y="336" width="80" height="80" rx="28" ry="28" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="32" />
+                <rect x="384" y="256" width="80" height="80" rx="28" ry="28" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="32" />
+                <rect x="384" y="176" width="80" height="80" rx="28" ry="28" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="32" />
+                <rect x="384" y="96" width="80" height="80" rx="28" ry="28" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="32" />
+                <rect x="48" y="336" width="80" height="80" rx="28" ry="28" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="32" />
+                <rect x="48" y="256" width="80" height="80" rx="28" ry="28" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="32" />
+                <rect x="48" y="176" width="80" height="80" rx="28" ry="28" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="32" />
+                <rect x="48" y="96" width="80" height="80" rx="28" ry="28" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="32" />
+                <path d="M128 256h256" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="32" />
+            </symbol>
+            <symbol id="pf-ico-play" viewBox="0 0 512 512">
+                <path d="M112 111v290c0 17.44 17 28.52 31 20.16l247.9-148.37c12.12-7.25 12.12-26.33 0-33.58L143 90.84c-14-8.36-31 2.72-31 20.16z" fill="none" stroke="currentColor" stroke-miterlimit="10" stroke-width="32" />
+            </symbol>
+            <symbol id="pf-ico-folder" viewBox="0 0 512 512">
+                <path d="M64 192v-72a40 40 0 0 1 40-40h75.89a40 40 0 0 1 22.19 6.72l27.84 18.56a40 40 0 0 0 22.19 6.72H408a40 40 0 0 1 40 40v40" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="32" />
+                <path d="M47.99 226.23L63.8 392.41A32 32 0 0 0 95.67 422h320.66a32 32 0 0 0 31.87-29.59l15.81-166.18A32 32 0 0 0 432.14 192H79.86a32 32 0 0 0-31.87 34.23z" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="32" />
+            </symbol>
+            <symbol id="pf-ico-locate" viewBox="0 0 512 512">
+                <path d="M256 96V56M256 456v-40M416 256h40M56 256h40" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="32" />
+                <circle cx="256" cy="256" r="144" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="32" />
+                <circle cx="256" cy="256" r="48" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="32" />
+            </symbol>
+            <symbol id="pf-ico-unlink" viewBox="0 0 512 512">
+                <path d="M208 352h-64a96 96 0 0 1 0-192h64" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="36" />
+                <path d="M304 160h64a96 96 0 0 1 0 192h-64" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="36" />
+            </symbol>
+            <symbol id="pf-ico-trash" viewBox="0 0 512 512">
+                <path d="M112 112l20 320c.95 18.49 14.4 32 32 32h184c17.67 0 30.87-13.51 32-32l20-320" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="32" />
+                <path d="M80 112h352" fill="none" stroke="currentColor" stroke-linecap="round" stroke-miterlimit="10" stroke-width="32" />
+                <path d="M192 112V72a23.93 23.93 0 0 1 24-24h80a23.93 23.93 0 0 1 24 24v40" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="32" />
+                <path d="M256 176v224M184 176l8 224M328 176l-8 224" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="32" />
+            </symbol>
+        </svg>
         <Teleport v-if="headerOwner && actor" :to="SHELL_HEADER_SLOTS.actions">
             <div class="nav-acts">
                 <!-- 在片库查看作品：切回作品视角并置为 [演员: 该人] -->
@@ -33,7 +69,14 @@
             <div v-if="loading && !actor" class="profile-skeleton" aria-busy="true">
                 <div class="sk sk-hero" />
                 <div class="sk-works">
-                    <div v-for="i in 6" :key="i" class="sk sk-work" />
+                    <div v-for="i in 6" :key="i" class="work-card sk-work-card">
+                        <div class="work-cover sk" />
+                        <div class="work-info">
+                            <span class="sk sk-wcode" />
+                            <span class="sk sk-wtitle" />
+                            <span class="sk sk-wtitle sk-wshort" />
+                        </div>
+                    </div>
                 </div>
             </div>
 
@@ -48,7 +91,7 @@
             </EmptyState>
 
             <template v-else>
-                <section class="hero">
+                <section ref="heroRef" class="hero">
                     <!-- 环境底：拿**本人头像**自己糊自己（与详情浮层同一套手法），
                          没有头像就不画这一层 —— 空图会糊出一块纯灰，比没有更难看。 -->
                     <div v-if="actor.avatarThumb" class="hero-ambient" aria-hidden="true">
@@ -150,7 +193,7 @@
                 </section>
 
                 <section ref="worksSectionRef" class="works-section">
-                    <div class="works-bar" :class="{ 'is-pinned': heroPinned }">
+                    <div ref="worksBarRef" class="works-bar" :class="{ 'is-pinned': heroPinned }">
                         <div class="works-bar-left">
                             <div class="section-head-left">
                                 <h2>关联作品</h2>
@@ -213,67 +256,114 @@
                         </template>
                     </EmptyState>
 
-                    <div v-else class="works-grid">
-                        <article v-for="w in filteredWorks.slice(0, workLimit)" :key="w.workKey" :data-key="w.workKey" class="work-card">
-                            <button type="button" class="work-cover clickable" :aria-label="`查看作品详情：${w.workKey}`" @click="onWorkCoverClick(w)">
-                                <img v-if="w.coverThumb" :src="thumbUrl(w.coverThumb)" alt="" loading="lazy" decoding="async" />
-                                <div v-else class="cover-fallback">
-                                    <n-icon :component="FilmOutline" :size="22" />
-                                </div>
-                                <span v-if="w.releaseDate" class="date-badge">{{ w.releaseDate }}</span>
-                            </button>
-
-                            <div class="work-info">
-                                <div class="work-code-row">
-                                    <span class="code-text mono">{{ w.workKey }}</span>
-                                    <!-- 提示同样用盘别名（有录的话）：serial 是一串没人认得的数字 -->
-                                    <span v-if="!hasOnlineLoc(w)" class="off-pill"
-                                        v-tip="primaryLoc(w) ? `#${primaryLoc(w)!.label || primaryLoc(w)!.serial}/${primaryLoc(w)!.relPath}` : '所在磁盘当前未连接'">离线</span>
-                                </div>
-
-                                <h3 v-if="w.title" class="work-title" :title="w.title">{{ w.title }}</h3>
-
-                                <div class="work-acts">
-                                    <button v-if="w.playPath || hasOnlineLoc(w)" type="button" class="act-ico"
-                                        v-tip="'播放影片'" aria-label="播放影片" @click="playWork(w)">
-                                        <n-icon :component="PlayOutline" :size="15" />
-                                    </button>
-                                    <button v-if="hasOnlineLoc(w)" type="button" class="act-ico"
-                                        v-tip="'打开所在文件夹'" aria-label="定位文件夹" @click="openFolder(w)">
-                                        <n-icon :component="FolderOpenOutline" :size="15" />
-                                    </button>
-                                    <button v-if="w.locations.length" type="button" class="act-ico"
-                                        v-tip="'在文件视图中定位'" aria-label="定位到视图" @click="jumpToView(w)">
-                                        <n-icon :component="LocateOutline" :size="15" />
-                                    </button>
-
-                                    <span class="acts-spacer" />
-
-                                    <!-- 两条破坏性动作都只在编辑模式出现：
-                                         拆出 = 只断开"这部片 ↔ 这位演员"，片子资料还在、别的演员也不受影响；
-                                         删除 = 清这部片的**资料**（文件与封面缓存不动），要单独二次确认。 -->
-                                    <n-popconfirm v-if="editing" positive-text="拆出" negative-text="取消"
-                                        @positive-click="unlinkWork(w)">
-                                        <template #trigger>
-                                            <button type="button" class="act-ico" v-tip="'从该演员名下拆出'"
-                                                aria-label="拆出影片">
-                                                <n-icon :component="UnlinkOutline" :size="14" />
-                                            </button>
-                                        </template>
-                                        确定将「{{ w.workKey }}」从 {{ actor.canonicalName }} 名下拆出吗？
-                                    </n-popconfirm>
-
-                                    <button v-if="editing" type="button" class="act-ico is-danger"
-                                        v-tip="'删除这部影片的资料'" aria-label="删除影片资料" @click="askDelete(w)">
-                                        <n-icon :component="TrashOutline" :size="14" />
-                                    </button>
+                    <VirtualGrid
+                        v-else
+                        ref="workGridRef"
+                        :items="filteredWorks"
+                        :get-key="(w) => w.workKey"
+                        :min-col-width="360"
+                        :row-height="WORK_CARD_HEIGHT"
+                        :gap-x="12"
+                        :gap-y="12"
+                        :overscan-rows="6"
+                        :retain-overscan-rows="10"
+                        :external-scroll-host="bodyRef"
+                        :scroll-margin="gridScrollMargin"
+                        :top-inset="worksBarHeight + 12"
+                        :bottom-inset="16"
+                        :data-version="worksDataVersion"
+                        @visible-range="onWorksVisibleRange"
+                    >
+                        <template #skeleton>
+                            <div class="work-card pf-vg-sk" aria-hidden="true">
+                                <div class="work-cover work-cover-sk" />
+                                <div class="work-info">
+                                    <span class="sk-static sk-wcode" />
+                                    <span class="sk-static sk-wtitle" />
+                                    <div class="work-acts-sk">
+                                        <span /><span /><span />
+                                    </div>
                                 </div>
                             </div>
-                        </article>
-                    </div>
-                    <!-- 渐进渲染哨兵：接近视口再追加下一批（useProgressiveList） -->
-                    <div v-if="filteredWorks.length > workLimit" ref="workSentinel" class="grid-sentinel"
-                        aria-hidden="true" />
+                        </template>
+
+                        <template #item="{ item: w, index, lightweight }">
+                            <article
+                                v-memo="[w, editing, lightweight]"
+                                :data-key="w.workKey"
+                                class="work-card"
+                            >
+                                <button type="button" class="work-cover clickable" :aria-label="`查看作品详情：${w.workKey}`" @click="onWorkCoverClick(w, index)">
+                                    <div v-if="lightweight" class="work-cover-sk" aria-hidden="true" />
+                                    <img
+                                        v-else-if="w.coverThumb"
+                                        :key="w.coverThumb"
+                                        class="work-cover-img"
+                                        :src="thumbUrl(w.coverThumb)"
+                                        alt=""
+                                        decoding="async"
+                                        @load="onWorkThumbLoad"
+                                        @error="onWorkThumbError"
+                                    />
+                                    <div v-else class="cover-fallback">
+                                        <svg width="22" height="22" aria-hidden="true"><use href="#pf-ico-film" /></svg>
+                                    </div>
+                                    <span v-if="!lightweight && w.releaseDate" class="date-badge">{{ w.releaseDate }}</span>
+                                </button>
+
+                                <div class="work-info">
+                                    <div class="work-code-row">
+                                        <span class="code-text mono">{{ w.workKey }}</span>
+                                        <!-- 提示同样用盘别名（有录的话）：serial 是一串没人认得的数字 -->
+                                        <span v-if="!lightweight && !hasOnlineLoc(w)" class="off-pill"
+                                            :title="primaryLoc(w) ? `#${primaryLoc(w)!.label || primaryLoc(w)!.serial}/${primaryLoc(w)!.relPath}` : '所在磁盘当前未连接'">离线</span>
+                                    </div>
+
+                                    <h3 v-if="w.title" class="work-title" :title="w.title">{{ w.title }}</h3>
+                                    <span v-else-if="lightweight" class="sk-static sk-wtitle" aria-hidden="true" />
+
+                                    <div v-if="lightweight" class="work-acts-sk" aria-hidden="true">
+                                        <span /><span /><span />
+                                    </div>
+                                    <div v-else class="work-acts">
+                                        <button v-if="w.playPath || hasOnlineLoc(w)" type="button" class="act-ico"
+                                            title="播放影片" aria-label="播放影片" @click="playWork(w)">
+                                            <svg width="15" height="15" aria-hidden="true"><use href="#pf-ico-play" /></svg>
+                                        </button>
+                                        <button v-if="hasOnlineLoc(w)" type="button" class="act-ico"
+                                            title="打开所在文件夹" aria-label="定位文件夹" @click="openFolder(w)">
+                                            <svg width="15" height="15" aria-hidden="true"><use href="#pf-ico-folder" /></svg>
+                                        </button>
+                                        <button v-if="w.locations.length" type="button" class="act-ico"
+                                            title="在文件视图中定位" aria-label="定位到视图" @click="jumpToView(w)">
+                                            <svg width="15" height="15" aria-hidden="true"><use href="#pf-ico-locate" /></svg>
+                                        </button>
+
+                                        <span class="acts-spacer" />
+
+                                        <!-- 两条破坏性动作都只在编辑模式出现：
+                                             拆出 = 只断开"这部片 ↔ 这位演员"，片子资料还在、别的演员也不受影响；
+                                             删除 = 清这部片的**资料**（文件与封面缓存不动），要单独二次确认。 -->
+                                        <n-popconfirm v-if="editing" positive-text="拆出" negative-text="取消"
+                                            @positive-click="unlinkWork(w)">
+                                            <template #trigger>
+                                                <button type="button" class="act-ico" title="从该演员名下拆出"
+                                                    aria-label="拆出影片">
+                                                    <svg width="14" height="14" aria-hidden="true"><use href="#pf-ico-unlink" /></svg>
+                                                </button>
+                                            </template>
+                                            确定将「{{ w.workKey }}」从 {{ actor.canonicalName }} 名下拆出吗？
+                                        </n-popconfirm>
+
+                                        <button v-if="editing" type="button" class="act-ico is-danger"
+                                            title="删除这部影片的资料" aria-label="删除影片资料" @click="askDelete(w)">
+                                            <svg width="14" height="14" aria-hidden="true"><use href="#pf-ico-trash" /></svg>
+                                        </button>
+                                    </div>
+                                </div>
+                            </article>
+                        </template>
+                    </VirtualGrid>
                 </section>
             </template>
         </div>
@@ -419,13 +509,13 @@ import { NButton, NDropdown, NIcon, NInput, NModal, NPopconfirm } from 'naive-ui
 import type { DropdownOption } from 'naive-ui';
 import {
     CheckmarkOutline, CreateOutline, EllipsisHorizontal, EyeOutline, FemaleOutline,
-    FilmOutline, FolderOpenOutline, GitMergeOutline, ImageOutline, LocateOutline, MaleOutline,
-    PlayOutline, SparklesOutline, TrashOutline, UnlinkOutline,
+    FilmOutline, GitMergeOutline, ImageOutline, MaleOutline, SparklesOutline,
 } from '@vicons/ionicons5';
 import { SHELL_HEADER_SLOTS } from '@/views/Shell/useShellHeader';
 import useNotify from '@/hooks/useNotify';
-import { useGridCursor } from '@/hooks/useGridCursor';
-import useProgressiveList from '@/hooks/useProgressiveList';
+import { useVirtualGridCursor } from '@/hooks/useVirtualGridCursor';
+import VirtualGrid from '@/components/VirtualGrid.vue';
+import type { VirtualGridExpose } from '@/utils/virtualGrid';
 import { previewUrl, thumbUrl } from '@/utils/thumb';
 import { normalizeActorName } from '@/utils/actorName';
 import { menuIcon } from '@/utils/dropdown';
@@ -484,25 +574,47 @@ const filteredWorks = computed<ActorWorkRow[]>(() => {
     return works.filter((w) => w.workKey.toLowerCase().includes(q) || (w.title ?? '').toLowerCase().includes(q));
 });
 
-/** 作品卡渐进渲染：滚近底部再追加（DOM 总量 = 滚到过的位置） */
-const { limit: workLimit, sentinel: workSentinel, ensureIndex: ensureWorkIndex } = useProgressiveList(
-    computed(() => filteredWorks.value.length));
+const WORK_CARD_HEIGHT = 124;
+
+const worksDataVersion = computed(() => {
+    const first = filteredWorks.value[0];
+    return `${actor.value?.actorId ?? ''}:${filteredWorks.value.length}:${trimmedWorkQuery.value}:${first ? first.workKey : ''}`;
+});
 
 // ── 关联作品网格光标（方向键 / 回车 / 空格 / 定位闪烁） ──
 const bodyRef = ref<HTMLElement | null>(null);
+const heroRef = ref<HTMLElement | null>(null);
 const worksSectionRef = ref<HTMLElement | null>(null);
+const worksBarRef = ref<HTMLElement | null>(null);
+const workGridRef = ref<VirtualGridExpose | null>(null);
+const gridScrollMargin = ref(0);
+const worksBarHeight = ref(56);
 const heroPinned = ref(false);
 const pageActive = ref(true);
 
+function measureGridLayout() {
+    const works = worksSectionRef.value;
+    const bar = worksBarRef.value;
+    if (!works || !actor.value) {
+        gridScrollMargin.value = 0;
+        return;
+    }
+    const barH = bar?.offsetHeight ?? 56;
+    worksBarHeight.value = barH;
+    // works-section 为 flex column，gap: 12px，VirtualGrid 紧随 .works-bar 之后
+    gridScrollMargin.value = works.offsetTop + barH + 12;
+}
+
 const {
-    focusCursor,
+    focusCursorByIndex,
     revealCursor,
+    revealCursorByIndex,
     setCursorKey,
-} = useGridCursor({
+    refreshMark,
+} = useVirtualGridCursor<ActorWorkRow>({
     fileList: filteredWorks,
     keyOf: (w) => w.workKey,
-    imageBox: bodyRef,
-    itemSelector: '.work-card',
+    gridRef: workGridRef,
     edgeAlign: false,
     isPreviewOpen: () => previewVisible.value || keysPaused.value,
     isActive: () => pageActive.value
@@ -512,11 +624,33 @@ const {
         && !hideConfirmShow.value,
     onConfirm: (w) => openWorkDetail(w),
     onPreview: (w) => openWorkDetail(w),
+    dataVersion: worksDataVersion,
 });
 
-function onWorkCoverClick(w: ActorWorkRow) {
-    focusCursor(w.workKey, { scroll: false });
+function onWorksVisibleRange() {
+    refreshMark();
+}
+
+function onWorkCoverClick(w: ActorWorkRow, index: number) {
+    focusCursorByIndex(index, { scroll: false });
     openWorkDetail(w);
+}
+
+function onWorkThumbLoad(e: Event) {
+    const img = e.currentTarget as HTMLImageElement | null;
+    if (!img) return;
+    if (typeof img.decode === 'function') {
+        void img.decode().catch(() => {}).finally(() => {
+            if (img.isConnected) img.dataset.loaded = '1';
+        });
+    } else {
+        img.dataset.loaded = '1';
+    }
+}
+
+function onWorkThumbError(e: Event) {
+    const img = e.currentTarget as HTMLImageElement | null;
+    if (img) img.dataset.loaded = '1';
 }
 
 // ── 关联作品资料预览浮层（复用 WorkDetailOverlay + useWorkDetailSession） ──
@@ -622,10 +756,10 @@ async function locateFromPreview() {
     closeWorkDetail();
     if (!item) return;
     if (idx >= 0) {
-        ensureWorkIndex(idx);
-        await nextTick();
+        await revealCursorByIndex(idx, 'center');
+    } else {
+        await revealCursor(item.workKey, 'center');
     }
-    revealCursor(item.workKey);
 }
 
 function openActorFromPreview(targetActorId: string) {
@@ -803,12 +937,35 @@ watch(loading, (v) => emit('loading', v), { immediate: true });
 
 watch(actor, () => {
     emit('actor-name', actor.value?.canonicalName ?? '');
-    void nextTick(() => syncHeroMorph(false));
+    void nextTick(() => {
+        measureGridLayout();
+        syncHeroMorph(false);
+    });
 });
+
+watch(editing, () => {
+    void nextTick(() => {
+        measureGridLayout();
+        syncHeroMorph(false);
+    });
+});
+
+let layoutObserver: ResizeObserver | null = null;
+watch([heroRef, worksBarRef], ([hero, bar]) => {
+    layoutObserver?.disconnect();
+    layoutObserver = new ResizeObserver(() => {
+        measureGridLayout();
+        syncHeroMorph(false);
+    });
+    if (hero) layoutObserver.observe(hero);
+    if (bar) layoutObserver.observe(bar);
+    measureGridLayout();
+}, { flush: 'post' });
 
 onActivated(() => {
     pageActive.value = true;
     if (actor.value) void reload();
+    void nextTick(() => measureGridLayout());
 });
 onDeactivated(() => {
     pageActive.value = false;
@@ -816,6 +973,8 @@ onDeactivated(() => {
     cancelSnap();
 });
 onBeforeUnmount(() => {
+    layoutObserver?.disconnect();
+    layoutObserver = null;
     releasePointerDrag();
     cancelSnap();
 });
@@ -1459,6 +1618,14 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     animation: pf-enter 200ms var(--ff-ease-enter);
 }
 
+.pf-sprite {
+    position: absolute;
+    width: 0;
+    height: 0;
+    overflow: hidden;
+    pointer-events: none;
+}
+
 @keyframes pf-enter {
     from { opacity: 0; transform: translateY(6px); }
     to { opacity: 1; transform: translateY(0); }
@@ -1549,6 +1716,9 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
+    scrollbar-gutter: stable;
+    overscroll-behavior-y: contain;
+    overflow-anchor: none;
     box-sizing: border-box;
     padding: 0 max(var(--ff-content-inset), calc((100% - 1280px) / 2)) var(--ff-sp-6);
     display: flex;
@@ -1575,8 +1745,16 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
 }
 
 .sk-hero { height: 168px; }
-.sk-works { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: var(--ff-sp-3); }
-.sk-work { height: 132px; }
+.sk-works { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: var(--ff-sp-3); }
+.sk-work-card { pointer-events: none; }
+.sk-static {
+    display: block;
+    border-radius: 4px;
+    background: var(--ff-raised);
+}
+.sk-wcode { width: 96px; height: 16px; border-radius: 4px; }
+.sk-wtitle { width: 100%; height: 12px; border-radius: 4px; margin-top: 2px; }
+.sk-wshort { width: 66%; }
 
 @keyframes pf-pulse {
     0%, 100% { opacity: 0.55; }
@@ -2096,40 +2274,26 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
 
 
 
-.works-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
-    gap: var(--ff-sp-3);
-}
-
-/* 渐进渲染哨兵：1px 占位，进视口即触发追加 */
-.grid-sentinel { height: 1px; }
-
 .work-card {
     position: relative;
-    overflow: hidden;
+    height: 124px;
+    box-sizing: border-box;
     display: flex;
     gap: var(--ff-sp-3);
     padding: var(--ff-sp-2);
     border-radius: var(--ff-radius-card);
     background: var(--ff-panel);
-    /* 大量卡片的渲染成本只花在可视区附近：视口外跳过布局/绘制。
-       contain-intrinsic-size 给"还没画过"的卡一个高度估计，滚动条不惊跳。 */
-    content-visibility: auto;
-    contain-intrinsic-size: auto 160px;
-    scroll-margin-block-start: calc(var(--ff-compact-bar-h, 56px) + var(--ff-sp-4));
-    scroll-margin-block-end: var(--ff-sp-3);
-    /* ⚠️ 描边**不能**再用 `inset box-shadow`：环境底（图片 + 遮罩）是子元素，
-       子元素永远画在父级 inset 阴影之上 ⇒ 1px 环被盖掉，hover 高亮看着像"没生效"。
-       改由 `::after` 画在最上层（见下）。这里只留外投影。 */
-    transition: opacity 0.12s ease, transform 160ms var(--ff-ease-move), box-shadow 160ms var(--ff-ease-move);
+    contain: layout style;
+    transition: opacity 0.12s ease, transform 60ms ease-out, box-shadow 60ms ease-out;
 
     &:hover {
+        will-change: transform;
         transform: translateY(-1px);
         box-shadow: var(--ff-shadow-1);
     }
 
     &[data-cursor] {
+        will-change: transform;
         transform: scale(1.012);
         z-index: 1;
         outline: 2px solid var(--ff-highlight);
@@ -2140,6 +2304,24 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
             color: var(--ff-highlight);
         }
     }
+}
+
+.profile-body.is-key-repeat .work-card {
+    transition: none;
+}
+
+.profile-body.is-scrolling .work-card {
+    transition: none;
+}
+
+.profile-body.is-scrolling .work-card:hover {
+    will-change: auto;
+    transform: none;
+    box-shadow: none;
+}
+
+.profile-body.is-scrolling .work-card:hover::after {
+    box-shadow: inset 0 0 0 1px var(--ff-card-outline);
 }
 
 .profile-body.is-locating .work-card:not([data-cursor]) {
@@ -2175,11 +2357,13 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
 
 .work-cover {
     flex: 0 0 156px;
-    aspect-ratio: 16 / 10;
+    height: 98px;
+    align-self: center;
     padding: 0;
     border: 0;
     border-radius: var(--ff-r-ctl);
     overflow: hidden;
+    contain: strict;
     background: var(--ff-raised);
     display: flex;
     align-items: center;
@@ -2187,16 +2371,39 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
 
     &.clickable { cursor: pointer; }
 
+    .work-cover-sk {
+        width: 100%;
+        height: 100%;
+        background: var(--ff-raised);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+
+        &::after {
+            content: '';
+            width: 32px;
+            height: 24px;
+            border-radius: 4px;
+            background: color-mix(in srgb, var(--ff-panel) 55%, var(--ff-raised));
+        }
+    }
+
     &:focus-visible {
         outline: 2px solid var(--ff-highlight);
         outline-offset: 2px;
     }
 
-    img {
+    .work-cover-img {
         width: 100%;
         height: 100%;
         object-fit: cover;
         display: block;
+        opacity: 0;
+        transition: opacity 180ms var(--ff-ease-size);
+
+        &[data-loaded] {
+            opacity: 1;
+        }
     }
 }
 
@@ -2212,19 +2419,23 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     padding: 1px 6px;
     border-radius: var(--ff-r-pill);
     background: var(--ff-badge-bg);
-    backdrop-filter: var(--ff-badge-blur);
     color: var(--ff-on-highlight);
     font-size: 10px;
     font-variant-numeric: tabular-nums;
+    animation: pf-detail-in 160ms ease-out;
 }
 
 .work-info {
     flex: 1 1 auto;
     min-width: 0;
+    height: 100%;
+    box-sizing: border-box;
     padding: 2px 4px 2px 0;
     display: flex;
     flex-direction: column;
     gap: 4px;
+    overflow: hidden;
+    contain: layout style paint;
 }
 
 .work-code-row {
@@ -2268,10 +2479,48 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
 }
 
 .work-acts {
+    flex: 0 0 auto;
     margin-top: auto;
     display: flex;
     align-items: center;
     gap: 4px;
+    animation: pf-detail-in 160ms ease-out;
+}
+
+.work-acts-sk {
+    flex: 0 0 auto;
+    margin-top: auto;
+    display: flex;
+    align-items: center;
+    gap: 4px;
+
+    span {
+        width: 28px;
+        height: 28px;
+        border-radius: var(--ff-r-ctl);
+        background: var(--ff-raised);
+    }
+}
+
+.pf-vg-sk {
+    pointer-events: none;
+}
+
+@keyframes pf-detail-in {
+    from { opacity: 0; }
+    to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .work-cover .work-cover-img {
+        opacity: 1;
+        transition: none;
+    }
+
+    .date-badge,
+    .work-acts {
+        animation: none;
+    }
 }
 
 .acts-spacer { flex: 1 1 auto; }

@@ -100,126 +100,98 @@
              动效必须只作用于这一块（不是整窗），而下面的 `.image-box` 自己是滚动容器，
              把遮罩放它里面会跟着内容一起滚走。 -->
         <div class="image-box-wrap" @contextmenu.prevent="onBlankCtx">
-            <div
-                class="image-box"
-                :class="{ 'is-glowing': !!glow && scanning, 'has-bar': (!glow && scanning) || picking }"
-                ref="imageBox"
+            <VirtualGrid
+                ref="fileGridRef"
+                :items="showHome ? [] : fileList"
+                :get-key="gridItemKey"
+                :cols="gridCols"
+                :row-height="calcFileRowHeight"
+                :gap-x="16"
+                :gap-y="6"
+                :padding-top="18"
+                :padding-right="18"
+                :padding-left="18"
+                :padding-bottom="hasBottomBar ? 62 : 6"
+                :top-inset="6"
+                :bottom-inset="hasBottomBar ? 62 : 6"
+                :host-class="['image-box', { 'is-glowing': !!glow && scanning, 'has-bar': hasBottomBar }]"
                 :data-density="density"
+                :data-version="gridDataVersion"
                 :style="{ '--ff-grid-cols': gridCols }"
-                @scroll.passive="onImageBoxScroll"
+                @scroll="onImageBoxScroll"
+                @visible-range="refreshCursorMark"
             >
                 <!-- 首页（空白区，2026-11-11）：没有当前这一屏的时候，把"有缓存的盘"直接列出来，
                      点一块盘就进它缓存记录里**最上层**的那一屏 —— 省掉"先去缓存记录找一行"。
-                     ⚠️ 它**不是** `.image-box-item`：内容网格的分行算法与方向键不认它（见组件头注释）。
+                     ⚠️ 它**不是** `.image-box-item`：放在 #empty 槽里，与内容网格完全解耦。
                      ⚠️ 与 `.empty-tip` 互斥：有盘时那句灰字必须让位（判据在 `emptyView` 里）。 -->
-                <HomeDisks v-if="showHome" :disks="homeDisks" @open="openHomeTop" @renamed="reloadHome" />
+                <template #empty>
+                    <HomeDisks v-if="showHome" :disks="homeDisks" @open="openHomeTop" @renamed="reloadHome" />
+                    <div v-else-if="loading && !emptyView" class="ff-sk-grid" aria-busy="true">
+                        <div v-for="i in gridCols * 2" :key="i" class="ff-sk-card">
+                            <div class="ff-sk-cover sk" />
+                            <span class="sk ff-sk-line" />
+                            <span class="sk ff-sk-line ff-sk-short" />
+                        </div>
+                    </div>
+                    <EmptyState v-else-if="emptyView" variant="inline" class="empty-tip" :title="emptyView.text">
+                        <template v-if="emptyView.pickIcon" #title>还没选文件夹 —— 点顶栏左侧<img class="icon-inline" :src="FolderPng" alt="选文件夹" />图标选一个</template>
+                        <template v-if="emptyView.folder" #icon>
+                            <img class="empty-folder" :src="FolderPng" alt="空文件夹" />
+                        </template>
+                    </EmptyState>
+                </template>
                 <!-- key 不能只用 item.name：封面条目的 name 取的是**封面图文件名**，
                      同一层的两个文件夹若都叫 cover.jpg，就会生成两个 key="cover"。
-                     Vue 遇到重复 key 会复用错的组件实例，封面会串到别的格子里。
                      加上 dir 就唯一了（folder 模式下 dir 是父目录，同样唯一）。 -->
-                <!-- ⚠️ `v-memo`：532 项时每次方向键都会把**整列 vnode** patch 一遍（卡片不是子组件，
-                     所有状态都在同一渲染作用域）⇒ 长按发涩、滚动条一顿一顿。memo 里列的是
-                     **影响这一格渲染的全部值**，光标移动时只有旧/新两张的数组会变，其余 530 个直接跳过。
-                     ⚠️ 漏依赖的后果是"某处 UI 不跟着变" —— 以后给卡片加新状态时，必须同步加进这个数组。
-                     ⚠️⚠️ 2026-11-10：`cursorKey` **已从这个数组里删掉**（连同下面的 `cursor` 类）。
-                     光标现在是 `data-cursor` 标记（`cursorMark.ts`）—— 只要模板还读 `cursorKey`，
-                     每按一次方向键就要重渲染整屏卡片；那笔开销在平铺几千格时是每键 1–3ms，
-                     而屏幕上其实只动了两张卡。**别再加回来**。 -->
-                <div v-for="(item) in fileList" :key="item.dir + '/' + item.name" v-memo="[
-                    item, picking && isPickable(item), isPicked(item),
-                    opening === keyOf(item), plMember.has(keyOf(item)),
-                ]" class="image-box-item" :class="{
-                        pickable: picking && isPickable(item), picked: isPicked(item),
-                        // 光标（选择器）的环**不在这里**：它由 `data-cursor` 属性驱动（CSS 侧写
-                        // `[data-cursor]`），由 `useGridCursor` 命令式打标。见上方 v-memo 那段。
-                        opening: opening !== '' && opening === keyOf(item),
-                    }" :data-key="keyOf(item)" @click="onItemClick(item)" @dblclick="handleOpen($event, item)"
-                    @contextmenu.prevent.stop="onContextMenu($event, item)" :title="item.name + ' ' + getSize(item.size)">
-                    <!-- `pointer-events:none` 保住连点两张；`v-if` 而非 `v-show`（只转零点几秒，不值得留 DOM） -->
-                    <div v-if="opening !== '' && opening === keyOf(item)" class="opening-mask">
-                        <n-spin :size="20" />
-                    </div>
-                    <!-- 「换封面」模式下单击格子 = 选中/取消（见 onItemClick）。
-                         判断"这张糊不糊"靠格子里的图本身（宽松档 310px、紧凑档 147px），不靠点开大图。
-                         ⚠️ 2026-10-04 那条"预览层由 n-image-group 统一渲染、所以这里要
-                         `preview-disabled`"的约束**已随 2026-11-10 换原生 `<img>` 消失**：
-                         不再有 `n-image` 子节点，也就没有"srcList 模式下会 throwError"这回事。 -->
-                    <!-- 封面块：16:9 定比例、圆角走 `--ff-radius-card`（换回直角只改 token）。
-                         比例定死 ⇒ 同一行所有格子等高 —— 这是 `gridGeometry` 分行算法的前提，
-                         ⚠️ 绝不能换成"由内容撑高"。 -->
-                    <!-- ⚠️ 2026-11-10：**不再**用 `:style="coverBackdrop(item)"` 预置模糊底。
-                         那一行把 `--cover-src: url(...)` 写进每一张卡，而它是 CSS
-                         `background-image` —— **背景图没有 lazy**：样式一解析就发请求，
-                         一屏 500 张卡就在打开瞬间打 500 个 `/thumb`（业主在 DevTools 里看到的）。
-                         `loading="lazy"` 省下的全被它抵消。
-                         现在由 `onCoverLoad`（图片自己加载完之后）再写这个变量，
-                         而同一张图的字节已经在 HTTP 缓存里 ⇒ **零额外请求**。 -->
-                    <div class="card-cover">
-                        <!-- ⚠️ 封面图用原生 `<img loading="lazy" decoding="async">`：平铺几千张时
-                             `n-image` 的组件实例 + IntersectionObserver 是最贵的开销，原生懒加载干的是同一件事。
-                             ⚠️ 不挂 `.stop`：点封面要继续冒泡给卡片（换封面模式靠它选中/取消并关掉刚弹的预览）。
-                             ⚠️ 目录的脸仍是 `n-image`（那套 transform 语义不值得重写，平铺结果里也没有目录条目）。
-                             ⚠️ 必须判 `item.thumb`：`src=""` 会被当成当前页面地址去加载 HTML ⇒ 裂图。 -->
-                        <img v-if="(item.type === 'work' || item.type === 'image' || item.type === 'video') && !!item.thumb"
-                            class="card-img can-preview" :src="thumbUrl(item.thumb)" :alt="item.dir"
-                            loading="lazy" decoding="async" @load="onCoverLoad" @click="onPreviewClick(item)" />
-                        <!-- 目录的脸：不挑封面时缩到 70%（密网格里 100% 太抢眼），
-                             「换封面」模式下放到 100% 才看得清。缩放走 `.card-avatar` 的
-                             `transform`（不是内联宽高）—— 理由见样式里那段注释：
-                             这是**布局动画 vs 合成动画**的区别，一屏几百个目录时差一整条街。 -->
-                        <n-image v-else-if="item.type === 'folder' && !!item.thumb" class="card-avatar" :src="thumbUrl(item.thumb)"
-                            :alt="item.dir || ''" :lazy="true" objectFit="contain" preview-disabled
-                            :img-props="{ onLoad: onCoverLoad }" />
-                        <img v-else-if="item.type === 'folder'" :src="folderIcon" :alt="item.dir || ''" class="folder-face">
-                        <!-- 类名必须小写：`fiv-icon-*` 是**大小写敏感**的 CSS 类，
-                             而盘上有大写扩展名的文件（实测库里有 `.MOV`）⇒ `fiv-icon-MOV` 匹配不到任何图标。 -->
-                        <div v-else :title="item.dir"
-                            :class="`file-cover fiv-cla fiv-icon-${(item.ext || '').toLowerCase()}`" class="file-face">
+                <!-- ⚠️ `v-memo`：配合行虚拟化，仅重绘变化字段的卡片，光标走 `[data-cursor]` 命令式打标。 -->
+                <template #item="{ item, lightweight }">
+                    <div
+                        v-memo="[
+                            item, lightweight, picking && isPickable(item), isPicked(item),
+                            opening === keyOf(item), plMember.has(keyOf(item)),
+                        ]"
+                        class="image-box-item"
+                        :class="{
+                            pickable: picking && isPickable(item),
+                            picked: isPicked(item),
+                            opening: opening !== '' && opening === keyOf(item),
+                        }"
+                        :data-key="keyOf(item)"
+                        :title="item.name + ' ' + getSize(item.size)"
+                        @click="onItemClick(item)"
+                        @dblclick="handleOpen($event, item)"
+                        @contextmenu.prevent.stop="onContextMenu($event, item)"
+                    >
+                        <div v-if="opening !== '' && opening === keyOf(item)" class="opening-mask">
+                            <n-spin :size="20" />
                         </div>
-                        <!-- 角标（B 站封面下沿那一排）：数量在左、大小在右。
-                             `pointer-events:none` —— 它盖在封面上，但点它应该等于点封面。
-                             ⚠️ 数量**只在 ≠1 时出现**（2026-11-09 主人裁决）：一屏几十张卡里
-                             绝大多数都是「1 个文件」，那条恒定信息只占地方；但 **=0 要留** ——
-                             "这个目录里一张片子都没有"是真信息（只有封面图时会走到这里）。
-                             ⚠️ 判据必须是 `Array.isArray`：普通目录/单体文件没有 `files` 字段
-                             （undefined），拿 `!len` 判会让它们全冒出一个「0 个文件」。
-                             ⚠️ 大小那颗必须带 `.badge-size`：容器是 `space-between`，只剩一颗时
-                             孤子会被推到**左**端 —— 那就不是"大小"的位置了（code review 抓到）。 -->
-                        <div v-if="(isDirCard(item) && playableVideosOf(item.files).length !== 1) || (item.size || 0) > 0" class="card-badges">
-                            <span v-if="isDirCard(item) && playableVideosOf(item.files).length !== 1" class="badge">{{ playableVideosOf(item.files).length }} 个文件</span>
-                            <span v-if="(item.size || 0) > 0" class="badge badge-size">{{ getSize(item.size) }}</span>
+                        <div class="card-cover">
+                            <div v-if="lightweight" class="card-cover-sk" aria-hidden="true" />
+                            <template v-else>
+                                <img v-if="(item.type === 'work' || item.type === 'image' || item.type === 'video') && !!item.thumb"
+                                    class="card-img can-preview" :src="thumbUrl(item.thumb)" :alt="item.dir"
+                                    loading="lazy" decoding="async" @load="onCoverLoad" @error="onCoverError" @click="onPreviewClick(item)" />
+                                <img v-else-if="item.type === 'folder' && !!item.thumb" class="card-avatar" :src="thumbUrl(item.thumb)"
+                                    :alt="item.dir || ''" loading="lazy" decoding="async" @load="onCoverLoad" @error="onCoverError" />
+                                <img v-else-if="item.type === 'folder'" :src="folderIcon" :alt="item.dir || ''" class="folder-face">
+                                <div v-else :title="item.dir"
+                                    :class="`file-cover fiv-cla fiv-icon-${(item.ext || '').toLowerCase()}`" class="file-face">
+                                </div>
+                            </template>
+                            <div v-if="!lightweight && ((isDirCard(item) && playableVideosOf(item.files).length !== 1) || (item.size || 0) > 0)" class="card-badges">
+                                <span v-if="isDirCard(item) && playableVideosOf(item.files).length !== 1" class="badge">{{ playableVideosOf(item.files).length }} 个文件</span>
+                                <span v-if="(item.size || 0) > 0" class="badge badge-size">{{ getSize(item.size) }}</span>
+                            </div>
                         </div>
+                        <div class="card-title" :class="{ 'is-single': !!item.diskLabel }" :title="item.name">{{ item.name }}</div>
+                        <div v-if="item.diskLabel" class="card-disk" :title="`${item.diskLabel} · ${item.dir}`"><i class="disk-dot" :class="{ 'is-off': item.dir.startsWith('#') }" aria-hidden="true" /><span class="disk-text">{{ item.diskLabel }}</span></div>
+                        <i v-if="!lightweight && isPicked(item)" class="pick-badge" aria-hidden="true"></i>
+                        <i v-if="!lightweight && plMember.has(keyOf(item))" class="pl-badge" aria-hidden="true"></i>
+                        <i v-if="!lightweight && item.missing" class="pl-missing-badge">已失效</i>
                     </div>
-                    <!-- 标题：**永远占两行的高度**（单行也留白）；跨盘全局搜索时收缩为 1 行 + 1 行盘符，总高不变。
-                         理由同上 —— 行高成了内容的函数，一行两行的格子就会矮一截，
-                         `groupRows` 会把它单独判成一行，方向键从此横着跳。 -->
-                    <div class="card-title" :class="{ 'is-single': !!item.diskLabel }" :title="item.name">{{ item.name }}</div>
-                    <div v-if="item.diskLabel" class="card-disk" :title="`${item.diskLabel} · ${item.dir}`"><i class="disk-dot" :class="{ 'is-off': item.dir.startsWith('#') }" aria-hidden="true" /><span class="disk-text">{{ item.diskLabel }}</span></div>
-                    <!-- 选中角标。⚠️ 用 `<i>` 而**不是** `<span>` —— `.image-box-item span` 那条
-                         （1681 行）里有 `width:100%` + `height:38px !important`，会把角标拉成长条、
-                         圆直接变形。换个元素最省事，也不用跟 `!important` 打架。
-                         ⚠️ 绝对定位、**不参与布局** —— 格子宽高由 grid 的 `1fr` + 封面比例决定，同行必须等高
-                         （`groupRows` 按 `offsetTop` 分行），参与布局就会带偏行结构 -->
-                    <i v-if="isPicked(item)" class="pick-badge" aria-hidden="true"></i>
-                    <!-- 收录星标（2026-10-21 清单）：这张卡已进某个清单。
-                         ⚠️ 绝对定位、**不参与布局** —— 格子宽高由 grid 的 `1fr` + 封面比例决定，同行必须等高
-                         （`groupRows` 按 `offsetTop` 分行），参与布局就会带偏行结构。
-                         放左上角：pick-badge 在右上，两者不打架。 -->
-                    <i v-if="plMember.has(keyOf(item))" class="pl-badge" aria-hidden="true"></i>
-                    <!-- 已失效徽标（2026-11-06）：收藏夹内所属盘在线但确认丢失的条目。绝对定位右上角。 -->
-                    <i v-if="item.missing" class="pl-missing-badge">已失效</i>
-                </div>
-                <!-- 空状态：目录真的空了 ⇒ 只放一张黄文件夹图（和左上角「选文件夹」按钮同一资源），
-                     就是资源管理器打开空文件夹的样子，不需要再写一句"这个目录是空的"。
-                     其余几种空（搜索没命中 / 收藏夹空 / 平铺未扫到）留一行浅灰小字。
-                     底板/边框/按钮都不加：空态不该比网格里的封面更抢眼。 -->
-                <EmptyState v-if="emptyView" variant="inline" class="empty-tip" :title="emptyView.text">
-                    <template v-if="emptyView.pickIcon" #title>还没选文件夹 —— 点顶栏左侧<img class="icon-inline" :src="FolderPng" alt="选文件夹" />图标选一个</template>
-                    <template v-if="emptyView.folder" #icon>
-                        <img class="empty-folder" :src="FolderPng" alt="空文件夹" />
-                    </template>
-                </EmptyState>
-            </div>
+                </template>
+            </VirtualGrid>
             <!-- 压暗层（2026-11-30）：视口大小的纯色层。压暗绝不能写在 .image-box 上 ——
                  opacity<1 是组透明，会逼 Chromium 把几万 px 的滚动内容整块画进离屏表面，
                  超预算的瓦片渲染成黑（"第一屏正常、越滚越黑"的根因，见 grid.less）。
@@ -497,7 +469,9 @@ import { useWorkDetailSession } from '@/components/WorkPreview/useWorkDetailSess
 import { serializeLibraryFilter } from '@/views/Library/filterState';
 import { fetchWorkByPath } from '@/api/library';
 import type { WorkDetailRow } from '@/api/library';
-import { useGridCursor } from '@/hooks/useGridCursor';
+import VirtualGrid from '@/components/VirtualGrid.vue';
+import type { VirtualGridExpose } from '@/utils/virtualGrid';
+import { useVirtualGridCursor } from '@/hooks/useVirtualGridCursor';
 import GridDensityMenu from './GridDensityMenu.vue';
 import GalaxyLoadingBar from '@/components/GalaxyLoadingBar/index.vue';
 // 右键菜单 / 面包屑过渡的全局样式（DOM 被 teleport 或由 naive 渲染，scoped 够不到）。
@@ -561,9 +535,9 @@ const globalHistory = useGlobalHistory();
 const { isOwner, registerHeader } = useShellHeader();
 const isHeaderOwner = isOwner('files');
 let lastScrollY = 0;
-const onImageBoxScroll = () => {
-    if (!pageActive.value || !imageBox.value) return;
-    lastScrollY = imageBox.value.scrollTop;
+const onImageBoxScroll = (scrollTop: number) => {
+    if (!pageActive.value) return;
+    lastScrollY = scrollTop;
 };
 const assistantModal = ref<typeof AssistantCoverModal | null>(null)
 const showAvatarModal = ref(false);
@@ -585,7 +559,15 @@ const { popover, rows, fileCursor, fileListBox, openFileList, closeFileList, onF
 const { searchText, searchOpen, searchSlot, searchInput, openSearch, onSearchFocus, onSearchBlur, blurSearch } =
     useSearchSlot();
 
-const imageBox = ref<HTMLDivElement | null>(null)
+const fileGridRef = ref<VirtualGridExpose | null>(null);
+const imageBox = computed<HTMLElement | null>(() => fileGridRef.value?.getHostEl() ?? null);
+const gridItemKey = (item: WiredFileInfo) => `${item.dir}/${item.name}`;
+const hasBottomBar = computed(() => (!glow.value && scanning.value) || picking.value);
+const calcFileRowHeight = ({ colWidth }: { colWidth: number }) => {
+    const coverH = colWidth > 0 ? (colWidth * 2) / 3 : 160;
+    const chromeH = density.value === 'tight' ? 44 : 52;
+    return Math.round(coverH + chromeH);
+};
 const folderSelector = ref<typeof FolderSelector | null>(null);
 const dataSource = ref<WiredFileInfo[]>([]);
 const globalSearchScope = ref(false);
@@ -1105,10 +1087,25 @@ const getSize = (size: number | undefined) => {
  */
 const onCoverLoad = (e: Event) => {
     const img = e.target as HTMLImageElement | null;
+    if (!img) return;
     // 走 closest：目录的脸是 `n-image`，它的 `<img>` 外面还套一层 `.n-image`
-    const cover = img?.closest<HTMLElement>('.card-cover');
-    if (!img || !cover) return;
-    cover.style.setProperty('--cover-src', `url("${img.currentSrc || img.src}")`);
+    const cover = img.closest<HTMLElement>('.card-cover');
+    if (cover) {
+        cover.style.setProperty('--cover-src', `url("${img.currentSrc || img.src}")`);
+    }
+    const markLoaded = () => {
+        if (img.isConnected) img.dataset.loaded = '1';
+    };
+    if (typeof img.decode === 'function') {
+        void img.decode().then(markLoaded, markLoaded);
+    } else {
+        markLoaded();
+    }
+};
+
+const onCoverError = (e: Event) => {
+    const img = e.target as HTMLImageElement | null;
+    if (img) img.dataset.loaded = '1';
 };
 
 /**
@@ -1607,7 +1604,7 @@ const enterScreen = async (path: string, mode: OpenMode = 'cover', pl?: NavEntry
      * 换屏退场：不再在数据到达前把旧目录 `scrollTo(0, 0)`（会看到旧列表瞬间跳顶再消失），
      * 而是先让旧网格轻柔淡出，等新数据落地、`dissolveGrid` 接管后再在不可见帧里归零视口。
      */
-    fadeOutGrid(imageBox.value);
+    if (fileList.value.length > 0) fadeOutGrid(imageBox.value);
 
     // 取数（内部会 `++fetchSeq`）⇒ **之后**才读序号，读到的才是"我这次"的号
     // 经 loadScreen 分派：目录屏 /openFolder，清单屏 /playlistItems（唯一出口，见那边注释）
@@ -1669,7 +1666,7 @@ const enterScreen = async (path: string, mode: OpenMode = 'cover', pl?: NavEntry
             });
         } else {
             void nextTick(() => {
-                imageBox.value?.scrollTo(0, 0);
+                fileGridRef.value?.scrollTo(0);
                 lastScrollY = 0;
             });
         }
@@ -1938,13 +1935,13 @@ const restoreFileEntry = async (to: NavEntry) => {
         isFlatView.value = false;
         void loadScreen(to, { adoptSearch: true });
         nav.markShown();
-        imageBox.value?.scrollTo(0, 0);
+        fileGridRef.value?.scrollTo(0);
         lastScrollY = 0;
         return;
     }
     noteIntent();
     setCursorKey(to.cursorKey);
-    fadeOutGrid(imageBox.value);
+    if (fileList.value.length > 0) fadeOutGrid(imageBox.value);
     const done = loadScreen(to, { adoptSearch: true });
     const myFetchSeq = getFetchSeq();
     await done;
@@ -1955,26 +1952,27 @@ const restoreFileEntry = async (to: NavEntry) => {
             nav.markShown();
         }
     }
-    const box = imageBox.value;
-    if (!box) return;
+    const grid = fileGridRef.value;
+    if (!grid) return;
     if (!to.scrollY) {
         if (getFetchSeq() !== myFetchSeq) return;
-        box.scrollTo(0, 0);
+        grid.scrollTo(0);
         lastScrollY = 0;
         return;
     }
     const ready = await waitForGridOf(to.path);
     if (getFetchSeq() !== myFetchSeq) return;
     if (!ready) {
-        notify('warning', '这一屏没能定位', `记=${to.scrollY} 现=${box.scrollTop}`);
+        notify('warning', '这一屏没能定位', `记=${to.scrollY} 现=${grid.getScrollTop()}`);
         return;
     }
-    box.scrollTo(0, to.scrollY);
-    lastScrollY = box.scrollTop;
-    if (Math.abs(box.scrollTop - to.scrollY) > 2) {
+    grid.scrollTo(to.scrollY);
+    lastScrollY = grid.getScrollTop();
+    if (Math.abs(lastScrollY - to.scrollY) > 2) {
         await nextTick();
-        box.scrollTo(0, to.scrollY);
-        lastScrollY = box.scrollTop;
+        grid.syncMeasure();
+        grid.scrollTo(to.scrollY);
+        lastScrollY = grid.getScrollTop();
     }
 };
 
@@ -2004,22 +2002,17 @@ watch(
  * ⚠️ 空列表不算就位（没得滚）；先 nextTick 再检查，别写在检查之后。
  */
 const waitForGridOf = async (path: string, maxFrames = 20) => {
-    void path;   // ⚠️ 形参留着是为了调用点可读（"在等哪一屏"），但**判据不能用它** —— 见下
+    void path;
     for (let i = 0; i < maxFrames; i++) {
-        // ⚠️⚠️ **必须先让出一帧再检查**（我第一版把它写在检查之后 ⇒ 一帧都没等就返回了）。
         await nextTick();
-        const first = fileList.value[0];
-        const el = imageBox.value?.querySelector<HTMLElement>('.image-box-item');
-        /**
-         * 判据 = 「数据里的第一条」与「DOM 里的第一条」是同一条（进入时 dataSource 已是新屏）。
-         * ⚠️⚠️ **不要再加 `first.dir === path` 屏身份校验**：cover 模式下子目录收敛成封面条目，
-         *    那些条目的 dir 是"封面图所在目录"，与屏路径不一定相同 ⇒ 该条件恒 false，
-         *    恢复分支被跳过（业主报的"返回后停在上一屏滚动高度"）。探针：`docs/probes/onback-real/`。
-         */
-        if (first && el && el.dataset.key === keyOf(first)) return true;
+        const box = imageBox.value;
+        if (fileList.value.length > 0 && box && box.clientHeight > 0) {
+            fileGridRef.value?.syncMeasure();
+            return true;
+        }
     }
     return false;
-}
+};
 
 /** 切换正常视图 / Flat 平铺视图（单纯摊开全部作品） */
 const toggleFlatView = async () => {
@@ -2429,22 +2422,24 @@ watch([dataSource, gridCols], () => dissolveGrid(imageBox.value), { flush: 'post
 // ⇒ 这不是"侥幸"，是 `useGridCursor` 的 `isPreviewOpen` 入参**只能**收函数的原因
 // （传 `Ref` 会拿到创建那一刻的快照恒为 `false`，于是"预览开着时回车要 bail"
 //   静默失效、且没有任何报错）。
+const gridDataVersion = computed(() => {
+    const first = fileList.value[0];
+    return `${currentPath.value}:${fileList.value.length}:${gridCols.value}:${sortMode.value}:${searchText.value}:${first ? keyOf(first) : ''}`;
+});
+
 const {
     cursorKey,
-    focusCursor, revealCursor, setCursorKey, noteIntent, dispose: disposeGridCursor,
-} = useGridCursor({
-    fileList, keyOf, imageBox,
-    itemSelector: '.image-box-item',
+    focusCursor, revealCursor, setCursorKey, refreshMark: refreshCursorMark, noteIntent, dispose: disposeGridCursor,
+} = useVirtualGridCursor({
+    fileList, keyOf,
+    gridRef: fileGridRef,
     isPreviewOpen: () => previewOpen.value || detailOpen.value,
     // 扫描动效期间连方向键也让出去：遮罩底下那层网格是糊的，
     // 这时候还能用方向键挪光标、滚列表，只会让画面更乱。
     isActive: () => pageActive.value && !glow.value,
     onConfirm: onCursorConfirm,
-    // ⚠️ 必须写成箭头函数：`onPreviewClick` 在下面才声明 ⇒ 裸引用会在 setup 期间 TDZ 报错。
-    // 空格和单击走**同一条判据**（有资料进详情、没资料直接看图），别让键盘和鼠标各一套。
     onPreview: (item) => void onPreviewClick(item),
-    // 列数变 ⇒ 每行装几个变 ⇒ 行结构缓存必须作废（否则切档后方向键按旧列数跳）
-    cols: gridCols,
+    dataVersion: gridDataVersion,
 });
 
 // ── 预览域接线 ───────────────────────────────────────────────────────────────
@@ -2748,13 +2743,16 @@ const onKeyup = (e: KeyboardEvent) => {
     }
 };
 
-/** 协同 ShellHeader 全局快捷键：保留 glow / previewOpen / popover / ctxMenu / picking 五层守卫 */
+/** 协同 ShellHeader 全局快捷键：保留 glow / 预览 / 详情 / 编辑弹窗 / 重命名 / popover / ctxMenu / picking 守卫 */
+const hasBlockingOverlay = () =>
+    Boolean(glow.value || previewOpen.value || detailOpen.value || keysPaused.value || renameModal.value.visible || showAvatarModal.value);
+
 registerHeader('files', {
     title: '文件',
     onRefresh: () => onRefresh(),
     canRefresh: computed(() => !scanning.value && !readOnlyLevel.value && !playlistLevel.value),
     onBackShortcut: () => {
-        if (!pageActive.value || glow.value || previewOpen.value) return true;
+        if (!pageActive.value || hasBlockingOverlay()) return true;
         if (popover.value.visible || ctxMenu.value.visible) {
             if (popover.value.visible) closeFileList();
             if (ctxMenu.value.visible) closeCtxMenu();
@@ -2765,11 +2763,11 @@ registerHeader('files', {
     },
     onForwardShortcut: () => {
         if (!pageActive.value) return true;
-        return Boolean(glow.value || previewOpen.value || popover.value.visible || ctxMenu.value.visible || picking.value);
+        return Boolean(hasBlockingOverlay() || popover.value.visible || ctxMenu.value.visible || picking.value);
     },
     onRefreshShortcut: () => {
         if (!pageActive.value) return true;
-        return Boolean(glow.value || previewOpen.value || popover.value.visible || ctxMenu.value.visible);
+        return Boolean(hasBlockingOverlay() || popover.value.visible || ctxMenu.value.visible);
     },
 });
 
@@ -2863,9 +2861,10 @@ onActivated(async () => {
     // 左轨切回：Chromium 在 KeepAlive 移出 DOM 时会将 scrollTop 归零，需用冻结快照还原
     const savedScrollY = nav.current.value?.scrollY ?? lastScrollY;
     await nextTick();
-    if (pageActive.value && imageBox.value && savedScrollY > 0) {
-        imageBox.value.scrollTo(0, savedScrollY);
-        lastScrollY = imageBox.value.scrollTop;
+    if (pageActive.value && fileGridRef.value && savedScrollY > 0) {
+        fileGridRef.value.syncMeasure();
+        fileGridRef.value.scrollTo(savedScrollY);
+        lastScrollY = fileGridRef.value.getScrollTop();
     }
     nav.unfreeze();
     nav.markShown();

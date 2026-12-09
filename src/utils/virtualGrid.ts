@@ -1,0 +1,273 @@
+/**
+ * 虚拟网格纯数学与布局计算（零 Vue / DOM 依赖）。
+ *
+ * 为 `VirtualGrid.vue`、`useVirtualGridCursor.ts` 及单元测试提供唯一布局真相源。
+ */
+
+export type GridDir = 'up' | 'down' | 'left' | 'right';
+
+export interface GridRowMetrics {
+    cols: number;
+    totalRows: number;
+    rowHeight: number;
+    gapY: number;
+    rowStride: number;
+    totalHeight: number;
+}
+
+export interface VisibleRowRange {
+    /** 严格与视口相交的首行；无相交行时为 0 */
+    startRow: number;
+    /** 严格与视口相交的末行；无相交行时为 -1 */
+    endRow: number;
+    /** 含 overscan 缓冲区的渲染首行；无渲染行时为 0 */
+    renderStartRow: number;
+    /** 含 overscan 缓冲区的渲染末行；无渲染行时为 -1 */
+    renderEndRow: number;
+    /** 含 overscan 的首个条目索引；无条目时为 0 */
+    startIndex: number;
+    /** 含 overscan 的末个条目索引；无条目时为 -1 */
+    endIndex: number;
+}
+
+export interface VirtualRangePayload extends VisibleRowRange {
+    cols: number;
+    scrollTop: number;
+    isFastScrolling: boolean;
+}
+
+export interface VirtualGridExpose {
+    scrollTo: (y: number, opts?: { smooth?: boolean }) => void;
+    scrollToRow: (
+        rowIndex: number,
+        opts?: { align?: 'nearest' | 'center' | 'start' | 'end'; smooth?: boolean; edgeAlign?: boolean },
+    ) => void;
+    scrollToIndex: (
+        index: number,
+        opts?: { align?: 'nearest' | 'center' | 'start' | 'end'; smooth?: boolean; edgeAlign?: boolean },
+    ) => void;
+    getScrollTop: () => number;
+    getCols: () => number;
+    getHostEl: () => HTMLElement | null;
+    getFirstVisibleIndex: () => number;
+    syncMeasure: () => void;
+}
+
+export interface ScrollTargetOptions {
+    scrollTop: number;
+    viewportHeight: number;
+    rowHeight: number;
+    gapY: number;
+    totalRows: number;
+    /** 滚动宿主内容总高度（用于 maxScroll 钳位；缺省按 scrollMargin + totalHeight 估算） */
+    scrollHeight?: number;
+    /** 从滚动容器顶部到网格第 0 行顶部的偏移（含容器内边距与上方 Header/Hero 高度） */
+    scrollMargin?: number;
+    /** 视口顶部避让区（如吸顶工具栏高度或 6px 焦点环留缝） */
+    topInset?: number;
+    /** 视口底部避让区（如底部状态条高度或 6px 焦点环留缝） */
+    bottomInset?: number;
+    align?: 'nearest' | 'center' | 'start' | 'end';
+    /** 为 true 时，首行对齐容器顶部 0、末行对齐容器底部 maxScroll */
+    edgeAlign?: boolean;
+}
+
+/**
+ * 计算网格列数：
+ * - 传入 `fixedCols` 时锁定列数（如文件视图 6/8/12 档）；
+ * - 否则按 `minItemWidth + gap` 自适应，并受可选 `maxCols` 上限约束（如演员墙上限 8 列）。
+ */
+export function computeGridCols(
+    containerWidth: number,
+    minItemWidth: number,
+    gap: number,
+    fixedCols?: number,
+    maxCols?: number,
+): number {
+    if (fixedCols !== undefined && Number.isFinite(fixedCols) && fixedCols > 0) {
+        return Math.max(1, Math.floor(fixedCols));
+    }
+    if (!Number.isFinite(containerWidth) || containerWidth <= 0 || !Number.isFinite(minItemWidth) || minItemWidth <= 0) {
+        return 1;
+    }
+    const safeGap = Math.max(0, Number.isFinite(gap) ? gap : 0);
+    const raw = Math.max(1, Math.floor((containerWidth + safeGap) / (minItemWidth + safeGap)));
+    if (maxCols !== undefined && Number.isFinite(maxCols) && maxCols > 0) {
+        return Math.min(Math.floor(maxCols), raw);
+    }
+    return raw;
+}
+
+/** 根据内容区宽度、列数与横向间距精确计算单列宽度（px）。 */
+export function computeColWidth(containerWidth: number, cols: number, gapX: number): number {
+    if (!Number.isFinite(containerWidth) || containerWidth <= 0 || cols <= 0) return 0;
+    const safeCols = Math.max(1, Math.floor(cols));
+    const safeGap = Math.max(0, Number.isFinite(gapX) ? gapX : 0);
+    return Math.max(0, (containerWidth - (safeCols - 1) * safeGap) / safeCols);
+}
+
+/** 计算网格总行数、行步进与画布总高度（末行后不附加多余 gapY）。 */
+export function computeGridRowMetrics(
+    itemCount: number,
+    cols: number,
+    rowHeight: number,
+    gapY: number,
+): GridRowMetrics {
+    const safeCols = Math.max(1, Math.floor(cols));
+    const safeCount = Math.max(0, Math.floor(itemCount));
+    const safeRowHeight = Math.max(0, Number.isFinite(rowHeight) ? rowHeight : 0);
+    const safeGapY = Math.max(0, Number.isFinite(gapY) ? gapY : 0);
+    const totalRows = safeCount === 0 ? 0 : Math.ceil(safeCount / safeCols);
+    const rowStride = safeRowHeight + safeGapY;
+    const totalHeight = totalRows === 0 ? 0 : totalRows * safeRowHeight + (totalRows - 1) * safeGapY;
+    return {
+        cols: safeCols,
+        totalRows,
+        rowHeight: safeRowHeight,
+        gapY: safeGapY,
+        rowStride,
+        totalHeight,
+    };
+}
+
+/** 计算第 `rowIndex` 行的绝对顶部偏移（px）。 */
+export function rowTopOf(rowIndex: number, rowStride: number): number {
+    return Math.max(0, rowIndex) * Math.max(0, rowStride);
+}
+
+/**
+ * 纯索引方向键步进：
+ * - 左右：限制在当前行内移动（越界停住）；
+ * - 上下：跨行移动并在末行残行时自动钳位到最后一个有效条目。
+ */
+export function stepGridIndex(
+    currentIndex: number,
+    dir: GridDir,
+    itemCount: number,
+    cols: number,
+): number {
+    if (itemCount <= 0 || currentIndex < 0 || currentIndex >= itemCount) return -1;
+    const safeCols = Math.max(1, Math.floor(cols));
+    const row = Math.floor(currentIndex / safeCols);
+    const col = currentIndex % safeCols;
+    const totalRows = Math.ceil(itemCount / safeCols);
+
+    if (dir === 'left') {
+        return col > 0 ? currentIndex - 1 : currentIndex;
+    }
+    if (dir === 'right') {
+        return col + 1 < safeCols && currentIndex + 1 < itemCount ? currentIndex + 1 : currentIndex;
+    }
+    const nextRow = row + (dir === 'down' ? 1 : -1);
+    if (nextRow < 0 || nextRow >= totalRows) return currentIndex;
+    return Math.min(nextRow * safeCols + col, itemCount - 1);
+}
+
+/**
+ * 计算当前视口及 overscan 缓冲区需要挂载的行/条目范围。
+ * `scrollMargin` 为网格起点相对滚动宿主的顶部偏移（含顶部 padding / Hero 高度）。
+ */
+export function visibleRowRange(
+    scrollTop: number,
+    viewportHeight: number,
+    totalRows: number,
+    rowStride: number,
+    overscan = 4,
+    scrollMargin = 0,
+    gapY = 0,
+    itemCount?: number,
+    cols = 1,
+): VisibleRowRange {
+    const empty: VisibleRowRange = {
+        startRow: 0,
+        endRow: -1,
+        renderStartRow: 0,
+        renderEndRow: -1,
+        startIndex: 0,
+        endIndex: -1,
+    };
+    if (totalRows <= 0 || viewportHeight <= 0 || rowStride <= 0) return empty;
+
+    const stride = Math.max(1, rowStride);
+    const safeGap = Math.max(0, Math.min(gapY, stride - 1));
+    const safeOverscan = Math.max(0, Math.floor(overscan));
+    const localTop = scrollTop - scrollMargin;
+    const localBottom = scrollTop + viewportHeight - scrollMargin;
+
+    // 严格视口相交区间：行 r 占据 [r * stride, r * stride + rowHeight)
+    const rawStart = Math.floor((localTop + safeGap) / stride);
+    const rawEnd = Math.ceil(localBottom / stride) - 1;
+
+    const hasVisible = rawEnd >= 0 && rawStart < totalRows && localBottom > 0;
+    const startRow = hasVisible ? Math.max(0, rawStart) : 0;
+    const endRow = hasVisible ? Math.min(totalRows - 1, rawEnd) : -1;
+
+    const renderStartRow = Math.max(0, rawStart - safeOverscan);
+    const renderEndRow = Math.min(totalRows - 1, rawEnd + safeOverscan);
+    if (renderEndRow < renderStartRow) return empty;
+
+    const safeCols = Math.max(1, Math.floor(cols));
+    const maxItem = itemCount !== undefined ? itemCount - 1 : totalRows * safeCols - 1;
+    const startIndex = Math.max(0, renderStartRow * safeCols);
+    const endIndex = Math.min(maxItem, (renderEndRow + 1) * safeCols - 1);
+
+    return {
+        startRow,
+        endRow,
+        renderStartRow,
+        renderEndRow,
+        startIndex,
+        endIndex: endIndex >= startIndex ? endIndex : -1,
+    };
+}
+
+/** 计算将指定行滚动到可见/居中位置时的目标 `scrollTop`。 */
+export function computeScrollTargetForRow(rowIndex: number, opts: ScrollTargetOptions): number {
+    const {
+        scrollTop,
+        viewportHeight,
+        rowHeight,
+        gapY,
+        totalRows,
+        scrollMargin = 0,
+        topInset = 0,
+        bottomInset = 0,
+        align = 'nearest',
+        edgeAlign = false,
+    } = opts;
+    if (totalRows <= 0 || viewportHeight <= 0) return 0;
+
+    const clampedRow = Math.max(0, Math.min(totalRows - 1, rowIndex));
+    const rowStride = rowHeight + gapY;
+    const totalGridHeight = totalRows * rowHeight + Math.max(0, totalRows - 1) * gapY;
+    const contentHeight = opts.scrollHeight ?? (scrollMargin + totalGridHeight + bottomInset);
+    const maxScroll = Math.max(0, contentHeight - viewportHeight);
+
+    if (edgeAlign) {
+        if (clampedRow === 0) return 0;
+        if (clampedRow === totalRows - 1) return maxScroll;
+    }
+
+    const rowTop = scrollMargin + clampedRow * rowStride;
+    const rowBottom = rowTop + rowHeight;
+
+    let target = scrollTop;
+    if (align === 'center') {
+        const usableHeight = Math.max(1, viewportHeight - topInset - bottomInset);
+        target = rowTop + rowHeight / 2 - (topInset + usableHeight / 2);
+    } else if (align === 'start') {
+        target = rowTop - topInset;
+    } else if (align === 'end') {
+        target = rowBottom - (viewportHeight - bottomInset);
+    } else {
+        const viewTop = scrollTop + topInset;
+        const viewBottom = scrollTop + viewportHeight - bottomInset;
+        if (rowTop < viewTop) {
+            target = rowTop - topInset;
+        } else if (rowBottom > viewBottom) {
+            target = rowBottom - (viewportHeight - bottomInset);
+        }
+    }
+
+    return Math.max(0, Math.min(maxScroll, target));
+}
