@@ -493,6 +493,7 @@ import SearchBox from '@/views/Actors/SearchBox.vue';
 import { actorFaceUrl } from '@/views/Actors/actorFace';
 import { openInFiles } from '@/views/FileFinder/target';
 import { useGlobalHistory, type LibraryHistoryPayload } from '@/views/Shell/useGlobalHistory';
+import { RAIL_PATHS } from '@/views/Shell/nav';
 import { useShellHeader, SHELL_HEADER_SLOTS } from '@/views/Shell/useShellHeader';
 import {
     controlAvatarFillJob,
@@ -793,9 +794,32 @@ function switchActor(actorId: string) {
     void nextTick(() => globalHistory.markShown('library'));
 }
 
+/**
+ * 关闭演员主页 = **历史后退一步**（不是"把 activeId 清掉"）。
+ *
+ * 原来只清 `activeId`，节点仍停在演员主页那一条上：它带着 `actorId`，于是
+ * ① 离开后这个节点被快照合并成"演员墙"，"前进"再也回不到主页；
+ * ② 或者反过来，清点后仍带着 actorId，回页又被弹回主页。
+ * 走 `step(-1)` 之后，"墙面"的滚动/光标由 `pendingRestore` 统一还原，
+ * 当前节点也退回那条不含 actorId 的条目。没有可退的图书馆节点时（例如 `?id=` 冷启动
+ * 直接落在主页）保持原行为，只清状态。
+ */
 async function closeActor() {
-    activeId.value = '';
     if (route.query.id) void router.replace({ path: '/library' });
+    if (globalHistory.peekBack('library')?.kind === 'library') {
+        const res = globalHistory.step(-1);
+        if (res?.crossRoute) {
+            // 后退落到了别的路由：这里必须自己搬地址栏（`onStep` 才是那个出口，
+            // `closeActor` 直接调 `step` 就绕过了它 ⇒ 状态说已到 files、页面还停在片库 = 卡死）。
+            void router.push((RAIL_PATHS as Record<string, string>)[res.route] ?? '/');
+            return;
+        }
+        // ⚠️ 自己同步消费，不等 `peekPending` 的 watcher —— 那条只是补漏，
+        // 主路径必须闭环，否则这一步后退可能被静默丢掉（表现：点了没反应）。
+        await flushPendingRestore();
+        return;
+    }
+    activeId.value = '';
     await nextTick();
     actorGridRef.value?.scrollTo(lastActorsScrollY);
     void loadFacets();
@@ -1108,24 +1132,84 @@ function onWallMenu(key: string) {
 }
 
 // ── 跨页历史恢复与生命周期 ────────────────────────────────────────────────
-async function applyHistoryPayload(payload: LibraryHistoryPayload) {
+/**
+ * 还原一屏片库：tab / 筛选 → 数据 → 滚动 → 光标环。
+ *
+ * **三条入口共用这一份**（后退/前进的 `pendingRestore`、左轨切回的 `currentOf`、
+ * 页内传送都落到这里），否则就是"有时候记得、有时候不记得"——历史记录本身一直是完整的，
+ * 缺的是恢复端各写各的。
+ *
+ * `force` 不留参数：鲜度由调用方决定 —— 先 `invalidateAllCaches()` 就是真请求，
+ * 不 invalidate 就是命中查询桶。两条入口各自保留原来的语义：
+ * - 后退/前进 = "回到刚才那一屏" ⇒ 不 invalidate，零请求、零骨架闪，环立刻打回去；
+ * - 左轨切回 = "回来看最新" ⇒ 先 invalidate，代价是卡片重建。
+ *
+ * ⚠️ 顺序不能换：`restoreView` 必须排在刷新**之后** —— 刷新会重建卡片、把环冲掉，
+ * 而 `restoreView` 自带轮询，能等新行挂上再把环与位置一起对回来。
+ */
+/**
+ * 还原的**代次**：只有最新那次有资格落地。
+ *
+ * 连按两次 `←` 时，第一次的 `await restoreFromHistory(...)` 还没回来，第二次已经改写了
+ * `tab`/`filter`/游标。第一次晚到后如果继续滚位置、再 `markShown`，就会把**上一次那屏的
+ * 身份与滚动**写进**当前**节点（`markShown` 只按轨道标记，不看是哪一屏）——
+ * 之后任何快照都会落到错的历史条目上。
+ */
+let restoreSeq = 0;
+
+async function restoreLibraryView(payload: LibraryHistoryPayload): Promise<boolean> {
+    const my = ++restoreSeq;
     activeId.value = payload.actorId ?? '';
     await restoreFromHistory(payload);
     await nextTick();
-    if (!activeId.value) {
-        if (payload.tab === 'works') {
-            workGridRef.value?.scrollTo(payload.scrollY);
-            lastWorksScrollY = payload.scrollY;
-            if (payload.cursorKey) {
-                workGridRef.value?.setCursorKey(payload.cursorKey);
-                lastCursorKey = payload.cursorKey;
-            }
-        } else {
-            actorGridRef.value?.scrollTo(payload.scrollY);
-            lastActorsScrollY = payload.scrollY;
-        }
+    if (my !== restoreSeq) return false;
+    if (activeId.value) return true;
+    if (payload.tab === 'works') {
+        lastWorksScrollY = payload.scrollY;
+        lastCursorKey = payload.cursorKey;
+        await workGridRef.value?.restoreView({
+            scrollY: payload.scrollY,
+            cursorKey: payload.cursorKey,
+        });
+    } else {
+        lastActorsScrollY = payload.scrollY;
+        actorGridRef.value?.scrollTo(payload.scrollY);
     }
-    globalHistory.markShown('library');
+    return my === restoreSeq;
+}
+
+async function applyHistoryPayload(payload: LibraryHistoryPayload) {
+    // 被后来的恢复顶掉的那次不许 markShown（见 `restoreSeq` 的注释）
+    if (await restoreLibraryView(payload)) globalHistory.markShown('library');
+}
+
+/**
+ * 本页在轨道上的当前节点必须是 `kind:'library'`。
+ *
+ * 左轨进来时 Shell 只知道"去哪条路由"，只能塞一个通用的 `kind:'route'` 占位节点
+ * （`pushRailPortal` 的 `defaultTargetOf`）—— 它不知道片库 payload 的形状。
+ * 而**恢复端只认 `kind:'library'`**：回页 `saved.kind==='route'` 会走 else 分支、
+ * 后退/前进的 pending 会被 `kind!=='library'` 丢弃 ⇒ 表现为"回来不还原 + 快捷键没反应"。
+ *
+ * 所以这里补一条本页节点。⚠️ 占位节点的 payload 上**已经躺着上一次的快照**
+ * （`snapshotTrack` 是 merge 进 `cur.target.payload`，不看 kind），能认就继承，
+ * 否则第一次进入会把记住的位置丢掉。
+ */
+function ensureOwnTrackNode() {
+    const cur = globalHistory.currentOf('library');
+    if (cur?.kind === 'library') return;
+    const legacy = cur?.kind === 'route'
+        ? (cur.payload as Partial<LibraryHistoryPayload>)
+        : undefined;
+    // ⚠️ 必须是**替换当前节点**，不能新增：多一条就多吃一次后退（表现为"要点两次才生效"）。
+    globalHistory.adoptCurrent('library', {
+        kind: 'library',
+        payload: snapshotPayload(
+            typeof legacy?.scrollY === 'number' ? legacy.scrollY : 0,
+            typeof legacy?.cursorKey === 'string' ? legacy.cursorKey : '',
+            activeId.value,
+        ),
+    });
 }
 
 async function flushPendingRestore(): Promise<boolean> {
@@ -1153,12 +1237,7 @@ onMounted(async () => {
     void reloadGovernance();
     if (await flushPendingRestore()) return;
     openFromQuery();
-    if (!globalHistory.hasAny('library')) {
-        globalHistory.pushInPage('library', {
-            kind: 'library',
-            payload: snapshotPayload(0, '', activeId.value),
-        });
-    }
+    ensureOwnTrackNode();
     await refreshCurrentTab();
     globalHistory.markShown('library');
 });
@@ -1175,26 +1254,28 @@ onActivated(async () => {
     void reloadGovernance();
     if (await flushPendingRestore()) return;
     openFromQuery();
+    ensureOwnTrackNode();
     const saved = globalHistory.currentOf('library');
-    await nextTick();
+    // 回页先丢缓存（原来的语义：别处可能改过数据），再按快照还原。
+    // 左轨切回与后退/前进走**同一份**还原实现 —— 以前这里只 `scrollTo(scrollY)`，
+    // `payload.cursorKey` 被丢掉 ⇒ 滚动回来了、焦点环却不回来。
+    state.invalidateAllCaches();
     if (saved?.kind === 'library' && !activeId.value) {
-        if (tab.value === 'works' && saved.payload.scrollY > 0) {
-            workGridRef.value?.scrollTo(saved.payload.scrollY);
-            lastWorksScrollY = saved.payload.scrollY;
-        } else if (tab.value === 'actors' && saved.payload.scrollY > 0) {
-            actorGridRef.value?.scrollTo(saved.payload.scrollY);
-            lastActorsScrollY = saved.payload.scrollY;
-        }
+        await restoreLibraryView(saved.payload);
+    } else {
+        await refreshCurrentTab({ force: true });
     }
     globalHistory.unfreeze('library');
-    state.invalidateAllCaches();
-    await refreshCurrentTab({ force: true });
     globalHistory.markShown('library');
 });
 
 onDeactivated(() => {
     pageActive.value = false;
     state.clearQueryTimer();
+    // 页内浮层不属于"历史"：离开时必须收掉，否则回来第一下 `Alt+←` 会被 `onBackShortcut`
+    // 吃成"关抽屉"，看起来就是快捷键失灵。⚠️ 只收这两个 —— 文本编辑类浮层关掉会丢用户输入。
+    governanceOpen.value = false;
+    sidebarRef.value?.closeOverlay();
     globalHistory.freezeSnapshot('library', currentSnapshot());
 });
 

@@ -361,13 +361,18 @@ export function useLibraryState(options?: {
         scrollY: number,
         cursorKey: string,
         actorId?: string,
-    ): LibraryHistoryPayload => ({
-        tab: tab.value,
-        filterJson: serializeLibraryFilter(filter.value),
-        actorId: actorId || undefined,
-        scrollY,
-        cursorKey,
-    });
+    ): LibraryHistoryPayload => {
+        const payload: LibraryHistoryPayload = {
+            tab: tab.value,
+            filterJson: serializeLibraryFilter(filter.value),
+            scrollY,
+            cursorKey,
+        };
+        // ⚠️ 不能写成 `actorId: actorId || undefined`：`snapshotTrack` 是 `Object.assign`，
+        // 显式 undefined 会**覆盖**节点上原有的 actorId ⇒ 出了演员主页就再也"前进"不回去。
+        if (actorId) payload.actorId = actorId;
+        return payload;
+    };
 
     const restoreFromHistory = async (payload: LibraryHistoryPayload) => {
         clearQueryTimer();

@@ -44,6 +44,15 @@ export interface NavEntry {
      */
     cursorKey: string;
     /**
+     * 坐在这一屏时是不是「平铺」视图（摊平当前目录下所有作品）。
+     *
+     * ⚠️ 它和 `searchText` / `scrollY` / `cursorKey` 是同一类东西 —— **"这一屏的样子"**，
+     * 必须跟着条目走。只放在页面的 `isFlatView` ref 里的话，任何"到别处再回来"都会被
+     * 目标屏的状态覆盖：从收藏双击进来（清单屏不支持平铺 ⇒ `false`），再一层层退回去，
+     * 原来那几屏全变成非平铺了。
+     */
+    flat?: boolean;
+    /**
      * 清单屏标识（2026-10-21 收藏分类）。非空 = 这一屏是某个清单的详情。
      *
      * 为什么不复用 `mode`：`OpenMode` 是**服务端缓存模式**的枚举（'cover' | 'folder'），
@@ -56,8 +65,8 @@ export interface NavEntry {
     noSave?: boolean;
 }
 
-/** 离开一屏时要记下的三样 */
-export type NavSnapshot = Pick<NavEntry, 'scrollY' | 'searchText' | 'cursorKey'>;
+/** 离开一屏时要记下的几样 */
+export type NavSnapshot = Pick<NavEntry, 'scrollY' | 'searchText' | 'cursorKey' | 'flat'>;
 
 /**
  * 首页（空白区盘列表）在导航栈里的**哨兵地址**（2026-11-11 业主要求）。

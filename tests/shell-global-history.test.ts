@@ -536,3 +536,76 @@ test('pushRailPortal 防冗余去重与目标页当前态复用', () => {
 });
 
 
+/**
+ * 回归：左轨首次进入片库时，轨道上只有 Shell 塞的通用 `kind:'route'` 占位节点。
+ * 占位节点不认识片库 payload 的形状，`snapshotTrack` 却照样把字段 merge 到它的 payload 上；
+ * 而恢复端只认 `kind:'library'` ⇒ 会表现为"回来不还原 + 前进后退没反应"。
+ * 本页必须保证当前节点是本页 kind，并把占位节点上已记下的位置继承过来。
+ */
+test('片库轨道占位节点被本页节点接管后，往返仍取回 library payload', () => {
+    const history = createGlobalHistory('library', {
+        resolveDefaultTarget: (route) => ({
+            kind: 'route',
+            payload: { routeName: route, path: `/${route}`, title: route },
+        }),
+    });
+
+    // 左轨进入：轨道为空 ⇒ Shell 塞通用 route 占位节点
+    history.pushRailPortal('files', 'library');
+    history.markShown('library');
+    const placeholder = history.currentOf('library');
+    assert.equal(placeholder?.kind, 'route');
+
+    // 占位节点上被快照 merge 进了真实位置（这就是"字段在、kind 不对"）
+    let scroll = 43856;
+    history.registerTrack('library', { snapshot: () => ({ scrollY: scroll, cursorKey: 'TST-1274' }) });
+    history.pushRailPortal('library', 'files');
+    history.markShown('files');
+    history.pushRailPortal('files', 'library');
+    history.markShown('library');
+    const carried = history.currentOf('library') as { payload: { scrollY?: number } };
+    assert.equal(carried.payload.scrollY, 43856);
+
+    // 页面侧接管：把位置继承进一个本页 kind 的节点
+    history.pushInPage('library', {
+        kind: 'library',
+        payload: {
+            tab: 'works',
+            filterJson: '{}',
+            scrollY: 43856,
+            cursorKey: 'TST-1274',
+        },
+    });
+    history.markShown('library');
+
+    // 之后任意往返，取回的都是 library kind
+    scroll = 50000;
+    history.pushRailPortal('library', 'files');
+    history.markShown('files');
+    history.pushRailPortal('files', 'library');
+    history.markShown('library');
+    const back = history.currentOf('library');
+    assert.equal(back?.kind, 'library');
+    assert.equal((back as { payload: { scrollY: number } }).payload.scrollY, 50000);
+});
+
+test('peekBack 只问不移动游标（页面判断该不该把这一步交给历史）', () => {
+    const history = createGlobalHistory('library');
+    history.pushInPage('library', {
+        kind: 'library',
+        payload: { tab: 'works', filterJson: '{}', scrollY: 0, cursorKey: '' },
+    });
+    history.markShown('library');
+    history.pushInPage('library', {
+        kind: 'library',
+        payload: { tab: 'works', filterJson: '{}', scrollY: 900, cursorKey: 'k2', actorId: 'a2' },
+    });
+    history.markShown('library');
+
+    const peek = history.peekBack('library');
+    assert.equal(peek?.kind, 'library');
+    assert.equal((peek as { payload: { scrollY: number } }).payload.scrollY, 0);
+    // 游标不许动：peek 之后 current 仍是主页那条
+    const still = history.currentOf('library');
+    assert.equal((still as { payload: { actorId?: string } }).payload.actorId, 'a2');
+});

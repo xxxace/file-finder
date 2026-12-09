@@ -143,12 +143,22 @@ export interface GlobalHistory {
         options?: { fromTarget?: HistoryTarget; toTarget?: HistoryTarget },
     ) => HistoryStepResult | undefined;
     step: (delta: 1 | -1) => HistoryStepResult | undefined;
+    /** 不动游标地问一句"这一步会落到哪个 target"（页面判断该不该交给历史时用） */
+    peekBack: (route: HistoryRouteKey) => HistoryTarget | undefined;
     back: () => HistoryStepResult | undefined;
     forward: () => HistoryStepResult | undefined;
     markShown: (route?: HistoryRouteKey) => void;
     freezeSnapshot: (route: HistoryRouteKey, patch?: HistorySnapshotPatch) => void;
     unfreeze: (route?: HistoryRouteKey) => void;
     replaceCurrent: (route: HistoryRouteKey, patch: HistorySnapshotPatch) => void;
+    /**
+     * 把当前节点的 target **整体换掉**（kind 也换）。
+     *
+     * 场景：左轨进入某页时 Shell 只能给一个通用 `kind:'route'` 占位节点 —— 它不知道
+     * 这一页 payload 的形状。页面落地后必须声明"这一屏的节点就是我"，且**不能新增节点**
+     * （多一条就多吃一次后退）。
+     */
+    adoptCurrent: (route: HistoryRouteKey, target: HistoryTarget) => void;
     resetRoute: (route: HistoryRouteKey) => void;
     peekPending: (route: HistoryRouteKey) => HistoryTarget | undefined;
     consumePending: (route: HistoryRouteKey) => HistoryTarget | undefined;
@@ -512,6 +522,12 @@ export function createGlobalHistory(
     const back = () => step(-1);
     const forward = () => step(1);
 
+    const peekBack = (route: HistoryRouteKey): HistoryTarget | undefined => {
+        void version.value;
+        const resolved = resolveMoveTarget(route, -1);
+        return resolved ? cloneTarget(resolved.node.target) : undefined;
+    };
+
     const markShown = (route: HistoryRouteKey = activeRoute.value) => {
         const track = getOrCreateTrack(route);
         track.shown = true;
@@ -544,6 +560,23 @@ export function createGlobalHistory(
         const cur = currentNodeOf(track);
         if (!cur) return;
         Object.assign(cur.target.payload, patch);
+        touch();
+    };
+
+    const adoptCurrent = (route: HistoryRouteKey, target: HistoryTarget) => {
+        const track = getOrCreateTrack(route);
+        const cur = currentNodeOf(track);
+        if (cur) {
+            // 只换 target，节点本身的 id / portal 连线不动（它们是"这次传送"的事实）
+            cur.target = cloneTarget(target);
+        } else {
+            const node: HistoryNode = { id: nextNodeId++, route, target: cloneTarget(target) };
+            track.entries.push(node);
+            track.cursor = track.entries.length - 1;
+            track.shown = false;
+            track.isFrozen = false;
+            track.frozenPatch = null;
+        }
         touch();
     };
 
@@ -592,10 +625,12 @@ export function createGlobalHistory(
         step,
         back,
         forward,
+        peekBack,
         markShown,
         freezeSnapshot,
         unfreeze,
         replaceCurrent,
+        adoptCurrent,
         resetRoute,
         peekPending,
         consumePending,

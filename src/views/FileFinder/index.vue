@@ -658,6 +658,7 @@ const nav = useNavStack({
         scrollY: imageBox.value?.scrollTop ?? lastScrollY,
         searchText: searchText.value,
         cursorKey: cursorKey.value,
+        flat: isFlatView.value,
     }),
 });
 /**
@@ -680,7 +681,18 @@ const atHome = computed(() => currentPath.value === HOME_PATH);
  * ⚠️ 幂等：已经有栈就不动 —— 它只在"栈是空的"这一刻补一条，不参与任何导航。
  */
 const ensureHome = () => {
-    if (!nav.hasAny.value) nav.push(homeEntry());
+    const cur = globalHistory.currentOf('files');
+    if (cur?.kind === 'files') return;
+    /**
+     * Shell 用左轨把本页挂上轨道时只能塞一个通用的 `kind:'route'` 占位节点（它不知道
+     * `NavEntry` 的形状）。占位节点在轨道上 ⇒ `hasAny` 为真、`nav.current` 却是 undefined
+     * ⇒ `currentPath` 为空串、`atHome` 为假 ⇒ **屏幕上什么都没有**（白屏），
+     * 而且第一次后退会被 `flushPendingRestore` 的 kind 校验吞掉。
+     * ⇒ 判据不能是"有没有节点"，只能是"当前节点是不是本页 kind"。
+     */
+    const entry = homeEntry();
+    if (cur) globalHistory.adoptCurrent('files', { kind: 'files', payload: entry });
+    else nav.push(entry);
 };
 /**
  * **setup 期就补**，不进 `onMounted`。
@@ -1608,7 +1620,7 @@ const enterScreen = async (path: string, mode: OpenMode = 'cover', pl?: NavEntry
     const { noSave, prompted } = cacheChoice;
 
     ensureHome();
-    const entryDraft: NavEntry = { path, mode, pl, searchText: '', scrollY: 0, cursorKey: '', noSave };
+    const entryDraft: NavEntry = { path, mode, pl, searchText: '', scrollY: 0, cursorKey: '', noSave, flat: !!keepFlat };
     let entry: NavEntry;
     if (portalFromRoute) {
         const fromPath = (RAIL_PATHS as Record<string, string>)[portalFromRoute] ?? '/';
@@ -1975,16 +1987,24 @@ const restoreFileEntry = async (to: NavEntry) => {
     }
     noteIntent();
     setCursorKey(to.cursorKey);
+    /**
+     * 平铺是"这一屏的样子"，跟着条目走（`NavEntry.flat`）。
+     * ⚠️ 必须在 `loadScreen` **之前**写回 ref：`fetchFolder` 的 `flat` 缺省值读的就是它
+     * （`useScreenData` 里 `opts.flat ?? deps.isFlatView.value`），晚一拍就会用目标屏的旧状态取数。
+     */
+    isFlatView.value = to.flat === true;
     if (fileList.value.length > 0) fadeOutGrid(imageBox.value);
     const done = loadScreen(to, { adoptSearch: true });
     const myFetchSeq = getFetchSeq();
     await done;
     if (getFetchSeq() === myFetchSeq) {
-        if (failKind.value) {
-            dissolveGrid(imageBox.value);
-        } else {
-            nav.markShown();
-        }
+        if (failKind.value) dissolveGrid(imageBox.value);
+        /**
+         * ⚠️ 失败屏也要 markShown：`shown` 管的是"这一屏落地了没有"，不是"数据成不成功"。
+         * 失败分支不 mark 的话该轨 `shown` 永远 false ⇒ `freezeSnapshot`（`shown && !isFrozen`）
+         * 全部早退 ⇒ **之后这一轨再也不记录滚动/光标**，要等下一次 push/step 才解开。
+         */
+        nav.markShown();
     }
     const grid = fileGridRef.value;
     if (!grid) return;
@@ -2876,6 +2896,7 @@ onBeforeRouteLeave(() => {
             scrollY: lastScrollY,
             searchText: searchText.value,
             cursorKey: cursorKey.value,
+            flat: isFlatView.value,
         });
     }
 });
@@ -2913,6 +2934,7 @@ onDeactivated(() => {
         scrollY: lastScrollY,
         searchText: searchText.value,
         cursorKey: cursorKey.value,
+        flat: isFlatView.value,
     });
     closePreview();
     closeDetail();
