@@ -440,10 +440,10 @@
    在 class 切换时多算 76 个元素，白付。
    ⚠️ 尤其别关 `.card-img` 的 transition：封面「加载完才淡入」是靠它跑的，
    关掉之后图片会在滚动期间硬切、停下才补淡入，看起来就是"某一处忽然出现"。 */
-.image-box.is-scrolling .image-box-item {
-    pointer-events: none;
-}
-
+/* ⚠️ 滚动期**不要**挂 `pointer-events: none`：它必须写在每个 `.image-box-item` 上
+   （挂容器会把滚动条一起禁掉），于是滚动开始与停止各切一次、每次都要让整棵卡片子树
+   的命中测试失效 —— 真机 Paint flashing 表现为「整屏卡片闪两次绿框」。
+   滚动期的 hover 抑制已由下面两条覆盖规则完成，够用；代价只剩鼠标指针形状不变。 */
 .image-box.is-scrolling .image-box-item[data-cursor],
 .image-box.is-scrolling .image-box-item[data-cursor] .card-cover {
     transition: none;
