@@ -1564,7 +1564,7 @@ async function confirmHide() {
 /**
  * 恢复到演员墙：可逆、非破坏 ⇒ 不弹确认，也**不关页面** ——
  * 就地看到菜单从「恢复」变回两条移出，比"人突然消失回到墙"更像一次成功的开关。
- * 墙上的清单与计数会在返回时由父页重取（closeActor → reloadAll）。
+ * 墙上的清单与计数在离开这一屏后由父页重取（后退与「片库」面包屑两条路都会）。
  */
 async function restoreFromWall() {
     const a = actor.value;

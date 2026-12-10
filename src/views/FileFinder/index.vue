@@ -652,23 +652,28 @@ const fileList = computed(() => {
     }
 });
 /**
+ * 本页在历史条目里的那四样状态 —— **唯一一份**。
+ *
+ * 导航快照（`useNavStack` 的 deps）与跨页传送的 payload（`currentFileHistoryTarget`）
+ * 都从这里取。各拼一份的下场是字段漂移：先前 `flat` 只写进了快照，传送那份一直带着
+ * "进入这一屏时"的旧值，跨页回来就把平铺丢了。
+ *
+ * ⚠️ 传**函数**：`scrollY` 要读容器 DOM，且本行位置比 `cursorKey` / `isFlatView`
+ * 的声明更靠前 —— 传值会当场 TDZ。它在"离开某一屏那一刻"才求值。
+ */
+const navSnapshot = () => ({
+    scrollY: imageBox.value?.scrollTop ?? lastScrollY,
+    searchText: searchText.value,
+    cursorKey: cursorKey.value,
+    flat: isFlatView.value,
+});
+
+/**
  * 导航的**唯一状态**：历史（去过哪些屏）+ 游标。模型在 `useNavStack.ts`，本页只消费。
  * 为什么不留 `name`：面包屑的文字由 `ancestorsOf(currentPath)` 给（见 utils），
  * 一份数据只留一个来源。
- *
- * ⚠️ `snapshot` 传**函数**：`scrollY` 要读容器 DOM、另两样是本页的 ref，
- * 而本行的位置比 `cursorKey`（`useGridCursor` 那块，在文件后半）更靠前 ——
- * 传值会当场 TDZ。它在"离开某一屏那一刻"才求值。
  */
-const nav = useNavStack({
-    history: globalHistory,
-    snapshot: () => ({
-        scrollY: imageBox.value?.scrollTop ?? lastScrollY,
-        searchText: searchText.value,
-        cursorKey: cursorKey.value,
-        flat: isFlatView.value,
-    }),
-});
+const nav = useNavStack({ history: globalHistory, snapshot: navSnapshot });
 /**
  * 当前这一屏的路径 —— 「位置」的一切都从它派生。
  * 因为它就是路径本身，所以**不可能**和界面显示的位置不一致（不存状态 ⇒ 不会不一致）。
@@ -2645,14 +2650,10 @@ watch(bursting, (b) => {
 
 function currentFileHistoryTarget(): HistoryTarget {
     const cur = nav.current.value ?? homeEntry();
+    // 四样状态只有 `navSnapshot` 一份来源（见它的注释），这里只补路径/mode 这些节点身份
     return {
         kind: 'files',
-        payload: {
-            ...cur,
-            scrollY: imageBox.value?.scrollTop ?? lastScrollY,
-            searchText: searchText.value,
-            cursorKey: cursorKey.value,
-        },
+        payload: { ...cur, ...navSnapshot() },
     };
 }
 
@@ -2799,7 +2800,11 @@ registerHeader('files', {
     onRefresh: () => onRefresh(),
     canRefresh: computed(() => !scanning.value && !readOnlyLevel.value && !playlistLevel.value),
     onBackShortcut: () => {
-        if (!pageActive.value) return true;
+        /**
+         * 失活瞬间（路由已切、本页还没 `onActivated`）**不拦**：`return true` 会把
+         * 这一次后退吃掉且什么都不做 —— 正是本函数下面那段注释要消灭的"静默失效"。
+         */
+        if (!pageActive.value) return false;
         /**
          * ⚠️ **每个 `return true` 必须伴随一次实际动作**：这里的返回值语义是
          * "这一步后退我消费了"。原来 `hasBlockingOverlay()` 一成立就 `return true` 却什么都不做
@@ -2836,14 +2841,13 @@ registerHeader('files', {
         }
         return false;
     },
-    onForwardShortcut: () => {
-        if (!pageActive.value) return true;
-        return Boolean(hasBlockingOverlay() || popover.value.visible || ctxMenu.value.visible || picking.value);
-    },
-    onRefreshShortcut: () => {
-        if (!pageActive.value) return true;
-        return Boolean(hasBlockingOverlay() || popover.value.visible || ctxMenu.value.visible);
-    },
+    // 浮层里不换屏、不重建数据（理由见 `useShellHeader` 的 `onForwardShortcut` 注释）
+    onForwardShortcut: () => Boolean(
+        pageActive.value && (hasBlockingOverlay() || popover.value.visible || ctxMenu.value.visible || picking.value),
+    ),
+    onRefreshShortcut: () => Boolean(
+        pageActive.value && (hasBlockingOverlay() || popover.value.visible || ctxMenu.value.visible),
+    ),
 });
 
 /**

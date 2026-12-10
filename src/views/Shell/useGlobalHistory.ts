@@ -382,12 +382,24 @@ export function createGlobalHistory(
         let fromNode = currentNodeOf(fromTrack);
 
         if (fromNode) {
+            /**
+             * ⚠️ 来源页**能自己拍快照**时以它为准，调用方传的 payload 只当兜底。
+             *
+             * 调用方是从历史节点里抄一份 payload 再传进来的 —— 那份 `flat` / `searchText`
+             * 是"进入这一屏时"的值，而用户在这一屏上刚改过的状态（切平铺、改搜索、滚动）
+             * 只活在页面的 ref 里，还没进节点。拿旧 payload 覆盖 = 把这一屏的状态丢掉。
+             *
+             * 更关键：紧接着这一轨就被冻结（`isFrozen = true`），`onBeforeRouteLeave`
+             * 再来拍快照会被拒收 —— **这里就是唯一一次**能写下"离开那一刻"的机会。
+             *
+             * 不注册 `snapshot` 的页（缓存记录 / 3D 漫游 / 手气不错）才退回用调用方的
+             * payload：它们的节点本就是 `kind:'route'` 占位，覆盖无损。
+             */
+            const canSelfSnapshot = Boolean(fromTrack.deps?.snapshot);
+            const placeholder = fromTarget.kind === 'route' && fromNode.target.kind !== 'route';
             if (fromTrack.shown && !fromTrack.isFrozen) {
-                if (fromTarget === fromNode.target) {
-                    snapshotTrack(fromTrack);
-                } else {
-                    fromNode.target = cloneTarget(fromTarget);
-                }
+                if (canSelfSnapshot || placeholder || fromTarget === fromNode.target) snapshotTrack(fromTrack);
+                else fromNode.target = cloneTarget(fromTarget);
             }
             truncateForward(fromTrack, fromTrack.cursor);
             fromTrack.isFrozen = true;

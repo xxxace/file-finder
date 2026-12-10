@@ -7,7 +7,7 @@
             :filling="jobRunning"
             :refresh-tick="profileRefreshTick"
             :header-owner="isHeaderOwner"
-            @back="closeActor"
+            @back="openActorWall"
             @merge="onMerge"
             @fill-avatar="fillOne"
             @removed-from-wall="onRemovedFromWall"
@@ -28,7 +28,7 @@
         <!-- 演员主页：中间槽显示返回路径面包屑，右侧动作由 ActorProfileView 投射 -->
         <Teleport v-if="isHeaderOwner && activeId" :to="SHELL_HEADER_SLOTS.center">
             <nav class="lib-crumbs" aria-label="当前位置">
-                <button type="button" class="lib-crumb is-link" @click="closeActor">
+                <button type="button" class="lib-crumb is-link" @click="openActorWall">
                     <n-icon class="lib-crumb-icon" :size="14" :component="FilmOutline" />
                     <span>片库</span>
                 </button>
@@ -783,11 +783,20 @@ watch(activeId, () => {
     actorName.value = '';
 });
 
+/**
+ * `?id=` 只描述"从外部直链落到哪位演员"。用户自己一开始导航，它就不再成立 ——
+ * 不清掉的话 F5 会回到最初那位，看起来像"换了个人又被拽回去"。
+ */
+function dropActorQuery() {
+    if (route.query.id) void router.replace({ path: '/library' });
+}
+
 function openActorById(actorId: string) {
-    if (!actorId) return;
+    if (!actorId || actorId === activeId.value) return;
     lastActorsScrollY = actorGridRef.value?.getScrollTop() ?? lastActorsScrollY;
     pushHistoryEntry(tab.value, filter.value, actorId);
     activeId.value = actorId;
+    dropActorQuery();
     void nextTick(() => globalHistory.markShown('library'));
 }
 
@@ -799,47 +808,82 @@ function switchActor(actorId: string) {
     if (!actorId || actorId === activeId.value) return;
     pushHistoryEntry(tab.value, filter.value, actorId);
     activeId.value = actorId;
-    if (route.query.id) void router.replace({ path: '/library' });
+    dropActorQuery();
     void nextTick(() => globalHistory.markShown('library'));
 }
 
 /**
- * 关闭演员主页 = **历史后退一步**（不是"把 activeId 清掉"）。
+ * 历史后退一步 —— 页内与跨页**共用这一份**。
  *
- * 原来只清 `activeId`，节点仍停在演员主页那一条上：它带着 `actorId`，于是
- * ① 离开后这个节点被快照合并成"演员墙"，"前进"再也回不到主页；
- * ② 或者反过来，清点后仍带着 actorId，回页又被弹回主页。
- * 走 `step(-1)` 之后，"墙面"的滚动/光标由 `pendingRestore` 统一还原，
- * 当前节点也退回那条不含 actorId 的条目。没有可退的图书馆节点时（例如 `?id=` 冷启动
- * 直接落在主页）保持原行为，只清状态。
+ * ⚠️ 跨页时 `step` 只改了状态机，地址栏得这里自己搬（`ShellHeader.onStep`
+ * 才是那个出口，绕过它就变成"状态说已到 files、页面还停在片库"）。
  */
-async function closeActor() {
-    if (route.query.id) void router.replace({ path: '/library' });
-    if (globalHistory.peekBack('library')?.kind === 'library') {
-        const res = globalHistory.step(-1);
-        if (res?.crossRoute) {
-            // 后退落到了别的路由：这里必须自己搬地址栏（`onStep` 才是那个出口，
-            // `closeActor` 直接调 `step` 就绕过了它 ⇒ 状态说已到 files、页面还停在片库 = 卡死）。
-            void router.push((RAIL_PATHS as Record<string, string>)[res.route] ?? '/');
-            return;
-        }
-        // ⚠️ 自己同步消费，不等 `peekPending` 的 watcher —— 那条只是补漏，
-        // 主路径必须闭环，否则这一步后退可能被静默丢掉（表现：点了没反应）。
-        await flushPendingRestore();
+async function stepBack() {
+    // 只在"退完仍留在本页"时清 `?id=`：跨页时地址栏马上被 push 覆盖，
+    // 再发一次 `replace` 会和它同一拍竞争，白抖一次路由。
+    if (globalHistory.peekBack('library')?.kind === 'library') dropActorQuery();
+    const res = globalHistory.step(-1);
+    if (!res) return;
+    if (res.crossRoute) {
+        void router.push((RAIL_PATHS as Record<string, string>)[res.route] ?? '/');
         return;
     }
+    // 自己同步消费，不等 `peekPending` 的 watcher —— 那条只是补漏，
+    // 主路径必须闭环，否则这一步后退可能被静默丢掉（表现：点了没反应）。
+    await flushPendingRestore();
+}
+
+/** 就地把这一屏切成演员墙（不动游标）：在这里，墙不是"用户走过的一屏"，不占历史格 */
+async function showWall() {
+    globalHistory.replaceCurrent('library', { actorId: undefined });
     activeId.value = '';
     await nextTick();
+    if (tab.value === 'works') workGridRef.value?.syncMeasure();
     actorGridRef.value?.syncMeasure();
     actorGridRef.value?.scrollTo(lastActorsScrollY);
     void loadFacets();
     void refreshCurrentTab();
 }
 
+/**
+ * 演员详情的"后退" —— 判据是**历史里有没有上一步**，不是"上一步是不是本页"。
+ *
+ * 跨页传送进来的详情（文件页点演员 chip）前驱是一条 `files` 节点：那里也必须
+ * `step`。只改屏不动游标的版本会让后退序列凭空多出一格没人访问过的演员墙
+ * （用户要按两次才回得到文件页），而且清空 `actorId` 的那一帧一旦被快照合并，
+ * "前进"就再也回不到这位演员了。
+ */
+async function closeActor() {
+    if (globalHistory.canBackOf('library')) {
+        await stepBack();
+        return;
+    }
+    // 没有前驱（`?id=` 直链冷启动 / 左轨首次进来）：只能就地切墙。
+    dropActorQuery();
+    await showWall();
+}
+
+/**
+ * 顶栏面包屑「片库」—— 去**层级父级**，不是后退。
+ *
+ * 两者只在"从墙点进详情"时重合（那时上一步就是墙，走 `step(-1)` 还能用"前进"
+ * 回到这位演员）；跨页传送进来时上一步是文件页 —— 后退该回文件页，而点「片库」
+ * 必须落在墙上。共用一个函数就是拿"撤销导航"去实现"回父级"。
+ */
+function openActorWall() {
+    const back = globalHistory.peekBack('library');
+    if (back?.kind === 'library' && !back.payload.actorId) {
+        void stepBack();
+        return;
+    }
+    dropActorQuery();
+    void showWall();
+}
+
 function jumpToLibraryFilter(nextFilter: LibraryFilterState) {
     pushHistoryEntry('works', nextFilter, '');
     activeId.value = '';
-    if (route.query.id) void router.replace({ path: '/library' });
+    dropActorQuery();
     queryInput.value = nextFilter.q ?? '';
     tab.value = 'works';
     lastWorksScrollY = 0;
@@ -1325,7 +1369,8 @@ registerHeader('library', {
     refreshing: computed(() => (activeId.value ? actorLoading.value : tab.value === 'works' ? worksLoading.value : actorsLoading.value)),
     onBackShortcut: () => {
         /**
-         * ⚠️ 每个 `return true` 都必须伴随一次实际动作 —— 返回值语义是"这一步我消费了"。
+         * 后退的消费顺序：**页内浮层 → 页内视图 → 历史**。
+         * ⚠️ 每个 `return true` 都必须伴随一次实际动作 —— 返回值语义是"这一步我接管了"。
          * 原来多处 `return true` 什么都不做（详情浮层、编辑弹窗、演员主页内的浮层）⇒
          * 那些状态下按 `Alt+←` / 点顶栏后退会**静默无响应**，看起来就是"全局快捷键失效"。
          */
@@ -1358,13 +1403,16 @@ registerHeader('library', {
             return true;
         }
         if (activeId.value) {
-            // 演员主页内部的浮层先关一层；关不掉才继续退到墙面
+            // 演员主页内部的浮层先关一层；关不掉就整屏后退。
+            // 跨页传送进来时这一步会**直接回文件页** —— `closeActor` 的判据是
+            // "历史里有没有上一步"，不看那一步在不在本页。
             if (actorProfileRef.value?.closeTopOverlay()) return true;
             void closeActor();
             return true;
         }
         return false;
     },
+    // 浮层里不换屏、不重建数据（理由见 `useShellHeader` 的 `onForwardShortcut` 注释）
     onForwardShortcut: () => hasBlockingOverlay(),
     onRefreshShortcut: () => hasBlockingOverlay(),
 });

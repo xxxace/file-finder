@@ -38,9 +38,19 @@ export interface ShellHeaderSpec {
     onRefresh?: () => void;
     refreshing?: MaybeRefOrGetter<boolean>;
     canRefresh?: MaybeRefOrGetter<boolean>;
-    /** 激活页拦截 Backspace / Alt+←（如关闭预览、弹窗或拾取态），返回 true 表示已消费 */
+    /**
+     * 激活页拦截 Backspace / Alt+←，返回 true 表示**这一步已接管**。
+     *
+     * ⚠️ `true` 必须伴随一次实际动作：返回值传出去之后壳层就不会再走历史。
+     * 页面里"明明有浮层却什么都不关"的 `true` 会表现成全局快捷键失灵。
+     */
     onBackShortcut?: () => boolean;
-    /** 激活页拦截 Alt+→，返回 true 表示已消费 */
+    /**
+     * 激活页拦截 Alt+→，返回 true 表示**明确阻止**这次前进。
+     *
+     * 与后退相反，前进没有"内层优先"的直觉（浮层不是"下一步"），所以页面在浮层里
+     * 应返回 true 而不是替它关浮层：前进会连着浮层一起换屏，刷新会重建数据把选择冲掉。
+     */
     onForwardShortcut?: () => boolean;
     /** 激活页拦截 F5，返回 true 表示已消费 */
     onRefreshShortcut?: () => boolean;
