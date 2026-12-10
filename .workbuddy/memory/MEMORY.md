@@ -54,7 +54,7 @@
 - 参照拆解 `docs/ANALYSIS-REFERENCE-PRODUCTS-2026-11-27.md` · 讨论交接 `docs/HANDOFF-2026-11-27.md`
 
 ### ⚠️ 11-27 站内动作 v2（已合入 master，`941df00`）
-P0–P3 落地（`e7749da`/`809e697`/`2401a21`），typecheck 0、探针 16/16；**P0 已真机验，P2/P3 未验**（合并后仍未真机验过撞墙自动/人工过闸）。
+P0–P3 落地（`e7749da`/`809e697`/`2401a21`），typecheck 0、探针 16/16；**P0 已验，P2/P3 未验**（撞墙自动/人工过闸）。
 
 ### 其余（按时间倒序，细节见 docs）
 - **12-02 演员墙移出/恢复双向**：判据只一份 `ON_WALL_SQL`（`gender!='male' AND wall_hidden=0`），已移出 = 它的 `NOT()`；`onWall` 由服务端算，前端禁止自拼；恢复男演员退回 gender='unknown'（否则白点）。UI 三页签 → `DESIGN-ACTOR-WALL-HIDE-2026-12-02.md` §三/§四
@@ -64,9 +64,9 @@ P0–P3 落地（`e7749da`/`809e697`/`2401a21`），typecheck 0、探针 16/16�
 - **11-10 启动画面**：判据＝**纯色底+居中 logo+动效只作用在 logo 本身**；⚠️ 画布色 `#0e0e0e`/`#f1f2f3` 共 **5 个落点**（useTheme/tokens/preload/index.html/main）一起改；⚠️ 全屏入场只向上/左位移（向下溢出 ⇒ 滚动条闪）。→ `ANALYSIS-PRELOAD-SCREEN-2026-11-10.md` §八起
 - **11-10 换屏过滤闪一下已修**：词与数据**同拍写**，唯一落点 `useScreenData.commit()`。`FIX-FILTER-FLASH-ON-NAV-2026-11-10.md`
 - **galaxy 进度层**：顶部 `n-loading-bar` 只加 `visibility:hidden`（⚠️ **不能 display:none／height:0**，rect 归零读不到进度）；每帧读 naive rect.width，**不接管进度**。判据：**空格+明暗不一+左稀右密**；光晕三层亮心偏白。→ `FIX-LOADING-BAR-GALAXY-2026-11-08.md` §关键实现
-- **面包屑换层零位移**（`FIX-CRUMB-MOTION-2026-11-08.md` §改了什么，**改头部件必读**）：角标槽 `.nav-zone` 常驻 48px；退场抄 rect 钉 absolute；拍子以 `src/styles/tokens.css` 的 `--ff-dur-move` 为准，**不记数字**（12-05 实测 40ms）；帧级探针用 `nextTick` 读 computed；**禁止 CSS `scroll-behavior:smooth`**。取消段数折叠 → `DESIGN-CRUMB-NO-FOLD-2026-11-10.md`
+- **面包屑换层零位移**（`FIX-CRUMB-MOTION-2026-11-08.md` §改了什么，**改头部件必读**）：角标槽 `.nav-zone` 常驻 48px；退场抄 rect 钉 absolute；拍子以 `src/styles/tokens.css` 的 `--ff-dur-move` 为准，**不记数字**；帧级探针用 `nextTick` 读 computed；**禁止 CSS `scroll-behavior:smooth`**。取消段数折叠 → `DESIGN-CRUMB-NO-FOLD-2026-11-10.md`
 - **11-08 顶栏**：44px 单行三段，全 28×28。⚠️ **Less `.is-open &` 编译成祖先顺序反、静默失效**，修饰类另起全路径规则；⚠️ 槽上 hover 只用 `--ff-ctl-on`。→ `DESIGN-HEADER-UPGRADE-2026-11-08.md` §五
-- **10-29 网格密度三档**（6/8/12）：唯一真相源 `FileFinder/density.ts` → `--ff-grid-cols`；切档**必须**失效 `useGridCursor` 行缓存。→ `DESIGN-GRID-DENSITY-2026-10-29.md` §七
+- **网格 = 虚拟网格体系**：`VirtualGrid.vue` + `useVirtualGridCursor.ts` + `utils/virtualGrid.ts` 唯一实现，旧 `useGridCursor`/`gridGeometry` 已删；列数真相源 `density.ts` → `--ff-grid-cols`（仅 `getCols()` 读）。→ `DESIGN-GRID-DENSITY-2026-10-29.md` §七
 - **10-22 补/换封面暂停·终止**：`jobs.ts` Gate + pause/resume/reopen。`FIX-COVER-PAUSE-2026-10-22.md`
 - **10-22 webp/视频裂图**：打包版 `@ffmpeg-installer` 在 asar 内 ⇒ ENOENT；`thumbnail.ts` 加 `realBin()` + `asarUnpack`。→ `FIX-WEBP-VIDEO-COVER-2026-10-22.md` §三
 - **Q1 增量对账**：闸门只在 `readFolder`。→ `IMPLEMENT-reconcile-2026-10-03.md` §一
