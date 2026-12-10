@@ -36,15 +36,36 @@ export interface VirtualRangePayload extends VisibleRowRange {
     isFastScrolling: boolean;
 }
 
+export type ScrollAlign = 'nearest' | 'center' | 'start' | 'end' | 'ratio';
+
+export interface GridLayoutSnapshot {
+    scrollTop: number;
+    viewportHeight: number;
+    contentWidth: number;
+    cols: number;
+    rowHeight: number;
+    gapY: number;
+    totalRows: number;
+    scrollMargin: number;
+    topInset: number;
+    bottomInset: number;
+    maxScrollTop: number;
+}
+
+export interface GridLayoutChangePayload {
+    prev: GridLayoutSnapshot | null;
+    current: GridLayoutSnapshot;
+}
+
 export interface VirtualGridExpose {
     scrollTo: (y: number, opts?: { smooth?: boolean }) => void;
     scrollToRow: (
         rowIndex: number,
-        opts?: { align?: 'nearest' | 'center' | 'start' | 'end'; smooth?: boolean; edgeAlign?: boolean },
+        opts?: { align?: ScrollAlign; anchorRatio?: number; smooth?: boolean; edgeAlign?: boolean },
     ) => void;
     scrollToIndex: (
         index: number,
-        opts?: { align?: 'nearest' | 'center' | 'start' | 'end'; smooth?: boolean; edgeAlign?: boolean },
+        opts?: { align?: ScrollAlign; anchorRatio?: number; smooth?: boolean; edgeAlign?: boolean },
     ) => void;
     getScrollTop: () => number;
     getMaxScrollTop?: () => number;
@@ -68,7 +89,9 @@ export interface ScrollTargetOptions {
     topInset?: number;
     /** 视口底部避让区（如底部状态条高度或 6px 焦点环留缝） */
     bottomInset?: number;
-    align?: 'nearest' | 'center' | 'start' | 'end';
+    align?: ScrollAlign;
+    /** `align === 'ratio'` 时行中心在可用视口内的目标归一化位置 `[0, 1]` */
+    anchorRatio?: number;
     /** 为 true 时，首行对齐容器顶部 0、末行对齐容器底部 maxScroll */
     edgeAlign?: boolean;
 }
@@ -294,7 +317,46 @@ export function visibleRowRange(
     };
 }
 
-/** 计算将指定行滚动到可见/居中位置时的目标 `scrollTop`。 */
+/**
+ * 计算指定行中心在可用视口内的归一化比例 `[0, 1]`。
+ * 行完全落在可用视口之外时返回 `null`，避免把用户已经滚走的光标硬拽回来。
+ */
+export function computeRowViewportRatio(
+    rowIndex: number,
+    opts: Pick<
+        ScrollTargetOptions,
+        'scrollTop' | 'viewportHeight' | 'rowHeight' | 'gapY' | 'totalRows' | 'scrollMargin' | 'topInset' | 'bottomInset'
+    >,
+): number | null {
+    const {
+        scrollTop,
+        viewportHeight,
+        rowHeight,
+        gapY,
+        totalRows,
+        scrollMargin = 0,
+        topInset = 0,
+        bottomInset = 0,
+    } = opts;
+    if (totalRows <= 0 || viewportHeight <= 0 || rowIndex < 0 || rowIndex >= totalRows) {
+        return null;
+    }
+
+    const rowStride = rowHeight + gapY;
+    const rowTop = scrollMargin + rowIndex * rowStride;
+    const rowBottom = rowTop + rowHeight;
+    const viewTop = scrollTop + topInset;
+    const viewBottom = scrollTop + viewportHeight - bottomInset;
+    if (rowBottom <= viewTop || rowTop >= viewBottom) {
+        return null;
+    }
+
+    const usableHeight = Math.max(1, viewportHeight - topInset - bottomInset);
+    const ratio = (rowTop + rowHeight / 2 - viewTop) / usableHeight;
+    return Math.max(0, Math.min(1, ratio));
+}
+
+/** 计算将指定行滚动到可见/居中/比例锚定位置时的目标 `scrollTop`。 */
 export function computeScrollTargetForRow(rowIndex: number, opts: ScrollTargetOptions): number {
     const {
         scrollTop,
@@ -306,6 +368,7 @@ export function computeScrollTargetForRow(rowIndex: number, opts: ScrollTargetOp
         topInset = 0,
         bottomInset = 0,
         align = 'nearest',
+        anchorRatio = 0.5,
         edgeAlign = false,
     } = opts;
     if (totalRows <= 0 || viewportHeight <= 0) return 0;
@@ -316,7 +379,7 @@ export function computeScrollTargetForRow(rowIndex: number, opts: ScrollTargetOp
     const contentHeight = opts.scrollHeight ?? (scrollMargin + totalGridHeight + bottomInset);
     const maxScroll = Math.max(0, contentHeight - viewportHeight);
 
-    if (edgeAlign) {
+    if (edgeAlign && align !== 'ratio') {
         if (clampedRow === 0) return 0;
         if (clampedRow === totalRows - 1) return maxScroll;
     }
@@ -325,7 +388,11 @@ export function computeScrollTargetForRow(rowIndex: number, opts: ScrollTargetOp
     const rowBottom = rowTop + rowHeight;
 
     let target = scrollTop;
-    if (align === 'center') {
+    if (align === 'ratio') {
+        const usableHeight = Math.max(1, viewportHeight - topInset - bottomInset);
+        const safeRatio = Number.isFinite(anchorRatio) ? Math.max(0, Math.min(1, anchorRatio)) : 0.5;
+        target = rowTop + rowHeight / 2 - (topInset + safeRatio * usableHeight);
+    } else if (align === 'center') {
         const usableHeight = Math.max(1, viewportHeight - topInset - bottomInset);
         target = rowTop + rowHeight / 2 - (topInset + usableHeight / 2);
     } else if (align === 'start') {

@@ -7,8 +7,15 @@
  * - 滚动/数据刷新导致视口行重新挂载时自动重刷 `[data-cursor]` 标记。
  */
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
-import { isGridKeyBlocked } from '@/utils';
-import { stepGridIndex, type GridDir } from '@/utils/virtualGrid';
+// ⚠️ 必须显式 `/index`：测试用 esbuild 解析目录导入会在 Windows 上失败（Cannot read file "src/utils"）
+import { isGridKeyBlocked } from '@/utils/index';
+import {
+    computeRowViewportRatio,
+    stepGridIndex,
+    type GridDir,
+    type GridLayoutChangePayload,
+    type ScrollAlign,
+} from '@/utils/virtualGrid';
 import { useCursorMark } from './cursorMark';
 
 type RefLike<T> = { value: T };
@@ -17,7 +24,7 @@ type ComputedRefLike<T> = { readonly value: T };
 export interface VirtualGridHostHandle {
     scrollToIndex: (
         index: number,
-        opts?: { align?: 'nearest' | 'center' | 'start' | 'end'; smooth?: boolean; edgeAlign?: boolean },
+        opts?: { align?: ScrollAlign; anchorRatio?: number; smooth?: boolean; edgeAlign?: boolean },
     ) => void;
     /** 还原整屏状态用（`VirtualGrid` 已 expose；外部宿主模式同样可用） */
     scrollTo?: (y: number, opts?: { smooth?: boolean }) => void;
@@ -131,6 +138,20 @@ export function useVirtualGridCursor<T>(deps: {
     });
 
     let syncedKey = '';
+    /**
+     * 缩放会话内的视口相对位置锚点（类似文本编辑器的 Sticky Column）。
+     * 首次缩放时从缩放前快照采样并锁存，连续拖拽或“缩小→放大”往返始终复用同一比例；
+     * 仅在用户主动移动光标、主动滚动或数据变化时清除。
+     */
+    let pinnedRatio: number | null = null;
+    let pinnedForKey = '';
+    let anchoredScrollTop: number | null = null;
+    const clearPinnedRatio = () => {
+        pinnedRatio = null;
+        pinnedForKey = '';
+        anchoredScrollTop = null;
+    };
+
     const syncMark = () => {
         const key = cursorKey.value;
         if (!key) {
@@ -165,7 +186,8 @@ export function useVirtualGridCursor<T>(deps: {
         });
     };
 
-    watch(cursorKey, () => {
+    watch(cursorKey, (k) => {
+        if (k !== pinnedForKey) clearPinnedRatio();
         // focusCursorByIndex 结尾已经同步 syncMark 过同一个 key ⇒ 这次 post 回调直接跳过。
         // 不加这道判断就是每次按键多扫一遍宿主 DOM（38 张卡 ≈ 300+ 节点）。
         if (syncedKey === cursorKey.value) return;
@@ -195,10 +217,11 @@ export function useVirtualGridCursor<T>(deps: {
 
     const scrollToIdx = (
         index: number,
-        opts: { align?: 'nearest' | 'center' | 'start' | 'end'; smooth?: boolean } = {},
+        opts: { align?: ScrollAlign; anchorRatio?: number; smooth?: boolean } = {},
     ) => {
         gridRef.value?.scrollToIndex(index, {
             align: opts.align ?? 'nearest',
+            anchorRatio: opts.anchorRatio,
             smooth: opts.smooth === true,
             edgeAlign,
         });
@@ -209,6 +232,7 @@ export function useVirtualGridCursor<T>(deps: {
         opts: { scroll?: boolean; smooth?: boolean; align?: 'nearest' | 'center' | 'start' | 'end' } = {},
     ) => {
         if (index < 0 || index >= effectiveCount.value) return;
+        clearPinnedRatio();
         const item = readItem(index);
         cursorIdx.value = index;
         cursorKey.value = item ? keyOf(item) : '';
@@ -224,6 +248,7 @@ export function useVirtualGridCursor<T>(deps: {
         opts: { scroll?: boolean; smooth?: boolean; align?: 'nearest' | 'center' | 'start' | 'end' } = {},
     ) => {
         if (!key) return;
+        clearPinnedRatio();
         const idx = findIndexByKey(key);
         cursorKey.value = key;
         if (idx >= 0) {
@@ -238,24 +263,63 @@ export function useVirtualGridCursor<T>(deps: {
     /**
      * 网格几何变化（窗口缩放 / 侧栏折叠）后的光标复位。
      *
-     * 虚拟化把"光标在哪"只留在 `[data-cursor]` 这一个 DOM 标记上，而几何一变：
-     * - 列数变 ⇒ 光标所在行换号，整行卡片被重建，标记跟着节点一起消失；
-     * - 行高变 ⇒ 行顶按比例缩放，光标行可能整体滑出视口。
-     * 这两种变化都不产生"光标变了 / 滚动变了"的事件 ⇒ 没人复位，
-     * 表现就是"聚焦后缩放窗口，光标跑到视口外面去了"。
-     *
-     * 这里复活的是虚拟化之前那条路（`useGridCursor` 的
-     * `onWindowResize → invalidateLayout + scheduleEnsureVisible`）：
-     * 缩放窗口就应当把光标重新带回视口。`nearest` 对齐对已经可见的行返回当前
-     * scrollTop 并早退，所以只有真被挤出去时才写滚动。
+     * 有 `payload.prev` 时按缩放前光标所在行的可用视口相对比例 `pinnedRatio` 锚定复位，
+     * 保证连续缩放或“缩小→放大”往返后光标停在视口原位；若期间因触底/触顶被钳制，
+     * 仍保留同一 `pinnedRatio` 供恢复尺寸时还原，直到用户主动滚动或移动光标才清除。
+     * 缩放前已在视口外（或无前置快照）时退回 `nearest` 保持现有带回逻辑。
      */
-    const onGridLayoutChange = () => {
+    const onGridLayoutChange = (payload?: GridLayoutChangePayload) => {
         if (restoring) return;
         hydrateKeyFromIdx();
         const key = cursorKey.value;
         const idx = resolveCursorIndex();
         if (!key || idx < 0) return;
-        scrollToIdx(idx, { align: 'nearest' });
+
+        if (pinnedForKey && pinnedForKey !== key) {
+            clearPinnedRatio();
+        }
+
+        const prev = payload?.prev ?? null;
+        const current = payload?.current ?? null;
+
+        // 兜底识别无用户输入事件的程序化滚动（如外部调用 scrollTo(0) 回到顶部），
+        // 但允许浏览器因容器变高而把原本触底的 scrollTop 钳制到新的 maxScrollTop。
+        if (pinnedRatio !== null && anchoredScrollTop !== null && prev) {
+            const drifted = Math.abs(prev.scrollTop - anchoredScrollTop) > 2;
+            const clampedAtPrevMax = anchoredScrollTop > prev.maxScrollTop - 2
+                && Math.abs(prev.scrollTop - prev.maxScrollTop) <= 2;
+            const clampedAtCurMax = current !== null
+                && anchoredScrollTop > current.maxScrollTop - 2
+                && Math.abs(prev.scrollTop - current.maxScrollTop) <= 2;
+            if (drifted && !clampedAtPrevMax && !clampedAtCurMax) {
+                clearPinnedRatio();
+            }
+        }
+
+        if (pinnedRatio === null && prev && prev.cols > 0 && prev.viewportHeight > 0) {
+            const prevRow = Math.floor(idx / prev.cols);
+            const sampled = computeRowViewportRatio(prevRow, {
+                scrollTop: prev.scrollTop,
+                viewportHeight: prev.viewportHeight,
+                rowHeight: prev.rowHeight,
+                gapY: prev.gapY,
+                totalRows: prev.totalRows,
+                scrollMargin: prev.scrollMargin,
+                topInset: prev.topInset,
+                bottomInset: prev.bottomInset,
+            });
+            if (sampled !== null) {
+                pinnedRatio = sampled;
+                pinnedForKey = key;
+            }
+        }
+
+        if (pinnedRatio !== null) {
+            scrollToIdx(idx, { align: 'ratio', anchorRatio: pinnedRatio });
+            anchoredScrollTop = gridRef.value?.getScrollTop?.() ?? null;
+        } else {
+            scrollToIdx(idx, { align: 'nearest' });
+        }
         refreshMark();
     };
 
@@ -352,7 +416,17 @@ export function useVirtualGridCursor<T>(deps: {
             return;
         }
         const dir = DIR_KEYS[e.key];
-        if (!dir) return;
+        if (!dir) {
+            if (
+                (e.key === 'PageUp' || e.key === 'PageDown' || e.key === 'Home' || e.key === 'End')
+                && !e.altKey
+                && !isPreviewOpen()
+                && !isGridKeyBlocked(e)
+            ) {
+                clearPinnedRatio();
+            }
+            return;
+        }
         if (e.altKey) return;
         if (isGridKeyBlocked(e)) return;
         if (isPreviewOpen()) return;
@@ -376,12 +450,38 @@ export function useVirtualGridCursor<T>(deps: {
         if (DIR_KEYS[e.key]) clearRepeatClass();
     };
 
+    const onHostPointerDown = (e: PointerEvent) => {
+        const host = gridRef.value?.getHostEl();
+        if (!host || e.target !== host || typeof host.getBoundingClientRect !== 'function') return;
+        const rect = host.getBoundingClientRect();
+        if (e.clientX - rect.left >= host.clientWidth || e.clientY - rect.top >= host.clientHeight) {
+            clearPinnedRatio();
+        }
+    };
+
+    watch(
+        () => gridRef.value?.getHostEl() ?? null,
+        (host, _prev, onCleanup) => {
+            if (!host || typeof host.addEventListener !== 'function') return;
+            host.addEventListener('wheel', clearPinnedRatio, { passive: true });
+            host.addEventListener('touchmove', clearPinnedRatio, { passive: true });
+            host.addEventListener('pointerdown', onHostPointerDown, { passive: true });
+            onCleanup(() => {
+                host.removeEventListener('wheel', clearPinnedRatio);
+                host.removeEventListener('touchmove', clearPinnedRatio);
+                host.removeEventListener('pointerdown', onHostPointerDown);
+            });
+        },
+        { immediate: true, flush: 'post' },
+    );
+
     onMounted(() => {
         window.addEventListener('keydown', onGridKeydown);
         window.addEventListener('keyup', onGridKeyup);
     });
 
     const dispose = () => {
+        clearPinnedRatio();
         clearLocating();
         window.removeEventListener('keydown', onGridKeydown);
         window.removeEventListener('keyup', onGridKeyup);
@@ -398,6 +498,7 @@ export function useVirtualGridCursor<T>(deps: {
         effectiveCount,
         (n) => {
             if (n <= 0) {
+                clearPinnedRatio();
                 cursorIdx.value = -1;
                 mark.dispose();
                 return;
@@ -414,6 +515,7 @@ export function useVirtualGridCursor<T>(deps: {
         watch(
             () => dataVersion.value,
             () => {
+                clearPinnedRatio();
                 refreshMark();
             },
             { flush: 'post' },
@@ -421,6 +523,7 @@ export function useVirtualGridCursor<T>(deps: {
     }
 
     const setCursorKey = (key: string, indexHint?: number) => {
+        clearPinnedRatio();
         cursorKey.value = key;
         if (indexHint !== undefined) {
             cursorIdx.value = indexHint;
@@ -431,6 +534,7 @@ export function useVirtualGridCursor<T>(deps: {
     };
 
     const setCursorByIndex = (index: number) => {
+        clearPinnedRatio();
         if (index < 0 || index >= effectiveCount.value) {
             cursorIdx.value = -1;
             cursorKey.value = '';
@@ -465,6 +569,7 @@ export function useVirtualGridCursor<T>(deps: {
         let frames = 0;
         let marked = false;
         restoring = true;
+        clearPinnedRatio();
         // 还原就是"用户要回到那一格"，之前攒下的"落光标"意图作废 —— 否则数据从 0 变回 N 时
         // 计数监听会把光标落到首个可见格，正好冲掉刚还原的 key。
         armed = false;

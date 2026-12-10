@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { computed, effectScope, ref } from 'vue';
 import {
     MAX_VIRTUAL_CANVAS_HEIGHT,
     computeColWidth,
     computeGridCols,
     computeGridRowMetrics,
+    computeRowViewportRatio,
     computeScaleAnchorRow,
     computeScrollScale,
     computeScrollTargetForRow,
@@ -13,7 +15,9 @@ import {
     rowTopOf,
     stepGridIndex,
     visibleRowRange,
+    type GridLayoutSnapshot,
 } from '@/utils/virtualGrid';
+import { useVirtualGridCursor, type VirtualGridHostHandle } from '@/hooks/useVirtualGridCursor';
 import { clearThumbPrefetch, markThumbReady, mountThumbImg, prefetchPayloadThumbs } from '@/utils/thumbPipeline';
 
 test('computeGridCols：固定列数、自适应列数与 maxCols 上限', () => {
@@ -175,6 +179,153 @@ test('computeScrollTargetForRow：edgeAlign、吸顶避让 topInset 与居中对
 
     // center 对齐：第 10 行中心 = 18 + 10*112 + 50 = 1188；可用视口中心 = 6 + (500-12)/2 = 250 -> 938
     assert.equal(computeScrollTargetForRow(10, { ...base, align: 'center' }), 938);
+
+    // ratio 对齐：先从当前视口反算行比例，再在缩放后恢复同比例；且 edgeAlign 不应覆盖 ratio
+    const rCenter = computeRowViewportRatio(10, { ...base, scrollTop: 938 });
+    assert.equal(rCenter, 0.5);
+    assert.equal(
+        computeScrollTargetForRow(10, { ...base, scrollTop: 200, align: 'ratio', anchorRatio: rCenter!, edgeAlign: true }),
+        938,
+    );
+    // 首行在 ratio 对齐下仍遵循 anchorRatio（被 0 钳制），不被 edgeAlign 强制跳变
+    assert.equal(
+        computeScrollTargetForRow(0, { ...base, align: 'ratio', anchorRatio: 0.25, edgeAlign: true }),
+        0,
+    );
+    // 严格在视口外返回 null
+    assert.equal(computeRowViewportRatio(0, { ...base, scrollTop: 400 }), null);
+    assert.equal(computeRowViewportRatio(19, { ...base, scrollTop: 0 }), null);
+});
+
+test('useVirtualGridCursor：窗口缩小再放大往返后光标保持原视口相对位置', () => {
+    const items = computed(() => Array.from({ length: 120 }, (_, i) => ({ id: `k-${i}` })));
+    let layout = {
+        scrollTop: 0,
+        viewportHeight: 600,
+        contentWidth: 1200,
+        cols: 6,
+        rowHeight: 150,
+        gapY: 12,
+        totalRows: 20,
+        scrollMargin: 18,
+        topInset: 6,
+        bottomInset: 6,
+    };
+    const makeSnapshot = (s = layout): GridLayoutSnapshot => {
+        const m = computeGridRowMetrics(120, s.cols, s.rowHeight, s.gapY);
+        return {
+            ...s,
+            totalRows: m.totalRows,
+            maxScrollTop: Math.max(0, s.scrollMargin + m.totalHeight + s.bottomInset - s.viewportHeight),
+        };
+    };
+
+    const gridHandle: VirtualGridHostHandle = {
+        scrollToIndex(index, opts) {
+            const clamped = Math.max(0, Math.min(119, index));
+            const row = Math.floor(clamped / layout.cols);
+            layout.scrollTop = computeScrollTargetForRow(row, {
+                scrollTop: layout.scrollTop,
+                viewportHeight: layout.viewportHeight,
+                rowHeight: layout.rowHeight,
+                gapY: layout.gapY,
+                totalRows: layout.totalRows,
+                scrollMargin: layout.scrollMargin,
+                topInset: layout.topInset,
+                bottomInset: layout.bottomInset,
+                align: opts?.align ?? 'nearest',
+                anchorRatio: opts?.anchorRatio,
+                edgeAlign: opts?.edgeAlign ?? false,
+            });
+        },
+        scrollTo(y) {
+            const snap = makeSnapshot();
+            layout.scrollTop = Math.max(0, Math.min(snap.maxScrollTop, y));
+        },
+        getScrollTop: () => layout.scrollTop,
+        getMaxScrollTop: () => makeSnapshot().maxScrollTop,
+        getCols: () => layout.cols,
+        getHostEl: () => null,
+        getFirstVisibleIndex: () => 0,
+    };
+
+    const scope = effectScope();
+    const cursor = scope.run(() =>
+        useVirtualGridCursor({
+            fileList: items,
+            keyOf: (it) => it.id,
+            gridRef: ref<VirtualGridHostHandle | null>(gridHandle),
+            isPreviewOpen: () => false,
+            onConfirm: () => {},
+            onPreview: () => {},
+        }),
+    )!;
+
+    try {
+        // 聚焦第 10 行（索引 60），把滚动位置放到让第 10 行位于视口约 40% 处
+        cursor.focusCursorByIndex(60, { scroll: false });
+        // row 10: rowTop = 18 + 10*162 = 1638, center = 1713
+        // usable = 588, viewTop = 1713 - 0.4*588 = 1477.8 -> scrollTop = 1471.8
+        layout.scrollTop = 1471.8;
+        const initialRatio = computeRowViewportRatio(10, layout);
+        assert.ok(initialRatio !== null && Math.abs(initialRatio - 0.4) < 1e-6);
+
+        // 1) 缩小窗口（FileFinder 场景：列数不变，rowHeight 缩小、视口变矮），并经历一次极端高度触顶/触底
+        const prev1 = makeSnapshot();
+        layout = { ...layout, viewportHeight: 320, contentWidth: 720, rowHeight: 90 };
+        cursor.onGridLayoutChange({ prev: prev1, current: makeSnapshot() });
+        const ratioAfterShrink = computeRowViewportRatio(10, layout);
+        assert.ok(ratioAfterShrink !== null && Math.abs(ratioAfterShrink - 0.4) < 1e-6);
+
+        // 极端拉高到几乎整表可见，迫使 scrollTop 被 maxScroll (= 152) 钳制
+        const prev2 = makeSnapshot();
+        layout = { ...layout, viewportHeight: 1900, contentWidth: 720, rowHeight: 90 };
+        cursor.onGridLayoutChange({ prev: prev2, current: makeSnapshot() });
+        assert.equal(layout.scrollTop, 152);
+
+        // 再拉高到整表全可见，迫使 scrollTop 被 0 钳制
+        const prev2b = makeSnapshot();
+        layout = { ...layout, viewportHeight: 2200, contentWidth: 720, rowHeight: 90 };
+        cursor.onGridLayoutChange({ prev: prev2b, current: makeSnapshot() });
+        assert.equal(layout.scrollTop, 0);
+
+        // 2) 恢复原窗口尺寸：即使经历过 maxScroll 与 0 双重钳制，仍应精确还原回最初的 scrollTop = 1471.8 与 40% 相对位置
+        const prev3 = makeSnapshot();
+        layout = { ...layout, viewportHeight: 600, contentWidth: 1200, rowHeight: 150 };
+        cursor.onGridLayoutChange({ prev: prev3, current: makeSnapshot() });
+        assert.ok(Math.abs(layout.scrollTop - 1471.8) < 1e-6);
+        const restoredRatio = computeRowViewportRatio(10, layout);
+        assert.ok(restoredRatio !== null && Math.abs(restoredRatio - 0.4) < 1e-6);
+
+        // 3) 用户主动移动光标后再缩放：从新光标的当前视口位置重新采样
+        cursor.focusCursorByIndex(12, { scroll: true }); // row 2 -> 滚到顶部附近
+        const posAfterMove = layout.scrollTop;
+        const expectedNewRatio = computeRowViewportRatio(2, layout);
+        assert.ok(expectedNewRatio !== null);
+        const prev4 = makeSnapshot();
+        layout = { ...layout, viewportHeight: 500, contentWidth: 960, rowHeight: 120 };
+        cursor.onGridLayoutChange({ prev: prev4, current: makeSnapshot() });
+        const ratioFromNewCursor = computeRowViewportRatio(2, layout);
+        assert.ok(
+            ratioFromNewCursor !== null
+                && (layout.scrollTop === 0 || Math.abs(ratioFromNewCursor - expectedNewRatio!) < 1e-6),
+        );
+        assert.notEqual(posAfterMove, 1471.8);
+
+        // 4) 若外部程序化 scrollTo(0) 把已聚焦光标滚出视口，再缩放应失效旧锚点并退回 nearest
+        cursor.focusCursorByIndex(90, { scroll: true }); // row 15
+        const prev5 = makeSnapshot();
+        layout = { ...layout, viewportHeight: 400, rowHeight: 100 };
+        cursor.onGridLayoutChange({ prev: prev5, current: makeSnapshot() });
+        gridHandle.scrollTo?.(0); // 光标第 15 行已掉出视口下方
+        const prev6 = makeSnapshot();
+        layout = { ...layout, viewportHeight: 600, rowHeight: 150 };
+        cursor.onGridLayoutChange({ prev: prev6, current: makeSnapshot() });
+        const broughtBack = computeRowViewportRatio(15, layout);
+        assert.ok(broughtBack !== null);
+    } finally {
+        scope.stop();
+    }
 });
 
 test('computeScrollScale 与物理/逻辑坐标双向换算：1:1 零开销与 20 万行超限压缩', () => {

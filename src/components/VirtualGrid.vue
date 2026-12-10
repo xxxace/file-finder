@@ -92,6 +92,9 @@ import {
     physicalToLogicalScrollTop,
     rowTopOf,
     visibleRowRange,
+    type GridLayoutChangePayload,
+    type GridLayoutSnapshot,
+    type ScrollAlign,
     type VirtualRangePayload,
 } from '@/utils/virtualGrid';
 
@@ -160,8 +163,9 @@ const emit = defineEmits<{
      * 滚动宿主的**尺寸**变了：窗口缩放 / 侧栏折叠 / 筛选栏展开。
      * 它不产生"数据变了"或"滚动变了"的事件，却会让卡片相对视口整体位移
      * （列数重排、行高按比例缩放、光标行被回收）⇒ 上层在这里把光标带回视口。
+     * 附带缩放前后的几何快照，供上层计算视口比例锚点（`measureNow` 会先覆盖旧值）。
      */
-    'layout-change': [];
+    'layout-change': [payload?: GridLayoutChangePayload];
 }>();
 
 defineSlots<{
@@ -830,23 +834,66 @@ function onInnerScrollEnd() {
     handleHostScrollEnd();
 }
 
+let pendingPrevLayout: GridLayoutSnapshot | null = null;
+let layoutChangeQueued = false;
+
+function captureLayoutSnapshot(): GridLayoutSnapshot {
+    const tailPad = props.externalScrollHost ? 0 : props.paddingBottom;
+    const margin = effectiveScrollMargin.value;
+    const vh = viewportHeight.value;
+    const m = metrics.value;
+    const snapScrollTop = scrollRaf !== 0 ? readLogicalScrollTop(scrollHost.value) : scrollTop.value;
+    return {
+        scrollTop: snapScrollTop,
+        viewportHeight: vh,
+        contentWidth: contentWidth.value,
+        cols: m.cols,
+        rowHeight: m.rowHeight,
+        gapY: m.gapY,
+        totalRows: m.totalRows,
+        scrollMargin: margin,
+        topInset: props.topInset,
+        bottomInset: props.bottomInset,
+        maxScrollTop: Math.max(0, margin + m.totalHeight + tailPad - vh),
+    };
+}
+
 /**
  * 滚动宿主尺寸变化（窗口缩放 / 侧栏折叠）→ `layout-change`。
  *
  * ⚠️ 判据是"**量到的尺寸变了**"，不是"几何签名变了"：密度切档、数据变化同样会改列数与行高，
  * 但那是内容变化，不该把视线拽回光标。只有宿主自己被重新测量过才说明视口变了。
- * ⚠️ 事件放 `nextTick`：新列数 / 行高要等这一帧 patch 完才落到 DOM，
- * 那时的 `clientHeight` 与行顶才是真值，上层据此复位才不会算错位置。
+ * ⚠️ 必须先在 `measureNow` 覆盖旧尺寸**之前**截取 `pendingPrevLayout`，再把事件放到 `nextTick`：
+ * 新列数 / 行高与画布总高要等这一帧 patch 完才落到 DOM，那时写 `scrollTop` 才不会被旧 `scrollHeight` 钳住。
  */
 function handleHostResize(entries?: ResizeObserverEntry[]) {
     const prevWidth = contentWidth.value;
     const prevHeight = viewportHeight.value;
+    if (!pendingPrevLayout && prevWidth > 0 && prevHeight > 0) {
+        pendingPrevLayout = captureLayoutSnapshot();
+    }
     measureNow(entries);
     const hostResized = contentWidth.value !== prevWidth || viewportHeight.value !== prevHeight;
     // 不 forceEmit：尺寸变化时窗口若真变了，emitKey 自然会变；
     // 强制发只会在重复 RO 回调里白叫一次父组件。
     updateRenderWindowAndNotify(false);
-    if (hostResized) void nextTick(() => emit('layout-change'));
+    if (hostResized) {
+        if (!layoutChangeQueued) {
+            layoutChangeQueued = true;
+            void nextTick(() => {
+                layoutChangeQueued = false;
+                const prev = pendingPrevLayout;
+                pendingPrevLayout = null;
+                if (!scrollHost.value || viewportHeight.value <= 0 || contentWidth.value <= 0) return;
+                emit('layout-change', {
+                    prev,
+                    current: captureLayoutSnapshot(),
+                });
+            });
+        }
+    } else if (!layoutChangeQueued) {
+        pendingPrevLayout = null;
+    }
 }
 
 let boundExternalHost: HTMLElement | null = null;
@@ -855,6 +902,7 @@ function bindObservers() {
     // 它的闭包捕获的是**旧宿主**，到点会用旧 scrollTop 覆盖新状态。
     clearIdleTimer();
     pendingSelfWrite = null;
+    pendingPrevLayout = null;
     ro?.disconnect();
     ro = new ResizeObserver((entries) => handleHostResize(entries));
     if (innerHostRef.value) ro.observe(innerHostRef.value);
@@ -919,6 +967,7 @@ onBeforeUnmount(() => {
     clearScrollingClass();
     cancelScrollRaf();
     cancelSmoothScroll();
+    pendingPrevLayout = null;
     ro?.disconnect();
     ro = null;
     if (boundExternalHost) {
@@ -1099,7 +1148,7 @@ function startSmoothScroll(host: HTMLElement, physicalTarget: number, logicalTar
 
 function scrollToRow(
     rowIndex: number,
-    opts?: { align?: 'nearest' | 'center' | 'start' | 'end'; smooth?: boolean; edgeAlign?: boolean },
+    opts?: { align?: ScrollAlign; anchorRatio?: number; smooth?: boolean; edgeAlign?: boolean },
 ) {
     const host = scrollHost.value;
     if (!host) return;
@@ -1116,6 +1165,7 @@ function scrollToRow(
         topInset: props.topInset,
         bottomInset: props.bottomInset,
         align: opts?.align ?? 'nearest',
+        anchorRatio: opts?.anchorRatio,
         edgeAlign: opts?.edgeAlign ?? false,
     });
     if (Math.abs(target - currentLogical) < 0.5) return;
@@ -1182,7 +1232,7 @@ function scrollToRow(
 
 function scrollToIndex(
     index: number,
-    opts?: { align?: 'nearest' | 'center' | 'start' | 'end'; smooth?: boolean; edgeAlign?: boolean },
+    opts?: { align?: ScrollAlign; anchorRatio?: number; smooth?: boolean; edgeAlign?: boolean },
 ) {
     if (index < 0 || effectiveCount.value <= 0) return;
     const clamped = Math.min(effectiveCount.value - 1, index);
