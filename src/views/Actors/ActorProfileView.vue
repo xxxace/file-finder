@@ -2455,7 +2455,8 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     bottom: 6px;
     height: 18px;
     line-height: 18px;
-    padding: 0 6px;
+    /* ⚠️ 上内边距 2px：与片库角标同款——顶部内高光占了视觉空间，文字需下让 2px 才回正。 */
+    padding: 2px 6px 0;
     border-radius: calc(18px * 0.42);
     background: var(--ff-badge-bg);
     backdrop-filter: var(--ff-badge-blur);
