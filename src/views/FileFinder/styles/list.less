@@ -185,8 +185,9 @@
                拿不到时 height 与这条 border-radius 会一起失效 —— 这是上一条 `height`
                就有的既有前提，不是这里新增的耦合。 */
             border-radius: calc(var(--item-badge-h) * 0.42);
-            /* 轻量磨砂玻璃（值见 tokens 的 `--ff-badge-*`）：
-               6px 半径采样面积约为原 12.5px 的 1/4，兼顾通透质感与滚动性能。 */
+            /* 角标遮罩（值见 tokens 的 `--ff-badge-*`）。
+               ⚠️ 不要恢复 `backdrop-filter`：代价不在采样半径（当年把 12.5px 降到 6px
+               仍然卡），而在它**每帧都要重采样背后像素**，会把滚动锁在主线程整屏重绘。 */
             background: var(--ff-badge-bg);
             backdrop-filter: var(--ff-badge-blur);
             box-shadow: var(--ff-badge-shadow);

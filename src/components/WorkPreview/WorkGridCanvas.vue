@@ -820,7 +820,8 @@ defineExpose({
     opacity: 0.6;
 }
 
-/* 轻量磨砂玻璃（值见 tokens 的 `--ff-badge-*`），6px 半径兼顾透底质感与滚动性能。 */
+/* 角标遮罩（值见 tokens 的 `--ff-badge-*`）。⚠️ 不要恢复 `backdrop-filter`：它每帧
+   重采样背后封面，会把滚动从合成器位移打回主线程整屏重绘。 */
 .wgc-date-badge {
     position: absolute;
     left: 6px;
