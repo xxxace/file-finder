@@ -744,6 +744,10 @@ defineExpose({
     aspect-ratio: var(--ff-cover-ratio);
     padding: 0;
     border: 0;
+    /* ⚠️ 必须显式声明：这是 `<button>`，按钮**不继承**父级 font-family，会退回浏览器
+       默认的 Arial 系。角标里的 500 字重在全站字体（Geist / MiSans）上有字面，在默认
+       字体上没有 ⇒ 回退或合成，比文件视图的角标明显细一档。 */
+    font-family: var(--ff-font);
     border-radius: var(--ff-r-ctl);
     overflow: hidden;
     contain: layout style paint;
