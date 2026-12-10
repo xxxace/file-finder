@@ -957,7 +957,14 @@ watch(
         props.dataVersion,
     ] as const,
     () => {
-        updateRenderWindowAndNotify(isFastScrolling.value, true);
+        /**
+         * ⚠️ 先从 DOM 重建镜像，再算窗口 —— 不能直接用内部 `scrollTop`。
+         * 内容骤然变短时浏览器把 `host.scrollTop` 钳到新 max 且不派发 scroll 事件
+         * ⇒ 内部值仍是上一屏的深位置 ⇒ `renderEndRow` 被钳到 0、`renderStartRow` 巨大 ⇒
+         * 空窗口（整片空白，而面包屑角标照旧显示条目数，它读数组长度）。
+         * 读 `scrollTop` 强制的那次 layout 正是想拿的：钳制发生在 layout 里。
+         */
+        syncScrollNow(isFastScrolling.value, true);
     },
     { flush: 'post' },
 );
@@ -1168,7 +1175,14 @@ function scrollToRow(
         anchorRatio: opts?.anchorRatio,
         edgeAlign: opts?.edgeAlign ?? false,
     });
-    if (Math.abs(target - currentLogical) < 0.5) return;
+    if (Math.abs(target - currentLogical) < 0.5) {
+        // 不用滚，但镜像可能落后于 DOM（钳制不派发事件）。定位路径只有这一处收尾，
+        // 带着脏值 return 渲染窗口就会按旧位置算成空。
+        if (Math.abs(host.scrollTop - physicalScrollTop.value) >= 0.5) {
+            applySyncedScroll(host.scrollTop, currentLogical, false);
+        }
+        return;
+    }
 
     // 预挂载（smooth 滚动专用）：目标可视行若已被当前窗口覆盖（正常边缘按 1 下都在 overscan 内），
     // 动画前不动 renderWindow，让平滑帧内保持 0 DOM/Vue 变更；只有快连击冲出当前挂载区时才扩窗，并同步渐进裁剪另一端。
