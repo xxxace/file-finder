@@ -5,6 +5,7 @@
         :style="hostStyle"
         v-bind="$attrs"
         @scroll.passive="onInnerScroll"
+        @scrollend.passive="onInnerScrollEnd"
     >
         <div v-if="$slots.header" ref="headerRef" class="vg-header">
             <slot name="header" />
@@ -20,45 +21,48 @@
             class="vg-canvas"
             :class="[gridClass, { 'is-fast-bg': isFastScrolling && !isFullyMounted }]"
             :style="{
-                height: `${metrics.totalHeight}px`,
+                height: `${scrollScale.canvasHeight}px`,
                 '--vg-cols': metrics.cols,
                 '--vg-row-h': `${metrics.rowHeight}px`,
                 '--vg-stride': `${metrics.rowStride}px`,
                 '--vg-gap-x': `${gapX}px`,
             }"
         >
-            <div
-                v-for="row in renderedRows"
-                :key="row.rowIndex"
-                v-memo="[row, colWidth]"
-                class="vg-row"
-                :style="{
-                    top: `${row.rowTop}px`,
-                    height: `${metrics.rowHeight}px`,
-                    gridTemplateColumns: `repeat(${metrics.cols}, minmax(0, 1fr))`,
-                    columnGap: `${gapX}px`,
-                }"
-            >
-                <template v-for="cell in row.cells" :key="cell.key">
-                    <slot
-                        v-if="cell.item !== undefined"
-                        name="item"
-                        :item="cell.item"
-                        :index="cell.index"
-                        :row-index="row.rowIndex"
-                        :col-index="cell.colIndex"
-                        :col-width="colWidth"
-                        :lightweight="row.lightweight"
-                    />
-                    <slot
-                        v-else
-                        name="skeleton"
-                        :index="cell.index"
-                        :row-index="row.rowIndex"
-                        :col-index="cell.colIndex"
-                        :col-width="colWidth"
-                    />
-                </template>
+            <div ref="stageRef" class="vg-rows-stage" :style="stageStyle">
+                <div
+                    v-for="slot in renderedSlots"
+                    :key="slot.slotKey"
+                    v-memo="[slot, colWidth, slotVersion]"
+                    v-show="slot.rowIndex >= 0"
+                    class="vg-row"
+                    :style="slot.rowIndex >= 0 ? {
+                        top: `${slot.rowTop}px`,
+                        height: `${metrics.rowHeight}px`,
+                        gridTemplateColumns: `repeat(${metrics.cols}, minmax(0, 1fr))`,
+                        columnGap: `${gapX}px`,
+                    } : undefined"
+                >
+                    <template v-for="cell in slot.cells" :key="cell.key">
+                        <slot
+                            v-if="cell.item !== undefined"
+                            name="item"
+                            :item="cell.item"
+                            :index="cell.index"
+                            :row-index="slot.rowIndex"
+                            :col-index="cell.colIndex"
+                            :col-width="colWidth"
+                            :lightweight="slot.lightweight"
+                        />
+                        <slot
+                            v-else
+                            name="skeleton"
+                            :index="cell.index"
+                            :row-index="slot.rowIndex"
+                            :col-index="cell.colIndex"
+                            :col-width="colWidth"
+                        />
+                    </template>
+                </div>
             </div>
         </div>
 
@@ -81,7 +85,11 @@ import {
     computeColWidth,
     computeGridCols,
     computeGridRowMetrics,
+    computeScaleAnchorRow,
+    computeScrollScale,
     computeScrollTargetForRow,
+    logicalToPhysicalScrollTop,
+    physicalToLogicalScrollTop,
     rowTopOf,
     visibleRowRange,
     type VirtualRangePayload,
@@ -114,6 +122,8 @@ const props = withDefaults(defineProps<{
     hostClass?: string | Record<string, boolean> | Array<string | Record<string, boolean>>;
     gridClass?: string;
     dataVersion?: number | string;
+    /** 仅驱动行级 v-memo 重算（用于父组件交互状态变化如 editing/picking，不触发 visible-range 与滚动刷新） */
+    slotVersion?: number | string;
     fastScrollThreshold?: number;
     scrollIdleMs?: number;
     /** 极速拖拽时对新进入视口的已加载行传入 `lightweight=true`（保字延图），减速/停顿后无缝补全图片与按钮 */
@@ -137,8 +147,8 @@ const props = withDefaults(defineProps<{
     topInset: 6,
     bottomInset: 6,
     externalScrollHost: null,
-    fastScrollThreshold: 2200,
-    scrollIdleMs: 60,
+    fastScrollThreshold: 5200,
+    scrollIdleMs: 90,
     deferFastItems: true,
     snapRows: false,
 });
@@ -165,6 +175,7 @@ defineSlots<{
 const innerHostRef = ref<HTMLElement | null>(null);
 const headerRef = ref<HTMLElement | null>(null);
 const canvasRef = ref<HTMLElement | null>(null);
+const stageRef = ref<HTMLElement | null>(null);
 const emptyMeasureRef = ref<HTMLElement | null>(null);
 
 const scrollHost = computed<HTMLElement | null>(() => props.externalScrollHost ?? innerHostRef.value);
@@ -200,7 +211,9 @@ const contentWidth = ref(0);
 const viewportHeight = ref(0);
 const headerHeight = ref(0);
 const scrollTop = ref(0);
+const physicalScrollTop = ref(0);
 const isFastScrolling = ref(false);
+const scaleAnchorRow = ref(0);
 
 const effectiveCount = computed(() => {
     if (props.totalCount !== undefined) return Math.max(0, Math.floor(props.totalCount));
@@ -237,6 +250,21 @@ const effectiveScrollMargin = computed(() => {
         return props.scrollMargin + headerHeight.value;
     }
     return props.paddingTop + headerHeight.value;
+});
+
+const scrollScale = computed(() =>
+    computeScrollScale(metrics.value.totalHeight, viewportHeight.value),
+);
+
+const stageStyle = computed<CSSProperties | undefined>(() => {
+    const scale = scrollScale.value;
+    if (!scale.isScaled) return undefined;
+    const margin = effectiveScrollMargin.value;
+    const physLocal = Math.max(0, physicalScrollTop.value - margin);
+    const logLocal = Math.max(0, scrollTop.value - margin);
+    const anchorTop = rowTopOf(scaleAnchorRow.value, metrics.value.rowStride);
+    const shiftY = physLocal - (logLocal - anchorTop);
+    return { transform: `translate3d(0, ${shiftY}px, 0)` };
 });
 
 interface RenderWindowState {
@@ -297,7 +325,8 @@ function updateRenderWindowAndNotify(fast: boolean, forceEmit = false) {
 
     let nextStart = r.renderStartRow;
     let nextEnd = r.renderEndRow;
-    // 滞后卸载：只要旧行仍在 retain 缓冲内且结构未变，仅向外扩张、不立即销毁，避免反复拖拽抖动重建 DOM
+    // 滞后卸载：保留 retain 缓冲防来回抖动，且滑出 retain 后按 minKeep/maxKeep 逐行渐进回收，
+    // 绝不跳崖一次性卸载 (retain - overscan + 1) 行（否则每按 ~10 下出现一次周期性卡顿/GC 抖动）。
     if (
         cur.cols === cols
         && cur.count === count
@@ -307,11 +336,11 @@ function updateRenderWindowAndNotify(fast: boolean, forceEmit = false) {
     ) {
         const minKeep = Math.max(0, r.startRow - retain);
         const maxKeep = Math.min(totalRows - 1, (r.endRow >= r.startRow ? r.endRow : r.renderEndRow) + retain);
-        if (cur.renderStartRow >= minKeep && cur.renderStartRow < nextStart) {
-            nextStart = cur.renderStartRow;
+        if (cur.renderStartRow < nextStart) {
+            nextStart = cur.renderStartRow >= minKeep ? cur.renderStartRow : Math.min(nextStart, minKeep);
         }
-        if (cur.renderEndRow <= maxKeep && cur.renderEndRow > nextEnd) {
-            nextEnd = cur.renderEndRow;
+        if (cur.renderEndRow > nextEnd) {
+            nextEnd = cur.renderEndRow <= maxKeep ? cur.renderEndRow : Math.max(nextEnd, maxKeep);
         }
     }
 
@@ -321,6 +350,19 @@ function updateRenderWindowAndNotify(fast: boolean, forceEmit = false) {
         || cur.cols !== cols
         || cur.count !== count
     ) {
+        if (scrollScale.value.isScaled) {
+            const nextAnchor = computeScaleAnchorRow(
+                nextStart,
+                metrics.value.rowStride,
+                scaleAnchorRow.value,
+                true,
+            );
+            if (nextAnchor !== scaleAnchorRow.value) {
+                scaleAnchorRow.value = nextAnchor;
+            }
+        } else if (scaleAnchorRow.value !== 0) {
+            scaleAnchorRow.value = 0;
+        }
         renderWindow.value = {
             renderStartRow: nextStart,
             renderEndRow: nextEnd,
@@ -329,7 +371,7 @@ function updateRenderWindowAndNotify(fast: boolean, forceEmit = false) {
         };
     }
 
-    const emitKey = `${r.startRow}:${r.endRow}:${r.renderStartRow}:${r.renderEndRow}:${r.startIndex}:${r.endIndex}:${cols}:${fast ? 1 : 0}:${props.dataVersion ?? ''}`;
+    const emitKey = `${r.startRow}:${r.endRow}:${r.renderStartRow}:${r.renderEndRow}:${nextStart}:${nextEnd}:${r.startIndex}:${r.endIndex}:${cols}:${fast ? 1 : 0}:${props.dataVersion ?? ''}`;
     if (forceEmit || emitKey !== lastEmittedKey) {
         lastEmittedKey = emitKey;
         emit('visible-range', {
@@ -359,73 +401,133 @@ interface RenderedCell<U> {
     item: U | undefined;
 }
 
-interface RenderedRow<U> {
+interface PooledRowSlot<U> {
+    slotKey: number;
     rowIndex: number;
     rowTop: number;
     lightweight: boolean;
     cells: RenderedCell<U>[];
 }
 
+const EMPTY_CELLS: RenderedCell<never>[] = [];
+const parkedSlots: PooledRowSlot<never>[] = [];
+function getParkedSlot(slotKey: number): PooledRowSlot<T> {
+    let parked = parkedSlots[slotKey];
+    if (!parked) {
+        parked = {
+            slotKey,
+            rowIndex: -1,
+            rowTop: 0,
+            lightweight: false,
+            cells: EMPTY_CELLS,
+        };
+        parkedSlots[slotKey] = parked;
+    }
+    return parked as PooledRowSlot<T>;
+}
+
 let rowCacheCols = 0;
 let rowCacheStride = 0;
-let rowCacheCount = 0;
-let rowCache = new Map<number, RenderedRow<T>>();
+let rowCacheAnchor = 0;
+let rowPoolSize = 0;
+let prevSlots: PooledRowSlot<T>[] = [];
 
-const renderedRows = computed<RenderedRow<T>[]>(() => {
+/**
+ * 固定行槽位池（Zero DOM-Churn）：
+ * - 稳态滚动时槽位总数与配列顺序恒定，Vue 不做任何 `createElement / removeChild / insertBefore`；
+ * - 对仍在窗口内的槽位，先原地比对 `item / key` 引用再决定是否新建，命中率 >90% 且零多余堆分配。
+ */
+const renderedSlots = computed<PooledRowSlot<T>[]>(() => {
     void props.dataVersion;
     const w = renderWindow.value;
-    if (w.renderEndRow < w.renderStartRow || w.count <= 0) {
-        rowCache.clear();
+    const totalRows = metrics.value.totalRows;
+    if (w.renderEndRow < w.renderStartRow || w.count <= 0 || totalRows <= 0) {
+        rowPoolSize = 0;
+        prevSlots = [];
         return [];
     }
+
     const cols = w.cols;
     const stride = metrics.value.rowStride;
     const count = w.count;
-    if (rowCacheCols !== cols || rowCacheStride !== stride || rowCacheCount !== count) {
-        rowCache.clear();
+    const anchorRow = scrollScale.value.isScaled ? scaleAnchorRow.value : 0;
+    const anchorTop = rowTopOf(anchorRow, stride);
+    if (rowCacheCols !== cols || rowCacheStride !== stride || rowCacheAnchor !== anchorRow) {
+        prevSlots = [];
+        rowPoolSize = 0;
         rowCacheCols = cols;
         rowCacheStride = stride;
-        rowCacheCount = count;
+        rowCacheAnchor = anchorRow;
+    }
+
+    const activeSpan = w.renderEndRow - w.renderStartRow + 1;
+    const vh = viewportHeight.value || 900;
+    const viewportRows = Math.max(1, Math.ceil(vh / Math.max(1, stride)));
+    const desiredBase = Math.min(totalRows, Math.max(8, viewportRows + scaledRetainRows.value * 2 + 2));
+    const nextPoolSize = Math.min(
+        totalRows,
+        Math.max(activeSpan, desiredBase, Math.min(totalRows, rowPoolSize)),
+    );
+    rowPoolSize = nextPoolSize;
+
+    const out: PooledRowSlot<T>[] = new Array(nextPoolSize);
+    for (let s = 0; s < nextPoolSize; s++) {
+        out[s] = getParkedSlot(s);
     }
 
     const fastNow = isFastScrolling.value && props.deferFastItems;
-    const nextCache = new Map<number, RenderedRow<T>>();
-    const out: RenderedRow<T>[] = [];
     for (let rowIndex = w.renderStartRow; rowIndex <= w.renderEndRow; rowIndex++) {
+        const s = rowIndex % nextPoolSize;
         const base = rowIndex * cols;
-        const cached = rowCache.get(rowIndex);
+        const expectedCells = Math.min(cols, count - base);
+        if (expectedCells <= 0) continue;
+
+        const prev = prevSlots[s];
+        const sameRowPrev = prev && prev.rowIndex === rowIndex ? prev : undefined;
         // 已挂载完整卡片的行在极速滚动期间保持原样（不降级不闪烁），仅新进入的行先出保字延图轻壳
-        const lightweight = cached ? (cached.lightweight && fastNow) : fastNow;
-        let sameAsCached = Boolean(cached && cached.lightweight === lightweight);
-        const cells: RenderedCell<T>[] = [];
-        for (let colIndex = 0; colIndex < cols; colIndex++) {
-            const index = base + colIndex;
-            if (index >= count) break;
-            const item = readItemAt(index);
-            const key = keyForCell(item, index);
-            if (sameAsCached) {
-                const prevCell = cached!.cells[colIndex];
-                if (!prevCell || prevCell.item !== item || prevCell.key !== key) {
-                    sameAsCached = false;
+        const lightweight = sameRowPrev ? (sameRowPrev.lightweight && fastNow) : fastNow;
+        const rowTop = rowTopOf(rowIndex, stride) - anchorTop;
+
+        let reused = Boolean(
+            sameRowPrev
+            && sameRowPrev.rowTop === rowTop
+            && sameRowPrev.lightweight === lightweight
+            && sameRowPrev.cells.length === expectedCells,
+        );
+        if (reused) {
+            for (let colIndex = 0; colIndex < expectedCells; colIndex++) {
+                const index = base + colIndex;
+                const item = readItemAt(index);
+                const key = keyForCell(item, index);
+                const prevCell = sameRowPrev!.cells[colIndex]!;
+                if (prevCell.item !== item || prevCell.key !== key) {
+                    reused = false;
+                    break;
                 }
             }
-            cells.push({ index, colIndex, key, item });
         }
-        if (sameAsCached && cached && cached.cells.length === cells.length) {
-            nextCache.set(rowIndex, cached);
-            out.push(cached);
-        } else if (cells.length > 0) {
-            const rowObj: RenderedRow<T> = {
+
+        if (reused) {
+            out[s] = sameRowPrev!;
+        } else {
+            const cells: RenderedCell<T>[] = new Array(expectedCells);
+            for (let colIndex = 0; colIndex < expectedCells; colIndex++) {
+                const index = base + colIndex;
+                const item = readItemAt(index);
+                const key = keyForCell(item, index);
+                cells[colIndex] = { index, colIndex, key, item };
+            }
+            out[s] = {
+                slotKey: s,
                 rowIndex,
-                rowTop: rowTopOf(rowIndex, stride),
+                rowTop,
                 lightweight,
                 cells,
             };
-            nextCache.set(rowIndex, rowObj);
-            out.push(rowObj);
         }
     }
-    rowCache = nextCache;
+
+    prevSlots = out;
     return out;
 });
 
@@ -436,7 +538,8 @@ let idleTimer: ReturnType<typeof setTimeout> | null = null;
 /** 只由 `window.setTimeout` 赋值（返回 number）；写成 `ReturnType<typeof setTimeout>`
  *  在装了 @types/node 的工程里会解析成 `Timeout`，与 number 互不兼容。 */
 let scrollingClassTimer: number | null = null;
-let expectedScrollTop: number | null = null;
+const SUPPORTS_SCROLLEND = typeof window !== 'undefined' && 'onscrollend' in window;
+let pendingSelfWrite: { targetPhysical: number; maxPhysical: number; writtenAt: number } | null = null;
 let lastSampleTop = 0;
 let lastSampleTime = 0;
 let emaVelocity = 0;
@@ -459,6 +562,7 @@ function clearScrollingClass() {
         clearTimeout(scrollingClassTimer);
         scrollingClassTimer = null;
     }
+    innerHostRef.value?.classList.remove('is-scrolling');
     scrollHost.value?.classList.remove('is-scrolling');
     boundExternalHost?.classList.remove('is-scrolling');
 }
@@ -470,10 +574,11 @@ function clearScrollingClass() {
  * 现在只做幂等的 class 加，撤 class 统一交给"滚动静默"那条定时器（见 handleHostScroll 的 idleTimer）。
  */
 function markHostScrolling() {
+    const inner = innerHostRef.value;
+    if (inner && !inner.classList.contains('is-scrolling')) inner.classList.add('is-scrolling');
     const host = scrollHost.value;
-    if (!host) return;
-    if (!host.classList.contains('is-scrolling')) host.classList.add('is-scrolling');
-    if (boundExternalHost && !boundExternalHost.classList.contains('is-scrolling')) {
+    if (host && host !== inner && !host.classList.contains('is-scrolling')) host.classList.add('is-scrolling');
+    if (boundExternalHost && boundExternalHost !== host && !boundExternalHost.classList.contains('is-scrolling')) {
         boundExternalHost.classList.add('is-scrolling');
     }
 }
@@ -494,27 +599,74 @@ function cancelScrollRaf() {
     }
 }
 
-function measureNow() {
+function measureNow(entries?: ResizeObserverEntry[]) {
     const host = scrollHost.value;
-    if (host) {
-        viewportHeight.value = host.clientHeight;
-        if (props.externalScrollHost) {
-            const embedded = innerHostRef.value;
-            contentWidth.value = canvasRef.value?.clientWidth
-                || emptyMeasureRef.value?.clientWidth
-                || embedded?.clientWidth
-                || host.clientWidth;
-        } else {
-            const avail = host.clientWidth - props.paddingLeft - props.paddingRight;
-            contentWidth.value = Math.max(0, canvasRef.value?.clientWidth || avail);
+    const embedded = innerHostRef.value;
+    const header = headerRef.value;
+    let nextViewportH = viewportHeight.value;
+    let nextContentW = contentWidth.value;
+    let nextHeaderH = headerHeight.value;
+
+    let gotViewportFromRo = false;
+    let gotWidthFromRo = false;
+    let gotHeaderFromRo = false;
+
+    if (entries && entries.length > 0) {
+        for (const entry of entries) {
+            if (host && entry.target === host) {
+                // ⚠️ 必须读 host.clientHeight（含 paddingTop/Bottom 的滚动视口高），
+                // 不能用 contentRect.height（它会扣掉容器上下内边距，导致视口高度少算 40px）。
+                nextViewportH = host.clientHeight;
+                gotViewportFromRo = true;
+                if (!props.externalScrollHost) {
+                    nextContentW = Math.max(0, entry.contentRect.width);
+                    gotWidthFromRo = true;
+                }
+            } else if (props.externalScrollHost && embedded && entry.target === embedded) {
+                nextContentW = Math.max(0, entry.contentRect.width);
+                gotWidthFromRo = true;
+            }
+            if (header && entry.target === header) {
+                const boxH = entry.borderBoxSize?.[0]?.blockSize;
+                nextHeaderH = Math.round(boxH ?? entry.contentRect.height);
+                gotHeaderFromRo = true;
+            }
         }
     }
-    headerHeight.value = headerRef.value?.offsetHeight ?? 0;
+
+    if (host) {
+        if (!gotViewportFromRo) {
+            nextViewportH = host.clientHeight;
+        }
+        if (!gotWidthFromRo) {
+            if (props.externalScrollHost) {
+                nextContentW = canvasRef.value?.clientWidth
+                    || emptyMeasureRef.value?.clientWidth
+                    || embedded?.clientWidth
+                    || host.clientWidth;
+            } else {
+                const avail = host.clientWidth - props.paddingLeft - props.paddingRight;
+                nextContentW = Math.max(0, canvasRef.value?.clientWidth || avail);
+            }
+        }
+    }
+    if (!gotHeaderFromRo) {
+        nextHeaderH = header?.offsetHeight ?? 0;
+    }
+
+    viewportHeight.value = nextViewportH;
+    contentWidth.value = nextContentW;
+    headerHeight.value = nextHeaderH;
 }
 
-function syncScrollNow(fast = false, forceEmit = false) {
-    const host = scrollHost.value;
-    const top = host?.scrollTop ?? 0;
+function readLogicalScrollTop(host: HTMLElement | null): number {
+    if (!host) return 0;
+    const raw = host.scrollTop;
+    return physicalToLogicalScrollTop(raw, effectiveScrollMargin.value, scrollScale.value);
+}
+
+function applySyncedScroll(raw: number, top: number, fast = false, forceEmit = false) {
+    physicalScrollTop.value = raw;
     scrollTop.value = top;
     isFastScrolling.value = fast;
     if (!fast) emaVelocity = 0;
@@ -523,11 +675,45 @@ function syncScrollNow(fast = false, forceEmit = false) {
     updateRenderWindowAndNotify(fast, forceEmit);
 }
 
-function flushHostScroll() {
+function syncScrollNow(fast = false, forceEmit = false) {
+    const host = scrollHost.value;
+    const raw = host?.scrollTop ?? 0;
+    const top = physicalToLogicalScrollTop(raw, effectiveScrollMargin.value, scrollScale.value);
+    applySyncedScroll(raw, top, fast, forceEmit);
+}
+
+function settleHostScroll() {
+    clearIdleTimer();
+    pendingSelfWrite = null;
+    emaVelocity = 0;
+    clearScrollingClass();
+    const host = scrollHost.value;
+    if (!host) return;
+    const raw = host.scrollTop;
+    const top = physicalToLogicalScrollTop(raw, effectiveScrollMargin.value, scrollScale.value);
+    if (isFastScrolling.value || Math.abs(scrollTop.value - top) >= 0.5 || Math.abs(physicalScrollTop.value - raw) >= 0.5) {
+        physicalScrollTop.value = raw;
+        scrollTop.value = top;
+        isFastScrolling.value = false;
+        updateRenderWindowAndNotify(false, true);
+    }
+}
+
+function armIdleFallbackTimer() {
+    clearIdleTimer();
+    const delay = SUPPORTS_SCROLLEND ? Math.max(props.scrollIdleMs, 140) : props.scrollIdleMs;
+    idleTimer = setTimeout(() => {
+        idleTimer = null;
+        settleHostScroll();
+    }, delay);
+}
+
+function flushHostScroll(emitScroll = true) {
     scrollRaf = 0;
     const host = scrollHost.value;
     if (!host) return;
-    const top = host.scrollTop;
+    const raw = host.scrollTop;
+    const top = physicalToLogicalScrollTop(raw, effectiveScrollMargin.value, scrollScale.value);
     const now = performance.now();
     const dt = now - lastSampleTime;
     const dist = Math.abs(top - lastSampleTop);
@@ -551,15 +737,18 @@ function flushHostScroll() {
         ? false
         : (isFastScrolling.value ? emaVelocity >= exitThreshold : emaVelocity > enterThreshold);
 
+    physicalScrollTop.value = raw;
     scrollTop.value = top;
     isFastScrolling.value = fast;
     updateRenderWindowAndNotify(fast);
+    if (emitScroll) emit('scroll', top);
+    armIdleFallbackTimer();
 }
 
 function handleHostScroll() {
     const host = scrollHost.value;
     if (!host) return;
-    const top = host.scrollTop;
+    const rawTop = host.scrollTop;
 
     if (smoothActive) {
         // 自控动画每帧都会产生 scroll 事件：位移是我们自己写的、窗口已预挂载，直接放过。
@@ -567,26 +756,34 @@ function handleHostScroll() {
         // 动画结束时 startSmoothScroll 会补发一次，父组件拿到的终值不会丢。
         // 一旦 scrollTop 偏离最后一次写入值，说明滚轮 / 拖滚动条 / 其它输入接管了，
         // 立刻撤销动画并落回下面的常规路径，绝不和用户抢方向。
-        if (smoothLastWritten >= 0 && Math.abs(top - smoothLastWritten) > 3) {
+        if (smoothLastWritten >= 0 && Math.abs(rawTop - smoothLastWritten) > 3) {
             cancelSmoothScroll();
         } else {
             return;
         }
     }
 
-    emit('scroll', top);
-
-    if (expectedScrollTop !== null && Math.abs(top - expectedScrollTop) < 2) {
-        expectedScrollTop = null;
-        return;
+    if (pendingSelfWrite !== null) {
+        const sw = pendingSelfWrite;
+        pendingSelfWrite = null;
+        if (
+            performance.now() - sw.writtenAt <= 120
+            && (
+                Math.abs(rawTop - sw.targetPhysical) < 2
+                || (sw.targetPhysical >= sw.maxPhysical - 1 && Math.abs(rawTop - sw.maxPhysical) < 2)
+            )
+        ) {
+            return;
+        }
     }
-    expectedScrollTop = null;
+
+    const logicalTop = physicalToLogicalScrollTop(rawTop, effectiveScrollMargin.value, scrollScale.value);
 
     // 若本次拖拽已跳出当前已挂载窗口，立刻同步补帧（消除等待下一帧 rAF 造成的露黑闪烁）；
-    // 仍在缓冲区内的小幅滑动走非取消式 rAF 合帧，保持零多余重排。
+    // 仍在缓冲区内的小幅滑动走非取消式 rAF 合帧，保持零多余重排与零原始事件定时器分配。
     const curWin = renderWindow.value;
     const rawRange = visibleRowRange(
-        top,
+        logicalTop,
         viewportHeight.value,
         metrics.value.totalRows,
         metrics.value.rowStride,
@@ -600,41 +797,37 @@ function handleHostScroll() {
     // 渲染窗口在首行/末行会被钳到 0 / totalRows-1，贴边后 rawRange 与 renderWindow 取到
     // 同一个行号，`renderEndRow - 1` 这类带偏置的比较必然成立 ⇒ 每个滚动帧都 cancel rAF
     // 并同步 flush，把浏览器的 smooth 滚动拖成掉帧（表现为只有贴顶/贴底翻页时卡、中间顺，
-    // 且长按连发因 expectedScrollTop 短路反而正常）。判据本意只有一条：视口真的越出窗口才补帧。
+    // 且长按连发因 pendingSelfWrite 短路反而正常）。判据本意只有一条：视口真的越出窗口才补帧。
     const escapedMounted = curWin.renderEndRow >= curWin.renderStartRow
         && rawRange.endRow >= rawRange.startRow
         && (rawRange.startRow < curWin.renderStartRow || rawRange.endRow > curWin.renderEndRow);
 
     if (escapedMounted) {
         cancelScrollRaf();
-        flushHostScroll();
+        flushHostScroll(true);
     } else if (!scrollRaf) {
-        scrollRaf = requestAnimationFrame(flushHostScroll);
+        scrollRaf = requestAnimationFrame(() => flushHostScroll(true));
     }
 
     // ⚠️ 改 class 放在最后：`is-scrolling` 挂在祖先上，一改就让整棵子树样式失效，
     // 而上面两条分支都要读几何（flushHostScroll / 下一帧的 rAF）。先写 class 再读几何
     // 就是"写后读"，浏览器被迫当场跑完整布局 —— 每个跨行滚动帧都会中一次。
     markHostScrolling();
+}
 
-    clearIdleTimer();
-    idleTimer = setTimeout(() => {
-        idleTimer = null;
-        emaVelocity = 0;
-        // 滚动静默 ⇒ 一并收掉滚动态 class（原来由 markHostScrolling 每帧重置的独立定时器负责，
-        // 现在合并到这里：每帧只维护 1 个定时器，且撤 class 的时机与"真的停了"严格一致）。
-        clearScrollingClass();
-        if (isFastScrolling.value || Math.abs(scrollTop.value - host.scrollTop) >= 0.5) {
-            scrollTop.value = host.scrollTop;
-            isFastScrolling.value = false;
-            updateRenderWindowAndNotify(false, true);
-        }
-    }, props.scrollIdleMs);
+function handleHostScrollEnd() {
+    if (smoothActive) return;
+    settleHostScroll();
 }
 
 function onInnerScroll() {
     if (props.externalScrollHost) return;
     handleHostScroll();
+}
+
+function onInnerScrollEnd() {
+    if (props.externalScrollHost) return;
+    handleHostScrollEnd();
 }
 
 /**
@@ -645,13 +838,13 @@ function onInnerScroll() {
  * ⚠️ 事件放 `nextTick`：新列数 / 行高要等这一帧 patch 完才落到 DOM，
  * 那时的 `clientHeight` 与行顶才是真值，上层据此复位才不会算错位置。
  */
-function handleHostResize() {
+function handleHostResize(entries?: ResizeObserverEntry[]) {
     const prevWidth = contentWidth.value;
     const prevHeight = viewportHeight.value;
-    measureNow();
+    measureNow(entries);
     const hostResized = contentWidth.value !== prevWidth || viewportHeight.value !== prevHeight;
     // 不 forceEmit：尺寸变化时窗口若真变了，emitKey 自然会变；
-    // 强制发只会在 canvas 高度回灌引发的第二次 RO 回调里再白叫一次父组件。
+    // 强制发只会在重复 RO 回调里白叫一次父组件。
     updateRenderWindowAndNotify(false);
     if (hostResized) void nextTick(() => emit('layout-change'));
 }
@@ -659,23 +852,27 @@ function handleHostResize() {
 let boundExternalHost: HTMLElement | null = null;
 function bindObservers() {
     // 换宿主/重建观察器时先掐掉待执行的 idle 定时器：
-    // 它的闭包捕获的是**旧宿主**，60ms 后到点会用旧 scrollTop 覆盖新状态。
+    // 它的闭包捕获的是**旧宿主**，到点会用旧 scrollTop 覆盖新状态。
     clearIdleTimer();
+    pendingSelfWrite = null;
     ro?.disconnect();
-    ro = new ResizeObserver(handleHostResize);
+    ro = new ResizeObserver((entries) => handleHostResize(entries));
     if (innerHostRef.value) ro.observe(innerHostRef.value);
     if (headerRef.value) ro.observe(headerRef.value);
-    if (canvasRef.value) ro.observe(canvasRef.value);
-    if (props.externalScrollHost) ro.observe(props.externalScrollHost);
+    if (props.externalScrollHost && props.externalScrollHost !== innerHostRef.value) {
+        ro.observe(props.externalScrollHost);
+    }
 
     if (boundExternalHost) {
         boundExternalHost.classList.remove('is-scrolling');
         boundExternalHost.removeEventListener('scroll', handleHostScroll);
+        if (SUPPORTS_SCROLLEND) boundExternalHost.removeEventListener('scrollend', handleHostScrollEnd);
         boundExternalHost = null;
     }
     if (props.externalScrollHost) {
         boundExternalHost = props.externalScrollHost;
         boundExternalHost.addEventListener('scroll', handleHostScroll, { passive: true });
+        if (SUPPORTS_SCROLLEND) boundExternalHost.addEventListener('scrollend', handleHostScrollEnd, { passive: true });
     }
     measureNow();
     syncScrollNow(false, true);
@@ -686,9 +883,18 @@ onMounted(() => {
 });
 
 watch(
-    () => [props.externalScrollHost, effectiveCount.value > 0] as const,
+    () => props.externalScrollHost,
     () => {
         bindObservers();
+    },
+    { flush: 'post' },
+);
+
+watch(
+    () => effectiveCount.value > 0,
+    () => {
+        measureNow();
+        syncScrollNow(false, true);
     },
     { flush: 'post' },
 );
@@ -703,7 +909,7 @@ watch(
         props.dataVersion,
     ] as const,
     () => {
-        updateRenderWindowAndNotify(false, true);
+        updateRenderWindowAndNotify(isFastScrolling.value, true);
     },
     { flush: 'post' },
 );
@@ -717,6 +923,7 @@ onBeforeUnmount(() => {
     ro = null;
     if (boundExternalHost) {
         boundExternalHost.removeEventListener('scroll', handleHostScroll);
+        if (SUPPORTS_SCROLLEND) boundExternalHost.removeEventListener('scrollend', handleHostScrollEnd);
         boundExternalHost = null;
     }
 });
@@ -755,6 +962,18 @@ function cubicBezier(x1: number, y1: number, x2: number, y2: number): (t: number
     return (t: number) => (t <= 0 ? 0 : t >= 1 ? 1 : sampleY(solveT(t)));
 }
 
+const DEFAULT_SMOOTH_EASE = cubicBezier(0.2, 0.72, 0.82, 1);
+
+function getLogicalMaxScroll(): number {
+    const tailPad = props.externalScrollHost ? 0 : props.paddingBottom;
+    return Math.max(0, effectiveScrollMargin.value + metrics.value.totalHeight + tailPad - viewportHeight.value);
+}
+
+function getPhysicalMaxScroll(): number {
+    const tailPad = props.externalScrollHost ? 0 : props.paddingBottom;
+    return Math.max(0, effectiveScrollMargin.value + scrollScale.value.canvasHeight + tailPad - viewportHeight.value);
+}
+
 function cancelSmoothScroll() {
     if (smoothRaf) cancelAnimationFrame(smoothRaf);
     smoothRaf = 0;
@@ -766,28 +985,43 @@ function cancelSmoothScroll() {
 function scrollTo(y: number, opts?: { smooth?: boolean }) {
     const host = scrollHost.value;
     if (!host) return;
-    const target = Math.max(0, y);
+    const logicalTarget = Math.min(getLogicalMaxScroll(), Math.max(0, y));
+    const physicalTarget = Math.min(
+        getPhysicalMaxScroll(),
+        Math.max(0, logicalToPhysicalScrollTop(logicalTarget, effectiveScrollMargin.value, scrollScale.value)),
+    );
     if (opts?.smooth && !prefersReducedMotion()) {
         if (props.snapRows && !props.externalScrollHost) {
             // 吸附模式：只报目标位置，动画由合成器完成（scroll-snap + behavior:smooth）。
             // 这条路径上主线程一帧都不参与位移，所以不可能出现"某帧没跟上"的抖动。
             cancelSmoothScroll();
             cancelScrollRaf();
-            host.scrollTo({ top: target, behavior: 'smooth' });
+            host.scrollTo({ top: physicalTarget, behavior: 'smooth' });
             return;
         }
-        startSmoothScroll(host, target);
+        startSmoothScroll(host, physicalTarget, logicalTarget);
         return;
     }
+    const prevPhysical = physicalScrollTop.value;
+    const prevLogical = scrollTop.value;
     cancelSmoothScroll();
     cancelScrollRaf();
-    host.scrollTop = target;
-    // ⚠️ 写完不要再读回来：`expectedScrollTop = host.scrollTop` 是"写几何后立刻读几何"，
-    // 浏览器必须当场把布局跑一遍才敢给值 —— 长按连发 30+/s，等于每拍一次强制重排。
-    // target 本身已是钳位后的值；万一被浏览器再钳一次，也只是这次短路失效、走常规路径。
-    expectedScrollTop = target;
-    // forceEmit 同理去掉：有变化 emitKey 自然会变，没变化就不用白叫父组件扫一遍 DOM。
-    syncScrollNow(false);
+    if (Math.abs(physicalTarget - prevPhysical) >= 0.5) {
+        pendingSelfWrite = {
+            targetPhysical: physicalTarget,
+            maxPhysical: getPhysicalMaxScroll(),
+            writtenAt: performance.now(),
+        };
+        host.scrollTop = physicalTarget;
+    } else {
+        pendingSelfWrite = null;
+    }
+    // ⚠️ 写完绝不再读回 host.scrollTop：target 已按解析总高钳位，直接用已知坐标同步窗口，
+    // 消除长按方向键（30+/s）时每次的写后强制布局。
+    applySyncedScroll(physicalTarget, logicalTarget, false);
+    if (Math.abs(logicalTarget - prevLogical) >= 0.5) {
+        emit('scroll', logicalTarget);
+    }
 }
 
 /**
@@ -805,65 +1039,58 @@ function scrollTo(y: number, opts?: { smooth?: boolean }) {
  *
  * 动画帧里只写 scrollTop 与滚动态 class，不跑窗口计算 —— 主线程全程空转。
  */
-function startSmoothScroll(host: HTMLElement, target: number) {
+function startSmoothScroll(host: HTMLElement, physicalTarget: number, logicalTarget: number) {
     const from = host.scrollTop;
-    const dist = Math.abs(target - from);
+    const dist = Math.abs(physicalTarget - from);
     if (dist < 0.5) return;
     cancelSmoothScroll();
     cancelScrollRaf();
-    // 曲线与时长由主人在 demo 里实测选定（2026-12-09）：**快起缓收 + 380ms**。
-    // 那套 demo 是按 6 列 38 张、且位移占行高的百分比与这里一致做的，所以选出来的手感
-    // 搬进来是同一条。基准改为 380ms（主人对比后要求）。
-    // 时长仍随距离轻微加长（大跨度不拖沓），一行 216px 约 380ms、约每帧 4.4% 行高。
     const duration = Math.min(400, 220 + dist * 0.28);
-    const t0 = performance.now();
+    // 首帧在 rAF 回调里锚定固定起步偏置，消除 keydown 落在 16.6ms 刷新周期不同相位导致的首帧步长抖动
+    let t0 = 0;
     smoothActive = true;
-    // 曲线：**快起 + 长收尾**（cubic-bezier(0.2, 0.72, 0.9, 1)）。
-    // 主人 2026-12-09 要的是"回弹的收尾手感、但不要真的过冲"：easeOutBack 的收尾之所以
-    // 那么"贴"，是因为它先冲过目标再慢慢压回来；不过冲就只能用**长尾**等价实现 ——
-    // 前 60% 时间冲掉 90%+ 的距离，剩下 40% 时间只走最后那几个百分点。
-    // 数据（216px 行、280ms）：28ms 26% / 84ms 57% / 154ms 80% / 210ms 92% / 252ms 98% / 280ms 100%。
-    // ⚠️ 想更"贴"把 P2.x 往 0.9 推；还嫌拖就把 duration 基准从 220 往下压。
-    const ease = cubicBezier(0.2, 0.72, 0.82, 1);
-    // 滚动态 class 只在首尾各动一次：原实现每帧调 markHostScrolling()，等于每帧
-    // clearTimeout + setTimeout + classList 检查，21 帧就是 21 次 timer 分配 ——
-    // 全部落在动画帧里，正是"卡卡的那一下"的来源之一。开始接管待移除的定时器，
-    // 结束时再交给 markHostScrolling 走原来的 110ms 收尾。
+    const ease = DEFAULT_SMOOTH_EASE;
     if (scrollingClassTimer !== null) {
         clearTimeout(scrollingClassTimer);
         scrollingClassTimer = null;
     }
     host.classList.add('is-scrolling');
     const step = (now: number) => {
-        const p = Math.min(1, (now - t0) / duration);
-        const nextY = from + (target - from) * ease(p);
-        // ⚠️ 写完 scrollTop 绝不再读回来：`smoothLastWritten = host.scrollTop` 是一次
-        // 强制同步布局（往 DOM 写位置后立刻读几何 ⇒ 立刻 flush layout）。
-        // 21 帧就是 21 次强制重排，落在动画帧里会让帧间隔忽长忽短 —— 肉眼就是"抖动、晃眼"。
-        // target 已由 computeScrollTargetForRow 钳在 [0, maxScroll]，不需要读回来校正。
-        const y = p >= 1 ? target : nextY;
-        // 亚像素级无变化的帧直接不写：赋值本身会失效滚动区域
+        if (t0 === 0) t0 = now - 12;
+        const p = Math.min(1, Math.max(0, (now - t0) / duration));
+        const nextY = from + (physicalTarget - from) * ease(p);
+        // ⚠️ 写完 scrollTop 绝不再读回来：读 host.scrollTop 会强制同步布局
+        const y = p >= 1 ? physicalTarget : nextY;
         if (p >= 1 || Math.abs(y - (smoothLastWritten < 0 ? from : smoothLastWritten)) >= 0.4) {
             host.scrollTop = y;
             smoothLastWritten = y;
+            if (scrollScale.value.isScaled && stageRef.value) {
+                const margin = effectiveScrollMargin.value;
+                const scale = scrollScale.value;
+                const physLocal = Math.max(0, y - margin);
+                const logLocal = Math.max(0, physicalToLogicalScrollTop(y, margin, scale) - margin);
+                const anchorTop = rowTopOf(scaleAnchorRow.value, metrics.value.rowStride);
+                const shiftY = physLocal - (logLocal - anchorTop);
+                stageRef.value.style.transform = `translate3d(0, ${shiftY}px, 0)`;
+            }
         }
         if (p < 1) {
             smoothRaf = requestAnimationFrame(step);
         } else {
             smoothRaf = 0;
+            // 在关闭 smoothActive 前登记终点写回：吃掉最后一次 host.scrollTop 赋值触发的异步 scroll 事件，
+            // 防止停稳后 1 帧又白跑一轮 handleHostScroll → rAF → flushHostScroll。
+            pendingSelfWrite = {
+                targetPhysical: physicalTarget,
+                maxPhysical: getPhysicalMaxScroll(),
+                writtenAt: performance.now(),
+            };
             smoothActive = false;
             smoothLastWritten = -1;
-            // ⚠️ 顺序要紧：**先同步状态（内部要读 scrollTop），再动 class**。
-            // 反过来就是"改完 class 立刻读几何" ⇒ 浏览器被迫在这一帧跑完整样式计算 + 布局，
-            // 而这一帧正是"刚停下"的那一帧 —— 用户感到的"某一刻卡一下"就在这里。
-            // ⚠️ 也不要 forceEmit：38 张全挂载时渲染窗口整段动画没变，强制 emit 会白叫一次
-            // 父组件的 `@visible-range`（它再进 nextTick 做全宿主 DOM 扫描）。有变化自然会发。
-            syncScrollNow(false);
+            // 直接用已知终点同步窗口（不读回 host.scrollTop，零强制布局），再补发终值给父组件。
+            applySyncedScroll(physicalTarget, logicalTarget, false);
             markHostScrolling();
-            // 动画期间 handleHostScroll 早退、不再发 scroll 事件 ⇒ 这里必须补发一次终值。
-            // 父组件靠它记"返回时回到哪"（FileFinder 的 lastScrollY），缺了会停在动画起点。
-            emit('scroll', target);
-            // 自控动画不走滚动事件的 idle 路径 ⇒ 这里显式安排撤 class
+            emit('scroll', logicalTarget);
             scheduleClearScrolling();
         }
     };
@@ -878,32 +1105,28 @@ function scrollToRow(
     if (!host) return;
     const m = metrics.value;
     if (m.totalRows <= 0) return;
+    const currentLogical = readLogicalScrollTop(host);
     const target = computeScrollTargetForRow(rowIndex, {
-        scrollTop: host.scrollTop,
-        viewportHeight: host.clientHeight,
+        scrollTop: currentLogical,
+        viewportHeight: viewportHeight.value || host.clientHeight,
         rowHeight: m.rowHeight,
         gapY: m.gapY,
         totalRows: m.totalRows,
-        // ⚠️ 不要传 host.scrollHeight：读它要等浏览器把**整个网格**布局一遍（38 张卡就是
-        // 38 次布局），是按键那一帧里最贵的一次强制同步布局 —— 手感上就是"按下去先顿一下"。
-        // 缺省公式 scrollMargin + 网格总高 + bottomInset 与真实 scrollHeight 逐项相同
-        // （paddingTop + header + totalHeight + paddingBottom，见下方 computeScrollTargetForRow 的推算），
-        // 所以不需要读 DOM。
         scrollMargin: effectiveScrollMargin.value,
         topInset: props.topInset,
         bottomInset: props.bottomInset,
         align: opts?.align ?? 'nearest',
         edgeAlign: opts?.edgeAlign ?? false,
     });
-    if (Math.abs(target - host.scrollTop) < 0.5) return;
+    if (Math.abs(target - currentLogical) < 0.5) return;
 
-    // 预挂载（smooth 滚动专用）：先把目标位置要用的行纳入渲染窗口，让 patch 落在动画开始之前。
-    // 道理很硬：无虚拟化的列表滚起来之所以丝滑，是因为滚动全程主线程一次 patch 都没有。
-    // 键盘翻页的目标行是已知的，滚动前先把窗口并集扩到目标，动画帧里就只剩合成器在动。
+    // 预挂载（smooth 滚动专用）：目标可视行若已被当前窗口覆盖（正常边缘按 1 下都在 overscan 内），
+    // 动画前不动 renderWindow，让平滑帧内保持 0 DOM/Vue 变更；只有快连击冲出当前挂载区时才扩窗，并同步渐进裁剪另一端。
     if (opts?.smooth) {
+        const vh = viewportHeight.value || host.clientHeight;
         const pre = visibleRowRange(
             target,
-            host.clientHeight,
+            vh,
             m.totalRows,
             m.rowStride,
             scaledOverscanRows.value,
@@ -913,27 +1136,43 @@ function scrollToRow(
             m.cols,
         );
         const cur = renderWindow.value;
+        const viewportRows = Math.max(1, Math.ceil(vh / Math.max(1, m.rowStride)));
+        const targetOutOfMounted = pre.endRow >= pre.startRow
+            && (pre.startRow < cur.renderStartRow || pre.endRow > cur.renderEndRow);
         if (
-            pre.renderEndRow >= pre.renderStartRow
+            targetOutOfMounted
+            && pre.renderEndRow >= pre.renderStartRow
             && cur.cols === m.cols
             && cur.count === effectiveCount.value
         ) {
-            const mergedStart = Math.min(cur.renderStartRow, pre.renderStartRow);
-            const mergedEnd = Math.max(cur.renderEndRow, pre.renderEndRow);
-            // 提前把"即将进入的视口"报给上层：跨页时数据能在动画期间到达，不会在滑行途中露骨架。
-            emit('visible-range', {
-                ...pre,
-                cols: m.cols,
-                scrollTop: target,
-                isFastScrolling: false,
-            });
-            if (mergedStart !== cur.renderStartRow || mergedEnd !== cur.renderEndRow) {
-                renderWindow.value = {
-                    renderStartRow: mergedStart,
-                    renderEndRow: mergedEnd,
+            const retain = scaledRetainRows.value;
+            const minKeep = Math.max(0, pre.startRow - retain);
+            const maxKeep = Math.min(m.totalRows - 1, (pre.endRow >= pre.startRow ? pre.endRow : pre.renderEndRow) + retain);
+            // 快连击冲出缓冲时只小步向前推（至多比目标多 2 行），不在半途瞬间扩满一整片 overscan
+            const stepEnd = Math.min(pre.renderEndRow, pre.endRow + 2);
+            const stepStart = Math.max(pre.renderStartRow, pre.startRow - 2);
+            const rawMergedStart = cur.renderStartRow < stepStart
+                ? (cur.renderStartRow >= minKeep ? cur.renderStartRow : Math.min(stepStart, minKeep))
+                : stepStart;
+            const rawMergedEnd = cur.renderEndRow > stepEnd
+                ? (cur.renderEndRow <= maxKeep ? cur.renderEndRow : Math.max(stepEnd, maxKeep))
+                : stepEnd;
+            if (rawMergedEnd - rawMergedStart <= Math.max(24, viewportRows * 3)) {
+                lastEmittedKey = `${pre.startRow}:${pre.endRow}:${pre.renderStartRow}:${pre.renderEndRow}:${rawMergedStart}:${rawMergedEnd}:${pre.startIndex}:${pre.endIndex}:${m.cols}:0:${props.dataVersion ?? ''}`;
+                emit('visible-range', {
+                    ...pre,
                     cols: m.cols,
-                    count: effectiveCount.value,
-                };
+                    scrollTop: target,
+                    isFastScrolling: false,
+                });
+                if (rawMergedStart !== cur.renderStartRow || rawMergedEnd !== cur.renderEndRow) {
+                    renderWindow.value = {
+                        renderStartRow: rawMergedStart,
+                        renderEndRow: rawMergedEnd,
+                        cols: m.cols,
+                        count: effectiveCount.value,
+                    };
+                }
             }
         }
     }
@@ -952,7 +1191,7 @@ function scrollToIndex(
 }
 
 function getScrollTop(): number {
-    return scrollHost.value?.scrollTop ?? 0;
+    return readLogicalScrollTop(scrollHost.value);
 }
 
 function getCols(): number {
@@ -979,6 +1218,7 @@ defineExpose({
     scrollToRow,
     scrollToIndex,
     getScrollTop,
+    getMaxScrollTop: getLogicalMaxScroll,
     getCols,
     getHostEl,
     getFirstVisibleIndex,
@@ -1062,6 +1302,12 @@ defineExpose({
         background-size: 100% var(--vg-stride), calc((100% + var(--vg-gap-x)) / var(--vg-cols)) 100%;
         background-repeat: repeat-y, repeat-x;
     }
+}
+
+.vg-rows-stage {
+    position: relative;
+    width: 100%;
+    min-width: 0;
 }
 
 /* 绝不加 overflow: hidden 或 transform，防止焦点环 3px+2px 与 scale(1.012) 被裁切或被下层行遮盖；layout style 隔离单行重排 */

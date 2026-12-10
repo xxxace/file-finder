@@ -22,6 +22,7 @@ export interface VirtualGridHostHandle {
     /** 还原整屏状态用（`VirtualGrid` 已 expose；外部宿主模式同样可用） */
     scrollTo?: (y: number, opts?: { smooth?: boolean }) => void;
     getScrollTop?: () => number;
+    getMaxScrollTop?: () => number;
     getCols: () => number;
     getHostEl: () => HTMLElement | null;
     getFirstVisibleIndex?: () => number;
@@ -149,8 +150,16 @@ export function useVirtualGridCursor<T>(deps: {
         }
     };
 
+    const hydrateKeyFromIdx = () => {
+        if (cursorKey.value || cursorIdx.value < 0) return;
+        const item = readItem(cursorIdx.value);
+        if (item) cursorKey.value = keyOf(item);
+    };
+
     const refreshMark = () => {
+        hydrateKeyFromIdx();
         void nextTick(() => {
+            hydrateKeyFromIdx();
             if (cursorKey.value) mark.refresh(cursorKey.value);
             else mark.dispose();
         });
@@ -241,6 +250,8 @@ export function useVirtualGridCursor<T>(deps: {
      * scrollTop 并早退，所以只有真被挤出去时才写滚动。
      */
     const onGridLayoutChange = () => {
+        if (restoring) return;
+        hydrateKeyFromIdx();
         const key = cursorKey.value;
         const idx = resolveCursorIndex();
         if (!key || idx < 0) return;
@@ -488,9 +499,12 @@ export function useVirtualGridCursor<T>(deps: {
                     return { scrollY: targetY, after: now, frames, marked };
                 }
                 if (!positionOk) {
-                    // 只在需要判"内容够不够长 / 是不是被钳住"时才读几何（读 scrollHeight 要跑布局）
-                    const host = gridRef.value?.getHostEl?.() ?? null;
-                    const maxScroll = host ? Math.max(0, host.scrollHeight - host.clientHeight) : targetY;
+                    // 优先用 VirtualGrid 解析算出的逻辑 maxScroll（零 DOM 回流且兼容超大规模缩放模式），缺省才读宿主
+                    const maxScroll = gridRef.value?.getMaxScrollTop?.()
+                        ?? (() => {
+                            const host = gridRef.value?.getHostEl?.() ?? null;
+                            return host ? Math.max(0, host.scrollHeight - host.clientHeight) : targetY;
+                        })();
                     // 偏离我们写入的值 = 有人接管了滚动。唯一例外是内容变短被浏览器钳到底 —— 那不是人干的。
                     if (Math.abs(now - written) > 8 && Math.abs(now - maxScroll) > 2) {
                         return { scrollY: targetY, after: now, frames, marked };

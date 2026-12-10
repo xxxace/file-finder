@@ -106,16 +106,17 @@
                     class="wgc-card"
                     @click="onCardClick(index)"
                 >
-                    <button type="button" class="wgc-cover clickable" :aria-label="`查看作品详情：${w.workKey}`" @click="onCoverClick(w, index)">
+                    <button type="button" class="wgc-cover clickable" :aria-label="`查看作品详情：${w.workKey}`" @click.stop="onCoverClick(w, index)">
                         <img
                             v-if="!lightweight && w.coverThumb"
                             :key="w.coverThumb"
+                            :ref="mountThumbImg"
                             class="wgc-cover-img"
                             :src="thumbUrl(w.coverThumb)"
                             alt=""
                             decoding="async"
-                            @load="onThumbLoad"
-                            @error="onThumbError"
+                            @load="handleThumbLoad"
+                            @error="handleThumbError"
                         />
                         <div v-else-if="!lightweight" class="wgc-cover-fallback">
                             <svg width="22" height="22" aria-hidden="true"><use href="#wgc-ico-film" /></svg>
@@ -227,7 +228,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { ipcRenderer } from 'electron';
 import type { ActorGender, WorkDetailRow, WorkLocationRow } from '../../../shared/contracts';
 import { fetchWorkDetail } from '@/api/library';
@@ -242,6 +243,7 @@ import { useZoomScale } from './useZoomScale';
 import { useVirtualGridCursor } from '@/hooks/useVirtualGridCursor';
 import useNotify from '@/hooks/useNotify';
 import { previewUrl, thumbUrl } from '@/utils/thumb';
+import { clearThumbPrefetch, handleThumbError, handleThumbLoad, mountThumbImg, prefetchPayloadThumbs } from '@/utils/thumbPipeline';
 import type { VirtualGridExpose, VirtualRangePayload } from '@/utils/virtualGrid';
 import { locateInFiles } from './locationTarget';
 
@@ -363,6 +365,10 @@ watch(cursorKey, (k) => emit('cursor-change', k));
 
 function onVisibleRange(payload: VirtualRangePayload) {
     emit('visible-range', payload);
+    prefetchPayloadThumbs('work-grid', payload, (idx) => {
+        const item = resolveItem(idx);
+        return item?.coverThumb ? thumbUrl(item.coverThumb) : undefined;
+    });
     refreshMark();
 }
 
@@ -454,7 +460,14 @@ function closeWorkDetail() {
 }
 
 watch(() => props.active, (on) => {
-    if (!on) closeWorkDetail();
+    if (!on) {
+        closeWorkDetail();
+        clearThumbPrefetch('work-grid');
+    }
+});
+
+onBeforeUnmount(() => {
+    clearThumbPrefetch('work-grid');
 });
 
 function stepDetail(delta: -1 | 1, holding = false) {
@@ -550,30 +563,18 @@ function onCoverClick(w: WorkGridItem, index: number) {
     openDetailByItem(w, index);
 }
 
-function onThumbLoad(e: Event) {
-    const img = e.currentTarget as HTMLImageElement | null;
-    if (!img) return;
-    if (typeof img.decode === 'function') {
-        void img.decode().catch(() => {}).finally(() => {
-            if (img.isConnected) img.dataset.loaded = '1';
-        });
-    } else {
-        img.dataset.loaded = '1';
-    }
-}
-
-function onThumbError(e: Event) {
-    const img = e.currentTarget as HTMLImageElement | null;
-    if (img) img.dataset.loaded = '1';
-}
-
 // ── 卡片辅助操作 ──────────────────────────────────────────────────────────
 function primaryLoc(w: WorkGridItem): WorkLocationRow | undefined {
     return w.locations.find((l) => l.online) ?? w.locations[0];
 }
 
+const visibleActorsCache = new WeakMap<WorkGridItem, NonNullable<WorkGridItem['actors']>>();
 function visibleActors(w: WorkGridItem) {
-    return (w.actors ?? []).filter((a) => a.gender !== 'male');
+    const hit = visibleActorsCache.get(w);
+    if (hit) return hit;
+    const res = (w.actors ?? []).filter((a) => a.gender !== 'male');
+    visibleActorsCache.set(w, res);
+    return res;
 }
 
 function isWorkOnline(w: WorkGridItem): boolean {
@@ -618,9 +619,14 @@ function getScrollTop(): number {
     return gridRef.value?.getScrollTop() ?? 0;
 }
 
+function syncMeasure() {
+    gridRef.value?.syncMeasure();
+}
+
 defineExpose({
     scrollTo,
     getScrollTop,
+    syncMeasure,
     /** 还原整屏（滚动 + 光标环）：回页 / 后退时由页面统一调用 */
     restoreView,
     focusCursor,
@@ -703,6 +709,11 @@ defineExpose({
 
 .wgc-scroll.is-key-repeat .wgc-card,
 .wgc-embedded.is-key-repeat .wgc-card {
+    transition: none;
+}
+
+.wgc-scroll.is-scrolling .wgc-card[data-cursor],
+.wgc-embedded.is-scrolling .wgc-card[data-cursor] {
     transition: none;
 }
 
@@ -811,10 +822,7 @@ defineExpose({
     opacity: 0.6;
 }
 
-/* 底是 45% 黑，白字可读性不依赖模糊：模糊只抹细节、不改平均亮度，去掉后观感几乎不变。
-   ⚠️ 不要改回 `backdrop-filter: var(--ff-badge-blur)`：宽屏 4~6 列一屏常驻 60+ 个角标，
-   每帧全部重采样背景 ⇒ 滚动拖影、卡片越多越重。也**不要**在滚动期动态摘掉它 ——
-   跨帧切模糊本身就会闪一下，两个方案都不成立。 */
+/* 轻量磨砂玻璃（值见 tokens 的 `--ff-badge-*`），6px 半径兼顾透底质感与滚动性能。 */
 .wgc-date-badge {
     position: absolute;
     left: 6px;
@@ -824,6 +832,7 @@ defineExpose({
     padding: 0 6px;
     border-radius: calc(18px * 0.42);
     background: var(--ff-badge-bg);
+    backdrop-filter: var(--ff-badge-blur);
     box-shadow: var(--ff-badge-shadow);
     color: var(--ff-on-highlight);
     font-size: var(--ff-fs-eyebrow);

@@ -39,9 +39,28 @@ export function useCursorMark(root: () => HTMLElement | null): CursorMark {
         return next !== null;
     };
 
+    const refresh = (key: string): void => {
+        if (!key) {
+            last?.removeAttribute(ATTR);
+            last = null;
+            return;
+        }
+        // 已命中且节点仍在 DOM 中 ⇒ 原地校验标记，跳过全宿主 querySelector 扫描
+        if (last && last.isConnected) {
+            if (last.getAttribute(KEY_ATTR) === key) {
+                if (!last.hasAttribute(ATTR)) last.setAttribute(ATTR, '');
+                return;
+            }
+            // 槽位池复用场景：节点已被重分配给另一行条目时立即剥离旧环，绝不串格
+            last.removeAttribute(ATTR);
+        }
+        last = null;
+        apply(key);
+    };
+
     return {
         apply,
-        refresh: (key: string) => { last = null; apply(key); },
+        refresh,
         dispose: () => { last?.removeAttribute(ATTR); last = null; },
     };
 }

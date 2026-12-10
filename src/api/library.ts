@@ -56,8 +56,9 @@ export async function fetchLibraryFacets(): Promise<LibraryFacetsResponse> {
 
 export async function queryLibraryWorks(
     req: LibraryWorksQueryRequest,
+    opts?: { signal?: AbortSignal },
 ): Promise<LibraryWorksQueryResponse> {
-    return apiPost<LibraryWorksQueryResponse>('/library/works/query', req);
+    return apiPost<LibraryWorksQueryResponse>('/library/works/query', req, opts);
 }
 
 export async function queryLibraryActors(

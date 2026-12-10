@@ -47,6 +47,7 @@ export interface VirtualGridExpose {
         opts?: { align?: 'nearest' | 'center' | 'start' | 'end'; smooth?: boolean; edgeAlign?: boolean },
     ) => void;
     getScrollTop: () => number;
+    getMaxScrollTop?: () => number;
     getCols: () => number;
     getHostEl: () => HTMLElement | null;
     getFirstVisibleIndex: () => number;
@@ -128,6 +129,78 @@ export function computeGridRowMetrics(
         rowStride,
         totalHeight,
     };
+}
+
+export const MAX_VIRTUAL_CANVAS_HEIGHT = 8_000_000;
+
+export interface ScrollScaleMetrics {
+    canvasHeight: number;
+    logicalHeight: number;
+    scale: number;
+    isScaled: boolean;
+}
+
+/**
+ * 超大规模列表比例映射：当逻辑画布高度不超过安全上限时 1:1 直出（零缩放开销）；
+ * 超出后将物理 CSS 高度封顶在 `maxCanvasHeight`，避免触及 Chromium 布局高度上限截断。
+ */
+export function computeScrollScale(
+    logicalHeight: number,
+    viewportHeight: number,
+    maxCanvasHeight = MAX_VIRTUAL_CANVAS_HEIGHT,
+): ScrollScaleMetrics {
+    const safeLogical = Math.max(0, Number.isFinite(logicalHeight) ? logicalHeight : 0);
+    if (safeLogical <= maxCanvasHeight || viewportHeight <= 0 || maxCanvasHeight <= viewportHeight) {
+        return {
+            canvasHeight: safeLogical,
+            logicalHeight: safeLogical,
+            scale: 1,
+            isScaled: false,
+        };
+    }
+    const maxLogical = Math.max(1, safeLogical - viewportHeight);
+    const maxPhysical = Math.max(1, maxCanvasHeight - viewportHeight);
+    return {
+        canvasHeight: maxCanvasHeight,
+        logicalHeight: safeLogical,
+        scale: maxLogical / maxPhysical,
+        isScaled: true,
+    };
+}
+
+/** 将 DOM 物理 `scrollTop` 换算为逻辑 `scrollTop`（1:1 模式下原值返回）。 */
+export function physicalToLogicalScrollTop(
+    physicalScrollTop: number,
+    scrollMargin: number,
+    scale: ScrollScaleMetrics,
+): number {
+    if (!scale.isScaled || physicalScrollTop <= scrollMargin) return physicalScrollTop;
+    return scrollMargin + (physicalScrollTop - scrollMargin) * scale.scale;
+}
+
+/** 将逻辑 `scrollTop` 换算为 DOM 物理 `scrollTop`（1:1 模式下原值返回）。 */
+export function logicalToPhysicalScrollTop(
+    logicalScrollTop: number,
+    scrollMargin: number,
+    scale: ScrollScaleMetrics,
+): number {
+    if (!scale.isScaled || logicalScrollTop <= scrollMargin) return logicalScrollTop;
+    return scrollMargin + (logicalScrollTop - scrollMargin) / scale.scale;
+}
+
+/** 为缩放模式选择稳定锚定行，使行内 `top` 始终落在低坐标区间且跨度很大时才重锚。 */
+export function computeScaleAnchorRow(
+    startRow: number,
+    rowStride: number,
+    prevAnchorRow: number,
+    isScaled: boolean,
+): number {
+    if (!isScaled || rowStride <= 0 || startRow <= 0) return 0;
+    if (startRow >= prevAnchorRow && (startRow - prevAnchorRow) * rowStride <= 2_000_000) {
+        return prevAnchorRow;
+    }
+    const chunkRows = Math.max(512, Math.floor(2_000_000 / rowStride));
+    return Math.max(0, startRow - Math.floor(chunkRows / 4));
 }
 
 /** 计算第 `rowIndex` 行的绝对顶部偏移（px）。 */

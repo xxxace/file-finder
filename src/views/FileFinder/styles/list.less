@@ -69,9 +69,8 @@
             outline-offset var(--ff-dur-exit) var(--ff-ease-move),
             box-shadow var(--ff-dur-exit) var(--ff-ease-move);
 
-        /* 模糊底（见 `coverBackdrop()` 的注释）：把同一张图放大、模糊、压暗铺满整框。
-           `inset:0` + `scale(1.15)`：blur 会吃掉边缘像素，放大一点才不会有透明边。
-           ⚠️ 没有图（`--cover-src` 未设）时背景是 `none`，这一层等于不存在。 */
+        /* 模糊底：仅在未命中同步缓存且触发解码过渡时由 handleThumbLoad 填入 --cover-src，
+           一旦 data-loaded 落地立即 display: none 撤掉，避免滚动期间多出整屏 GPU 模糊层。 */
         &::before {
             content: '';
             position: absolute;
@@ -85,11 +84,6 @@
             pointer-events: none;
         }
 
-        /* ⚠️ 图一就绪就把模糊底整层撤掉（2026-12-09）。
-           每个 `::before` 是一个真实的 GPU 模糊表面（比卡片还大一圈，外面还套着圆角裁切），
-           38 张卡就是 38 个；滚动时每一帧都要重新合成，是文件视图"卡一下"的最大单笔开销。
-           它唯一的作用是"图还没来时别空着"，图到了就没有存在理由。
-           标记由 `onCoverLoad` 的 `markLoaded()` 打在 `.card-cover` 上。 */
         &[data-loaded]::before {
             display: none;
         }
@@ -201,14 +195,10 @@
                拿不到时 height 与这条 border-radius 会一起失效 —— 这是上一条 `height`
                就有的既有前提，不是这里新增的耦合。 */
             border-radius: calc(var(--item-badge-h) * 0.42);
-            /* 磨砂玻璃：底下是缩略图，透出一点画面才有层次（值见 tokens 的 `--ff-badge-*`）。
-               不加 `-webkit-` 前缀：Electron 44 = Chromium 140，无前缀原生支持，
-               多写一行只是让"到底哪个生效"变成第二个真相源。 */
-            /* 底是 45% 黑，白字可读性不依赖模糊（模糊只抹细节、不改平均亮度）。
-               ⚠️ 不要加回 `backdrop-filter: var(--ff-badge-blur)`（2026-12-09 移除）：
-               一屏最多 76 颗角标，每颗都是一个独立背景采样层，滚动时每帧全部重读背景再模糊。
-               也**不要**改成"滚动期间才摘掉" —— 跨帧切模糊本身会闪。 */
+            /* 轻量磨砂玻璃（值见 tokens 的 `--ff-badge-*`）：
+               6px 半径采样面积约为原 12.5px 的 1/4，兼顾通透质感与滚动性能。 */
             background: var(--ff-badge-bg);
+            backdrop-filter: var(--ff-badge-blur);
             box-shadow: var(--ff-badge-shadow);
             color: var(--ff-on-highlight);
             font-size: var(--item-badge-fs);

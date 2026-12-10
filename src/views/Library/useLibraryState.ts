@@ -81,9 +81,41 @@ export function useLibraryState(options?: {
     let activeBucket: WorksBucket = { total: 0, pages: new Map(), keyToIndex: new Map() };
     let activeWorksKey = '';
     const inFlightPages = new Map<number, Promise<void>>();
+    const inFlightControllers = new Map<number, AbortController>();
+    const pinnedPageCounts = new Map<number, number>();
     let worksQueryEpoch = 0;
     let actorsSeq = 0;
     let queryTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastRangeCenter = 0;
+    let lastScrollDir: 1 | -1 = 1;
+
+    const resetRangeTracking = () => {
+        lastRangeCenter = 0;
+        lastScrollDir = 1;
+    };
+
+    const abortAllInFlightPages = () => {
+        pinnedPageCounts.clear();
+        for (const ctrl of inFlightControllers.values()) {
+            ctrl.abort();
+        }
+        inFlightControllers.clear();
+        inFlightPages.clear();
+    };
+
+    const abortStaleInFlightPages = (firstPage: number, lastPage: number) => {
+        for (const [page, ctrl] of inFlightControllers.entries()) {
+            if ((pinnedPageCounts.get(page) ?? 0) > 0) continue;
+            if (page < firstPage - 2 || page > lastPage + 2) {
+                ctrl.abort();
+                inFlightControllers.delete(page);
+                inFlightPages.delete(page);
+            }
+        }
+        if (inFlightPages.size === 0) {
+            worksLoading.value = false;
+        }
+    };
 
     const clearQueryTimer = () => {
         if (queryTimer !== null) {
@@ -124,7 +156,8 @@ export function useLibraryState(options?: {
         worksBuckets.clear();
         activeBucket = { total: 0, pages: new Map(), keyToIndex: new Map() };
         activeWorksKey = '';
-        inFlightPages.clear();
+        resetRangeTracking();
+        abortAllInFlightPages();
         worksLoading.value = false;
         worksVersion.value += 1;
     };
@@ -169,6 +202,7 @@ export function useLibraryState(options?: {
         const targetBucket = activeBucket;
         const wireFilter = buildWireFilter();
         const queryKey = currentWorksQueryKey(wireFilter);
+        const controller = new AbortController();
         if (opts?.initial) worksLoading.value = true;
 
         const p = (async () => {
@@ -179,8 +213,8 @@ export function useLibraryState(options?: {
                     sort: sort.value,
                     offset,
                     limit: LIBRARY_PAGE_SIZE,
-                });
-                if (epoch !== worksQueryEpoch) return;
+                }, { signal: controller.signal });
+                if (epoch !== worksQueryEpoch || controller.signal.aborted) return;
                 targetBucket.total = res.total;
                 targetBucket.pages.set(page, res.items);
                 for (let i = 0; i < res.items.length; i++) {
@@ -190,10 +224,14 @@ export function useLibraryState(options?: {
                 worksTotal.value = res.total;
                 worksVersion.value += 1;
             } catch (err) {
-                if (epoch === worksQueryEpoch) options?.onError?.(err);
+                const aborted = (err as { name?: string } | null)?.name === 'AbortError' || controller.signal.aborted;
+                if (!aborted && epoch === worksQueryEpoch) options?.onError?.(err);
             } finally {
                 if (epoch === worksQueryEpoch) {
-                    inFlightPages.delete(page);
+                    if (inFlightControllers.get(page) === controller) {
+                        inFlightControllers.delete(page);
+                        inFlightPages.delete(page);
+                    }
                     if (inFlightPages.size === 0) {
                         worksLoading.value = false;
                     }
@@ -201,6 +239,7 @@ export function useLibraryState(options?: {
             }
         })();
 
+        inFlightControllers.set(page, controller);
         inFlightPages.set(page, p);
         return p;
     };
@@ -213,7 +252,8 @@ export function useLibraryState(options?: {
             if (cached && cached.pages.has(0)) {
                 if (activeWorksKey !== qKey || activeBucket !== cached) {
                     worksQueryEpoch += 1;
-                    inFlightPages.clear();
+                    resetRangeTracking();
+                    abortAllInFlightPages();
                     activeBucket = cached;
                     activeWorksKey = qKey;
                     touchWorksBucket(qKey, cached);
@@ -227,7 +267,8 @@ export function useLibraryState(options?: {
 
         const sameQuery = activeWorksKey === qKey;
         worksQueryEpoch += 1;
-        inFlightPages.clear();
+        resetRangeTracking();
+        abortAllInFlightPages();
         activeBucket = { total: 0, pages: new Map(), keyToIndex: new Map() };
         activeWorksKey = qKey;
         if (!sameQuery) worksTotal.value = 0;
@@ -240,16 +281,36 @@ export function useLibraryState(options?: {
         if (index < 0) return;
         if (worksTotal.value > 0 && index >= worksTotal.value) return;
         const page = Math.floor(index / LIBRARY_PAGE_SIZE);
-        await loadWorksPage(page);
+        const pinEpoch = worksQueryEpoch;
+        pinnedPageCounts.set(page, (pinnedPageCounts.get(page) ?? 0) + 1);
+        try {
+            await loadWorksPage(page);
+        } finally {
+            if (pinEpoch === worksQueryEpoch) {
+                const nextCount = (pinnedPageCounts.get(page) ?? 1) - 1;
+                if (nextCount <= 0) pinnedPageCounts.delete(page);
+                else pinnedPageCounts.set(page, nextCount);
+            }
+        }
     };
 
     const ensureVisibleWorkRange = (startIndex: number, endIndex: number, isFastScrolling: boolean) => {
-        if (worksTotal.value <= 0 || endIndex < startIndex || isFastScrolling) return;
+        if (worksTotal.value <= 0 || endIndex < startIndex) return;
         const clampedStart = Math.max(0, startIndex);
         const clampedEnd = Math.min(worksTotal.value - 1, endIndex);
+        const center = (clampedStart + clampedEnd) * 0.5;
+        if (center !== lastRangeCenter) {
+            lastScrollDir = center > lastRangeCenter ? 1 : -1;
+            lastRangeCenter = center;
+        }
         const firstPage = Math.floor(clampedStart / LIBRARY_PAGE_SIZE);
         const lastPage = Math.floor(clampedEnd / LIBRARY_PAGE_SIZE);
         const maxPage = Math.floor((worksTotal.value - 1) / LIBRARY_PAGE_SIZE);
+
+        // 离开 3 页以上的旧在途请求直接中止，释放本地 DB/HTTP 并发给当前目标视口
+        abortStaleInFlightPages(firstPage, lastPage);
+
+        if (isFastScrolling) return;
 
         for (let page = firstPage; page <= lastPage; page++) {
             if (!activeBucket.pages.has(page) && !inFlightPages.has(page)) {
@@ -257,16 +318,26 @@ export function useLibraryState(options?: {
             }
         }
 
-        if (clampedEnd % LIBRARY_PAGE_SIZE >= LIBRARY_PAGE_SIZE - PREFETCH_THRESHOLD_ITEMS && lastPage + 1 <= maxPage) {
-            const nextPage = lastPage + 1;
-            if (!activeBucket.pages.has(nextPage) && !inFlightPages.has(nextPage)) {
-                void loadWorksPage(nextPage);
-            }
-        }
-        if (clampedStart % LIBRARY_PAGE_SIZE < PREFETCH_THRESHOLD_ITEMS && firstPage > 0) {
-            const prevPage = firstPage - 1;
-            if (!activeBucket.pages.has(prevPage) && !inFlightPages.has(prevPage)) {
-                void loadWorksPage(prevPage);
+        // 按滚动方向单向预取前方邻页，减少无效逆向拉取与双端并发拥堵
+        if (inFlightPages.size <= 1) {
+            if (
+                lastScrollDir >= 0
+                && clampedEnd % LIBRARY_PAGE_SIZE >= LIBRARY_PAGE_SIZE - PREFETCH_THRESHOLD_ITEMS
+                && lastPage + 1 <= maxPage
+            ) {
+                const nextPage = lastPage + 1;
+                if (!activeBucket.pages.has(nextPage) && !inFlightPages.has(nextPage)) {
+                    void loadWorksPage(nextPage);
+                }
+            } else if (
+                lastScrollDir < 0
+                && clampedStart % LIBRARY_PAGE_SIZE < PREFETCH_THRESHOLD_ITEMS
+                && firstPage > 0
+            ) {
+                const prevPage = firstPage - 1;
+                if (!activeBucket.pages.has(prevPage) && !inFlightPages.has(prevPage)) {
+                    void loadWorksPage(prevPage);
+                }
             }
         }
     };

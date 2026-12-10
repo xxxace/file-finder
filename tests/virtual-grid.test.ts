@@ -1,14 +1,20 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
+    MAX_VIRTUAL_CANVAS_HEIGHT,
     computeColWidth,
     computeGridCols,
     computeGridRowMetrics,
+    computeScaleAnchorRow,
+    computeScrollScale,
     computeScrollTargetForRow,
+    logicalToPhysicalScrollTop,
+    physicalToLogicalScrollTop,
     rowTopOf,
     stepGridIndex,
     visibleRowRange,
 } from '@/utils/virtualGrid';
+import { clearThumbPrefetch, markThumbReady, mountThumbImg, prefetchPayloadThumbs } from '@/utils/thumbPipeline';
 
 test('computeGridCols：固定列数、自适应列数与 maxCols 上限', () => {
     assert.equal(computeGridCols(1200, 360, 12, 8), 8);
@@ -169,4 +175,59 @@ test('computeScrollTargetForRow：edgeAlign、吸顶避让 topInset 与居中对
 
     // center 对齐：第 10 行中心 = 18 + 10*112 + 50 = 1188；可用视口中心 = 6 + (500-12)/2 = 250 -> 938
     assert.equal(computeScrollTargetForRow(10, { ...base, align: 'center' }), 938);
+});
+
+test('computeScrollScale 与物理/逻辑坐标双向换算：1:1 零开销与 20 万行超限压缩', () => {
+    // 1) 未超限：1:1 直出
+    const sNormal = computeScrollScale(500_000, 800);
+    assert.equal(sNormal.isScaled, false);
+    assert.equal(sNormal.scale, 1);
+    assert.equal(sNormal.canvasHeight, 500_000);
+    assert.equal(physicalToLogicalScrollTop(12345, 200, sNormal), 12345);
+    assert.equal(logicalToPhysicalScrollTop(12345, 200, sNormal), 12345);
+
+    // 2) 20 万行 × 156px ≈ 31,200,000px（超出 Chromium 安全上限）
+    const m = computeGridRowMetrics(200_000 * 6, 6, 144, 12);
+    const viewport = 800;
+    const scrollMargin = 100;
+    const sScaled = computeScrollScale(m.totalHeight, viewport);
+    assert.equal(sScaled.isScaled, true);
+    assert.equal(sScaled.canvasHeight, MAX_VIRTUAL_CANVAS_HEIGHT);
+
+    // header 区保持 1:1
+    assert.equal(physicalToLogicalScrollTop(50, scrollMargin, sScaled), 50);
+    assert.equal(logicalToPhysicalScrollTop(50, scrollMargin, sScaled), 50);
+
+    // 底部边界对齐：物理最大滚动精确映射到逻辑最大滚动
+    const maxPhys = scrollMargin + MAX_VIRTUAL_CANVAS_HEIGHT - viewport;
+    const maxLog = scrollMargin + m.totalHeight - viewport;
+    assert.ok(Math.abs(physicalToLogicalScrollTop(maxPhys, scrollMargin, sScaled) - maxLog) < 1e-6);
+    assert.ok(Math.abs(logicalToPhysicalScrollTop(maxLog, scrollMargin, sScaled) - maxPhys) < 1e-6);
+
+    // 锚定行在区间内保持稳定不重锚，大跨度才推进
+    const a1 = computeScaleAnchorRow(120_000, m.rowStride, 0, true);
+    assert.ok(a1 > 0 && a1 <= 120_000);
+    assert.equal(computeScaleAnchorRow(120_100, m.rowStride, a1, true), a1);
+});
+
+test('thumbPipeline：无 DOM 环境安全降级与快速滚动零请求', () => {
+    assert.doesNotThrow(() => {
+        markThumbReady('');
+        markThumbReady(undefined);
+        markThumbReady('http://127.0.0.1:3060/thumb?k=demo-1');
+        mountThumbImg(null);
+        mountThumbImg(undefined);
+        clearThumbPrefetch('test-scope');
+    });
+
+    let queried = 0;
+    prefetchPayloadThumbs(
+        'test-scope',
+        { startRow: 0, endRow: 2, startIndex: 0, endIndex: 17, cols: 6, isFastScrolling: true },
+        () => {
+            queried += 1;
+            return 'http://127.0.0.1:3060/thumb?k=should-skip';
+        },
+    );
+    assert.equal(queried, 0);
 });

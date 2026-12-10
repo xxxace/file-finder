@@ -117,9 +117,10 @@
                 :host-class="['image-box', { 'is-glowing': !!glow && scanning, 'has-bar': hasBottomBar }]"
                 :data-density="density"
                 :data-version="gridDataVersion"
+                :slot-version="gridSlotVersion"
                 :style="{ '--ff-grid-cols': gridCols }"
                 @scroll="onImageBoxScroll"
-                @visible-range="refreshCursorMark"
+                @visible-range="onFileVisibleRange"
                 @layout-change="onGridLayoutChange"
             >
                 <!-- 首页（空白区，2026-11-11）：没有当前这一屏的时候，把"有缓存的盘"直接列出来，
@@ -150,45 +151,51 @@
                     <div
                         v-memo="[
                             item, lightweight, picking && isPickable(item), isPicked(item),
-                            opening === keyOf(item), plMember.has(keyOf(item)),
+                            opening === itemKeyOf(item), plMember.has(itemKeyOf(item)),
                         ]"
                         class="image-box-item"
                         :class="{
                             pickable: picking && isPickable(item),
                             picked: isPicked(item),
-                            opening: opening !== '' && opening === keyOf(item),
+                            opening: opening !== '' && opening === itemKeyOf(item),
                         }"
-                        :data-key="keyOf(item)"
+                        :data-key="itemKeyOf(item)"
                         :title="item.name + ' ' + getSize(item.size)"
                         @click="onItemClick(item)"
                         @dblclick="handleOpen($event, item)"
                         @contextmenu.prevent.stop="onContextMenu($event, item)"
                     >
-                        <div v-if="opening !== '' && opening === keyOf(item)" class="opening-mask">
+                        <div v-if="opening !== '' && opening === itemKeyOf(item)" class="opening-mask">
                             <n-spin :size="20" />
                         </div>
                         <div class="card-cover">
                             <div v-if="lightweight" class="card-cover-sk" aria-hidden="true" />
                             <template v-else>
                                 <img v-if="(item.type === 'work' || item.type === 'image' || item.type === 'video') && !!item.thumb"
+                                    :key="item.thumb"
+                                    :ref="mountThumbImg"
                                     class="card-img can-preview" :src="thumbUrl(item.thumb)" :alt="item.dir"
-                                    loading="lazy" decoding="async" @load="onCoverLoad" @error="onCoverError" @click="onPreviewClick(item)" />
-                                <img v-else-if="item.type === 'folder' && !!item.thumb" class="card-avatar" :src="thumbUrl(item.thumb)"
-                                    :alt="item.dir || ''" loading="lazy" decoding="async" @load="onCoverLoad" @error="onCoverError" />
+                                    decoding="async" @load="handleThumbLoad" @error="handleThumbError" @click="onPreviewClick(item)" />
+                                <img v-else-if="item.type === 'folder' && !!item.thumb"
+                                    :key="`dir:${item.thumb}`"
+                                    :ref="mountThumbImg"
+                                    class="card-avatar" :src="thumbUrl(item.thumb)"
+                                    :alt="item.dir || ''"
+                                    decoding="async" @load="handleThumbLoad" @error="handleThumbError" />
                                 <img v-else-if="item.type === 'folder'" :src="folderIcon" :alt="item.dir || ''" class="folder-face">
                                 <div v-else :title="item.dir"
                                     :class="`file-cover fiv-cla fiv-icon-${(item.ext || '').toLowerCase()}`" class="file-face">
                                 </div>
                             </template>
-                            <div v-if="!lightweight && ((isDirCard(item) && playableVideosOf(item.files).length !== 1) || (item.size || 0) > 0)" class="card-badges">
-                                <span v-if="isDirCard(item) && playableVideosOf(item.files).length !== 1" class="badge">{{ playableVideosOf(item.files).length }} 个文件</span>
+                            <div v-if="!lightweight && ((isDirCard(item) && playableVideoCountOf(item) !== 1) || (item.size || 0) > 0)" class="card-badges">
+                                <span v-if="isDirCard(item) && playableVideoCountOf(item) !== 1" class="badge">{{ playableVideoCountOf(item) }} 个文件</span>
                                 <span v-if="(item.size || 0) > 0" class="badge badge-size">{{ getSize(item.size) }}</span>
                             </div>
                         </div>
                         <div class="card-title" :class="{ 'is-single': !!item.diskLabel }" :title="item.name">{{ item.name }}</div>
                         <div v-if="item.diskLabel" class="card-disk" :title="`${item.diskLabel} · ${item.dir}`"><i class="disk-dot" :class="{ 'is-off': item.dir.startsWith('#') }" aria-hidden="true" /><span class="disk-text">{{ item.diskLabel }}</span></div>
                         <i v-if="!lightweight && isPicked(item)" class="pick-badge" aria-hidden="true"></i>
-                        <i v-if="!lightweight && plMember.has(keyOf(item))" class="pl-badge" aria-hidden="true"></i>
+                        <i v-if="!lightweight && plMember.has(itemKeyOf(item))" class="pl-badge" aria-hidden="true"></i>
                         <i v-if="!lightweight && item.missing" class="pl-missing-badge">已失效</i>
                     </div>
                 </template>
@@ -471,7 +478,8 @@ import { serializeLibraryFilter } from '@/views/Library/filterState';
 import { fetchWorkByPath } from '@/api/library';
 import type { WorkDetailRow } from '@/api/library';
 import VirtualGrid from '@/components/VirtualGrid.vue';
-import type { VirtualGridExpose } from '@/utils/virtualGrid';
+import type { VirtualGridExpose, VirtualRangePayload } from '@/utils/virtualGrid';
+import { clearThumbPrefetch, handleThumbError, handleThumbLoad, mountThumbImg, prefetchPayloadThumbs } from '@/utils/thumbPipeline';
 import { useVirtualGridCursor } from '@/hooks/useVirtualGridCursor';
 import GridDensityMenu from './GridDensityMenu.vue';
 import GalaxyLoadingBar from '@/components/GalaxyLoadingBar/index.vue';
@@ -1040,6 +1048,28 @@ watch(searchOpen, (open) => {
  * `ff-disks-changed` 刷新，星标自动跟着翻，不需要任何同步代码。
  */
 const plMember = computed(() => buildMemberMap(playlistIndex().playlists));
+const plMemberSeq = ref(0);
+watch(plMember, () => { plMemberSeq.value += 1; });
+const fileDataSeq = ref(0);
+watch(dataSource, () => { fileDataSeq.value += 1; });
+
+const itemKeyCache = new WeakMap<WiredFileInfo, string>();
+const itemKeyOf = (item: WiredFileInfo): string => {
+    const hit = itemKeyCache.get(item);
+    if (hit !== undefined) return hit;
+    const key = keyOf(item);
+    itemKeyCache.set(item, key);
+    return key;
+};
+
+const playableVideoCountCache = new WeakMap<WiredFileInfo, number>();
+const playableVideoCountOf = (item: WiredFileInfo): number => {
+    const hit = playableVideoCountCache.get(item);
+    if (hit !== undefined) return hit;
+    const count = playableVideosOf(item.files).length;
+    playableVideoCountCache.set(item, count);
+    return count;
+};
 
 /**
  * 失败横幅；`text` 为空 = 不显示（返回空对象而不是 null，模板 v-if 收窄不了 computed 类型）。
@@ -1094,6 +1124,14 @@ const getSizeRaw = (size: number | undefined) => formatBytes(size);
  * 而 `formatBytes` 要循环除 1024 + `toFixed`（字符串格式化）⇒ 5000 条 = 1 万次。
  * 按字节数缓存结果；文件大小重复度不低（同一批转码/同一批截图），命中率可观。
  */
+const onFileVisibleRange = (payload: VirtualRangePayload) => {
+    prefetchPayloadThumbs('file-finder', payload, (idx) => {
+        const it = fileList.value[idx];
+        return it?.thumb ? thumbUrl(it.thumb) : undefined;
+    });
+    refreshCursorMark();
+};
+
 const sizeTextCache = new Map<number, string>();
 const getSize = (size: number | undefined) => {
     if (!size || size <= 0) return getSizeRaw(size);         // '—' 那条不占缓存
@@ -1103,55 +1141,6 @@ const getSize = (size: number | undefined) => {
     if (sizeTextCache.size > 2048) sizeTextCache.clear();
     sizeTextCache.set(size, text);
     return text;
-};
-
-/**
- * 封面底色：把同一张图放大模糊压暗铺在下面，解决 `contain` 必然留白（不裁切、无空隙）。
- * 走 CSS 变量 + `::before`（样式块）：不新增 DOM、命中浏览器缓存、不额外请求。
- * ⚠️ 变量**必须在 `<img>` 的 `@load` 之后才写**：它是 `background-image`，没有 lazy 属性，
- *    预置 = 一屏 500 张卡瞬间发 500 个 `/thumb`，把 `<img loading="lazy">` 省下的请求全抵消掉。
- *    `@load` 时字节已在 HTTP 缓存里 ⇒ 零额外请求。
- * ⚠️ 直接 `style.setProperty` 不动响应式状态：一屏几百张卡没必要为这个变量重渲染。
- */
-const applyCoverLoaded = (img: HTMLImageElement) => {
-    // 走 closest：目录的脸是 `n-image`，它的 `<img>` 外面还套一层 `.n-image`
-    const cover = img.closest<HTMLElement>('.card-cover');
-    if (cover) {
-        cover.style.setProperty('--cover-src', `url("${img.currentSrc || img.src}")`);
-    }
-    const markLoaded = () => {
-        if (!img.isConnected) return;
-        img.dataset.loaded = '1';
-        // 图已经就绪 ⇒ 让封面把模糊底那一层撤掉（见 list.less 的 `.card-cover[data-loaded]::before`）。
-        // 每张卡的模糊底是一个真实 GPU 模糊表面（38 张 = 38 个，滚动时每帧重合成），
-        // 它存在的唯一意义只是"图没来之前别空着"，图到了就该退场。
-        if (cover) cover.dataset.loaded = '1';
-    };
-    if (typeof img.decode === 'function') {
-        void img.decode().then(markLoaded, markLoaded);
-    } else {
-        markLoaded();
-    }
-};
-
-const onCoverLoad = (e: Event) => {
-    const img = e.target as HTMLImageElement | null;
-    if (!img) return;
-    // ⚠️ 图片就绪的处理（写 `--cover-src`、打 `data-loaded` 撤掉模糊底、触发封面淡入）
-    // 全是"改样式 → 重绘"。它由 `<img>` 的 load 事件触发，时机完全不可控 ——
-    // 一旦落在滚动动画的帧里，就是"某一刻忽然顿一下 / 某处忽然出现"。
-    // 交给浏览器空闲回调：滚动期间它不会被执行，滚完立刻补上（最多等 400ms）。
-    const run = () => applyCoverLoaded(img);
-    if (typeof requestIdleCallback === 'function') {
-        requestIdleCallback(run, { timeout: 400 });
-    } else {
-        window.setTimeout(run, 180);
-    }
-};
-
-const onCoverError = (e: Event) => {
-    const img = e.target as HTMLImageElement | null;
-    if (img) img.dataset.loaded = '1';
 };
 
 /**
@@ -2478,7 +2467,7 @@ watch([dataSource, gridCols], () => dissolveGrid(imageBox.value), { flush: 'post
 //   静默失效、且没有任何报错）。
 const gridDataVersion = computed(() => {
     const first = fileList.value[0];
-    return `${currentPath.value}:${fileList.value.length}:${gridCols.value}:${sortMode.value}:${searchText.value}:${first ? keyOf(first) : ''}`;
+    return `${currentPath.value}:${fileList.value.length}:${fileDataSeq.value}:${gridCols.value}:${sortMode.value}:${searchText.value}:${first ? itemKeyOf(first) : ''}`;
 });
 
 const {
@@ -2739,6 +2728,10 @@ const {
     openFacesModal: (picks) => assistantModal.value?.setShowModal(true, picks, currentPath.value),
 });
 
+const gridSlotVersion = computed(() =>
+    `${picking.value ? 1 : 0}:${pickedCount.value}:${opening.value}:${plMemberSeq.value}`,
+);
+
 const onKeyup = (e: KeyboardEvent) => {
     // ⚠️ 本页被 KeepAlive 缓存、退到后台时，window 上的监听仍然挂着。
     // 少了这一行，在清单页按 S / F5 / D 会去改**文件页**的搜索词、甚至重读盘。
@@ -2958,6 +2951,7 @@ onActivated(async () => {
 
 onDeactivated(() => {
     pageActive.value = false;
+    clearThumbPrefetch('file-finder');
     nav.freeze({
         scrollY: lastScrollY,
         searchText: searchText.value,

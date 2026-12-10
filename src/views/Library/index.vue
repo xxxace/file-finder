@@ -189,8 +189,10 @@
                         :padding-left="18"
                         :overscan-rows="6"
                         :data-version="actorsDataVersion"
+                        :slot-version="actorScope"
                         host-class="lib-actors-body"
                         @scroll="onActorsGridScroll"
+                        @visible-range="onActorsVisibleRange"
                     >
                         <template #header>
                             <div class="lib-scope-bar">
@@ -308,13 +310,14 @@
                                 <div class="face">
                                     <div v-if="lightweight" class="face-sk" aria-hidden="true" />
                                     <img
-                                        v-else-if="actorFaceUrl(a)"
-                                        :key="actorFaceUrl(a)!"
-                                        :src="actorFaceUrl(a)!"
+                                        v-else-if="faceUrlOf(a)"
+                                        :key="faceUrlOf(a)"
+                                        :ref="mountThumbImg"
+                                        :src="faceUrlOf(a)"
                                         alt=""
                                         decoding="async"
-                                        @load="onFaceLoad"
-                                        @error="onFaceError"
+                                        @load="handleThumbLoad"
+                                        @error="handleThumbError"
                                     />
                                     <div v-else class="face-placeholder">
                                         <span>{{ a.canonicalName.slice(0, 1) }}</span>
@@ -331,13 +334,14 @@
                                     <div class="face">
                                         <div v-if="lightweight" class="face-sk" aria-hidden="true" />
                                         <img
-                                            v-else-if="actorFaceUrl(a)"
-                                            :key="actorFaceUrl(a)!"
-                                            :src="actorFaceUrl(a)!"
+                                            v-else-if="faceUrlOf(a)"
+                                            :key="faceUrlOf(a)"
+                                            :ref="mountThumbImg"
+                                            :src="faceUrlOf(a)"
                                             alt=""
                                             decoding="async"
-                                            @load="onFaceLoad"
-                                            @error="onFaceError"
+                                            @load="handleThumbLoad"
+                                            @error="handleThumbError"
                                         />
                                         <div v-else class="face-placeholder">
                                             <span>{{ a.canonicalName.slice(0, 1) }}</span>
@@ -350,7 +354,7 @@
                                 </button>
 
                                 <button
-                                    v-if="!lightweight && !actorFaceUrl(a)"
+                                    v-if="!lightweight && !faceUrlOf(a)"
                                     type="button"
                                     class="face-fill"
                                     title="补这位的头像"
@@ -482,6 +486,7 @@ import WorkGridCanvas from '@/components/WorkPreview/WorkGridCanvas.vue';
 import WorkMetaEditModal from '@/components/WorkPreview/WorkMetaEditModal.vue';
 import useNotify from '@/hooks/useNotify';
 import { thumbUrl } from '@/utils/thumb';
+import { clearThumbPrefetch, handleThumbError, handleThumbLoad, mountThumbImg, prefetchPayloadThumbs } from '@/utils/thumbPipeline';
 import type { VirtualGridExpose, VirtualRangePayload } from '@/utils/virtualGrid';
 import { menuIcon } from '@/utils/dropdown';
 import ActorAliasModal from '@/views/Actors/ActorAliasModal.vue';
@@ -588,6 +593,8 @@ const tabModel = computed<string>({
     set: (next) => {
         const targetTab: LibraryTab = next === 'actors' ? 'actors' : 'works';
         if (targetTab === tab.value) return;
+        state.clearQueryTimer();
+        clearThumbPrefetch('library-actors');
         pushHistoryEntry(targetTab);
         tab.value = targetTab;
         void refreshCurrentTab().then(() => globalHistory.markShown('library'));
@@ -664,6 +671,13 @@ function onActorsGridScroll(y: number) {
     }
 }
 
+function onActorsVisibleRange(payload: VirtualRangePayload) {
+    prefetchPayloadThumbs('library-actors', payload, (idx) => {
+        const a = actorGridItems.value[idx];
+        return a ? faceUrlOf(a) || undefined : undefined;
+    });
+}
+
 function onWorkCursorChange(key: string) {
     lastCursorKey = key;
 }
@@ -730,10 +744,22 @@ const actorGridItems = computed(() =>
     actorScope.value === 'wall' ? actors.value : hiddenShown.value,
 );
 
+const faceUrlCache = new WeakMap<(typeof actorGridItems.value)[number], string>();
+function faceUrlOf(a: (typeof actorGridItems.value)[number]): string {
+    const hit = faceUrlCache.get(a);
+    if (hit !== undefined) return hit;
+    const url = actorFaceUrl(a) || '';
+    faceUrlCache.set(a, url);
+    return url;
+}
+
+const actorsDataSeq = ref(0);
+watch(actorGridItems, () => { actorsDataSeq.value += 1; });
+
 const actorsDataVersion = computed(() => {
     const list = actorGridItems.value;
     const first = list[0];
-    return `${actorScope.value}:${hideFilter.value}:${list.length}:${first ? first.actorId : ''}:${filter.value.q ?? ''}`;
+    return `${actorScope.value}:${hideFilter.value}:${actorsDataSeq.value}:${list.length}:${first ? first.actorId : ''}:${filter.value.q ?? ''}`;
 });
 
 const actorRowHeight = ({ colWidth }: { colWidth: number }) =>
@@ -750,23 +776,6 @@ function switchActorScope(scope: 'wall' | 'hidden') {
 
 function openActor(a: ActorSummaryRow) {
     openActorById(a.actorId);
-}
-
-function onFaceLoad(e: Event) {
-    const img = e.currentTarget as HTMLImageElement | null;
-    if (!img) return;
-    if (typeof img.decode === 'function') {
-        void img.decode().catch(() => {}).finally(() => {
-            if (img.isConnected) img.dataset.loaded = '1';
-        });
-    } else {
-        img.dataset.loaded = '1';
-    }
-}
-
-function onFaceError(e: Event) {
-    const img = e.currentTarget as HTMLImageElement | null;
-    if (img) img.dataset.loaded = '1';
 }
 
 /** 换人先清名：新演员的名字要等 ActorProfileView 取回，别让上一位的名字在顶栏闪一下 */
@@ -821,6 +830,7 @@ async function closeActor() {
     }
     activeId.value = '';
     await nextTick();
+    actorGridRef.value?.syncMeasure();
     actorGridRef.value?.scrollTo(lastActorsScrollY);
     void loadFacets();
     void refreshCurrentTab();
@@ -1167,12 +1177,14 @@ async function restoreLibraryView(payload: LibraryHistoryPayload): Promise<boole
     if (payload.tab === 'works') {
         lastWorksScrollY = payload.scrollY;
         lastCursorKey = payload.cursorKey;
+        workGridRef.value?.syncMeasure();
         await workGridRef.value?.restoreView({
             scrollY: payload.scrollY,
             cursorKey: payload.cursorKey,
         });
     } else {
         lastActorsScrollY = payload.scrollY;
+        actorGridRef.value?.syncMeasure();
         actorGridRef.value?.scrollTo(payload.scrollY);
     }
     return my === restoreSeq;
@@ -1272,6 +1284,7 @@ onActivated(async () => {
 onDeactivated(() => {
     pageActive.value = false;
     state.clearQueryTimer();
+    clearThumbPrefetch('library-actors');
     // 页内浮层不属于"历史"：离开时必须收掉，否则回来第一下 `Alt+←` 会被 `onBackShortcut`
     // 吃成"关抽屉"，看起来就是快捷键失灵。⚠️ 只收这两个 —— 文本编辑类浮层关掉会丢用户输入。
     governanceOpen.value = false;
@@ -1282,6 +1295,7 @@ onDeactivated(() => {
 onBeforeUnmount(() => {
     stopJobPoll();
     state.clearQueryTimer();
+    clearThumbPrefetch('library-actors');
 });
 
 const hasBlockingOverlay = () =>

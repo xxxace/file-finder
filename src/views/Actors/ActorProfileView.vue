@@ -272,6 +272,7 @@
                         :top-inset="worksBarHeight + 12"
                         :bottom-inset="16"
                         :data-version="worksDataVersion"
+                        :slot-version="editing ? 1 : 0"
                         @visible-range="onWorksVisibleRange"
                         @layout-change="onGridLayoutChange"
                     >
@@ -295,17 +296,18 @@
                                 class="work-card"
                                 @click="onWorkCardClick(index)"
                             >
-                                <button type="button" class="work-cover clickable" :aria-label="`查看作品详情：${w.workKey}`" @click="onWorkCoverClick(w, index)">
+                                <button type="button" class="work-cover clickable" :aria-label="`查看作品详情：${w.workKey}`" @click.stop="onWorkCoverClick(w, index)">
                                     <div v-if="lightweight" class="work-cover-sk" aria-hidden="true" />
                                     <img
                                         v-else-if="w.coverThumb"
                                         :key="w.coverThumb"
+                                        :ref="mountThumbImg"
                                         class="work-cover-img"
                                         :src="thumbUrl(w.coverThumb)"
                                         alt=""
                                         decoding="async"
-                                        @load="onWorkThumbLoad"
-                                        @error="onWorkThumbError"
+                                        @load="handleThumbLoad"
+                                        @error="handleThumbError"
                                     />
                                     <div v-else class="cover-fallback">
                                         <svg width="22" height="22" aria-hidden="true"><use href="#pf-ico-film" /></svg>
@@ -519,8 +521,9 @@ import { SHELL_HEADER_SLOTS } from '@/views/Shell/useShellHeader';
 import useNotify from '@/hooks/useNotify';
 import { useVirtualGridCursor } from '@/hooks/useVirtualGridCursor';
 import VirtualGrid from '@/components/VirtualGrid.vue';
-import type { VirtualGridExpose } from '@/utils/virtualGrid';
+import type { VirtualGridExpose, VirtualRangePayload } from '@/utils/virtualGrid';
 import { previewUrl, thumbUrl } from '@/utils/thumb';
+import { clearThumbPrefetch, handleThumbError, handleThumbLoad, mountThumbImg, prefetchPayloadThumbs } from '@/utils/thumbPipeline';
 import { normalizeActorName } from '@/utils/actorName';
 import { menuIcon } from '@/utils/dropdown';
 import { openInFiles } from '@/views/FileFinder/target';
@@ -592,9 +595,12 @@ const workIndexByKey = computed(() => {
     return map;
 });
 
+const worksDataSeq = ref(0);
+watch(() => actor.value?.works, () => { worksDataSeq.value += 1; });
+
 const worksDataVersion = computed(() => {
     const first = filteredWorks.value[0];
-    return `${actor.value?.actorId ?? ''}:${filteredWorks.value.length}:${trimmedWorkQuery.value}:${first ? first.workKey : ''}`;
+    return `${actor.value?.actorId ?? ''}:${worksDataSeq.value}:${filteredWorks.value.length}:${trimmedWorkQuery.value}:${first ? first.workKey : ''}`;
 });
 
 // ── 关联作品网格光标（方向键 / 回车 / 空格 / 定位闪烁） ──
@@ -645,7 +651,11 @@ const {
     dataVersion: worksDataVersion,
 });
 
-function onWorksVisibleRange() {
+function onWorksVisibleRange(payload: VirtualRangePayload) {
+    prefetchPayloadThumbs('actor-works', payload, (idx) => {
+        const w = filteredWorks.value[idx];
+        return w?.coverThumb ? thumbUrl(w.coverThumb) : undefined;
+    });
     refreshMark();
 }
 
@@ -664,28 +674,11 @@ function onWorkCoverClick(w: ActorWorkRow, index: number) {
     openWorkDetail(w);
 }
 
-function onWorkThumbLoad(e: Event) {
-    const img = e.currentTarget as HTMLImageElement | null;
-    if (!img) return;
-    if (typeof img.decode === 'function') {
-        void img.decode().catch(() => {}).finally(() => {
-            if (img.isConnected) img.dataset.loaded = '1';
-        });
-    } else {
-        img.dataset.loaded = '1';
-    }
-}
-
-function onWorkThumbError(e: Event) {
-    const img = e.currentTarget as HTMLImageElement | null;
-    if (img) img.dataset.loaded = '1';
-}
-
 // ── 关联作品资料预览浮层（复用 WorkDetailOverlay + useWorkDetailSession） ──
 const previewOpen = ref(false);
 const previewKey = ref('');
 const previewIndex = computed(() =>
-    previewKey.value ? filteredWorks.value.findIndex(w => w.workKey === previewKey.value) : -1,
+    previewKey.value ? (workIndexByKey.value.get(previewKey.value) ?? -1) : -1,
 );
 const previewItem = computed<ActorWorkRow | null>(() =>
     previewIndex.value >= 0 ? filteredWorks.value[previewIndex.value] : null,
@@ -875,7 +868,7 @@ defineExpose({
     closeTopOverlay: () => {
         if (actorEditor.value.show) { actorEditor.value = { ...actorEditor.value, show: false }; return true; }
         if (metaEditor.value) { metaEditor.value = false; return true; }
-        if (previewVisible.value) { previewOpen.value = false; return true; }
+        if (previewVisible.value) { closeWorkDetail(); return true; }
         if (profileEditor.value) { profileEditor.value = false; return true; }
         if (avatarModalShow.value) { avatarModalShow.value = false; return true; }
         if (deleteShow.value) { deleteShow.value = false; return true; }
@@ -1013,10 +1006,12 @@ onActivated(() => {
 });
 onDeactivated(() => {
     pageActive.value = false;
+    clearThumbPrefetch('actor-works');
     releasePointerDrag();
     cancelSnap();
 });
 onBeforeUnmount(() => {
+    clearThumbPrefetch('actor-works');
     layoutObserver?.disconnect();
     layoutObserver = null;
     releasePointerDrag();
@@ -2358,7 +2353,7 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     transition: none;
 }
 
-.profile-body.is-scrolling .work-card {
+.profile-body.is-scrolling .work-card[data-cursor] {
     transition: none;
 }
 
@@ -2453,9 +2448,7 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     opacity: 0.6;
 }
 
-/* 底是 45% 黑，白字可读性不依赖模糊（模糊只抹细节、不改平均亮度）。
-   ⚠️ 不要改回 `backdrop-filter: var(--ff-badge-blur)`：一屏常驻几十个角标，滚动每帧全部
-   重采样背景 ⇒ 拖影；也**不要**在滚动期动态摘掉 —— 跨帧切模糊会闪。 */
+/* 轻量磨砂玻璃（值见 tokens 的 `--ff-badge-*`），6px 半径兼顾透底质感与滚动性能。 */
 .date-badge {
     position: absolute;
     left: 6px;
@@ -2465,6 +2458,7 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     padding: 0 6px;
     border-radius: calc(18px * 0.42);
     background: var(--ff-badge-bg);
+    backdrop-filter: var(--ff-badge-blur);
     box-shadow: var(--ff-badge-shadow);
     color: var(--ff-on-highlight);
     font-size: var(--ff-fs-eyebrow);
