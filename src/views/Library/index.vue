@@ -497,7 +497,7 @@ import MissingAssign from '@/views/Actors/MissingAssign.vue';
 import SearchBox from '@/views/Actors/SearchBox.vue';
 import { actorFaceUrl } from '@/views/Actors/actorFace';
 import { openInFiles } from '@/views/FileFinder/target';
-import { useGlobalHistory, type LibraryHistoryPayload } from '@/views/Shell/useGlobalHistory';
+import { targetPath, useGlobalHistory, type LibraryHistoryPayload } from '@/views/Shell/useGlobalHistory';
 import { RAIL_PATHS } from '@/views/Shell/nav';
 import { useShellHeader, SHELL_HEADER_SLOTS } from '@/views/Shell/useShellHeader';
 import {
@@ -825,7 +825,9 @@ async function stepBack() {
     const res = globalHistory.step(-1);
     if (!res) return;
     if (res.crossRoute) {
-        void router.push((RAIL_PATHS as Record<string, string>)[res.route] ?? '/');
+        // 落点先问节点自带的地址（有子路由的目的地靠它回到那一屏），再回落入口表
+        const fallback = (RAIL_PATHS as Record<string, string>)[res.route] ?? '/';
+        void router.push(targetPath(res.target) ?? fallback);
         return;
     }
     // 自己同步消费，不等 `peekPending` 的 watcher —— 那条只是补漏，

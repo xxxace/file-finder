@@ -77,17 +77,26 @@
             position: relative;
             width: 100%;
             height: 100%;
-            background: var(--ff-raised);
+            /* ⚠️ 不能用 `--ff-raised`：卡片本身是透明的，骨架直接压在**页面画布** `--ff-canvas` 上，
+               浅色下 n2 对 n0 只差 1 级 —— 整块和背景融成一片。
+               用 `--ff-raised-hover`（n3）：对画布 8 级，深色下对 #0e0e0e 依然分明。 */
+            background: var(--ff-raised-hover);
             display: flex;
             align-items: center;
             justify-content: center;
 
+            /* 占位形状 = "将来这里会贴一张图"的相片面。
+               判据：**块与形状要跨到最远的两档**，形状才有轮廓 ——
+               块取 n3、形状取 `--ff-panel`（浅色比块亮、深色比块暗，两套自动反向），
+               外面再加一圈 `--ff-line` 定界（浅色黑线、深色白线，由 token 各取各值）。
+               不要退回 `color-mix(panel x%, raised)`：那正是"一片白"的来源。 */
             &::after {
                 content: '';
                 width: 34%;
                 height: 36%;
                 border-radius: var(--ff-radius-ctl);
-                background: color-mix(in srgb, var(--ff-panel) 55%, var(--ff-raised));
+                background: var(--ff-panel);
+                box-shadow: 0 0 0 1px var(--ff-line);
             }
         }
 
@@ -155,7 +164,8 @@
         display: flex;
         justify-content: space-between;
         pointer-events: none;
-        animation: fx-badge-in 160ms ease-out;
+        /* ⚠️ 不要给徽章加入场动画：滚动降级（`lightweight`）会让它整批卸载重挂，
+           动画就变成"滚动时反复闪"。徽章是"这片东西有多大"的读数，不是入场元素。 */
 
         .badge {
             max-width: 62%;

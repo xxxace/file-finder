@@ -70,7 +70,7 @@ import { NButton, NIcon } from 'naive-ui';
 import { ArrowBackOutline, ArrowForwardOutline, RefreshOutline } from '@vicons/ionicons5';
 import { useRouter } from 'vue-router';
 import { isGridKeyBlocked } from '@/utils';
-import { useGlobalHistory } from './useGlobalHistory';
+import { targetPath, useGlobalHistory } from './useGlobalHistory';
 import { useShellHeader } from './useShellHeader';
 import { RAIL_ICONS, RAIL_PATHS } from './nav';
 
@@ -152,8 +152,13 @@ const onStep = (delta: 1 | -1) => {
         res = step(delta);
     }
     if (!res?.crossRoute) return;
-    const path = (RAIL_PATHS as Record<string, string>)[res.route] ?? '/';
-    void router.push(path);
+    /**
+     * 落点地址先问节点（`kind:'route'` 自带 path），再回落入口表。
+     * ⚠️ 反过来（直接 `RAIL_PATHS[res.route]`）会把有子路由的目的地拉回入口 ——
+     * 后退到设置就落第一个面板，面板位置白记。
+     */
+    const fallback = (RAIL_PATHS as Record<string, string>)[res.route] ?? '/';
+    void router.push(targetPath(res.target) ?? fallback);
 };
 
 /**

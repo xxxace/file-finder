@@ -1,18 +1,15 @@
 <template>
-    <div class="page cache-page">
-        <!-- ⚠️ `.cache-panel` 包住整页（含页头）：样式块里几百行都以 `.cache-panel X` 打头，
-             换一层祖先就得全改。它是"这一页的容器"，不再是一张卡。 -->
-        <div class="cache-panel">
-        <Teleport v-if="isHeaderOwner && overviewTip" :to="SHELL_HEADER_SLOTS.omniboxSuffix">
-            <button type="button" class="cache-overview-info-btn" v-tip="overviewTip"
-                aria-label="查看缓存统计明细">
-                <n-icon :component="InformationCircleOutline" :size="14" />
-            </button>
-        </Teleport>
-        <Teleport v-if="isHeaderOwner" :to="SHELL_HEADER_SLOTS.actions">
-            <!-- ⚠️ 搜索框外面**必须**套这一层普通 div，用来接输入法的 composition 事件
-                 （NInput 内部显式绑定会顶掉外层同名 prop，需借冒泡捕获）。 -->
-            <div class="cache-g1-search" @compositionstart="onCompositionStart"
+    <!-- 缓存记录 = 设置的一个子面板（原左轨一级页）。
+         ⚠️ 根容器仍叫 `.cache-panel`：样式块几百行都以它为前缀，改名就得全改。
+         它现在承担「填满 settings-main + 只让表格滚」的骨架。 -->
+    <div class="cache-panel">
+        <!-- 工具行：搜索 + 总览明细。
+             这两样原来是 Teleport 进全局顶栏的；收进设置后顶栏所有权属于设置页，
+             子面板拿不到槽位 ⇒ 落在面板内一行，顺带去掉"页头内容随面板变"的隐性耦合。
+             ⚠️ 搜索框外面**必须**套一层普通 div 接输入法的 composition 事件
+             （NInput 内部显式绑定会顶掉外层同名 prop，需借冒泡捕获）。 -->
+        <div class="cache-tools">
+            <div class="cache-search" @compositionstart="onCompositionStart"
                 @compositionend="onCompositionEnd">
                 <n-input ref="searchRef" v-model:value="model.path" placeholder="搜索目录名（也可以直接输盘符）"
                     clearable size="small" @keyup.enter="onSearch">
@@ -21,8 +18,12 @@
                     </template>
                 </n-input>
             </div>
-        </Teleport>
-            <!-- ⚠️ 只有**表格那一块**滚动，不是整个弹窗 body 滚动。
+            <button v-if="overviewTip" type="button" class="cache-overview-info-btn" v-tip="overviewTip"
+                aria-label="查看缓存统计明细">
+                <n-icon :component="InformationCircleOutline" :size="14" />
+            </button>
+        </div>
+            <!-- ⚠️ 只有**表格那一块**滚动，不是整个面板滚动。
                  上一版把 overflow 放在卡片内容上，结果滚动条出现在整个面板右侧 ——
                  搜索框、总览、盘筛选会跟着一起滚走，表格自己的表头也不吸顶。
                  现在：卡片内容 = 纵向 flex + overflow:hidden；n-spin 的 content 也撑成纵向 flex；
@@ -134,13 +135,12 @@
                     :page-sizes="[10, 16, 20, 30, 40, 60, 80, 100]" :on-update:page="handlePageChange"
                     :on-update:page-size="handlePageSizeChange" />
             </div>
-        </div>
     </div>
 </template>
 
 <script lang="ts" setup>
-import { computed, h, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref, toRaw, watch } from 'vue';
-import { useRouter } from 'vue-router';
+import { computed, h, onActivated, onDeactivated, onMounted, onUnmounted, ref, toRaw, watch } from 'vue';
+import { useRoute, useRouter } from 'vue-router';
 import { openInFiles } from '@/views/FileFinder/target';
 import { ipcRenderer } from 'electron';
 import { useDisks } from '@/hooks/useDisks';
@@ -149,11 +149,11 @@ import useConfirm from '@/hooks/useConfirm';
 import Banner from '@/components/Overlay/Banner.vue';
 import EmptyState from '@/components/EmptyState.vue';
 import { Search, TrashOutline, CloseCircleOutline, InformationCircleOutline } from '@vicons/ionicons5';
-import { useShellHeader, SHELL_HEADER_SLOTS } from '@/views/Shell/useShellHeader';
-import { useGlobalHistory } from '@/views/Shell/useGlobalHistory';
 import {
     NInput, NButton, NPagination, NDataTable, NSpin, NIcon,
 } from 'naive-ui'
+import { usePanelHeader } from './usePanelHeader';
+import { useDataStamp } from '@/utils/dataFresh';
 import type { DataTableColumns, DataTableRowKey, DataTableSortState, InputInst } from 'naive-ui'
 import { formatBytes, formatDiskDisplay, serialTail } from '@/utils';
 import { vTip } from '@/components/FluidTip/directive';
@@ -378,11 +378,10 @@ const model = ref<HistoryQuery>({
     serial: '',
     path: '',
     pageNo: 1,
-    // 每页 30 条（用户 2026-10-04 调，原 16）。
-    // 为什么跟着改：行高先收到了 `2px 12px`（见 style 块），一屏能放下比原来多约七成的行 ——
-    // 页还是 16 的话反而要不停翻页，等于白省下的高度不用。
-    // ⚠️ `page-sizes`（模板里的分页器）必须有 30，否则"每页条数"下拉表示不出当前这个值。
-    pageSize: 30,
+    // 每页 40 条。判据：行高锁 28px，一屏约放 20 行 ⇒ 40 条正好两屏一翻，
+    // 比按一屏取（16~20）少一半翻页次数，也不至于一次拉太多。
+    // ⚠️ `page-sizes`（模板里的分页器）必须有 40，否则"每页条数"下拉表示不出当前这个值。
+    pageSize: 40,
     total: 0,
     // 默认排序 = **盘 → 路径**（服务端按 (serial, relPath) 排）。
     // 为什么不是"最近扫描在前"：这个面板被当成黄页/导航用，同盘相邻才好找；
@@ -678,8 +677,10 @@ const openDir = (item: RowData) => {
         notify('warning', '打开失败', `这条记录（序列号 ${item.serial}）没有可用的地址。`)
         return;
     }
-    // 跨页不是父子关系：把"要打开哪个目录"写进模块级意图，再跳文件页（带 fromRoute 支持一键退回）
-    openInFiles({ kind: 'path', path: target, fromRoute: 'cache' });
+    // 跨页不是父子关系：把"要打开哪个目录"写进模块级意图，再跳文件页。
+    // `fromRoute` 给的是**顶层目的地** `settings`（缓存记录已经不是 rail key）——
+    // 于是顶栏 `[←]` 一步退回设置，落在默认面板（面板不进历史，见 2026-12-10 的迁移决定）。
+    openInFiles({ kind: 'path', path: target, fromRoute: 'settings' });
     void router.push('/');
 }
 
@@ -818,39 +819,57 @@ const onRemove = async () => {
 // 见 docs/DESIGN-BACKUP-2026-09-24.md §7.8 —— 那里本来就挂着"是否收掉，等你一句话"。
 // （备份/还原/合并/打开数据目录四个动作 + pickPath 已整体搬进 `./BackupPanel.vue`，2026-11-08 抽离。）
 
-/** 离开这一页时清掉勾选：勾选是"这一次操作的选择"，不是页面的长期状态 */
-const onDeactivatedHook = () => {
-    checkedRowKeysRef.value = []
-}
+/**
+ * 进面板就取一次。
+ *
+ * ⚠️ 面板被 `Settings` 的 RouterView 缓存（KeepAlive），所以 `onMounted` 只跑第一次；
+ * 切到别的面板或去别的页再回来，分页、搜索词、表格数据都还在 —— 这是"记住"的语义。
+ * 这不等于数据永不更新：顶栏刷新按钮随时可用。
+ * ⚠️ 故意**不重探盘符**（`loadDisks()` 不带 refresh）：那会让每次进入都 stat 一遍 C–Z。
+ */
+const route = useRoute();
+/** 只有本面板在前台才响应插拔盘事件 —— 其它面板不该为一次看不见的刷新花请求 */
+const panelActive = computed(() => route.name === 'settings-cache');
 
 /**
- * 进这一页就重新取一次（每页条数/盘筛选是页内状态，KeepAlive 会留着）。
- * ⚠️ 故意**不重探盘符**（`loadDisks()` 不带 refresh）：那会让每次进入都 stat 一遍 C–Z。
- * 想看"现在插着什么"就点「刷新」。
+ * 顶栏能力上交：副标题 + 刷新。
+ * 设置页把这三样合成进它注册的那一份 `settings` 顶栏（见 `usePanelHeader` 的文件头注释）——
+ * 子面板不注册顶栏，也拿不到壳层的所有权。
  */
-const pageActive = ref(true);
-const { isOwner, registerHeader } = useShellHeader();
-const globalHistory = useGlobalHistory();
-const isHeaderOwner = isOwner('cache');
-
-registerHeader('cache', {
-    title: '缓存记录',
+usePanelHeader({
     subtitle: overviewBrief,
-    onRefresh: () => { void refreshList(); },
+    refresh: () => { void refreshList(); },
     refreshing: computed(() => diskLoading.value || loading.value),
 });
 
-const enterPage = () => {
-    pageActive.value = true;
-    globalHistory.markShown('cache');
+/**
+ * 勾选是"这一次操作的选择"，不是面板的长期状态 ⇒ 离开就清。
+ * 与数据/分页相反：那些是"你刚才看到哪儿"，由 KeepAlive 留着。
+ */
+onDeactivated(() => {
+    checkedRowKeysRef.value = [];
+});
+
+/**
+ * 数据版本：导入 / 还原 / 合并会**整体换掉**缓存库，而产生这个信号的 BackupPanel
+ * 就在隔壁「通用」面板里 —— 用户很可能在这边还原、一切就切过来看。
+ * 面板现在被 KeepAlive 常驻，`onMounted` 不会再跑 ⇒ 必须靠版本号决定要不要重拉，
+ * 否则看到的是还原前的列表。
+ * ⚠️ 判据是**版本号变了**，不是"面板被激活"——后者会让每次切回来都白拉一遍。
+ */
+const stamp = useDataStamp();
+let loadedStamp = stamp.value;
+
+onActivated(() => {
+    if (stamp.value === loadedStamp) return;
+    loadedStamp = stamp.value;
+    void refreshList();
+});
+
+onMounted(() => {
     loadDisks();
     getHistrotyList();
-};
-onMounted(enterPage);
-onActivated(enterPage);
-onDeactivated(() => {
-    pageActive.value = false;
-    onDeactivatedHook();
+    loadedStamp = stamp.value;
 });
 
 /**
@@ -862,7 +881,7 @@ onDeactivated(() => {
  * ⚠️ 必须连表格一起刷：插拔会改每一行的"在线/离线"列，只刷盘条会让两处状态打架。
  */
 const onDisksChangedIpc = () => {
-    if (pageActive.value) refreshList();
+    if (panelActive.value) refreshList();
 };
 onMounted(() => ipcRenderer.on('ff-disks-changed', onDisksChangedIpc));
 onUnmounted(() => ipcRenderer.off('ff-disks-changed', onDisksChangedIpc));
@@ -876,22 +895,10 @@ onUnmounted(() => ipcRenderer.off('ff-disks-changed', onDisksChangedIpc));
    （`.dir-cell` / `.dir-name` / `.dir-note` 正好全都长在 render 里）。
    靠外层类名前缀做隔离，比 scoped 在这里更可靠、也不会漏到别处。 */
 
-/* 页容器：整页 = 页头 + 主体；只有表格那块滚。
-   ⚠️ 本样式块是**全局**的（表格 render 节点拿不到 scoped 属性），所以页级类名必须带
-   `cache-` 前缀：`.page` / `.page-head` 这种通名会串到收藏页、设置页去
-   （2026-10-21 实测：收藏页的页头被这里的 `space-between` 顶到了两边）。 */
-.cache-page {
-    flex: 1 1 auto;
-    min-height: 0;
-    display: flex;
-    flex-direction: column;
-    padding: var(--ff-sp-4) var(--ff-content-inset) var(--ff-sp-4);
-    box-sizing: border-box;
-}
-
-/* 纵向 flex 骨架：panel → n-spin → n-spin-container 三层都要「撑满 + 可收缩」，缺任一层就丢高度。
-   结构在 naive-ui `spin/src/Spin.mjs` 核对过：`.n-spin-container > .n-spin-content > slot`。
-   ⚠️ 卡片必须给确定高度 height:86vh —— max-height 只是封顶，flex:1 没有剩余空间可分。 */
+/* 根容器：高度由 `.settings-main`（flex:1 + min-height:0）给，这里只把它让给表格。
+   ⚠️ 纵向 flex 骨架三层（panel → n-spin → n-spin-container）都要「撑满 + 可收缩」，
+   缺任一层就丢高度；结构在 naive-ui `spin/src/Spin.mjs` 核对过。
+   ⚠️ 不再有 `height:86vh` —— 旧注释里那条是卡片时代的写法，父容器给高后被删掉。 */
 .cache-panel,
 .cache-panel > .n-spin,
 .cache-panel .n-spin-container {
@@ -899,6 +906,23 @@ onUnmounted(() => ipcRenderer.off('ff-disks-changed', onDisksChangedIpc));
     min-height: 0;
     display: flex;
     flex-direction: column;
+}
+
+/* 与另外两个面板同一条右边界：它们都留 6px 给滚动条（`.general-panel` / `.rules-main`），
+   这里跟着留 —— 否则切面板时表格的右缘会横向跳 6px。 */
+.cache-panel {
+    padding-right: 6px;
+    box-sizing: border-box;
+}
+
+/* 工具行：搜索在左、总览明细在右 —— 两样都从旧顶栏搬进面板。
+   高度由内容决定（不锁死）：输入框自身 28，配 10px 底距与盘条拉开。 */
+.cache-tools {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding-bottom: 10px;
 }
 
 /* 信息按钮与搜索框通过 Teleport 挂入全局顶栏，脱离 `.cache-panel` 祖先，改用独立 `cache-` 前缀类。 */
@@ -928,16 +952,16 @@ onUnmounted(() => ipcRenderer.off('ff-disks-changed', onDisksChangedIpc));
     }
 }
 
-/* 搜索框外面那层：为了接输入法的 composition 事件（见模板注释），右侧与顶栏动作区对齐 */
-.cache-g1-search {
+/* 搜索框：面板内工具行的一枚。
+   ⚠️ 宽度是**区间**不是定值 —— 设置主区比原整页窄（左导航占 190），
+   固定 280 在窄窗下会把 info 按钮挤出去。 */
+.cache-search {
     flex: 0 1 280px;
-    width: 280px;
-    max-width: 100%;
+    min-width: 180px;
     display: flex;
-    min-width: 0;
 }
 
-.cache-g1-search .n-input {
+.cache-search .n-input {
     flex: 1 1 auto;
 }
 
@@ -1205,6 +1229,10 @@ onUnmounted(() => ipcRenderer.off('ff-disks-changed', onDisksChangedIpc));
 /* 底栏 = **纯状态条**（2026-11-08 四轮）：动作已上移页头，这里只剩状态 + 分页。
    高度 36px —— Finder 底部状态条的厚度（只装一行 12px 字），不是"操作 dock"的 52px。
    整宽贴边（负 margin 吃掉页面 padding）、高度写死：缩窗口只有表格区变。 */
+/* 底栏：状态 + 随选中出现的动作 + 分页。
+   ⚠️ 原来是「整宽贴边」（负 margin 吃掉页面 padding）；搬进设置后父容器不再有
+   同款内边距，负 margin 会直接溢出到左导航与窗口边缘 ⇒ 改成正宽条。
+   贴边在这里也没有意义了：它已经不是一个整页，只是设置内容区里的一块。 */
 .cache-panel .foot-dock {
     flex: 0 0 auto;
     display: flex;
@@ -1212,8 +1240,10 @@ onUnmounted(() => ipcRenderer.off('ff-disks-changed', onDisksChangedIpc));
     justify-content: space-between;
     gap: 8px 12px;
     height: 36px;
-    margin: 8px calc(-1 * var(--ff-content-inset)) calc(-1 * var(--ff-sp-4));
-    padding: 0 var(--ff-content-inset);
+    margin-top: 8px;
+    /* 左右 12px = 表格单元格的水平内边距：底栏的文字与「目录」列左缘对齐，
+       否则状态句会比第一列数据多缩进一截，看起来像没对齐。 */
+    padding: 0 12px;
     background: var(--ff-chrome-bg);
     border-top: 1px solid var(--ff-line);
 }

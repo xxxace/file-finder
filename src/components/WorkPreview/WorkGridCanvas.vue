@@ -685,11 +685,10 @@ defineExpose({
     background: var(--ff-glass-bg);
     box-shadow: var(--ff-glass-shadow);
     contain: layout style;
-    transition: transform 160ms var(--ff-ease-move), box-shadow 160ms var(--ff-ease-move);
+    /* 同 `.actor-card`：hover 只加深阴影与内边，不做位移 —— 卡内的角标是读数，不该跟着动。 */
+    transition: box-shadow 160ms var(--ff-ease-move);
 
     &:hover {
-        will-change: transform;
-        transform: translateY(-2px);
         box-shadow: var(--ff-shadow-1), inset 0 0 0 1px var(--ff-highlight-line);
     }
 
@@ -717,10 +716,9 @@ defineExpose({
     transition: none;
 }
 
+/* 滚动时不给 hover 反馈：指针只是路过，不是要选中它（hover 已无位移）。 */
 .wgc-scroll.is-scrolling .wgc-card:hover,
 .wgc-embedded.is-scrolling .wgc-card:hover {
-    will-change: auto;
-    transform: none;
     box-shadow: var(--ff-glass-shadow);
 }
 

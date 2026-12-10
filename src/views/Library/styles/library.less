@@ -354,24 +354,23 @@
     display: flex;
     flex-direction: column;
     gap: var(--ff-sp-2);
-    transition: transform 160ms var(--ff-ease-move), box-shadow 160ms var(--ff-ease-move);
+    /* ⚠️ hover 反馈走**阴影 + 高亮内边**，不做位移：角标和名字都在卡片流里，
+       父元素一 `translateY` 它们必然跟着动 —— 那是**读数**在抖，不是控件在响应。
+       位移还会让整屏列表在指针扫过时一起晃，扫视定位反而更难。 */
+    transition: box-shadow 160ms var(--ff-ease-move);
 
     &:hover {
-        will-change: transform;
-        transform: translateY(-2px);
         box-shadow: var(--ff-shadow-1), inset 0 0 0 1px var(--ff-highlight-line);
     }
 
     &:focus-visible {
-        will-change: transform;
         outline: 2px solid var(--ff-highlight);
         outline-offset: 2px;
     }
 }
 
+/* 滚动时不给 hover 反馈：指针只是路过，不是要选中它（hover 已无位移，见 `.actor-card`）。 */
 .lib-actors-body.is-scrolling .actor-card:hover {
-    will-change: auto;
-    transform: none;
     box-shadow: var(--ff-glass-shadow);
 }
 
@@ -734,12 +733,11 @@
     display: flex;
     flex-direction: column;
     gap: var(--ff-sp-2);
-    transition: transform 160ms var(--ff-ease-move), box-shadow 160ms var(--ff-ease-move);
+    transition: box-shadow 160ms var(--ff-ease-move);
     content-visibility: auto;
     contain-intrinsic-size: auto 190px;
 
     &:hover {
-        transform: translateY(-2px);
         box-shadow: var(--ff-shadow-1), inset 0 0 0 1px var(--ff-highlight-line);
     }
 }

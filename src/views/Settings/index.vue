@@ -1,133 +1,142 @@
 <template>
-    <!-- 设置页（2026-11-09 拆身份重构）：
-         左侧分类导航 + 右侧单列面板（Microsoft 应用设置准则 / macOS HIG 同一骨架）。
-         ⚠️ 身份纪律：这里只放「偏好」（低频、影响行为）；工作流命令留在工具现场
-         —— 规则编辑器整体住在 SiteRulesPanel，录一遍/试跑等命令不进壳。 -->
+    <!-- 设置页：左侧分类导航 + 右侧单列面板（Microsoft 应用设置准则 / macOS HIG 同一骨架）。
+         ⚠️ 身份纪律：这里只放「偏好 + 本地数据的维护动作」（低频、影响行为）；
+         工作流命令留在工具现场 —— 规则编辑器整体住在 SiteRulesPanel。
+         ⚠️ 2026-12-10：面板从「一个 ref 状态」改成**子路由** ——
+         URL 是真相（深链、刷新、从别处跳进来都落在同一个面板），左菜单由路由表派生。 -->
     <div class="page">
         <div class="settings-wrap">
             <nav class="settings-nav" aria-label="设置分类">
-                <button v-for="p in PANELS" :key="p.key" type="button" class="nav-row"
-                    :class="{ 'is-active': panel === p.key }" :aria-current="panel === p.key ? 'page' : undefined"
-                    v-tip="p.tip" @click="selectPanel(p.key)">
-                    <span class="nav-name">{{ p.name }}</span>
-                    <span class="nav-desc">{{ p.desc }}</span>
-                </button>
+                <RouterLink v-for="p in panels" :key="p.to" :to="p.to" class="nav-row"
+                    active-class="is-active" exact-active-class="is-active" v-tip="p.meta.tip || p.meta.name">
+                    <span class="nav-name">{{ p.meta.name }}</span>
+                    <span class="nav-desc">{{ p.meta.desc }}</span>
+                </RouterLink>
             </nav>
 
             <section class="settings-main">
-                <GeneralPanel v-if="panel === 'general'" />
-                <SiteRulesPanel v-else />
+                <!-- ⚠️ 内层也必须 KeepAlive。外层 Shell 缓存的是「设置」这一层；
+                     而这里的 RouterView 是响应式的 —— 切到文件页时路由变了，它会当场把子面板
+                     卸载（表现就是"面板名记住了、里面的分页和搜索词却重置"）。
+                     缓存后三个面板各自的状态跨面板、跨页都留得住；
+                     需要丢弃的（勾选）由面板自己在 `onDeactivated` 里清，见 CachePanel。 -->
+                <RouterView v-slot="{ Component }">
+                    <KeepAlive>
+                        <component :is="Component" />
+                    </KeepAlive>
+                </RouterView>
             </section>
         </div>
     </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onActivated, onDeactivated, onMounted, ref, watch } from 'vue';
-import { onBeforeRouteLeave } from 'vue-router';
-import GeneralPanel from './GeneralPanel.vue';
-import SiteRulesPanel from './SiteRulesPanel.vue';
+import { computed, onActivated, onMounted, provide, ref, watch } from 'vue';
+import { RouterLink, RouterView, useRoute, useRouter } from 'vue-router';
 import { useShellHeader } from '@/views/Shell/useShellHeader';
-import { useGlobalHistory, type SettingsHistoryPayload } from '@/views/Shell/useGlobalHistory';
+import { useGlobalHistory } from '@/views/Shell/useGlobalHistory';
+import { createPanelHeaderState, resolveMaybe, SETTINGS_PANEL_HEADER_KEY } from './usePanelHeader';
 
-type PaneKey = 'general' | 'rules';
+const route = useRoute();
+const router = useRouter();
 
-/** 一级目的地必须表达**稳定的心智模型**，不为单项设置开一级页（Apple/GNOME 同准则） */
-const PANELS: { key: PaneKey; name: string; desc: string; tip?: string }[] = [
-    { key: 'general', name: '通用', desc: '音效 · 彩蛋 · 端口 · 备份与迁移', tip: '通用偏好' },
-    { key: 'rules', name: '站点规则', desc: '封面抓取站点配置' },
-];
-
-const STORAGE_KEY = 'ff.settings.pane';
-
-function readStored(): PaneKey {
-    try {
-        const v = localStorage.getItem(STORAGE_KEY);
-        if (v === 'general' || v === 'rules') return v;
-    } catch { /* 存不下就用默认 */ }
-    return 'general';
+interface PanelEntry {
+    to: string;
+    meta: { name: string; desc: string; tip?: string };
 }
 
-const panel = ref<PaneKey>(readStored());
-watch(panel, (v) => {
-    try { localStorage.setItem(STORAGE_KEY, v); } catch { /* 同上 */ }
+/**
+ * 左菜单 = 路由表的派生，只收带 `meta.settingsPanel` 的子路由。
+ *
+ * 顺序取**声明顺序**：`router.options.routes` 是原始配置（顺序稳定），
+ * 而 `getRoutes()` 的返回顺序没有保证 —— 拿它生成菜单，换一次路由注册方式菜单就乱。
+ * 加一个面板只改路由表一处，这里与顶栏都不用回来改。
+ */
+const panels = computed<PanelEntry[]>(() => {
+    const parent = router.options.routes.find((r) => r.path === '/settings');
+    return (parent?.children ?? [])
+        .filter((r) => r.path && r.meta?.settingsPanel)
+        .map((r) => ({ to: `/settings/${r.path}`, meta: r.meta!.settingsPanel! }));
 });
 
-const current = computed(() => PANELS.find((p) => p.key === panel.value));
+/** 当前面板的静态描述 —— 顶栏副标题的兜底（子面板没上报时才用它） */
+const current = computed(() => route.meta.settingsPanel);
 
-// 页头并入全局顶栏：副标题跟着左导航的当前分类走
+/**
+ * 顶栏合成：设置页注册**唯一**一份 `settings` 顶栏，子面板通过 `usePanelHeader` 上交能力。
+ * 判据：壳层只认顶层目的地，顶栏所有权只能在这一层；面板之间的差异全部从这里合流。
+ */
+const { state: panelHeader, api } = createPanelHeaderState();
+provide(SETTINGS_PANEL_HEADER_KEY, api);
+
 const { registerHeader } = useShellHeader();
 const globalHistory = useGlobalHistory();
 
-registerHeader('settings', {
-    title: '设置',
-    subtitle: computed(() => current.value?.desc),
-});
-
-globalHistory.registerTrack('settings', {
-    snapshot: () => ({ panel: panel.value }),
-});
-
-function selectPanel(key: PaneKey) {
-    if (panel.value === key) return;
-    globalHistory.pushInPage('settings', {
-        kind: 'settings',
-        payload: { panel: key },
-    });
-    panel.value = key;
-    globalHistory.markShown('settings');
-}
-
-function flushPendingRestore(): boolean {
-    const pending = globalHistory.consumePending('settings');
-    if (!pending) return false;
-    const targetPanel = pending.kind === 'settings'
-        ? pending.payload.panel
-        : (pending.payload as Partial<SettingsHistoryPayload>).panel;
-    if (targetPanel === 'general' || targetPanel === 'rules') {
-        panel.value = targetPanel;
-    }
-    globalHistory.markShown('settings');
-    return true;
-}
-
-const pageActive = ref(true);
-
+/**
+ * 只记「这一屏的地址」，不记面板状态 —— 两者不能混。
+ *
+ * 判据：面板切换**不进后退历史**（2026-12-10 裁决），所以不需要页内节点；
+ * 但「点左轨设置回来要落在上次那个面板」是**目的地自身的当前位置**，必须留一条 path。
+ * 这条 path 由 `Shell` 的 `go()` 通过 `entryPathOf('settings')` 读走，
+ * 于是 URL 仍是唯一真相，没有第二份 panel 状态。
+ *
+ * ⚠️ 不能直接拿 `route.fullPath`：`snapshot` 有时是在**已经离开之后**才被调的
+ * （文件页 `enterScreen → pushPortal` 那条路，`router.push('/')` 已经先跑了），
+ * 那时读到的是 `/` —— 会把设置的位置写成首页。所以只在路由仍属于设置时更新这一份。
+ */
+const lastPath = ref(route.fullPath);
 watch(
-    () => globalHistory.peekPending('settings'),
-    (pending) => {
-        if (pending && pageActive.value) flushPendingRestore();
+    () => route.fullPath,
+    (p) => {
+        if (route.matched[0]?.name === 'settings') lastPath.value = p;
     },
 );
 
-onMounted(() => {
-    pageActive.value = true;
-    if (flushPendingRestore()) return;
-    if (!globalHistory.hasAny('settings')) {
+globalHistory.registerTrack('settings', {
+    // ⚠️ `snapshot` 只在 `track.shown === true` 时被调 ⇒ 下面的 `markShown` 不是可选项；
+    // 少了它，离开设置时这次快照压根不执行，永远落回第一个面板。
+    snapshot: () => ({ path: lastPath.value }),
+});
+/**
+ * 冷启动直接打开 `/settings/xxx`（深链）时，这一轨还没有"当前节点" ——
+ * `active` 的初始值就是 settings，`switchRoute` 不会触发，于是离开时拍不了快照。
+ * 这里补一个，只补"确实没有"的情况；正常从左轨进来时节点已由 `pushRailPortal` 建好。
+ */
+onActivated(() => {
+    if (!globalHistory.currentOf('settings')) {
         globalHistory.pushInPage('settings', {
-            kind: 'settings',
-            payload: { panel: panel.value },
+            kind: 'route',
+            payload: { routeName: 'settings', path: route.fullPath, title: '设置' },
         });
     }
     globalHistory.markShown('settings');
 });
 
-onBeforeRouteLeave(() => {
-    if (pageActive.value) {
-        globalHistory.freezeSnapshot('settings', { panel: panel.value });
-    }
+registerHeader('settings', {
+    title: '设置',
+    subtitle: computed(() => resolveMaybe(panelHeader.subtitle) || current.value?.desc),
+    // `refresh` 要**取用时再读**：注册只有一次，而面板会换 —— 不能把函数拷进来
+    onRefresh: () => panelHeader.refresh?.(),
+    canRefresh: computed(() => Boolean(panelHeader.refresh)),
+    refreshing: computed(() => resolveMaybe(panelHeader.refreshing) ?? false),
 });
 
-onActivated(() => {
-    pageActive.value = true;
-    if (flushPendingRestore()) return;
-    globalHistory.unfreeze('settings');
-    globalHistory.markShown('settings');
-});
-
-onDeactivated(() => {
-    pageActive.value = false;
-    globalHistory.freezeSnapshot('settings', { panel: panel.value });
+/**
+ * 空闲预热「缓存记录」面板。
+ *
+ * 判据同 Shell 预热片库：子路由的 `import()` 把这一页拆成独立 chunk，
+ * 代价全压在**第一次点它**的那一刻（1244 行 + 500 行表格样式），表现成"点了没反应"。
+ * 放在空闲里做，既不推后首屏，也保住"点开即有"。
+ */
+onMounted(() => {
+    const warm = () => void import('./CachePanel.vue').catch(() => {});
+    window.setTimeout(() => {
+        if (typeof window.requestIdleCallback === 'function') {
+            window.requestIdleCallback(warm, { timeout: 2000 });
+        } else {
+            warm();
+        }
+    }, 1200);
 });
 </script>
 
@@ -146,7 +155,6 @@ onDeactivated(() => {
     flex: 1 1 auto;
     min-height: 0;
     gap: 20px;
-    padding-bottom: 16px;
 }
 
 /* 左导航：与左轨同族的「圆角 8 灰底激活态」；行 = 名称 + 说明两层 */
@@ -171,6 +179,7 @@ onDeactivated(() => {
     color: var(--ff-text-1);
     font: inherit;
     text-align: left;
+    text-decoration: none;
     cursor: pointer;
     transition: background-color var(--ff-dur-hover) ease;
 
@@ -199,9 +208,13 @@ onDeactivated(() => {
     color: var(--ff-text-2);
 }
 
+/* 内容区：统一「填满 + 可收缩」的容器契约。
+   滚动由各面板自理（通用/规则自己 overflow-y:auto，缓存面板让表格自己滚）——
+   加面板不用回来改这里，也不会出现两层滚动条。 */
 .settings-main {
     flex: 1 1 auto;
     min-width: 0;
+    min-height: 0;
     display: flex;
     flex-direction: column;
 }

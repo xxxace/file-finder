@@ -150,9 +150,9 @@
  *
  * ⚠️ **不许发明胶囊**。项目里胶囊只有两种，各自职责固定：
  *   · **标签**（不可点）：`FileFinder/styles/grid.less:77` 的 `.pick-badge` —— 11px / 行高 18 / 无边框。
- *   · **可点选**：`views/Cache/index.vue:1066` 的 `.disk-chip` —— 26 高 / `0 11px` / 12px 字 /
+ *   · **可点选**：`views/Settings/CachePanel.vue` 的 `.disk-chip` —— 26 高 / `0 11px` / 12px 字 /
  *     全圆 / `--ff-chip-bg` 底 / 1px `--ff-line` 边 / hover 换 `--ff-line-strong` + `--ff-ctl-hover`。
- *     那是 2026-11-09 六轮定稿的"可点胶囊"，也是缓存记录里那排盘条。
+ *     那是 2026-11-09 六轮定稿的"可点胶囊"，也是「设置 → 缓存记录」里那排盘条。
  *
  * 范围是**可点**的 ⇒ 逐字对齐 `.disk-chip`（不只是"长得像"：尺寸、边框、圆角、hover 全同）。
  * 要改规格，去改那一份，再同步这里 —— 不要在这里长出新尺寸。

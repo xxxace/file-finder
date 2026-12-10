@@ -121,7 +121,7 @@ import { ipcRenderer } from 'electron';
 import { NButton, NInputNumber, NSwitch, NSlider } from 'naive-ui';
 import { playSfx, sfxPrefs, setSfxEnabled, setSfxVolume } from '@/utils/sfx';
 import { bloomPrefs, setBloomEnabled } from '@/components/SelectionFlower/pref';
-import BackupPanel from '@/views/Cache/BackupPanel.vue';
+import BackupPanel from './BackupPanel.vue';
 import FrameCacheBlock from './FrameCacheBlock.vue';
 import { fetchDataDir, fetchServerPort, migrateDataDir, saveServerPort } from '@/api/system';
 import useNotify from '@/hooks/useNotify';

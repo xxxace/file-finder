@@ -832,7 +832,8 @@ const checkOrphans = async () => {
 /** 去设置里处理：先关面板（任务在主进程里活着，回来会挂上） */
 const goFrameCache = () => {
     void setShowModal(false);
-    void router.push('/settings');
+    // 抽帧缓存的清理入口在「通用」面板（FrameCacheBlock），落到具体子路由而不是 `/settings`
+    void router.push('/settings/general');
 };
 
 /** 写入行 = 累积的「已写入」+ 当前 apply job 的行（后者排在后面，覆盖前者） */

@@ -194,9 +194,12 @@
                         </div>
                         <div class="card-title" :class="{ 'is-single': !!item.diskLabel }" :title="item.name">{{ item.name }}</div>
                         <div v-if="item.diskLabel" class="card-disk" :title="`${item.diskLabel} · ${item.dir}`"><i class="disk-dot" :class="{ 'is-off': item.dir.startsWith('#') }" aria-hidden="true" /><span class="disk-text">{{ item.diskLabel }}</span></div>
-                        <i v-if="!lightweight && isPicked(item)" class="pick-badge" aria-hidden="true"></i>
-                        <i v-if="!lightweight && plMember.has(itemKeyOf(item))" class="pl-badge" aria-hidden="true"></i>
-                        <i v-if="!lightweight && item.missing" class="pl-missing-badge">已失效</i>
+                        <!-- ⚠️ 这三颗**不受 `lightweight` 影响**。轻量壳的目的是"滚动时别挂图片再被甩出去"
+                             （见 VirtualGrid 的降级判据），而它们是纯 CSS 形状 + 文本，没有解码成本。
+                             留着它们，快速滚动时角标才不会整批消失又出现。 -->
+                        <i v-if="isPicked(item)" class="pick-badge" aria-hidden="true"></i>
+                        <i v-if="plMember.has(itemKeyOf(item))" class="pl-badge" aria-hidden="true"></i>
+                        <i v-if="item.missing" class="pl-missing-badge">已失效</i>
                     </div>
                 </template>
             </VirtualGrid>
@@ -1617,7 +1620,11 @@ const enterScreen = async (path: string, mode: OpenMode = 'cover', pl?: NavEntry
     const entryDraft: NavEntry = { path, mode, pl, searchText: '', scrollY: 0, cursorKey: '', noSave, flat: !!keepFlat };
     let entry: NavEntry;
     if (portalFromRoute) {
-        const fromPath = (RAIL_PATHS as Record<string, string>)[portalFromRoute] ?? '/';
+        // 来源页的地址：有子路由的目的地（设置）要的是"它离开时那一屏"，不是入口。
+        // 这只是**兜底**——来源页注册了 snapshot 时，`pushPortal` 会用它自己拍的快照覆盖
+        // （见那里的 canSelfSnapshot 分支）；取当前地址是为了不走快照的来源页也不落错地方。
+        const fromPath = globalHistory.entryPathOf(portalFromRoute)
+            ?? (RAIL_PATHS as Record<string, string>)[portalFromRoute] ?? '/';
         const fromTitle = (RAIL_TITLES as Record<string, string>)[portalFromRoute] ?? portalFromRoute;
         const res = globalHistory.pushPortal(
             portalFromRoute,
@@ -2411,8 +2418,9 @@ const onMoreSelect = (key: string) => {
     } else if (key === 'avatar-recovery') {
         showAvatarModal.value = true;
     } else if (key === 'rules') {
-        // 站点规则是**长期配置**，从 2026-10-21 起是设置页的一部分（不再全屏弹窗）
-        void router.push('/settings');
+        // 站点规则是**长期配置**，从 2026-10-21 起是设置页的一部分（不再全屏弹窗）。
+        // ⚠️ 落到具体子路由：`/settings` 会被 redirect 到「通用」，用户点"站点规则"却看到音效开关。
+        void router.push('/settings/rules');
     } else if (key === 'faces') {
         // 再点一次 = 退出（下拉项的文案会跟着变成「退出换封面」）
         if (picking.value) exitPick();

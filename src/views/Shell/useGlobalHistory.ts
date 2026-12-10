@@ -31,20 +31,14 @@ export interface RouteHistoryPayload {
     title: string;
 }
 
-export interface SettingsHistoryPayload {
-    panel: string;
-}
-
 export type HistoryTarget =
     | { kind: 'files'; payload: NavEntry }
     | { kind: 'library'; payload: LibraryHistoryPayload }
-    | { kind: 'settings'; payload: SettingsHistoryPayload }
     | { kind: 'route'; payload: RouteHistoryPayload };
 
 export type HistorySnapshotPatch =
     | Partial<NavEntry>
     | Partial<LibraryHistoryPayload>
-    | Partial<SettingsHistoryPayload>
     | Partial<RouteHistoryPayload>;
 
 export interface HistoryTrackDeps {
@@ -95,12 +89,6 @@ function cloneTarget(target: HistoryTarget): HistoryTarget {
             payload: { ...target.payload },
         };
     }
-    if (target.kind === 'settings') {
-        return {
-            kind: 'settings',
-            payload: { ...target.payload },
-        };
-    }
     return {
         kind: 'route',
         payload: { ...target.payload },
@@ -124,6 +112,8 @@ export interface GlobalHistory {
     canBack: ComputedRef<boolean>;
     canForward: ComputedRef<boolean>;
     currentOf: (route: HistoryRouteKey) => HistoryTarget | undefined;
+    /** 这个目的地当前这一屏的地址（仅 `kind:'route'` 的节点有），无则 undefined */
+    entryPathOf: (route: HistoryRouteKey) => string | undefined;
     hasAny: (route: HistoryRouteKey) => boolean;
     canBackOf: (route: HistoryRouteKey) => boolean;
     canForwardOf: (route: HistoryRouteKey) => boolean;
@@ -162,6 +152,20 @@ export interface GlobalHistory {
     resetRoute: (route: HistoryRouteKey) => void;
     peekPending: (route: HistoryRouteKey) => HistoryTarget | undefined;
     consumePending: (route: HistoryRouteKey) => HistoryTarget | undefined;
+}
+
+/**
+ * 历史节点自带的落点地址。
+ *
+ * 只有 `kind:'route'` 的节点带 path —— 有子路由的目的地（设置）在节点里记的是
+ * "离开时停在哪一屏"，而不是它的入口。所有**导航落点**都必须先问它，
+ * 拿 `RAIL_PATHS[route]` 直接顶替就会把 `/settings/cache` 拉回 `/settings`，
+ * 再被 redirect 送到第一个面板（表现就是"后退回来丢了面板"）。
+ *
+ * 返回 undefined ⇒ 该节点没有地址（files / library 等），调用方用入口表兜底。
+ */
+export function targetPath(target: HistoryTarget): string | undefined {
+    return target.kind === 'route' ? target.payload.path : undefined;
 }
 
 export function createGlobalHistory(
@@ -322,6 +326,18 @@ export function createGlobalHistory(
     const currentOf = (route: HistoryRouteKey): HistoryTarget | undefined => {
         void version.value;
         return currentNodeOf(tracks.get(route))?.target;
+    };
+
+    /**
+     * 这个目的地**此刻**的地址 —— 只有 `kind:'route'` 的节点才有。
+     *
+     * 为什么左轨不能永远跳 `RAIL_PATHS[key]`：有子路由的目的地（设置）上次停在哪个面板，
+     * 只有节点 payload 知道。`RAIL_PATHS` 是"目的地的入口"，节点里的 path 是"这一屏的地址"。
+     * 返回 undefined = 没有可用的历史地址，调用方回落到 `RAIL_PATHS`。
+     */
+    const entryPathOf = (route: HistoryRouteKey): string | undefined => {
+        const target = currentOf(route);
+        return target ? targetPath(target) : undefined;
     };
 
     const hasAny = (route: HistoryRouteKey): boolean => {
@@ -626,6 +642,7 @@ export function createGlobalHistory(
         canBack,
         canForward,
         currentOf,
+        entryPathOf,
         hasAny,
         canBackOf,
         canForwardOf,

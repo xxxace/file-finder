@@ -38,18 +38,21 @@ const router = useRouter();
 const { isDark, toggleTheme } = useTheme();
 
 /**
- * 高亮哪一项 = 当前路由名。
+ * 高亮哪一项 = **顶层**路由名。
  *
  * ⚠️ 2026-11-15：原来是写死的 `name === 'playlists' || 'cache' || 'tunnel' || 'settings'`
  * 一条长条件 —— 加「手气不错」时**必须记得回来改**，忘了就是"左轨亮的是文件页、
  * 点的却是抽卡页"这种静默错位。改成从 `RAIL_PATHS` 反查（它覆盖全部 `RailKey`，
- * 包含底部的 `settings`，而 `RAIL_ITEMS` 只有上组）：新增一项自动生效，
- * 前提是 `route.name` 与 rail key 同名。
+ * 包含底部的 `settings`，而 `RAIL_ITEMS` 只有上组）：新增一项自动生效。
+ *
+ * ⚠️ 2026-12-10：取 `route.matched[0].name` 而不是 `route.name` —— 设置页拆成子路由后，
+ * `route.name` 是叶子名（`settings-cache`），不在 `RAIL_PATHS` 里。高亮跟的应该是
+ * **目的地**（顶层的 `settings`），不是它内部的某个面板；这样加子面板不用回来改这里。
  */
 const RAIL_KEYS = new Set<string>(Object.keys(RAIL_PATHS));
 
 const active = computed<RailKey>(() => {
-    const name = String(route.name || 'files');
+    const name = String(route.matched[0]?.name ?? route.name ?? 'files');
     return RAIL_KEYS.has(name) ? (name as RailKey) : 'files';
 });
 
@@ -79,8 +82,12 @@ const go = (key: RailKey) => {
     // 已在当前页 = 空点击，不响（路由也不推）。这里是全部菜单点击的唯一出口。
     if (active.value === key) return;
     playSfx('menu-click');
+    // ⚠️ 地址必须在 `pushRailPortal` **之前**取：它可能直接 `step(1)` 复用已有节点，
+    // 那个节点的 path 就是"上次离开时停的那一屏"（设置就会落回上次的面板，
+    // 而不是被固定的 `/settings` redirect 拉回第一个子页）。
+    const path = globalHistory.entryPathOf(key) ?? RAIL_PATHS[key];
     globalHistory.pushRailPortal(active.value, key);
-    void router.push(RAIL_PATHS[key]);
+    void router.push(path);
 };
 
 /**

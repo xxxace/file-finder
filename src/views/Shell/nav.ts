@@ -2,19 +2,18 @@
  * 左轨的页定义 —— 单独放一个 `.ts`，因为 `<script setup>` **不允许**有 ES 导出
  * （`export type` 也会报错），而 Shell 与 RailNav 都要用同一个联合类型。
  *
- * 上面三个是"内容目的地"；设置放底部（B 站也是把设置压在最下面）。
+ * 上面几个是"内容目的地"；设置放底部（B 站也是把设置压在最下面）。
+ * 「缓存记录」不再是目的地 —— 它已收进设置，成为 `/settings/cache` 子面板
+ * （历史清单属于维护与查阅，不是每天要去的去处）。
  */
 import type { Component } from 'vue';
-import { BookmarkOutline, HomeOutline, TimeOutline, CubeOutline, SparklesOutline, FilmOutline, SettingsOutline } from '@vicons/ionicons5';
+import { BookmarkOutline, HomeOutline, CubeOutline, SparklesOutline, FilmOutline, SettingsOutline } from '@vicons/ionicons5';
 
-export type RailKey = 'files' | 'library' | 'playlists' | 'cache' | 'tunnel' | 'lucky' | 'settings';
+export type RailKey = 'files' | 'library' | 'playlists' | 'tunnel' | 'lucky' | 'settings';
 
 export const RAIL_ITEMS = [
     { key: 'files' as const, label: '文件', icon: HomeOutline },
     { key: 'library' as const, label: '片库', icon: FilmOutline },
-    // 「缓存记录」= 按时间留下来的历史扫描清单（每行还带"什么时候扫的 / 在线还是离线"），
-    // 用时钟比脚印贴切：这是"记录"，不是"足迹"。
-    { key: 'cache' as const, label: '缓存记录', icon: TimeOutline },
     /**
      * 「收藏」2026-11-11 从 `AlbumsOutline`（相册）换成 `BookmarkOutline`。
      *
@@ -35,7 +34,6 @@ export const RAIL_PATHS: Record<RailKey, string> = {
     files: '/',
     library: '/library',
     playlists: '/playlists',
-    cache: '/cache',
     tunnel: '/tunnel',
     lucky: '/lucky',
     settings: '/settings',
@@ -49,7 +47,6 @@ export const RAIL_PATHS: Record<RailKey, string> = {
  */
 export const RAIL_TITLES: Record<RailKey, string> = {
     files: '文件',
-    cache: '缓存记录',
     library: '片库',
     playlists: '收藏',
     tunnel: '3D 漫游',
@@ -59,7 +56,6 @@ export const RAIL_TITLES: Record<RailKey, string> = {
 
 export const RAIL_ICONS: Record<RailKey, Component> = {
     files: HomeOutline,
-    cache: TimeOutline,
     library: FilmOutline,
     playlists: BookmarkOutline,
     tunnel: CubeOutline,

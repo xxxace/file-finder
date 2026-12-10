@@ -170,7 +170,9 @@ export function provideShellHeader(options?: {
         options?.activeRoute ??
         (() => {
             const route = useRoute();
-            return computed(() => String(route.name || 'files') as HistoryRouteKey);
+            // 与 `Shell/index.vue` 同一条判据：跟**顶层目的地**，叶子子路由（`settings-cache`）
+            // 不是所有权单位。两处各算一次，判据必须一致，否则将来谁用了兜底路径就拿到叶子名。
+            return computed(() => String(route.matched[0]?.name ?? route.name ?? 'files') as HistoryRouteKey);
         })();
     const ctx = createShellHeaderContext(activeRoute, options?.defaultTitles);
     provide(SHELL_HEADER_KEY, ctx);
