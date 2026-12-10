@@ -2440,7 +2440,7 @@ const picking = ref(false);
  * 三档：宽松 6 / 标准 8 / 紧凑 12（表在 `./density.ts`，那里是**唯一**的列数真相）。
  *
  * 本文件只做三件事：绑到 `.image-box` 的 `--ff-grid-cols`（CSS 唯一消费点）、
- * 传给 `useGridCursor`（列数变 ⇒ 行结构必须失效）、把选择存住。
+ * 传给 `VirtualGrid`（`cols` 决定行宽与「索引 → 行列坐标」的换算）、把选择存住。
  *
  * ⚠️ 切换**只改一个 CSS 变量**：不重新取数、不读盘、无请求 —— 纯重排。
  * ⚠️ 别在任何 CSS 里再写死 6/8/12：列数一变就会漏一处。
@@ -2467,7 +2467,7 @@ watch([dataSource, gridCols], () => dissolveGrid(imageBox.value), { flush: 'post
 //（`focusCursor` 与 `syncCursor`）。而本块反过来需要 `previewOpen` ——
 //那个用**函数** `() => previewOpen.value` 传（不是 `Ref`），所以它在声明之前
 // 写成也没问题：按键一定发生在挂载之后，那时 `previewOpen` 早已初始化。
-// ⇒ 这不是"侥幸"，是 `useGridCursor` 的 `isPreviewOpen` 入参**只能**收函数的原因
+// ⇒ 这不是"侥幸"，是 `useVirtualGridCursor` 的 `isPreviewOpen` 入参**只能**收函数的原因
 // （传 `Ref` 会拿到创建那一刻的快照恒为 `false`，于是"预览开着时回车要 bail"
 //   静默失效、且没有任何报错）。
 const gridDataVersion = computed(() => {
@@ -2496,7 +2496,7 @@ const {
 // 整块搬进 ./usePreview.ts：它是本文件里最独立的一个域（只靠几个依赖进来，
 // 不反向写任何外部状态），后续给预览加花样有个自己的家。
 //
-// ⚠️ `syncCursor` / `revealCursor` 指向上面那块：网格选择器归 `useGridCursor` 管，
+// ⚠️ `syncCursor` / `revealCursor` 指向上面那块：网格选择器归 `useVirtualGridCursor` 管，
 //    本模块只**单向**同步过去，不持有 `cursorKey`（理由见 usePreview 文件头）。
 // ⚠️ 渲染落点是模板里的 `<WorkPreviewOverlay>`（2026-11-27 起是自绘浮层，样式在组件内）。
 const resolveFocusKey = (target: string): string => {
@@ -2748,7 +2748,7 @@ const onKeyup = (e: KeyboardEvent) => {
 
 /**
  * 预览层开着时：`Enter` = 定位，其余单键全短路（否则 S/D/Backspace/F5 会打到背后那一屏）。
- * ⚠️ `←/→`、`Esc` 由 naive-ui 自己管；方向键/回车已被 `useGridCursor` 在 keydown 挡掉。
+ * ⚠️ `←/→`、`Esc` 由 naive-ui 自己管；方向键/回车已被 `useVirtualGridCursor` 在 keydown 挡掉。
  * ⚠️ 这里用 keyup（naive 与网格都用 keydown，不会互相吃掉）；
  *    `e.repeat` 必须挡（长按回车实测 1 秒 33 次 keyup ⇒ 定位 33 次，画面抽搐）。
  */

@@ -8,7 +8,7 @@
  * 2. 探针 `docs/probes/grid-cursor-focus/` 要**跑同一份代码**。
  *    写在 SFC 里就只能让探针**手抄**⇒ 改探针不改真代码，回退真源码时探针依然全绿
  *    （这个错已经犯过一次，见该探针 README）。
- * 3. 它是**纯逻辑、零 DOM、零状态** —— 与 `gridGeometry.ts` 同族，天然该独立。
+ * 3. 它是**纯逻辑、零 DOM、零状态** —— 与 `src/utils/virtualGrid.ts` 同族，天然该独立。
  *
  * ## ⚠️ 判据为什么不能看 `type`（这里曾是真 bug）
  *

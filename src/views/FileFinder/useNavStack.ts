@@ -40,7 +40,7 @@ export interface NavEntry {
      * 离开这一屏时选择器停在哪一格（keyOf 值）—— 返回 / 前进时恢复。
      * ⚠️ 存 key 不存坐标：坐标随布局 / 列数变，存坐标得跟着窗口宽度同步（会漏）。
      * ⚠️ key 不在这一屏里 ⇒ cursorItem 为 undefined、不画高亮，
-     * 下一次方向键自动重新激活 —— 这条派生链已经在了（`useGridCursor` 文件头）。
+     * 下一次方向键自动重新激活 —— 这条派生链已经在了（`useVirtualGridCursor` 文件头）。
      */
     cursorKey: string;
     /**

@@ -8,7 +8,7 @@
  * ## 为什么是 WAAPI，不是 CSS 类 / `<Transition>`
  *
  * - `.image-box` 是**滚动容器**，它的 DOM 节点身份不能换（换层要恢复 `scrollTop`，
- *   `useGridCursor` 也按这个节点量几何）⇒ 不能用 `:key` 重挂来触发入场动画。
+ *   光标标记也以它作 `useCursorMark` 的宿主根）⇒ 不能用 `:key` 重挂来触发入场动画。
  * - 用 CSS 类重放动画要"摘类 → 强制回流 → 加类"，那次强制回流正好落在换层最忙的一帧。
  * - 逐张卡片做（`<TransitionGroup>` 或每张一个 `animation`）是**明确否掉的**：
  *   一次换层是几百张同时进出，等于几百次 FLIP 测量 + 几百个合成层，

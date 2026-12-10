@@ -111,7 +111,8 @@
  * 卡片状态：可选 / 已选 / 焦点。
  *
  * ⚠️ 约束没变：**状态一律不许新增参与布局的属性** —— 宽度由 grid 的 `1fr` 给，而高度必须同行等高
- * （`groupRows` 按 `offsetTop` 分行，差一像素就劈行）。所以只用 `outline` / `box-shadow` / `transform`。
+ * （`VirtualGrid` 按单一 `rowHeight` 算行位置，一行里混进一个矮格子，渲染窗口与真实布局就错开）。
+ * 所以只用 `outline` / `box-shadow` / `transform`。
  *
  * 圆角：2026-10-21 主人裁定改用 B 站那套 6px，值在 `--ff-radius-card`（想改回直角只改 token）。
  */
@@ -155,12 +156,13 @@
         pointer-events: none;
     }
 
-    /* 光标格。⚠️ 判据是**属性**不是类：`data-cursor` 由 `useGridCursor` 命令式打
+    /* 光标格。⚠️ 判据是**属性**不是类：`data-cursor` 由 `useVirtualGridCursor` 命令式打
        （`cursorMark.ts`），这样模板里就没有 `cursorKey` ⇒ 方向键不再重渲染整屏。
        ⚠️ 别改回 `.cursor` 类：`class` 是 Vue 管的属性，手工加的下次 patch 就被覆盖掉。 */
     &[data-cursor] {
         /* 极轻抬升：1.012 而不是 1.02 —— 后者在密网格里很显眼，显眼=吵。
-           ⚠️ `transform` 会污染 `getBoundingClientRect`，`gridGeometry` 分行必须用 `offsetTop`。 */
+           ⚠️ `transform` 不能用来改卡片尺寸：行位置由 `VirtualGrid` 按单一 `rowHeight` 算，
+              卡片实际高度一变，渲染窗口与真实布局就错开（缩放也只能用 `scale`，不改盒子）。 */
         transform: scale(1.012);
         z-index: 1;
 
@@ -181,14 +183,15 @@
             /* 抬升阴影走 token：深色下大而虚（只为"这张在最前"），浅色下小而淡
                —— 浅底上那圈 4px 扩散的深阴影会变成一圈脏灰，主人 2026-11-07 的原话是"好丑"。 */
             box-shadow: var(--ff-shadow-lift);
-            /* 进场 60ms（= 长按方向键两次移动之间的最小间隔），退场走基类的退场带。
-               ⚠️ 60ms 这个数的来源是 `useGridCursor.MOVE_REPEAT_MIN_MS`，**不是**节奏 token：
+            /* 进场 50ms（= 长按方向键两次移动之间的最小间隔），退场走基类的退场带。
+               ⚠️ 50ms 这个数的来源是 `useVirtualGridCursor.MOVE_REPEAT_MIN_MS`，**不是**节奏 token：
                这一格必须在"下一次移动到来之前"画完，否则长按时光标一路跑、环一路追。
-               60ms 短到几乎瞬时，但足以让环"长出来"而不是"啪一下贴上"。 */
-            transition: outline-color 60ms var(--ff-ease-move),
-                outline-width 60ms var(--ff-ease-move),
-                outline-offset 60ms var(--ff-ease-move),
-                box-shadow 60ms var(--ff-ease-move);
+               50ms 短到几乎瞬时，但足以让环"长出来"而不是"啪一下贴上"。
+               ⚠️ 改那个常量必须同步改这里 —— 过渡长于间隔，上面这条判据就破了。 */
+            transition: outline-color 50ms var(--ff-ease-move),
+                outline-width 50ms var(--ff-ease-move),
+                outline-offset 50ms var(--ff-ease-move),
+                box-shadow 50ms var(--ff-ease-move);
         }
 
         /* 标题也跟着变蓝：光有封面上那圈框，几十张里还是要"找一下"——

@@ -2,7 +2,7 @@
  * 「换封面」挑片模式 —— 选中集合、可选判据、单击/键盘共用入口。
  *
  * 分工（别混）：
- *   · 焦点归 `useGridCursor`（唯一真相），选中归这里；
+ *   · 焦点归 `useVirtualGridCursor`（唯一真相），选中归这里；
  *   · `picking` 这个开关留在页面 —— 有 6 处守卫在读它，它不属于"挑片"这一个功能。
  *
  * ⚠️ 选中的是**位置**（dir/name/ext/kind），不是条目对象：刷新或换目录后 `fileList` 里
@@ -17,7 +17,7 @@ export interface PickModeDeps {
     /** 页面持有的模式开关（守卫要读，所以不搬进来） */
     picking: Ref<boolean>;
     keyOf: (item: WiredFileInfo) => string;
-    /** 落光标（`useGridCursor` 提供）—— 挑片与键盘共用的那条焦点通道 */
+    /** 落光标（`useVirtualGridCursor` 提供）—— 挑片与键盘共用的那条焦点通道 */
     focusCursor: (key: string, opts?: { scroll?: boolean; smooth?: boolean }) => void;
     /** 把选中的位置交给补封面弹窗（展开/抓取/写入整条链路零改动） */
     openFacesModal: (picks: PickedEntry[]) => void;
@@ -36,7 +36,7 @@ export function usePickMode(deps: PickModeDeps) {
 
     const isPicked = (item: WiredFileInfo) => picked.value.has(deps.keyOf(item));
 
-    /** 只管 `picked` 一个状态，**不碰焦点**（焦点是 useGridCursor 的事）。 */
+    /** 只管 `picked` 一个状态，**不碰焦点**（焦点是 useVirtualGridCursor 的事）。 */
     const togglePick = (item: WiredFileInfo) => {
         if (!isPickable(item)) return;
         const key = deps.keyOf(item);

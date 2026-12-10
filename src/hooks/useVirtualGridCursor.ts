@@ -1,7 +1,7 @@
 /**
  * 虚拟网格索引版键盘选择器：基于 `cols` 与数组索引纯数学步进，配合命令式 `[data-cursor]` 零重渲染高亮。
  *
- * 与旧 `useGridCursor.ts` 的差异：
+ * 与已删除的 `useGridCursor.ts`（按 DOM `offsetTop` 分行的那一版）的差异：
  * - 不扫描 DOM `offsetTop` 分行，行外被卸载的条目也能精确步进与定位；
  * - 支持稀疏分页数据源（`totalCount` + `getItem` + `indexOfKey`）；
  * - 滚动/数据刷新导致视口行重新挂载时自动重刷 `[data-cursor]` 标记。

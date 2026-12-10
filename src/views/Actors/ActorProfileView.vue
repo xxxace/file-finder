@@ -1409,7 +1409,7 @@ function scrollToHero() {
 
 /**
  * 玻璃条上的"回到顶部"。
- * ⚠️ 必须在这里吃掉 Enter / Space：`useGridCursor` 的监听挂在 `window` 上，且
+ * ⚠️ 必须在这里吃掉 Enter / Space：`useVirtualGridCursor` 的监听挂在 `window` 上，且
  *    `isGridKeyBlocked` 只挡输入类控件 —— 不吃的话"回车回顶部"会顺手打开当前光标那部作品。
  *    未吸顶时不吃：那时它 `tabindex=-1` 不可交互，键该交回网格。
  */
