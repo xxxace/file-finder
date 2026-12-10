@@ -45,6 +45,7 @@ import { NIcon } from 'naive-ui';
 import { MoonOutline, SettingsOutline, SunnyOutline } from '@vicons/ionicons5';
 import { RAIL_ITEMS } from './nav';
 import type { RailKey } from './nav';
+import { prefetchPage } from '@/router';
 import RailTip from './RailTip.vue';
 import { useRailTip } from './useRailTip';
 
@@ -75,6 +76,15 @@ const TIP_LABELS = computed(() => [
 const onEnter = (event: Event, index: number) => {
     if (event instanceof PointerEvent && event.pointerType === 'touch') return;
     show(index);
+    /**
+     * 指针一落到条目上就预热那一页的代码包。
+     *
+     * 从"移过去"到"点下去"通常有 200~500ms，正好够把懒加载页的模块图编译完 ——
+     * 点击那一刻就不用再等（否则第一次进片库是"点完没反应"）。
+     * 主题那颗没有对应页面，`RAIL_ITEMS[index]` 取不到 key 就自然跳过。
+     */
+    const key = index === SETTINGS_INDEX ? 'settings' : RAIL_ITEMS[index]?.key;
+    if (key) prefetchPage(key);
 };
 
 /** 连按钮本身一起带出去 —— 圆形扩散的圆心取它的中心；不传就退化成视口中心，差很多 */

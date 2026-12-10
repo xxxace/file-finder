@@ -21,7 +21,7 @@
  * 页级切换交给 vue-router（hash 模式，file:// 下也能刷新）；
  * **页内**的位置（目录、滚动、焦点）仍由各页自己记 —— 两者不互相接管。
  */
-import { computed, watch } from 'vue';
+import { computed, onMounted, watch } from 'vue';
 import { RouterView, useRoute, useRouter } from 'vue-router';
 import RailNav from './RailNav.vue';
 import ShellHeader from './ShellHeader.vue';
@@ -29,6 +29,7 @@ import { RAIL_PATHS, RAIL_TITLES } from './nav';
 import type { RailKey } from './nav';
 import { provideGlobalHistory } from './useGlobalHistory';
 import { provideShellHeader } from './useShellHeader';
+import { prefetchPage } from '@/router';
 import { useTheme } from '@/hooks/useTheme';
 import { playSfx } from '@/utils/sfx';
 
@@ -81,6 +82,26 @@ const go = (key: RailKey) => {
     globalHistory.pushRailPortal(active.value, key);
     void router.push(RAIL_PATHS[key]);
 };
+
+/**
+ * 启动落定后空闲预热片库的代码包。
+ *
+ * 懒加载的代价全压在**第一次点击**上：那会儿路由还没切完，用户看到的是"点了没反应"
+ * （片库实测 65 个模块 / 2MB / 407ms 冷编译）。预热把它挪到启动后没人等的那几秒。
+ *
+ * ⚠️ 必须等入场动画（`shell-enter` 420ms）与 preload 溶屏走完再开始，
+ * 否则预热会和首屏动画抢主线程 —— 那会把"启动顺滑"换成"点击快"，得不偿失。
+ */
+onMounted(() => {
+    const warm = () => prefetchPage('library');
+    window.setTimeout(() => {
+        if (typeof window.requestIdleCallback === 'function') {
+            window.requestIdleCallback(warm, { timeout: 2000 });
+        } else {
+            warm();
+        }
+    }, 1500);
+});
 </script>
 
 <style scoped lang="less">
