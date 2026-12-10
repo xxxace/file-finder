@@ -1341,6 +1341,11 @@ defineExpose({
     min-width: 0;
     contain: layout style;
     overflow-anchor: none;
+    /* ⚠️ 这一条是**滚动性能的命门**，不要删：不提升为合成层时，`overflow-y:auto` 的
+       父级拿不到合成器滚动，每次滚动都回退主线程整屏重绘（实测 Paint flashing 整屏泛绿、
+       方向键每按一次绿一次）。`translate3d(0,0,0)` 只建层、不改几何。
+       缩放模式（scaled）的位移写在 `.vg-rows-stage` 的内联 transform 上，与这里不冲突。 */
+    transform: translate3d(0, 0, 0);
 
     /* 极速甩动超过主线程挂载步幅时，由 GPU 合成器直接铺出等距卡位剪影，消除底色露黑闪屏 */
     &.is-fast-bg {
