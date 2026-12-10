@@ -69,25 +69,6 @@
             outline-offset var(--ff-dur-exit) var(--ff-ease-move),
             box-shadow var(--ff-dur-exit) var(--ff-ease-move);
 
-        /* 模糊底：仅在未命中同步缓存且触发解码过渡时由 handleThumbLoad 填入 --cover-src，
-           一旦 data-loaded 落地立即 display: none 撤掉，避免滚动期间多出整屏 GPU 模糊层。 */
-        &::before {
-            content: '';
-            position: absolute;
-            inset: 0;
-            background-image: var(--cover-src, none);
-            background-size: cover;
-            background-position: center;
-            filter: blur(18px);
-            transform: scale(1.15);
-            opacity: 0.5;
-            pointer-events: none;
-        }
-
-        &[data-loaded]::before {
-            display: none;
-        }
-
         /* ⚠️ 2026-11-10：图片/视频封面已换成原生 `<img class="card-img">`（见模板注释），
            尺寸规则于是**直接写在这个类上**，不再需要 `:deep` —— 它是本组件的节点，带 scoped 属性。
            宽高都撑满 + `contain` + `object-position:center`：
@@ -144,8 +125,7 @@
             }
         }
 
-        /* 目录/未知类型：图标按封面的比例缩，不撑满（70% 在密网格里太抢眼）
-           `position/z-index` 是为了压在模糊底之上（绝对定位的 `::before` 会盖住静态子元素） */
+        /* 目录/未知类型：图标按封面的比例缩，不撑满（70% 在密网格里太抢眼） */
         .folder-face {
             position: relative;
             z-index: var(--z-cover-img);

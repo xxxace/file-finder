@@ -2876,6 +2876,7 @@ onMounted(() => {
 // 本次生命周期早过了注册窗口，结果是 keyup 监听永久留在 window 上。
 // HistoryTable 那边修过一次，这里是漏网的那处。
 onUnmounted(() => {
+    clearThumbPrefetch('file-finder');
     window.removeEventListener('keyup', onKeyup);
     document.removeEventListener('click', onDocClickBlurButton, true);
     ipcRenderer.off('ff-disks-changed', onDisksChangedIpc);

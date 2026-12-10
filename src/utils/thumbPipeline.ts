@@ -84,6 +84,7 @@ export function handleThumbLoad(e: Event): void {
     const finish = () => {
         if (!img.isConnected) return;
         const activeSrc = img.currentSrc || img.src;
+        if (src && activeSrc && activeSrc !== src) return;
         if (activeSrc) touchLru(decodedUrls, activeSrc, true, MAX_DECODED_URLS);
         markElementLoaded(img);
     };

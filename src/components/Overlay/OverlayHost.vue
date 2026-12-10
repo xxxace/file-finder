@@ -213,6 +213,14 @@ watch(
 
 let restoreTo: HTMLElement | null = null;
 
+function isNavOrRefreshKey(e: KeyboardEvent): boolean {
+    return (
+        e.key === 'F5'
+        || (e.key === 'Backspace' && !e.altKey && !e.ctrlKey && !e.metaKey)
+        || (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp'))
+    );
+}
+
 function onKeydown(e: KeyboardEvent) {
     if (!current.value) return;
 
@@ -220,6 +228,13 @@ function onKeydown(e: KeyboardEvent) {
         e.preventDefault();
         e.stopPropagation();
         if (!pending.value) cancel();
+        return;
+    }
+
+    // Alt+←/→ 已在 ShellHeader 的 keydown 上判定，需在 keydown 与 keyup 捕获期同步截住，防止弹窗期间穿透切页。
+    if (isNavOrRefreshKey(e)) {
+        e.preventDefault();
+        e.stopPropagation();
         return;
     }
 
@@ -242,11 +257,7 @@ function onKeydown(e: KeyboardEvent) {
 function onKeyup(e: KeyboardEvent) {
     if (!current.value) return;
     // 确认弹窗默认聚焦按钮，不会触发输入框白名单；需在捕获期截住导航与刷新键，防止穿透到顶栏或背景页。
-    const isNavOrRefresh =
-        e.key === 'F5'
-        || (e.key === 'Backspace' && !e.altKey && !e.ctrlKey && !e.metaKey)
-        || (e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight' || e.key === 'ArrowUp'));
-    if (isNavOrRefresh) {
+    if (isNavOrRefreshKey(e)) {
         e.preventDefault();
         e.stopPropagation();
     }
