@@ -2461,7 +2461,8 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     backdrop-filter: var(--ff-badge-blur);
     box-shadow: var(--ff-badge-shadow);
     color: var(--ff-on-highlight);
-    font-size: var(--ff-fs-eyebrow);
+    font-size: var(--ff-badge-fs);
+    font-weight: 500;
     font-variant-numeric: tabular-nums;
     pointer-events: none;
     animation: pf-detail-in 160ms ease-out;

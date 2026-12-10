@@ -192,7 +192,10 @@
             backdrop-filter: var(--ff-badge-blur);
             box-shadow: var(--ff-badge-shadow);
             color: var(--ff-on-highlight);
-            font-size: var(--item-badge-fs);
+            /* ⚠️ 与片库/演员页角标同一份字号（`--ff-badge-fs`），不再跟密度档位走：
+               两边并排看时 11px vs 12px 一眼就能分出大小。 */
+            font-size: var(--ff-badge-fs);
+            font-weight: 500;
         }
 
         /* ⚠️ 「大小」那颗靠**角色**贴右，不靠顺序：容器是 `space-between`，
