@@ -2395,6 +2395,10 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     aspect-ratio: var(--ff-cover-ratio);
     padding: 0;
     border: 0;
+    /* ⚠️ 必须显式声明：这是 `<button>`，按钮**不继承**父级 font-family，会退回浏览器
+       默认的 Arial 系。角标的 500 字重在默认字体上没有字面 ⇒ 回退或合成，比文件视图
+       的角标细一档（与片库 `.wgc-cover` 同一处坑）。 */
+    font-family: var(--ff-font);
     border-radius: var(--ff-r-ctl);
     overflow: hidden;
     contain: layout style paint;
