@@ -828,9 +828,7 @@ defineExpose({
     bottom: 6px;
     height: 18px;
     line-height: 18px;
-    /* ⚠️ 上内边距 2px：角标顶部有一道内高光（`--ff-badge-shadow`），它占了视觉空间，
-       文字不往下让这一点会显得偏上。content-box ⇒ 总高 +2px，`bottom` 定位不受影响。 */
-    padding: 2px 6px 0;
+    padding: 0 6px;
     border-radius: calc(18px * 0.42);
     background: var(--ff-badge-bg);
     backdrop-filter: var(--ff-badge-blur);
