@@ -196,6 +196,9 @@
                两边并排看时 11px vs 12px 一眼就能分出大小。 */
             font-size: var(--ff-badge-fs);
             font-weight: 500;
+            /* ⚠️ 等宽数字：与片库 / 演员页角标同一份字形。缺这条时数字走比例字形，
+               同样 500 字重下笔画显得更实，并排看就是"文件视图的角标更粗"。 */
+            font-variant-numeric: tabular-nums;
         }
 
         /* ⚠️ 「大小」那颗靠**角色**贴右，不靠顺序：容器是 `space-between`，
