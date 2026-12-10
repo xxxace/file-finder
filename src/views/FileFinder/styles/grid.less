@@ -161,8 +161,11 @@
        ⚠️ 别改回 `.cursor` 类：`class` 是 Vue 管的属性，手工加的下次 patch 就被覆盖掉。 */
     &[data-cursor] {
         /* 极轻抬升：1.012 而不是 1.02 —— 后者在密网格里很显眼，显眼=吵。
-           ⚠️ `transform` 不能用来改卡片尺寸：行位置由 `VirtualGrid` 按单一 `rowHeight` 算，
-              卡片实际高度一变，渲染窗口与真实布局就错开（缩放也只能用 `scale`，不改盒子）。 */
+           ⚠️ 抬升**只能用 `transform`**：它只影响绘制，不改布局盒 ⇒ `clientHeight` /
+              `offsetHeight`（`VirtualGrid` 量行高的两个来源）不被污染。反过来，
+              任何改盒子尺寸的属性（height / padding / margin）都会让"按单一 `rowHeight`
+              算出的渲染窗口"与真实布局错开；`getBoundingClientRect` 则会被 `transform` 影响，
+              谁要量它就别在这棵树上用 `transform`。 */
         transform: scale(1.012);
         z-index: 1;
 
