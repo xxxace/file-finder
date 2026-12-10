@@ -60,7 +60,7 @@ P0–P3 落地（`e7749da`/`809e697`/`2401a21`），typecheck 0、探针 16/16�
 - **12-02 演员墙移出/恢复双向**：判据只一份 `ON_WALL_SQL`（`gender!='male' AND wall_hidden=0`），已移出 = 它的 `NOT()`；`onWall` 由服务端算，前端禁止自拼；恢复男演员退回 gender='unknown'（否则白点）。UI 三页签 → `DESIGN-ACTOR-WALL-HIDE-2026-12-02.md` §三/§四
 - **11-10 扫描三入口**（分工与深层近似 → `DESIGN-SCAN-MODES-2026-11-10.md` §一/§三）：信号＝目录自己 mtime；**当前层永远逐条比对**（mtime 探不到 copy 覆盖同名）；⚠️ `getDisks` 默认读启动缓存 ⇒ 拔插后静默盲读；`missing` 与 `offline` 分开。
 - **11-10 抽帧当封面**：抓帧行走 `/assistant/apply`（`FrameRow extends GrabRow`）；卡键唯一真相源 `server/assistant/cardKey.ts`（**nonce 必变**）。⚠️ 盘点必须 `maxDocs:Infinity`（默认 3000 截断会误删）；`kind:'cover'` ⇒ `ORPHAN_MIN_AGE=24h` 挡。→ `DESIGN-COVER-FRAME-2026-11-10.md` §四/§七
-- **11-10 双向导航**（已并 master）：数组+游标 `useNavStack.ts`，`goStep(±1)`。⚠️ 模板不解包 `nav.canBack` ⇒ 只读顶层 ref；⚠️ 快照要 `shown` 守卫。`DESIGN-NAV-FORWARD-2026-11-10.md` §4
+- **导航栈**（`useGlobalHistory` 双轨+游标）：后退先浮层→页内视图→历史；判据＝有无上一步（跨页传送也一步回）。⚠️ `pushPortal` 冻结前须页面自拍 `snapshot()`。
 - **11-10 启动画面**：判据＝**纯色底+居中 logo+动效只作用在 logo 本身**；⚠️ 画布色 `#0e0e0e`/`#f1f2f3` 共 **5 个落点**（useTheme/tokens/preload/index.html/main）一起改；⚠️ 全屏入场只向上/左位移（向下溢出 ⇒ 滚动条闪）。→ `ANALYSIS-PRELOAD-SCREEN-2026-11-10.md` §八起
 - **11-10 换屏过滤闪一下已修**：词与数据**同拍写**，唯一落点 `useScreenData.commit()`。`FIX-FILTER-FLASH-ON-NAV-2026-11-10.md`
 - **galaxy 进度层**：顶部 `n-loading-bar` 只加 `visibility:hidden`（⚠️ **不能 display:none／height:0**，rect 归零读不到进度）；每帧读 naive rect.width，**不接管进度**。判据：**空格+明暗不一+左稀右密**；光晕三层亮心偏白。→ `FIX-LOADING-BAR-GALAXY-2026-11-08.md` §关键实现
