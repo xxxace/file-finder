@@ -281,8 +281,7 @@
                 前缀往往相同，区分点（A/B、前編/後編）和扩展名都在尾部，尾部省略正好藏起唯一区分点。
              ⚠️ 键盘进出全靠**焦点**：焦点落在项上时 `isGridKeyBlocked` 自动为真 ⇒ 网格方向键
                 收不到事件，两个选择器不打架；不给焦点的话方向键会穿透进来。两条都是必做项。 -->
-        <n-popover :show="popover.visible" :x="popover.x" :y="popover.y" trigger="manual" placement="bottom-start"
-            :show-arrow="false" @clickoutside="closeFileList">
+        <PointMenu :show="popover.visible" :x="popover.x" :y="popover.y" variant="list" @close="closeFileList">
             <!-- 裸 flex（不是 n-space / .hstack）：这里 v-for 的是文件列表，个数天生会变 -->
             <div class="file-list" tabindex="-1" ref="fileListBox" @keydown.stop="onFileListKeydown">
                 <div v-for="(f, i) in rows" class="file-item" :class="{ 'file-cursor': i === fileCursor }"
@@ -299,11 +298,9 @@
                     <i class="file-size">{{ getSize(f.size) }}</i>
                 </div>
             </div>
-        </n-popover>
-        <n-popover ref="ctxPopoverRef" :show="ctxMenu.visible" :x="ctxMenu.x" :y="ctxMenu.y" trigger="manual" placement="bottom-start"
-            :show-arrow="false" @clickoutside="closeCtxMenu">
-            <!-- 2026-11-09 重构：横排小按钮 → Apple 式纵向菜单（图标+标签+分组发丝线）。
-                 内容被 n-popover teleport 到 body ⇒ 样式走文件末尾的非 scoped 块（.ctx-*）。 -->
+        </PointMenu>
+        <PointMenu :show="ctxMenu.visible" :x="ctxMenu.x" :y="ctxMenu.y" variant="menu" @close="closeCtxMenu">
+            <!-- Apple 式纵向菜单（图标+标签+分组发丝线），内容 teleport 到 body ⇒ 样式走非 scoped 的 ctx-menu.css。 -->
             <div ref="ctxMenuBox" class="ctx-menu" tabindex="-1" @mouseover="onCtxMenuHover" @keydown.stop="onCtxMenuKeydown">
                 <!-- 面包屑组（2026-11-14）：只有"对这一段做点什么"的两件事。
                      ⚠️ 刻意**不含**目录工具组（刷新 / 补封面 / 重新读取）：那一组作用于"当前这一层"，
@@ -386,13 +383,13 @@
                     </button>
                 </template>
             </div>
-        </n-popover>
+        </PointMenu>
         <!-- 「加入收藏夹…」选单：右键菜单的第二级，原地展开在同一坐标（同 submenu 手势） -->
-        <n-popover :show="plPicker.visible" :x="plPicker.x" :y="plPicker.y" trigger="manual" placement="bottom-start"
-            @clickoutside="plPicker.visible = false">
+        <PointMenu :show="plPicker.visible" :x="plPicker.x" :y="plPicker.y" variant="picker"
+            @close="plPicker.visible = false">
             <PlaylistPicker v-if="plPicker.card" :card="plPicker.card" :item-key="plPicker.key" @added="onPickerAdded"
                 @failed="onPickerFailed" />
-        </n-popover>
+        </PointMenu>
         <!-- 详情浮层：**单击卡片 = 看详情**（2026-11-28）。有资料才进这里，没资料仍直接看图。
              封面是里的一项，点它/点"看大图"仍然进下面那层放大预览（大图能力原样保留）。 -->
         <WorkDetailOverlay :show="detailOpen" :suspended="previewOpen" :src="previewSrc"
@@ -465,9 +462,9 @@ import { buildMemberMap, playlistIndex, refreshIndex } from './playlist';
 import type { CardSnapshot } from '../../../shared/contracts';
 import folderIcon from '@/assets/fileTypeIcon/folder.png';
 import useNotify from '@/hooks/useNotify';
-import useScrollDismiss from '@/hooks/useScrollDismiss';
 import useMenuCursor from '@/hooks/useMenuCursor';
 import useConfirm from '@/hooks/useConfirm';
+import PointMenu from '@/components/PointMenu/index.vue';
 import Banner from '@/components/Overlay/Banner.vue';
 import EmptyState from '@/components/EmptyState.vue';
 import FolderPng from '@/assets/folder.png';
@@ -505,7 +502,7 @@ import { FlatCards24 } from '@/components/icons/grid';
 import { playSfx } from '@/utils/sfx';
 import { RENDER_VIDEO_EXT_RE } from '@/utils/videoExt';
 import { menuIcon } from '@/utils/dropdown';
-import { NButton, NCheckbox, NInput, NIcon, NImage, NTag, NPopover, NSpin, NDropdown, NModal } from 'naive-ui';
+import { NButton, NCheckbox, NInput, NIcon, NImage, NTag, NSpin, NDropdown, NModal } from 'naive-ui';
 import FolderSelector from '@/components/FolderSelector/index.vue';
 import ScanGlow from './ScanGlow.vue';
 import AssistantCoverModal from './AssistantCoverModal.vue';
@@ -1250,26 +1247,6 @@ const {
     reloadCurrent: reloadCurrentScreen,
     locateItemDir,
 });
-
-/**
- * 右键菜单的**定位重算**。
- *
- * ⚠️ 为什么必须自己再算一次：翻转（flip）由 `n-popover` 交给 vueuc 的 Follower，它只在
- *    props（x / y / placement…）变化时重算，而那个 watch 是 **pre-flush、在 DOM 更新之前**跑的；
- *    源码里明写着 "we assume that the content size doesn't change after flip" —— 它不监听内容尺寸。
- *    本菜单是**同一个 popover 换内容**（card 9 项 / blank 4 项 / crumb 2 项，还有 `cacheRelPath`
- *    与收藏组这些 v-if）：连续右键时 `show` 一直是 true，只有 x/y 会触发重算，量到的却是
- *    **上一份菜单的高度** ⇒ 矮菜单把高菜单判成"下方够"⇒ 不往上翻 ⇒ 溢出视口撑出滚动条。
- *    `flush: 'post'` 让这次调用落在 DOM patch 之后，`syncPosition()` 才量得到新高度。
- */
-const ctxPopoverRef = ref<{ syncPosition: () => void } | null>(null);
-watch(
-    [() => ctxMenu.value.visible, () => ctxMenu.value.mode, () => ctxMenu.value.item],
-    () => {
-        if (ctxMenu.value.visible) ctxPopoverRef.value?.syncPosition();
-    },
-    { flush: 'post' },
-);
 
 /**
  * 右键菜单的键盘光标与移动音效 —— 行为本体在 `hooks/useMenuCursor.ts`，三处手写菜单共用。
@@ -2771,11 +2748,12 @@ const onKeyup = (e: KeyboardEvent) => {
      * 判据是"有没有浮层开着"，不是"按了哪个键"：两个小浮层没有专属键，Backspace 也必须能关。
      * ⛔ 不做 DOM 探测（body 里找 .n-popover）：显隐与类名归 naive 管，探测它等于抄它的实现。
      */
-    if (popover.value.visible || ctxMenu.value.visible) {
+    if (popover.value.visible || ctxMenu.value.visible || plPicker.value.visible) {
         if (e.key === 'Escape') {
             e.preventDefault();
             if (popover.value.visible) closeFileList();
             if (ctxMenu.value.visible) closeCtxMenu();
+            if (plPicker.value.visible) plPicker.value.visible = false;
         }
         return;
     }
@@ -2827,6 +2805,10 @@ registerHeader('files', {
             closeCtxMenu();
             return true;
         }
+        if (plPicker.value.visible) {
+            plPicker.value.visible = false;
+            return true;
+        }
         if (picking.value) {
             exitPick();
             return true;
@@ -2851,10 +2833,10 @@ registerHeader('files', {
     },
     // 浮层里不换屏、不重建数据（理由见 `useShellHeader` 的 `onForwardShortcut` 注释）
     onForwardShortcut: () => Boolean(
-        pageActive.value && (hasBlockingOverlay() || popover.value.visible || ctxMenu.value.visible || picking.value),
+        pageActive.value && (hasBlockingOverlay() || popover.value.visible || ctxMenu.value.visible || plPicker.value.visible || picking.value),
     ),
     onRefreshShortcut: () => Boolean(
-        pageActive.value && (hasBlockingOverlay() || popover.value.visible || ctxMenu.value.visible),
+        pageActive.value && (hasBlockingOverlay() || popover.value.visible || ctxMenu.value.visible || plPicker.value.visible),
     ),
 });
 

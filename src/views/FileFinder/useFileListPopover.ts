@@ -14,7 +14,6 @@
  */
 import { computed, nextTick, ref } from 'vue';
 import type { FileInfoFiles, WiredFileInfo } from '../../../shared/contracts';
-import useScrollDismiss from '@/hooks/useScrollDismiss';
 import { playableVideosOf, type CardLike, type DirCard } from './openDecision';
 import { splitFileName } from './fileNameSplit';
 import { compareFileName } from './fileNameSort';
@@ -81,55 +80,14 @@ export function useFileListPopover(deps: FileListPopoverDeps) {
 
     /**
      * 关弹层并把焦点**还给 body**。
-     * ⚠️ 必做：焦点留在 v-show 隐藏的元素上时，`activeElement` 既不是 body 也不是可见元素
-     * ⇒ 网格方向键被 `isGridKeyBlocked` 挡死、看不出原因。
+     * ⚠️ 必做：焦点留在隐藏/已卸载节点上时，网格方向键会被 `isGridKeyBlocked` 挡死。
      */
     const closeFileList = () => {
+        if (!popover.value.visible) return;
         popover.value.visible = false;
         fileCursor.value = -1;
-        (document.activeElement as HTMLElement | null)?.blur?.();
-    };
-
-    /**
-     * 弹层打开期间：**任何滚动都收起它**。判据与挂卸都在 `utils/dismissOnScroll.ts` +
-     * `hooks/useScrollDismiss.ts`，与右键菜单共用那两份。
-     * ⚠️ 不能靠下面那个 `clampIntoViewport`：它只在打开那一帧把弹层平移回视口，
-     *    滚轮一动卡片就跑了，而弹层还钉在旧坐标上。
-     */
-    useScrollDismiss({
-        isOpen: () => popover.value.visible,
-        close: closeFileList,
-        inside: '.file-list',
-    });
-
-    /**
-     * 把弹层收进视口。
-     *
-     * 为什么需要：`:x/:y` 是**固定坐标**，naive 在 manual 定位下**不做翻转**
-     * （只有 trigger 挂在元素上时才自动 flip）。卡片靠屏幕底部时，从它的下沿往下展开
-     * 会顶出视口 —— 那时最后一行被截掉，用户看不到它。
-     *
-     * 只**平移**、不翻转到卡片上方：这一层最多 5 行（≈170px），平移几十像素就够；
-     * 翻转会让弹层跳到卡片另一边，与"从这张卡展开"的手感断掉。
-     *
-     * ⚠️ 必须等 naive 自己定位完再量：它拿到 `x/y` 后还有一次写 style 的过程，
-     * 此刻量到的是**上一帧的位置**。用 rAF 而不是再加一层 nextTick —— nextTick 只等
-     * 本组件的渲染，等不到 naive 内部的定位；而 rAF 落在同一个动画帧的绘制之前，
-     * 配合弹层自身的淡入（第一帧透明），看不出这次修正。
-     */
-    const clampIntoViewport = () => {
-        const box = fileListBox.value;
-        if (!box) return;
-        const r = box.getBoundingClientRect();
-        const GAP = 8;
-        const dy = r.bottom - (window.innerHeight - GAP);
-        const dx = r.right - (window.innerWidth - GAP);
-        const dTop = GAP - r.top;
-        // 同一帧内这些赋值会被 Vue 合并成一次渲染 ⇒ 不会出现"先右后下"的多次跳动
-        if (dy > 0) popover.value.y = Math.max(GAP, popover.value.y - dy);
-        // 顶端也要收：卡片贴着顶栏/视口顶时，从它的下沿往下展开仍可能出去一截
-        else if (dTop > 0) popover.value.y += dTop;
-        if (dx > 0) popover.value.x = Math.max(GAP, popover.value.x - dx);
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && active.closest('.ff-point-menu')) active.blur();
     };
 
     /** 弹层。`x,y` 是视口坐标：鼠标传事件坐标，键盘传卡片**下沿**（键盘没有事件对象） */
@@ -145,8 +103,7 @@ export function useFileListPopover(deps: FileListPopoverDeps) {
         //    再补一个音等于"开个门响两下"（纪律见 `sfx/index.ts` 的例外清单）。
         // ⚠️ nextTick 必需：这一层是 `:show` 驱动的，此刻 DOM 还没渲染，直接 focus 落空
         void nextTick(() => {
-            fileListBox.value?.focus();
-            requestAnimationFrame(clampIntoViewport);
+            fileListBox.value?.focus({ preventScroll: true });
         });
     };
 
@@ -156,9 +113,12 @@ export function useFileListPopover(deps: FileListPopoverDeps) {
      * ⚠️ 键盘与鼠标**共用这一个函数** —— 主人 2026-11-11 要求"方向盘切换 / 鼠标悬浮
      *    用同一个音效"，两条路径分开写就必然漂移。
      */
-    const moveTo = (i: number) => {
+    const moveTo = (i: number, scrollIntoView = false) => {
         if (i === fileCursor.value) return;
         fileCursor.value = i;
+        if (scrollIntoView) {
+            (fileListBox.value?.children[i] as HTMLElement | undefined)?.scrollIntoView?.({ block: 'nearest' });
+        }
         playSfx('file-move');
     };
 
@@ -173,8 +133,8 @@ export function useFileListPopover(deps: FileListPopoverDeps) {
     const onFileListKeydown = (e: KeyboardEvent) => {
         const n = popover.value.files.length;
         if (!n) return;
-        const prev = () => { e.preventDefault(); moveTo(Math.max(fileCursor.value - 1, 0)); };
-        const next = () => { e.preventDefault(); moveTo(Math.min(fileCursor.value + 1, n - 1)); };
+        const prev = () => { e.preventDefault(); moveTo(Math.max(fileCursor.value - 1, 0), true); };
+        const next = () => { e.preventDefault(); moveTo(Math.min(fileCursor.value + 1, n - 1), true); };
 
         if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
             next();

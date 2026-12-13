@@ -51,8 +51,7 @@
     <!-- 一块盘有**多个**顶层缓存目录时弹这个（业主 2026-11-11 裁决：不替他猜）。
          形制照「一个封面下有几个文件」那一层（Apple 纵向菜单、走 `ctx-menu.css`）——
          同一个界面里两套浮层语言只会让人多学一遍。 -->
-    <n-popover :show="menu.visible" :x="menu.x" :y="menu.y" trigger="manual" placement="bottom-start"
-        :show-arrow="false" @clickoutside="onOutside">
+    <PointMenu :show="menu.visible" :x="menu.x" :y="menu.y" variant="menu" @close="onOutside">
         <div class="ctx-menu" :class="{ 'ctx-menu--tops': menu.mode === 'tops' }" tabindex="-1" ref="menuBox"
             @mouseover="onMenuHover" @keydown.stop="onMenuKeydown">
             <template v-if="menu.mode === 'tops'">
@@ -71,7 +70,7 @@
                 </button>
             </template>
         </div>
-    </n-popover>
+    </PointMenu>
 
     <n-modal v-model:show="aliasModal.visible" preset="card" :title="aliasModal.disk?.label ? '修改硬盘别名' : '设置硬盘别名'"
         :bordered="false" class="hd-alias-modal" style="width: 360px">
@@ -104,12 +103,12 @@
  * 只在页面里有一处决定，组件不需要知道。
  */
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch, type Component } from 'vue';
-import { NButton, NIcon, NInput, NModal, NPopover } from 'naive-ui';
+import { NButton, NIcon, NInput, NModal } from 'naive-ui';
 import { ChevronDownOutline, CloseCircleOutline, CreateOutline, FolderOpenOutline, FolderOutline } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
 import { isGridKeyBlocked } from '@/utils';
-import useScrollDismiss from '@/hooks/useScrollDismiss';
 import useMenuCursor from '@/hooks/useMenuCursor';
+import PointMenu from '@/components/PointMenu/index.vue';
 import { setDiskLabel } from '@/api/disks';
 import diskIcon from '@/assets/disk-hdd.svg';
 import type { DiskTop, HomeDisk } from './useHomeDisks';
@@ -230,10 +229,11 @@ const aliasInputEl = ref<{ focus?: () => void } | null>(null);
 const menuBox = ref<HTMLDivElement | null>(null);
 
 const closeMenu = () => {
+    if (!menu.value.visible) return;
     menu.value.visible = false;
-    // ⚠️ 焦点必须还给 body：留在一个已隐藏的节点上时，`activeElement` 既不是 body
-    // 也不是可见元素 ⇒ 网格方向键会被 `isGridKeyBlocked` 静默挡死（fileList 那层踩过）。
-    (document.activeElement as HTMLElement | null)?.blur?.();
+    // ⚠️ 焦点必须还给 body：留在一个已卸载/隐藏节点上时，网格方向键会被 `isGridKeyBlocked` 静默挡死。
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.closest('.ff-point-menu')) active.blur();
 };
 
 /**
@@ -244,18 +244,6 @@ const closeMenu = () => {
 const menuCursor = useMenuCursor({ container: menuBox, onEscape: closeMenu });
 const onMenuHover = menuCursor.onHover;
 const onMenuKeydown = menuCursor.onKeydown;
-
-/**
- * 菜单打开期间：**任何滚动都收起它**。判据与挂卸共用 `utils/dismissOnScroll.ts` +
- * `hooks/useScrollDismiss.ts`。
- * ⚠️ 下面那个 `clampIntoViewport` 只在打开那一帧把弹层平移回视口，滚轮一动卡片就跑了，
- *    而它仍然钉在旧坐标上。
- */
-useScrollDismiss({
-    isOpen: () => menu.value.visible,
-    close: closeMenu,
-    inside: '.ctx-menu',
-});
 
 /**
  * 卡片数据一换就收起浮层。
@@ -270,30 +258,10 @@ watch(() => props.disks, () => {
     if (menu.value.visible) closeMenu();
 });
 
-/**
- * 把弹层收进视口。
- * `:x/:y` 是**固定坐标**，manual 定位下 naive 不做翻转 ⇒ 靠窗口底部的那张卡
- * 从指针位置往下展开会顶出视口，最后一项被截掉。
- * ⚠️ 必须等 naive 自己写完定位再量（rAF 落在同一帧绘制前），所以不用 nextTick 代替。
- */
-const clampIntoViewport = () => {
-    const box = menuBox.value;
-    if (!box) return;
-    const r = box.getBoundingClientRect();
-    const GAP = 8;
-    const dy = r.bottom - (window.innerHeight - GAP);
-    const dx = r.right - (window.innerWidth - GAP);
-    const dTop = GAP - r.top;
-    if (dy > 0) menu.value.y = Math.max(GAP, menu.value.y - dy);
-    else if (dTop > 0) menu.value.y += dTop;
-    if (dx > 0) menu.value.x = Math.max(GAP, menu.value.x - dx);
-};
-
 const openMenu = (e: MouseEvent | KeyboardEvent, d: HomeDisk, mode: 'tops' | 'ctx' = 'tops') => {
     /**
      * 键盘触发的 click（Tab 到卡片后按回车/空格）或 keydown **没有指针坐标**：`clientX/Y` 都是 0，
-     * 菜单会跑到窗口左上角（clamp 之后是 8,8）。
-     * 改用卡片本身的矩形做锚点（贴着它下沿展开）。
+     * 菜单会跑到窗口左上角。改用卡片本身的矩形做锚点（贴着它下沿展开）。
      */
     const cardEl = (e.target as HTMLElement | null)?.closest<HTMLElement>('.hd-card')
         ?? (e.currentTarget as HTMLElement | null);
@@ -314,8 +282,7 @@ const openMenu = (e: MouseEvent | KeyboardEvent, d: HomeDisk, mode: 'tops' | 'ct
     };
     void nextTick(() => {
         menuCursor.reset();
-        menuBox.value?.focus();
-        requestAnimationFrame(clampIntoViewport);
+        menuBox.value?.focus({ preventScroll: true });
     });
 };
 
@@ -389,8 +356,7 @@ const onCtxAction = (action: MenuAction) => {
             };
             void nextTick(() => {
                 menuCursor.reset();
-                menuBox.value?.focus();
-                requestAnimationFrame(clampIntoViewport);
+                menuBox.value?.focus({ preventScroll: true });
             });
         }
         return;

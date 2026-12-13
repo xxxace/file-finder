@@ -55,7 +55,6 @@
       （`PopoverBody.mjs:180`），普通声明赢不了内联值；属性再补一份兜住变量名变更。
    ⚠️ `.n-dropdown` 用的是它自己的壳类（不是 `.n-popover`），所以单独列在选择器里。 */
 .n-popover:has(.ctx-menu),
-.n-popover:has(.file-list),
 .n-dropdown {
     --n-color: var(--ff-media-bar-bg) !important;
     --n-box-shadow: var(--ff-media-bar-shadow) !important;
@@ -65,16 +64,10 @@
     backdrop-filter: var(--ff-tip-backdrop);
 }
 
-/* 内衬按内容密度分两档，不是风格分歧：
-   纵向菜单行高 26 ⇒ 2px（越紧越像系统菜单）；带按钮的层（多文件 / 收藏夹）⇒ 4px。 */
+/* 内衬：纵向菜单行高 26 ⇒ 2px（越紧越像系统菜单）。 */
 .n-popover:has(.ctx-menu) {
     --n-padding: 2px !important;
     padding: 2px;
-}
-
-.n-popover:has(.file-list) {
-    --n-padding: 4px !important;
-    padding: 4px;
 }
 
 /* ════ 下拉菜单的内容尺度 —— 以 `.ctx-menu` 为原型逐条拉平 ════
@@ -141,6 +134,7 @@
 
 .ctx-item {
     display: flex;
+    flex: 0 0 auto;
     align-items: center;
     gap: 8px;
     height: 26px;
@@ -218,20 +212,13 @@
     text-overflow: ellipsis;
 }
 
-/* 顶层可能有十几条（一个盘好几个收藏根）：超出视口就自己滚，
-   不要指望 `clampIntoViewport` —— 那只平移，条目真的比屏幕还高时它是无解的。
-   ⚠️ 行必须 `flex: 0 0 auto`：`.ctx-menu` 是 flex column，行默认可收缩 ⇒
-   加了 max-height 之后 naive 会**把每一行压扁**而不是滚动（26px 压成 9px，全文重叠）。 */
 .ctx-menu--tops {
     max-height: 60vh;
     overflow-y: auto;
 }
 
-.ctx-menu--tops .ctx-item {
-    flex: 0 0 auto;
-}
-
 .ctx-sep {
+    flex: 0 0 auto;
     height: 1px;
     margin: 3px 8px;
     background: var(--ff-line);

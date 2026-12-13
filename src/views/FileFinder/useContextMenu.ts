@@ -11,7 +11,6 @@ import { ref } from 'vue';
 import { ipcRenderer } from 'electron';
 import type { CardSnapshot, WiredFileInfo } from '../../../shared/contracts';
 import type { OverlayKind } from '@/components/Overlay/store';
-import useScrollDismiss from '@/hooks/useScrollDismiss';
 import {
     addToPlaylist, defaultPlaylist, playlistIndex, removeFromPlaylist,
 } from './playlist';
@@ -72,28 +71,14 @@ export function useContextMenu(deps: ContextMenuDeps) {
         { visible: false, x: 0, y: 0, card: null, key: '' },
     );
 
-    /** 关菜单并把焦点收回 body。⚠️ 必须主动 blur：v-show 关掉后按钮 display:none，
-     *  但 activeElement 仍停在它上面 ⇒ 方向键失效且难排查。 */
+    /** 关菜单并把焦点收回 body（仅当焦点还在浮层内时 blur，避免误伤其他输入框）。
+     *  ⚠️ 必须主动 blur：关闭后激活元素若仍停在已卸载节点上，网格方向键会失灵。 */
     const closeCtxMenu = () => {
+        if (!ctxMenu.value.visible) return;
         ctxMenu.value.visible = false;
-        (document.activeElement as HTMLElement | null)?.blur?.();
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && active.closest('.ff-point-menu')) active.blur();
     };
-
-    /**
-     * 菜单打开期间：**任何滚动都收起它**，不让它停在原地跟内容错位。
-     * 判据在 `utils/dismissOnScroll.ts`，挂卸在 `hooks/useScrollDismiss.ts` —— 四个浮层共用那两份。
-     * ⚠️ 一级菜单与二级选单**任一**开着都算"有浮层"：点「加入收藏夹…」时一级已经收起，
-     *    只看一级会让二级选单在滚动时留在原地。
-     */
-    const anyMenuOpen = () => ctxMenu.value.visible || plPicker.value.visible;
-    useScrollDismiss({
-        isOpen: anyMenuOpen,
-        close: () => {
-            closeCtxMenu();
-            plPicker.value.visible = false;
-        },
-        inside: '.ctx-menu',
-    });
 
     /** 卡片右键：全部组 */
     const onContextMenu = (e: MouseEvent, item: WiredFileInfo) => {

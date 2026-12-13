@@ -57,8 +57,7 @@
         <!-- 右键菜单：与主网格**同一套**（手动定位 + 纵向 Apple 式 + 同一份浮层壳）。
              ⚠️ 内容根必须是 `.ctx-menu`：壳材质、内衬 2px、行高 26 全由那一份规则给；
                 自己再写一套 `.pl-menu-*` 就是又一份会漂的实现。 -->
-        <n-popover :show="menu.visible" :x="menu.x" :y="menu.y" trigger="manual" placement="bottom-start"
-            :show-arrow="false" @clickoutside="closeMenu">
+        <PointMenu :show="menu.visible" :x="menu.x" :y="menu.y" variant="menu" @close="closeMenu">
             <div ref="plMenuBox" class="ctx-menu" tabindex="-1" @mouseover="onMenuHover" @keydown.stop="onMenuKeydown">
                 <button type="button" class="ctx-item" @click="startRename">
                     <n-icon :size="16" :component="CreateOutline" />
@@ -69,21 +68,22 @@
                     <span class="ctx-label">删除…</span>
                 </button>
             </div>
-        </n-popover>
+        </PointMenu>
     </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onActivated, onMounted, ref, watch } from 'vue';
-import { NButton, NIcon, NInput, NPopover } from 'naive-ui';
+import { NButton, NIcon, NInput } from 'naive-ui';
 import { useRouter } from 'vue-router';
 import { AddOutline, BookmarkOutline, CreateOutline, TrashOutline } from '@vicons/ionicons5';
 import EmptyState from '@/components/EmptyState.vue';
+import PointMenu from '@/components/PointMenu/index.vue';
 import { thumbUrl } from '@/utils/thumb';
 import useNotify from '@/hooks/useNotify';
-import useScrollDismiss from '@/hooks/useScrollDismiss';
 import useMenuCursor from '@/hooks/useMenuCursor';
 import useConfirm from '@/hooks/useConfirm';
+import '@/views/FileFinder/ctx-menu.css';
 import {
     createPlaylist, deletePlaylist, playlistIndex, refreshIndex, renamePlaylist,
 } from '@/views/FileFinder/playlist';
@@ -137,7 +137,12 @@ const openMenu = (e: MouseEvent, pl: { id: string; name: string; system: boolean
     if (pl.system) return;        // 默认清单不可删不可改，不出菜单（通过才改）
     menu.value = { visible: true, x: e.clientX, y: e.clientY, id: pl.id, name: pl.name, count: pl.count };
 };
-const closeMenu = () => { menu.value.visible = false; };
+const closeMenu = () => {
+    if (!menu.value.visible) return;
+    menu.value.visible = false;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && active.closest('.ff-point-menu')) active.blur();
+};
 
 /** 键盘光标与移动音效：行为本体在 `hooks/useMenuCursor.ts`（与主网格、首页盘菜单同一份） */
 const plMenuBox = ref<HTMLDivElement | null>(null);
@@ -153,13 +158,6 @@ watch(
     },
     { flush: 'post' },
 );
-
-/** 与主网格右键菜单同一套：滚动即收（判据见 `utils/dismissOnScroll.ts`） */
-useScrollDismiss({
-    isOpen: () => menu.value.visible,
-    close: closeMenu,
-    inside: '.ctx-menu',
-});
 
 const startRename = () => {
     const m = menu.value;

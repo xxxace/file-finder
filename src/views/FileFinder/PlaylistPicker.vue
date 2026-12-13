@@ -70,6 +70,7 @@ const createAndAdd = async () => {
     max-width: 280px;
 
     .pl-row {
+        flex: 0 0 auto;
         justify-content: flex-start;
 
         :deep(.n-button__content) {
@@ -98,6 +99,7 @@ const createAndAdd = async () => {
     }
 
     .pl-new {
+        flex: 0 0 auto;
         display: flex;
         gap: 6px;
         margin-top: 4px;

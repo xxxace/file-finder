@@ -46,12 +46,13 @@ export default function useMenuCursor({ container, itemSelector = '.ctx-item', o
         for (const el of items()) el.classList.toggle('is-cursor', shown && el === cursorEl);
     };
 
-    const moveTo = (el: HTMLElement | null) => {
+    const moveTo = (el: HTMLElement | null, scrollIntoView = false) => {
         if (!el) return;
         if (el === cursorEl && shown) return;
         cursorEl = el;
         shown = true;
         paint();
+        if (scrollIntoView) el.scrollIntoView({ block: 'nearest' });
         playSfx('file-move');
     };
 
@@ -95,7 +96,7 @@ export default function useMenuCursor({ container, itemSelector = '.ctx-item', o
         const next = at < 0
             ? (step > 0 ? 0 : list.length - 1)
             : Math.min(Math.max(at + step, 0), list.length - 1);
-        moveTo(list[next]);
+        moveTo(list[next], true);
     };
 
     return { reset, onHover, onKeydown };
