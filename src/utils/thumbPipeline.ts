@@ -40,11 +40,26 @@ function findCoverBox(img: HTMLImageElement): HTMLElement | null {
     return typeof img.closest === 'function' ? img.closest<HTMLElement>('.card-cover') : null;
 }
 
+/** 长宽比与 3:2（1.5）偏差超过此阈值时，`object-fit: contain` 会产生明显留白，激活同源降采样氛围衬底 */
+const COVER_GAP_RATIO_THRESHOLD = 0.12;
+
+function updateCoverGapFlag(img: HTMLImageElement, cover: HTMLElement | null): void {
+    if (!cover || !img.classList.contains('card-img')) return;
+    const w = img.naturalWidth;
+    const h = img.naturalHeight;
+    if (w > 0 && h > 0 && Math.abs(w / h - 1.5) > COVER_GAP_RATIO_THRESHOLD) {
+        cover.dataset.gap = '1';
+    } else {
+        delete cover.dataset.gap;
+    }
+}
+
 function markElementLoaded(img: HTMLImageElement): void {
     img.dataset.loaded = '1';
     const cover = findCoverBox(img);
     if (cover) {
         cover.dataset.loaded = '1';
+        updateCoverGapFlag(img, cover);
     }
 }
 
@@ -63,6 +78,10 @@ export function mountThumbImg(el: unknown): void {
         const src = el.currentSrc || el.src;
         if (src) touchLru(decodedUrls, src, true, MAX_DECODED_URLS);
         markElementLoaded(el);
+    } else if (el.classList.contains('card-img')) {
+        // 复用节点切换新图期间先清掉旧卡的留白标记，避免加载完成前闪出上一张的氛围底
+        const cover = findCoverBox(el);
+        if (cover) delete cover.dataset.gap;
     }
 }
 

@@ -100,6 +100,49 @@
             }
         }
 
+        /* 同源 24% 降采样模糊衬底（演员目录常驻 + 媒体封面仅在比例不匹配 3:2 时由 [data-gap='1'] 激活） */
+        .card-img-bg,
+        .card-avatar-bg {
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            z-index: var(--z-cover-img);
+            width: 24%;
+            height: 24%;
+            object-fit: cover;
+            transform: translate(-50%, -50%) scale(4.6);
+            pointer-events: none;
+        }
+
+        .card-img-scrim,
+        .card-avatar-scrim {
+            position: absolute;
+            inset: -2px;
+            z-index: var(--z-cover-img);
+            transform: translateZ(0);
+            pointer-events: none;
+        }
+
+        .card-img-bg {
+            display: none;
+            object-position: center;
+            filter: var(--ff-media-ambient-filter);
+        }
+
+        .card-img-scrim {
+            display: none;
+            background: var(--ff-media-ambient-scrim);
+        }
+
+        &.is-media-cover[data-gap='1'] {
+            background: var(--ff-media-ambient-bg);
+
+            .card-img-bg,
+            .card-img-scrim {
+                display: block;
+            }
+        }
+
         .card-img {
             position: relative;
             z-index: var(--z-cover-img);
@@ -116,31 +159,92 @@
             }
         }
 
-        /* 目录自定义封面图：原生 img，零 n-image 包装与观察器开销 */
-        .card-avatar {
-            position: relative;
-            z-index: var(--z-cover-img);
-            display: block;
-            width: 100%;
-            height: 100%;
-            object-fit: contain;
-            object-position: center;
+        &.is-folder-stage {
+            background: var(--ff-folder-stage-bg);
+            box-shadow: var(--ff-folder-stage-shadow);
+
+            /* 零滤镜纯 CSS 落地柔影，浅色下 --ff-folder-shadow-grad 为 none */
+            &::before {
+                content: '';
+                position: absolute;
+                left: 50%;
+                bottom: 18%;
+                width: 48%;
+                max-width: 106px;
+                height: 14px;
+                transform: translateX(-50%);
+                border-radius: 50%;
+                background: var(--ff-folder-shadow-grad);
+                pointer-events: none;
+            }
+        }
+
+        &.is-dir-avatar {
+            background: var(--ff-avatar-stage-bg);
+        }
+
+        .card-avatar-bg {
+            object-position: center 20%;
+            filter: blur(4px) saturate(1.15) brightness(0.52);
             opacity: 0;
-            transform: scale(0.7);
-            transition: transform var(--ff-dur-move) var(--ff-ease-move), opacity 180ms var(--ff-ease-size);
+            transition: opacity 180ms var(--ff-ease-size);
 
             &[data-loaded] {
                 opacity: 1;
             }
         }
 
-        /* 目录/未知类型：图标按封面的比例缩，不撑满（70% 在密网格里太抢眼） */
+        .card-avatar-scrim {
+            background: var(--ff-avatar-scrim);
+        }
+
+        .card-avatar-ring {
+            position: relative;
+            z-index: var(--z-cover-img);
+            height: 67%;
+            aspect-ratio: 1 / 1;
+            border-radius: 50%;
+            overflow: hidden;
+            transform: translateY(-4px);
+            box-shadow: var(--ff-avatar-shadow);
+            transition: transform 220ms var(--ff-ease-move);
+
+            &::after {
+                content: '';
+                position: absolute;
+                inset: 0;
+                border-radius: 50%;
+                box-shadow: inset 0 0 0 1.5px var(--ff-avatar-ring);
+                pointer-events: none;
+            }
+        }
+
+        .card-avatar {
+            position: relative;
+            display: block;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            object-position: center 20%;
+            opacity: 0;
+            transition: transform 260ms var(--ff-ease-move), opacity 180ms var(--ff-ease-size);
+
+            &[data-loaded] {
+                opacity: 1;
+            }
+        }
+
+        /* 普通目录：纯矢量文件夹居中微上移，避让右下角大小读数 */
         .folder-face {
             position: relative;
             z-index: var(--z-cover-img);
-            width: 56%;
+            width: var(--folder-face-w, 50%);
+            max-width: 110px;
+            min-width: 48px;
             height: auto;
             object-fit: contain;
+            transform: translateY(var(--folder-shift, -5px));
+            transition: transform 200ms var(--ff-ease-move);
         }
 
         .file-face {
@@ -199,6 +303,14 @@
             /* ⚠️ 等宽数字：与片库 / 演员页角标同一份字形。缺这条时数字走比例字形，
                同样 500 字重下笔画显得更实，并排看就是"文件视图的角标更粗"。 */
             font-variant-numeric: tabular-nums;
+        }
+
+        .badge-dir {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0 var(--dir-badge-px, 6px);
+            color: var(--ff-dir-badge-icon);
         }
 
         /* ⚠️ 「大小」那颗靠**角色**贴右，不靠顺序：容器是 `space-between`，
@@ -273,8 +385,16 @@
             transform: scale(1.03);
         }
 
+        .card-avatar-ring {
+            transform: translateY(-5px) scale(1.04);
+        }
+
         .card-avatar {
-            transform: scale(0.72);
+            transform: scale(1.03);
+        }
+
+        .folder-face {
+            transform: translateY(calc(var(--folder-shift, -5px) - 2px)) scale(1.035);
         }
 
         .card-title {
@@ -282,17 +402,15 @@
         }
     }
 
-    &.pickable .card-avatar {
-        transform: scale(1);
-    }
-
-    &.pickable:hover .card-avatar {
-        transform: scale(1.03);
-    }
-
     @media (prefers-reduced-motion: reduce) {
-        .card-avatar {
+        .card-avatar,
+        .card-avatar-bg {
             opacity: 1;
+            transition: none;
+        }
+
+        .card-avatar-ring,
+        .folder-face {
             transition: none;
         }
     }

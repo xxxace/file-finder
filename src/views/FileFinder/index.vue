@@ -168,27 +168,49 @@
                         <div v-if="opening !== '' && opening === itemKeyOf(item)" class="opening-mask">
                             <n-spin :size="20" />
                         </div>
-                        <div class="card-cover">
+                        <div class="card-cover"
+                            :class="{
+                                'is-media-cover': !lightweight && (item.type === 'work' || item.type === 'image' || item.type === 'video') && !!item.thumb,
+                                'is-folder-stage': !lightweight && item.type === 'folder' && !item.thumb,
+                                'is-dir-avatar': !lightweight && item.type === 'folder' && !!item.thumb,
+                            }">
                             <div v-if="lightweight" class="card-cover-sk" aria-hidden="true" />
                             <template v-else>
-                                <img v-if="(item.type === 'work' || item.type === 'image' || item.type === 'video') && !!item.thumb"
-                                    :key="item.thumb"
-                                    :ref="mountThumbImg"
-                                    class="card-img can-preview" :src="thumbUrl(item.thumb)" :alt="item.dir"
-                                    decoding="async" @load="handleThumbLoad" @error="handleThumbError" @click="onPreviewClick(item)" />
-                                <img v-else-if="item.type === 'folder' && !!item.thumb"
-                                    :key="`dir:${item.thumb}`"
-                                    :ref="mountThumbImg"
-                                    class="card-avatar" :src="thumbUrl(item.thumb)"
-                                    :alt="item.dir || ''"
-                                    decoding="async" @load="handleThumbLoad" @error="handleThumbError" />
+                                <template v-if="(item.type === 'work' || item.type === 'image' || item.type === 'video') && !!item.thumb">
+                                    <img :key="`bg:${item.thumb}`"
+                                        class="card-img-bg" :src="thumbUrl(item.thumb)" alt="" aria-hidden="true"
+                                        decoding="async" />
+                                    <div class="card-img-scrim" aria-hidden="true" />
+                                    <img :key="item.thumb"
+                                        :ref="mountThumbImg"
+                                        class="card-img can-preview" :src="thumbUrl(item.thumb)" :alt="item.dir"
+                                        decoding="async" @load="handleThumbLoad" @error="handleThumbError" @click="onPreviewClick(item)" />
+                                </template>
+                                <template v-else-if="item.type === 'folder' && !!item.thumb">
+                                    <img :key="`dir-bg:${item.thumb}`"
+                                        :ref="mountThumbImg"
+                                        class="card-avatar-bg" :src="thumbUrl(item.thumb)"
+                                        alt="" aria-hidden="true"
+                                        decoding="async" @load="handleThumbLoad" @error="handleThumbError" />
+                                    <div class="card-avatar-scrim" aria-hidden="true" />
+                                    <div class="card-avatar-ring">
+                                        <img :key="`dir:${item.thumb}`"
+                                            :ref="mountThumbImg"
+                                            class="card-avatar" :src="thumbUrl(item.thumb)"
+                                            :alt="item.dir || ''"
+                                            decoding="async" @load="handleThumbLoad" @error="handleThumbError" />
+                                    </div>
+                                </template>
                                 <img v-else-if="item.type === 'folder'" :src="folderIcon" :alt="item.dir || ''" class="folder-face">
                                 <div v-else :title="item.dir"
                                     :class="`file-cover fiv-cla fiv-icon-${(item.ext || '').toLowerCase()}`" class="file-face">
                                 </div>
                             </template>
-                            <div v-if="!lightweight && ((isDirCard(item) && playableVideoCountOf(item) !== 1) || (item.size || 0) > 0)" class="card-badges">
+                            <div v-if="!lightweight && ((isDirCard(item) && playableVideoCountOf(item) !== 1) || (item.type === 'folder' && !!item.thumb) || (item.size || 0) > 0)" class="card-badges">
                                 <span v-if="isDirCard(item) && playableVideoCountOf(item) !== 1" class="badge">{{ playableVideoCountOf(item) }} 个文件</span>
+                                <span v-else-if="item.type === 'folder' && !!item.thumb" class="badge badge-dir" aria-hidden="true">
+                                    <n-icon :size="12" :component="FolderOutline" />
+                                </span>
                                 <span v-if="(item.size || 0) > 0" class="badge badge-size">{{ getSize(item.size) }}</span>
                             </div>
                         </div>
@@ -460,7 +482,7 @@ import type { SortMode } from './SortMenu.vue';
 import { displaySrcOf, fileNameOf, fullPathOf, isReadOnlyPath, keyOf, previewUrlOf, thumbUrl } from './file-meta';
 import { buildMemberMap, playlistIndex, refreshIndex } from './playlist';
 import type { CardSnapshot } from '../../../shared/contracts';
-import folderIcon from '@/assets/fileTypeIcon/folder.png';
+import folderIcon from '@/assets/fileTypeIcon/folder.svg';
 import useNotify from '@/hooks/useNotify';
 import useMenuCursor from '@/hooks/useMenuCursor';
 import useConfirm from '@/hooks/useConfirm';
@@ -496,7 +518,7 @@ import type { NavEntry } from './useNavStack';
 import { HOME_PATH, homeEntry } from './useNavStack';
 import { dissolveGrid, fadeOutGrid } from './gridDissolve';
 import { decideOpen, isDirCard, isMultiFileCard, playableVideosOf } from './openDecision';
-import { SearchOutline, RefreshOutline, SyncOutline, CloseOutline, CopyOutline, StarOutline, ChevronForwardOutline, LinkOutline, FolderOpenOutline, LocateOutline, CloudDownloadOutline, ImageOutline, PersonOutline, SettingsOutline, ImagesOutline, VideocamOutline, MusicalNotesOutline, DocumentOutline, HomeOutline, CreateOutline } from '@vicons/ionicons5';
+import { SearchOutline, RefreshOutline, SyncOutline, CloseOutline, CopyOutline, StarOutline, ChevronForwardOutline, LinkOutline, FolderOutline, FolderOpenOutline, LocateOutline, CloudDownloadOutline, ImageOutline, PersonOutline, SettingsOutline, ImagesOutline, VideocamOutline, MusicalNotesOutline, DocumentOutline, HomeOutline, CreateOutline } from '@vicons/ionicons5';
 import { MoreVertical28Filled } from '@/components/icons/fluent';
 import { FlatCards24 } from '@/components/icons/grid';
 import { playSfx } from '@/utils/sfx';

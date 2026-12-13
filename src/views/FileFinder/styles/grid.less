@@ -420,6 +420,9 @@
     --item-title-lh: 20px;
     --item-badge-h: 18px;
     --item-badge-fs: 12px;
+    --folder-face-w: 50%;
+    --folder-shift: -5px;
+    --dir-badge-px: 6px;
 
     &[data-density='tight'] {
         --item-pad-b: 4px;
@@ -428,6 +431,9 @@
         --item-title-lh: 17px;
         --item-badge-h: 16px;
         --item-badge-fs: 11px;
+        --folder-face-w: 54%;
+        --folder-shift: -3px;
+        --dir-badge-px: 4px;
     }
 }
 
@@ -455,16 +461,17 @@
    等于每次按键额外多一次"停稳之后再鼓一下"的余震 —— 静止画面里这点变化最显眼，
    比首帧那 2.6px 明显得多。位置归位置，尺寸归尺寸，别让尺寸在滚动前后各变一次。 */
 
-.image-box.is-scrolling .image-box-item:hover .card-img {
+.image-box.is-scrolling .image-box-item:hover .card-img,
+.image-box.is-scrolling .image-box-item:hover .card-avatar {
     transform: none;
 }
 
-.image-box.is-scrolling .image-box-item:hover .card-avatar {
-    transform: scale(0.7);
+.image-box.is-scrolling .image-box-item:hover .card-avatar-ring {
+    transform: translateY(-4px);
 }
 
-.image-box.is-scrolling .image-box-item.pickable:hover .card-avatar {
-    transform: scale(1);
+.image-box.is-scrolling .image-box-item:hover .folder-face {
+    transform: translateY(var(--folder-shift, -5px));
 }
 
 .image-box.is-key-repeat .image-box-item,
