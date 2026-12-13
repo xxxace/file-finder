@@ -191,6 +191,194 @@ function escapeSqlLike(input: string): string {
     return input.replace(/[\\%_]/g, (m) => `\\${m}`);
 }
 
+const MAX_SEARCH_TOKENS = 6;
+const ALIAS_STAT_TAIL_RE = /(?:Male|Female|男優|女優)?[,\s]*\d+\s*(?:movie\(s\)|部影片)\s*$/i;
+const ALIAS_PAREN_RE = /[（(]([^（）()]*)[）)]/g;
+const ALIAS_NOISE_PAREN_RE = /(?:[A-Za-z0-9\s/]|動画|着エロ|本名|物産|東京熱|女優|男優|ソープ|デリヘル|退店|学園|店)/;
+const ALIAS_NOISE_TEXT_RE = /[「」『』""“”！!？?…~〜]/;
+const ALIAS_GENDER_ONLY_RE = /^(?:Male|Female|男優|女優)$/i;
+const ALIAS_PUNCT_ONLY_RE = /^[\s?？!！.。,，\-_/]+$/;
+const ASCII_ALPHA_ONLY_RE = /^[A-Za-z]+$/;
+const COMPACT_CODE_RE = /^[A-Za-z0-9]+$/;
+
+/**
+ * 清洗并拆分用于检索的演员别名，剥离抓取残留的统计尾缀、风俗店注释与片名长句；
+ * 形如 `Hitomi（田中瞳）` 的简短纯人名括号会被拆成独立别名保留。
+ * ⚠️ 只用于检索索引与过滤脱敏，绝不改写数据库原表。
+ */
+function sanitizeAliasesForSearch(raw: string): string[] {
+    let text = toHalfWidthAscii(raw).trim();
+    if (!text) return [];
+
+    text = text.replace(ALIAS_STAT_TAIL_RE, '').trim();
+    const keptParens: string[] = [];
+
+    // 跑两轮以覆盖嵌套括号（如 `（ホテルヘルス ...（退店） / ）`）
+    for (let pass = 0; pass < 2; pass++) {
+        text = text.replace(ALIAS_PAREN_RE, (_, inner: string) => {
+            const candidate = inner.trim();
+            if (
+                candidate
+                && candidate.length <= 10
+                && !ALIAS_NOISE_PAREN_RE.test(candidate)
+                && !ALIAS_NOISE_TEXT_RE.test(candidate)
+                && !ALIAS_PUNCT_ONLY_RE.test(candidate)
+            ) {
+                keptParens.push(candidate);
+            }
+            return ' ';
+        });
+    }
+
+    const rawParts = [...text.split(/[,，、/]+/), ...keptParens];
+    const out: string[] = [];
+    const seen = new Set<string>();
+
+    const pushClean = (candidate: string) => {
+        const s = candidate.trim();
+        if (!s || s.length > 24) return;
+        if (/\d/.test(s)) return;
+        if (ALIAS_NOISE_TEXT_RE.test(s) || ALIAS_GENDER_ONLY_RE.test(s) || ALIAS_PUNCT_ONLY_RE.test(s)) return;
+        const key = s.toLowerCase();
+        if (!seen.has(key)) {
+            seen.add(key);
+            out.push(s);
+        }
+    };
+
+    for (const rawPart of rawParts) {
+        const part = rawPart.trim();
+        if (!part || /\d/.test(part) || ALIAS_NOISE_TEXT_RE.test(part) || part.length > 24) continue;
+        // 含非 ASCII 字符且带空白多为多名字拼接（如 `可愛まゆ かわいまゆ`），按空白拆成独立词条；
+        // 纯 ASCII 罗马音（如 `Aina Nanjo`）保留完整词组。
+        if (/[^\x00-\x7F]/.test(part) && /\s/.test(part)) {
+            for (const sub of part.split(/\s+/)) {
+                pushClean(sub);
+            }
+        } else {
+            pushClean(part);
+        }
+    }
+
+    return out;
+}
+
+function parseSearchTokens(rawQuery: string | undefined): string[] {
+    const norm = toHalfWidthAscii(rawQuery ?? '').trim();
+    if (!norm) return [];
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const part of norm.split(/\s+/)) {
+        if (!part) continue;
+        const key = part.toLowerCase();
+        if (!seen.has(key)) {
+            seen.add(key);
+            out.push(part);
+            if (out.length >= MAX_SEARCH_TOKENS) break;
+        }
+    }
+    return out;
+}
+
+function readDbChanges(conn: DatabaseSync): number {
+    const row = conn.prepare('SELECT total_changes() AS n').get() as { n?: number } | undefined;
+    return typeof row?.n === 'number' ? row.n : -1;
+}
+
+interface ActorSearchEntry {
+    actorId: string;
+    nameLower: string;
+    aliasesLower: string[];
+}
+
+interface ActorSearchCache {
+    conn: DatabaseSync;
+    changes: number;
+    entries: ActorSearchEntry[];
+    entryById: Map<string, ActorSearchEntry>;
+    sanitizedAliasesByActor: Map<string, string[]>;
+}
+
+let actorSearchCache: ActorSearchCache | null = null;
+
+function getActorSearchCache(conn: DatabaseSync): ActorSearchCache {
+    const changes = readDbChanges(conn);
+    if (actorSearchCache && actorSearchCache.conn === conn && actorSearchCache.changes === changes) {
+        return actorSearchCache;
+    }
+
+    const actors = conn
+        .prepare('SELECT actor_id, canonical_name FROM actors')
+        .all() as Array<{ actor_id: string; canonical_name: string }>;
+    const aliasRows = conn
+        .prepare('SELECT actor_id, alias_raw FROM actor_aliases ORDER BY created_at ASC')
+        .all() as Array<{ actor_id: string; alias_raw: string }>;
+
+    const sanitizedAliasesByActor = new Map<string, string[]>();
+    const seenByActor = new Map<string, Set<string>>();
+    for (const ar of aliasRows) {
+        const list = sanitizedAliasesByActor.get(ar.actor_id) ?? [];
+        let seen = seenByActor.get(ar.actor_id);
+        if (!seen) {
+            seen = new Set<string>();
+            seenByActor.set(ar.actor_id, seen);
+        }
+        for (const clean of sanitizeAliasesForSearch(ar.alias_raw)) {
+            const key = clean.toLowerCase();
+            if (!seen.has(key)) {
+                seen.add(key);
+                list.push(clean);
+            }
+        }
+        sanitizedAliasesByActor.set(ar.actor_id, list);
+    }
+
+    const entries: ActorSearchEntry[] = [];
+    const entryById = new Map<string, ActorSearchEntry>();
+    for (const a of actors) {
+        const aliases = sanitizedAliasesByActor.get(a.actor_id) ?? [];
+        const entry: ActorSearchEntry = {
+            actorId: a.actor_id,
+            nameLower: toHalfWidthAscii(a.canonical_name).trim().toLowerCase(),
+            aliasesLower: aliases.map((s) => s.toLowerCase()),
+        };
+        entries.push(entry);
+        entryById.set(a.actor_id, entry);
+    }
+
+    actorSearchCache = { conn, changes, entries, entryById, sanitizedAliasesByActor };
+    return actorSearchCache;
+}
+
+function matchesActorEntry(entry: ActorSearchEntry, tokenLower: string, skipAlias: boolean): boolean {
+    if (entry.nameLower.includes(tokenLower)) return true;
+    return !skipAlias && entry.aliasesLower.some((a) => a.includes(tokenLower));
+}
+
+function matchActorIdsForToken(
+    entries: ActorSearchEntry[],
+    token: string,
+    extraPinyinIds: string[],
+): string[] {
+    const tokenLower = token.toLowerCase();
+    const skipAlias = /\d/.test(token);
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const entry of entries) {
+        if (matchesActorEntry(entry, tokenLower, skipAlias)) {
+            seen.add(entry.actorId);
+            out.push(entry.actorId);
+        }
+    }
+    for (const id of extraPinyinIds) {
+        if (!seen.has(id)) {
+            seen.add(id);
+            out.push(id);
+        }
+    }
+    return out;
+}
+
 /**
  * 双口径解析标签：支持传 `tag_key`、展示 `tags.name`、或原始别名（经 `tag_aliases` 与 `tagTaxonomy` 归一）。
  */
@@ -282,38 +470,55 @@ function buildWorkFilterWhere(
     if (!filter) return { clauses, params, impossible: false };
 
     if (includeKeyword) {
-        const qTrim = (filter.q ?? '').trim();
-        const pinyinIds = uniqueStrings(filter.pinyinActorIds);
-        if (qTrim || pinyinIds.length > 0) {
-            const orParts: string[] = [];
-            if (qTrim) {
-                const pattern = `%${escapeSqlLike(qTrim)}%`;
+        const tokens = parseSearchTokens(filter.q);
+        const rawPinyinIds = uniqueStrings(filter.pinyinActorIds);
+        // 拼音首字母只可能是纯 ASCII 字母且仅针对单关键词生效，避免含数字或脏别名穿透
+        const allowPinyin = tokens.length === 0 || (tokens.length === 1 && ASCII_ALPHA_ONLY_RE.test(tokens[0]));
+        const allowedPinyinIds = allowPinyin ? rawPinyinIds : [];
+
+        if (tokens.length > 0) {
+            const { entries } = getActorSearchCache(conn);
+            const usePinyin = tokens.length === 1 ? allowedPinyinIds : [];
+            for (const token of tokens) {
+                const orParts: string[] = [];
+                const pattern = `%${escapeSqlLike(token)}%`;
                 orParts.push("w.work_key LIKE ? ESCAPE '\\'");
                 params.push(pattern);
+
+                const compactToken = token.replace(/[-_]+/g, '');
+                if (compactToken.length >= 2 && COMPACT_CODE_RE.test(compactToken)) {
+                    orParts.push(
+                        "REPLACE(REPLACE(REPLACE(UPPER(w.work_key), '-', ''), '_', ''), ' ', '') LIKE ? ESCAPE '\\'",
+                    );
+                    params.push(`%${escapeSqlLike(compactToken.toUpperCase())}%`);
+                }
+
                 orParts.push("w.title LIKE ? ESCAPE '\\'");
                 params.push(pattern);
-                orParts.push(`
-                    EXISTS (
-                        SELECT 1 FROM work_actors wa
-                        JOIN actors a ON a.actor_id = wa.actor_id
-                        LEFT JOIN actor_aliases aa ON aa.actor_id = a.actor_id
-                        WHERE wa.work_key = w.work_key
-                          AND (a.canonical_name LIKE ? ESCAPE '\\' OR aa.alias_raw LIKE ? ESCAPE '\\')
-                    )
-                `);
-                params.push(pattern, pattern);
+
+                const matchedActorIds = matchActorIdsForToken(entries, token, usePinyin);
+                if (matchedActorIds.length > 0) {
+                    orParts.push(`
+                        EXISTS (
+                            SELECT 1 FROM work_actors wa
+                            WHERE wa.work_key = w.work_key
+                              AND wa.actor_id IN (SELECT value FROM json_each(?))
+                        )
+                    `);
+                    params.push(JSON.stringify(matchedActorIds));
+                }
+
+                clauses.push(`(${orParts.join(' OR ')})`);
             }
-            if (pinyinIds.length > 0) {
-                orParts.push(`
-                    EXISTS (
-                        SELECT 1 FROM work_actors wa
-                        WHERE wa.work_key = w.work_key
-                          AND wa.actor_id IN (SELECT value FROM json_each(?))
-                    )
-                `);
-                params.push(JSON.stringify(pinyinIds));
-            }
-            clauses.push(`(${orParts.join(' OR ')})`);
+        } else if (allowedPinyinIds.length > 0) {
+            clauses.push(`
+                EXISTS (
+                    SELECT 1 FROM work_actors wa
+                    WHERE wa.work_key = w.work_key
+                      AND wa.actor_id IN (SELECT value FROM json_each(?))
+                )
+            `);
+            params.push(JSON.stringify(allowedPinyinIds));
         }
     }
 
@@ -456,11 +661,6 @@ interface Stage1CacheEntry {
 const STAGE1_CACHE_LIMIT = 6;
 const ONLINE_STAGE1_TTL_MS = 2000;
 const stage1Cache = new Map<string, Stage1CacheEntry>();
-
-function readDbChanges(conn: DatabaseSync): number {
-    const row = conn.prepare('SELECT total_changes() AS n').get() as { n?: number } | undefined;
-    return typeof row?.n === 'number' ? row.n : -1;
-}
 
 function getOrRunStage1(
     conn: DatabaseSync,
@@ -695,18 +895,11 @@ export function queryLibraryActors(
         work_count: number;
     }>;
 
-    const aliasRows = conn
-        .prepare('SELECT actor_id, alias_raw FROM actor_aliases ORDER BY created_at ASC')
-        .all() as Array<{ actor_id: string; alias_raw: string }>;
-    const aliasMap = new Map<string, string[]>();
-    for (const ar of aliasRows) {
-        const list = aliasMap.get(ar.actor_id) ?? [];
-        if (!list.includes(ar.alias_raw)) list.push(ar.alias_raw);
-        aliasMap.set(ar.actor_id, list);
-    }
-
-    const qLower = (filter?.q ?? '').trim().toLowerCase();
-    const pinyinSet = new Set(uniqueStrings(filter?.pinyinActorIds));
+    const { entryById, sanitizedAliasesByActor } = getActorSearchCache(conn);
+    const tokens = parseSearchTokens(filter?.q);
+    const rawPinyinIds = uniqueStrings(filter?.pinyinActorIds);
+    const allowPinyin = tokens.length === 0 || (tokens.length === 1 && ASCII_ALPHA_ONLY_RE.test(tokens[0]));
+    const pinyinSet = new Set(allowPinyin ? rawPinyinIds : []);
     const checkBody = hasActiveActorBodyFilter(filter?.actorBody);
 
     const out: ActorSummaryRow[] = [];
@@ -715,12 +908,21 @@ export function queryLibraryActors(
         if (scope === 'wall' ? !onWall : onWall) continue;
         if (workMatchedActorSet && !workMatchedActorSet.has(r.actor_id)) continue;
 
-        const aliases = aliasMap.get(r.actor_id) ?? [];
-        if (qLower || pinyinSet.size > 0) {
-            const nameHit = qLower ? r.canonical_name.toLowerCase().includes(qLower) : false;
-            const aliasHit = qLower ? aliases.some((a) => a.toLowerCase().includes(qLower)) : false;
-            const pinyinHit = pinyinSet.has(r.actor_id);
-            if (!nameHit && !aliasHit && !pinyinHit) continue;
+        const aliases = sanitizedAliasesByActor.get(r.actor_id) ?? [];
+        if (tokens.length > 0) {
+            const entry = entryById.get(r.actor_id) ?? {
+                actorId: r.actor_id,
+                nameLower: toHalfWidthAscii(r.canonical_name).trim().toLowerCase(),
+                aliasesLower: aliases.map((s) => s.toLowerCase()),
+            };
+            const allMatched = tokens.every((token) => {
+                const hit = matchesActorEntry(entry, token.toLowerCase(), /\d/.test(token));
+                if (hit) return true;
+                return tokens.length === 1 && pinyinSet.has(r.actor_id);
+            });
+            if (!allMatched) continue;
+        } else if (pinyinSet.size > 0 && !pinyinSet.has(r.actor_id)) {
+            continue;
         }
 
         if (checkBody && !matchesActorBody(parseActorBodyMetrics(r.bio_json), filter?.actorBody)) {
@@ -774,15 +976,7 @@ export function getLibraryFacets(avatarThumbOf: AvatarThumbResolver): LibraryFac
         work_count: number;
     }>;
 
-    const aliasRows = conn
-        .prepare('SELECT actor_id, alias_raw FROM actor_aliases ORDER BY created_at ASC')
-        .all() as Array<{ actor_id: string; alias_raw: string }>;
-    const aliasMap = new Map<string, string[]>();
-    for (const ar of aliasRows) {
-        const list = aliasMap.get(ar.actor_id) ?? [];
-        if (!list.includes(ar.alias_raw)) list.push(ar.alias_raw);
-        aliasMap.set(ar.actor_id, list);
-    }
+    const { sanitizedAliasesByActor } = getActorSearchCache(conn);
 
     const cupCounts = new Map<string, number>();
     const ranges: LibraryFacetsResponse['ranges'] = {
@@ -803,7 +997,7 @@ export function getLibraryFacets(avatarThumbOf: AvatarThumbResolver): LibraryFac
         return {
             actorId: r.actor_id,
             canonicalName: r.canonical_name,
-            aliasRaw: aliasMap.get(r.actor_id) ?? [],
+            aliasRaw: sanitizedAliasesByActor.get(r.actor_id) ?? [],
             workCount: Number(r.work_count ?? 0),
             avatarThumb: avatarThumbOf(r.avatar_sig),
         };
