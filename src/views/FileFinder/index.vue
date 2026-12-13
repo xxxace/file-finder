@@ -410,7 +410,7 @@
         <PointMenu :show="plPicker.visible" :x="plPicker.x" :y="plPicker.y" variant="picker"
             @close="plPicker.visible = false">
             <PlaylistPicker v-if="plPicker.card" :card="plPicker.card" :item-key="plPicker.key" @added="onPickerAdded"
-                @failed="onPickerFailed" />
+                @failed="onPickerFailed" @close="plPicker.visible = false" />
         </PointMenu>
         <!-- 详情浮层：**单击卡片 = 看详情**（2026-11-28）。有资料才进这里，没资料仍直接看图。
              封面是里的一项，点它/点"看大图"仍然进下面那层放大预览（大图能力原样保留）。 -->

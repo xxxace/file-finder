@@ -1,15 +1,18 @@
 <template>
     <!-- 「加入清单…」选单（右键卡片 → 第二级浮层）。YouTube「Save to playlist」同款：
-         现有清单置顶（默认清单带 ★、已收录打 ✓），底部直接建新单并加入。 -->
-    <div class="pl-picker">
+         现有清单置顶（默认清单带 ★、已收录打 ✓），底部直接建新单并加入。
+         ⚠️ 行用 `.ctx-item` 而不是 `n-button`：这是"纵向菜单行"在本项目的**唯一**形态
+            （26 高、6 圆角、7px 内衬、`--ff-highlight` 蓝底光标）。换成按钮组件就又是
+            第二份实现 —— 拿不到 `.is-cursor`，也不接 `useMenuCursor` 的移动音效。 -->
+    <div ref="boxRef" class="pl-picker" tabindex="-1" @mouseover="onHover" @keydown.stop="onKeydown">
         <!-- 已收录的行**禁用**（打 ✓）：允许再点一次就是给"重复条目"开口子 -->
-        <n-button v-for="pl in index.playlists" :key="pl.id" size="small" block class="pl-row"
+        <button v-for="pl in index.playlists" :key="pl.id" type="button" class="ctx-item"
             :disabled="pl.keys.includes(itemKey)"
             v-tip="pl.keys.includes(itemKey) ? '已在这个收藏夹里' : ''" @click="pick(pl)">
-            <span class="pl-row-name">{{ pl.system ? '★ ' : '' }}{{ pl.name }}</span>
-            <span class="pl-row-count">{{ pl.count }}</span>
-            <b v-if="pl.keys.includes(itemKey)" class="pl-row-check">✓</b>
-        </n-button>
+            <span class="ctx-label">{{ pl.system ? '★ ' : '' }}{{ pl.name }}</span>
+            <span class="ctx-count">{{ pl.count }}</span>
+            <span v-if="pl.keys.includes(itemKey)" class="pl-row-check" aria-hidden="true">✓</span>
+        </button>
         <div class="pl-new">
             <n-input v-model:value="newName" size="small" placeholder="新收藏夹名称" clearable @keyup.enter="createAndAdd" />
             <n-button size="small" type="primary" :disabled="!newName.trim()" @click="createAndAdd">新建并加入</n-button>
@@ -18,8 +21,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { NButton, NInput } from 'naive-ui';
+import useMenuCursor from '@/hooks/useMenuCursor';
+import './ctx-menu.css';
 import { addToPlaylist, createPlaylist, playlistIndex } from './playlist';
 import type { PlaylistSummary } from './playlist';
 import type { CardSnapshot } from '../../../shared/contracts';
@@ -33,11 +38,29 @@ const props = defineProps<{
 const emit = defineEmits<{
     (e: 'added', name: string): void;
     (e: 'failed', message: string): void;
+    (e: 'close'): void;
 }>();
 
 const index = playlistIndex();
 const newName = ref('');
 const card = computed(() => props.card);
+
+const boxRef = ref<HTMLDivElement | null>(null);
+const cursor = useMenuCursor({ container: boxRef, onEscape: () => emit('close') });
+
+/** 焦点在输入框里时键事件归输入框：那里的 Enter 是"新建并加入"，不能被光标层截走 */
+const onKeydown = (e: KeyboardEvent) => {
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    cursor.onKeydown(e);
+};
+const onHover = cursor.onHover;
+
+onMounted(() => {
+    // 焦点进面板 ⇒ 键盘立刻可用，不必先点一下；`reset()` 只是把光标指向第一项而不点亮
+    boxRef.value?.focus({ preventScroll: true });
+    cursor.reset();
+});
 
 const pick = async (pl: PlaylistSummary) => {
     try {
@@ -65,37 +88,29 @@ const createAndAdd = async () => {
 .pl-picker {
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    /* 行间不留缝：主菜单就是这么紧贴的，蓝底/灰底靠行块本身的圆角分界 */
+    gap: 0;
     min-width: 200px;
     max-width: 280px;
+    outline: none;
 
-    .pl-row {
-        flex: 0 0 auto;
-        justify-content: flex-start;
-
-        :deep(.n-button__content) {
-            width: 100%;
-            justify-content: flex-start;
-        }
-    }
-
-    .pl-row-name {
-        flex: 1;
+    /* 行内三段：名字吃剩余宽度并省略，计数与 ✓ 靠右。
+       基础尺度（26 高 / 13px / 内衬 7）在 `ctx-menu.css`，这里只补这一层的细节。 */
+    .ctx-label {
         min-width: 0;
         overflow: hidden;
         text-overflow: ellipsis;
-        white-space: nowrap;
-        text-align: left;
-    }
-
-    .pl-row-count {
-        opacity: 0.55;
-        font-size: 12px;
-        margin-right: 6px;
     }
 
     .pl-row-check {
         color: var(--ff-status-ok);
+        font-size: 12px;
+        line-height: 1;
+    }
+
+    /* 蓝底上绿勾会脏 —— 与 `.ctx-count` 反色同一条判据 */
+    .ctx-item.is-cursor .pl-row-check {
+        color: var(--ff-on-highlight);
     }
 
     .pl-new {
