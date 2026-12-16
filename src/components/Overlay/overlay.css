@@ -27,6 +27,28 @@
     background-color: var(--ff-overlay-mask) !important;
 }
 
+/* 抽屉与弹窗统一采用全站毛玻璃层；抽屉强制直角（border-radius: 0），全屏工作区 modal 除外。
+   ⚠️ Naive 的 DrawerBodyWrapper 在 .n-drawer-container 与 .n-drawer 之间多包了一层 <div role="none">，
+   必须用后代选择器 `.n-drawer-container .n-drawer`（不能用 `>`），权重 (0,2,0) 才压得住运行时 cssr 的 `.n-drawer`。 */
+.n-drawer-container > .n-drawer-mask:not(.n-drawer-mask--invisible) {
+    background-color: var(--ff-overlay-mask);
+}
+
+.n-drawer-container .n-drawer {
+    border-radius: 0;
+    background: var(--ff-glass-cover-bg);
+    backdrop-filter: var(--ff-glass-cover-backdrop);
+    box-shadow: var(--ff-overlay-shadow), var(--ff-glass-cover-shadow);
+}
+
+.n-modal-body-wrapper .n-modal.n-card:not([style*="100vw"]),
+.n-modal-body-wrapper .n-modal.n-dialog {
+    background: var(--ff-glass-cover-bg);
+    backdrop-filter: var(--ff-glass-cover-backdrop);
+    border: 1px solid var(--ff-overlay-outline);
+    box-shadow: var(--ff-overlay-shadow), var(--ff-glass-cover-shadow);
+}
+
 /* ════ toast ════ */
 
 .ffo-toasts {
@@ -53,7 +75,8 @@
     padding: 12px;
     border: 1px solid var(--ff-overlay-outline);
     border-radius: var(--ff-r-card);
-    background: var(--ff-overlay-surface);
+    background: var(--ff-glass-cover-bg);
+    backdrop-filter: var(--ff-glass-cover-backdrop);
     /* 浅色靠 1px 发丝撑边界 + 极轻投影；深色描边为 transparent，全靠大而虚的投影分层。
        两主题各自的取值只在 tokens.css 里给一次。 */
     box-shadow: var(--ff-overlay-shadow);
@@ -210,7 +233,8 @@
     padding: 20px;
     border: 1px solid var(--ff-overlay-outline);
     border-radius: var(--ff-r-card);
-    background: var(--ff-overlay-surface);
+    background: var(--ff-glass-cover-bg);
+    backdrop-filter: var(--ff-glass-cover-backdrop);
     box-shadow: var(--ff-overlay-shadow);
     color: var(--ff-text-1);
 }

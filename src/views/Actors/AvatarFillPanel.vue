@@ -156,7 +156,8 @@ async function openChallenge(url: string) {
 .summary-card {
     padding: var(--ff-sp-3);
     border-radius: var(--ff-radius-card);
-    background: var(--ff-raised);
+    background: var(--ff-glass-bg);
+    box-shadow: var(--ff-glass-shadow);
     display: flex;
     flex-direction: column;
     gap: var(--ff-sp-2);

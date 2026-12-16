@@ -1,4 +1,4 @@
-import { app, BrowserWindow, shell, ipcMain, dialog, clipboard, screen } from 'electron'
+import { app, BrowserWindow, shell, ipcMain, dialog, clipboard, screen, Menu } from 'electron'
 import { existsSync } from 'fs'
 import { release } from 'os'
 import { join, win32 } from 'path'
@@ -8,6 +8,7 @@ import '../server';
 import { getServerPort, whenServerReady } from '../server';
 import { LOCAL_TOKEN } from '../server/token';
 import { destroyTrackedWindows } from '../server/assistant/browser/queue';
+import { closeMinnanoChromeSession } from '../server/assistant/scrape/providers/chromeSession';
 import { watchDiskChanges } from './diskWatch'
 import config from '../config';
 import dayjs from 'dayjs';
@@ -102,7 +103,32 @@ async function createWindow() {
   // 管理助手的抓取窗（隐藏窗 / 人工过验证的可见窗）必须跟着主窗一起销毁。
   // 否则只要还开着一个隐藏窗，`window-all-closed` 就**永远不触发** ——
   // 用户关掉主界面，应用却还在后台赖着不走（D12 的窗口生命周期冲突）。
-  win.on('closed', destroyTrackedWindows)
+  win.on('closed', () => {
+    destroyTrackedWindows()
+    void closeMinnanoChromeSession()
+  })
+
+  // 输入框与可编辑区右键菜单（Undo/Redo/Cut/Copy/Paste/SelectAll）；未拦截的选区支持右键复制
+  win.webContents.on('context-menu', (_event, params) => {
+    const template: Electron.MenuItemConstructorOptions[] = []
+    if (params.isEditable) {
+      template.push(
+        { label: '撤销', role: 'undo', enabled: params.editFlags.canUndo },
+        { label: '重做', role: 'redo', enabled: params.editFlags.canRedo },
+        { type: 'separator' },
+        { label: '剪切', role: 'cut', enabled: params.editFlags.canCut },
+        { label: '复制', role: 'copy', enabled: params.editFlags.canCopy },
+        { label: '粘贴', role: 'paste', enabled: params.editFlags.canPaste },
+        { label: '删除', role: 'delete', enabled: params.editFlags.canDelete },
+        { type: 'separator' },
+        { label: '全选', role: 'selectAll', enabled: params.editFlags.canSelectAll },
+      )
+    } else if (params.selectionText && params.selectionText.trim()) {
+      template.push({ label: '复制', role: 'copy' })
+    }
+    if (!template.length) return
+    Menu.buildFromTemplate(template).popup({ window: win ?? undefined })
+  })
 
   // 移动硬盘插拔：**事件驱动**，零轮询。方案与参数（去抖 400ms、"消息比挂载早"的重确认）见 diskWatch.ts。
   // 挂在主窗上而不是别处：`hookWindowMessage` 挂的是**这个窗口**的消息循环，

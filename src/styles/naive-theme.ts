@@ -248,6 +248,34 @@ export function useNaiveOverrides(): ComputedRef<GlobalThemeOverrides> {
             Modal: {
                 color: v('--ff-panel'),
                 borderRadius: v('--ff-r-card'),
+                peers: {
+                    Card: {
+                        borderRadius: v('--ff-r-card'),
+                        titleFontSizeSmall: v('--ff-fs-title'),
+                        titleFontSizeMedium: v('--ff-fs-title'),
+                        titleFontSizeLarge: v('--ff-fs-title'),
+                        titleFontSizeHuge: v('--ff-fs-title'),
+                        titleFontWeight: '500',
+                        paddingSmall: '12px 16px 14px',
+                        paddingMedium: '14px 16px 14px',
+                        paddingLarge: '14px 16px 14px',
+                        paddingHuge: '14px 16px 14px',
+                        closeBorderRadius: v('--ff-r-ctl'),
+                    },
+                },
+            },
+
+            Drawer: {
+                color: v('--ff-panel'),
+                borderRadius: '0px',
+                closeBorderRadius: v('--ff-r-ctl'),
+                headerBorderBottom: `1px solid ${v('--ff-line')}`,
+                footerBorderTop: `1px solid ${v('--ff-line')}`,
+                titleFontSize: v('--ff-fs-title'),
+                titleFontWeight: '500',
+                headerPadding: '14px 16px',
+                bodyPadding: '14px 16px',
+                footerPadding: '12px 16px',
             },
         };
     });
