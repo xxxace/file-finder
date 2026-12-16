@@ -183,6 +183,73 @@ function applyPragmasAndSchema(conn: DatabaseSync): void {
         CREATE INDEX IF NOT EXISTS idx_works_studio ON works (studio);
         CREATE INDEX IF NOT EXISTS idx_works_series ON works (series);
         CREATE INDEX IF NOT EXISTS idx_works_director ON works (director);
+
+        -- 抓取引擎运行态与原生归档（独立于业务主表，零外键耦合，不进 .ffbak 导入导出）
+        CREATE TABLE IF NOT EXISTS scrape_jobs (
+            job_id TEXT PRIMARY KEY,
+            kind TEXT NOT NULL,
+            status TEXT NOT NULL,
+            serial TEXT,
+            scope TEXT,
+            total INTEGER NOT NULL DEFAULT 0,
+            processed INTEGER NOT NULL DEFAULT 0,
+            hits INTEGER NOT NULL DEFAULT 0,
+            misses INTEGER NOT NULL DEFAULT 0,
+            blocked INTEGER NOT NULL DEFAULT 0,
+            cooldown_until INTEGER,
+            next_pace_at INTEGER,
+            net_idx INTEGER NOT NULL DEFAULT 0,
+            consecutive_blocks INTEGER NOT NULL DEFAULT 0,
+            consecutive_transient INTEGER NOT NULL DEFAULT 0,
+            options_json TEXT,
+            message TEXT,
+            started_at INTEGER NOT NULL,
+            updated_at INTEGER NOT NULL,
+            ended_at INTEGER
+        );
+
+        CREATE TABLE IF NOT EXISTS scrape_job_items (
+            job_id TEXT NOT NULL,
+            seq INTEGER NOT NULL,
+            work_key TEXT NOT NULL,
+            write_rel TEXT NOT NULL,
+            target_json TEXT NOT NULL,
+            status TEXT NOT NULL,
+            reason TEXT,
+            hit_site TEXT,
+            blocked_kind TEXT,
+            error_detail TEXT,
+            attempts INTEGER NOT NULL DEFAULT 0,
+            row_json TEXT,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (job_id, write_rel)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_scrape_items_job_seq
+            ON scrape_job_items (job_id, seq);
+
+        CREATE TABLE IF NOT EXISTS scrape_events (
+            event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            job_id TEXT NOT NULL,
+            ts INTEGER NOT NULL,
+            level TEXT NOT NULL,
+            scope TEXT NOT NULL,
+            action TEXT NOT NULL,
+            work_key TEXT,
+            data_json TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_scrape_events_job_id
+            ON scrape_events (job_id, event_id);
+
+        CREATE TABLE IF NOT EXISTS scrape_archives (
+            work_key TEXT NOT NULL,
+            provider_id TEXT NOT NULL,
+            raw_json TEXT NOT NULL,
+            durations_json TEXT,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (work_key, provider_id)
+        );
     `);
 
     const cols = conn.prepare('PRAGMA table_info(actors)').all() as Array<{ name: string }>;
@@ -212,6 +279,18 @@ function applyPragmasAndSchema(conn: DatabaseSync): void {
     const workCols = conn.prepare('PRAGMA table_info(works)').all() as Array<{ name: string }>;
     if (!workCols.some((c) => c.name === 'manual_fields_json')) {
         conn.exec('ALTER TABLE works ADD COLUMN manual_fields_json TEXT');
+    }
+
+    // 断点续跑需要恢复长休节拍（netIdx）与熔断/连续异常计数（2026-12-16）
+    const scrapeJobCols = conn.prepare('PRAGMA table_info(scrape_jobs)').all() as Array<{ name: string }>;
+    if (!scrapeJobCols.some((c) => c.name === 'net_idx')) {
+        conn.exec('ALTER TABLE scrape_jobs ADD COLUMN net_idx INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!scrapeJobCols.some((c) => c.name === 'consecutive_blocks')) {
+        conn.exec('ALTER TABLE scrape_jobs ADD COLUMN consecutive_blocks INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!scrapeJobCols.some((c) => c.name === 'consecutive_transient')) {
+        conn.exec('ALTER TABLE scrape_jobs ADD COLUMN consecutive_transient INTEGER NOT NULL DEFAULT 0');
     }
 }
 
@@ -559,6 +638,16 @@ export function getLibraryDb(): DatabaseSync {
         throw new Error('领域库尚未初始化');
     }
     return db;
+}
+
+/** 等待自动初始化完成（或尚未开始时触发初始化），供启动维护使用 */
+export async function ensureLibraryDbReady(): Promise<void> {
+    if (db) return;
+    if (initPromise) {
+        await initPromise;
+        return;
+    }
+    await initLibraryDb();
 }
 
 /** 使用 node:sqlite backup() 生成一致的快照文件 */

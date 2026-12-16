@@ -5,7 +5,7 @@
  */
 import * as fsasync from 'node:fs/promises';
 import path from 'node:path';
-import type { FileInfo } from '../../../../shared/contracts';
+import type { FileInfo, MetadataScanTarget } from '../../../../shared/contracts';
 import { findCache, loadMeta } from '../../repos/cacheRepo';
 import { VIDEO_EXT } from '../../videoExt';
 import { DIR_COVER_FILES, classifyDirCoverName, isDirCover } from '../../services/dirCover';
@@ -13,7 +13,11 @@ import { evaluateWorkDir } from '../../services/folderClassify';
 import { findDriveBySerial } from '../../../utils/driveIdentity';
 import { parseTitle } from '../lib/match';
 import { relOfPath } from '../lib/textNormalize';
-import { listWorkMetaStates } from '../../repos/libraryRepo';
+import {
+    listMetadataTombstones,
+    listWorkMetaStates,
+    listWorkMissingFieldsMap,
+} from '../../repos/libraryRepo';
 
 /** 一次扫描最多看多少条缓存文档 —— 防止在盘根触发时把主进程按住 */
 const MAX_DOCS = 3_000;
@@ -595,8 +599,39 @@ export async function collectFaces(serial: string, picks: FacePick[]): Promise<S
 // 「补全影片资料」：找**已识别出番号、但库里还没有完整资料**的作品（零读盘）
 // ---------------------------------------------------------------------------
 
+export interface MetadataScanResult extends Omit<ScanResult, 'targets'> {
+    targets: MetadataScanTarget[];
+}
+
+function annotateMetadataTarget(
+    t: ScanTarget,
+    serial: string,
+    knownRaw: Map<string, number | null>,
+    missingMap: Map<string, string[]>,
+    tombstones: Set<string>,
+): MetadataScanTarget {
+    const wk = (t.query ?? parseTitle(t.name).id).trim();
+    const inLibrary = wk ? knownRaw.has(wk) : false;
+    const metaUpdatedAt = wk ? (knownRaw.get(wk) ?? null) : null;
+    const hasMetadata = Boolean(inLibrary && metaUpdatedAt);
+    const missingFields = wk ? missingMap.get(wk) : undefined;
+    const isPartial = Boolean(inLibrary && (!metaUpdatedAt || (missingFields && missingFields.length > 0)));
+    const missingFieldCount = !inLibrary || !metaUpdatedAt ? 6 : (missingFields?.length ?? 0);
+    const isTombstone = wk ? tombstones.has(wk) : false;
+    return {
+        ...t,
+        serial,
+        inLibrary,
+        hasMetadata,
+        isPartial,
+        isTombstone,
+        missingFieldCount,
+        ...(missingFields ? { missingFields } : {}),
+    };
+}
+
 /**
- * 与 `collectFaces` 同一姿态：只读缓存、只认 `type: 'work' | 'image'` 的**有脸卡片**。
+ * 与 `collectFaces` 同一姿态：只读缓存，支持单盘、`__all__`（全盘含裸视频）与 `manual`（手输番号清单）。
  *
  * 判据（设计 §5.2 L4「主动补录影片资料」）：
  *   · `work_key` 能认出来（认不出的**不报** —— 那是「补封面」的 unmatched 清单管的事，
@@ -609,12 +644,104 @@ export async function collectFaces(serial: string, picks: FacePick[]): Promise<S
 export async function scanMissingMetadata(
     serial: string,
     scope: string,
-    opts?: { maxDocs?: number },
-): Promise<ScanResult> {
-    const docs = await gatherCacheDocs(serial, scope, opts?.maxDocs ?? MAX_DOCS);
+    opts?: {
+        maxDocs?: number;
+        includePartial?: boolean;
+        includeFull?: boolean;
+        includeBareVideo?: boolean;
+        queries?: string[];
+    },
+): Promise<MetadataScanResult> {
     // 一次取回全量状态：逐条 `getWorkDetail` 是 N 次 SQL，几千条会明显发僵
-    const known = listWorkMetaStates();
-    const targets = evaluateMetadataDocs(docs, known);
+    const knownRaw = listWorkMetaStates();
+    const missingMap = listWorkMissingFieldsMap();
+    const tombstones = listMetadataTombstones();
+
+    if (serial === 'manual') {
+        const seen = new Set<string>();
+        const targets: MetadataScanTarget[] = [];
+        for (const rawQ of opts?.queries ?? []) {
+            const trimmed = rawQ.trim();
+            if (!trimmed) continue;
+            const wk = (parseTitle(trimmed).id || trimmed.toUpperCase()).trim();
+            if (!wk || seen.has(wk)) continue;
+            seen.add(wk);
+            const t: ScanTarget = {
+                kind: 'dir',
+                dir: 'manual',
+                name: wk,
+                writeRel: `manual/${wk}`,
+                query: wk,
+            };
+            targets.push(annotateMetadataTarget(t, 'manual', knownRaw, missingMap, tombstones));
+        }
+        return { serial, scope, targets, unmatched: [], skippedCategory: 0, scannedDocs: 0 };
+    }
+
+    const knownForEval = new Map(knownRaw);
+    if (opts?.includeFull) {
+        knownForEval.clear();
+    } else if (opts?.includePartial) {
+        for (const wk of missingMap.keys()) {
+            knownForEval.set(wk, null);
+        }
+    }
+
+    if (serial === '__all__') {
+        const maxDocs = opts?.maxDocs ?? MAX_DOCS;
+        const metas = (await loadMeta()).filter(
+            (m) => m.mode === 'cover' && inScope(m.relPath, scope),
+        );
+        const bySerial = new Map<string, typeof metas>();
+        for (const m of metas) {
+            const list = bySerial.get(m.serial) ?? [];
+            list.push(m);
+            bySerial.set(m.serial, list);
+        }
+
+        const byWorkKey = new Map<string, MetadataScanTarget>();
+        let scannedDocs = 0;
+        for (const [docSerial, serialMetas] of bySerial) {
+            if (scannedDocs >= maxDocs) break;
+            const docs = new Map<string, FileInfo[]>();
+            for (const m of serialMetas) {
+                if (scannedDocs >= maxDocs) break;
+                const doc = await findCache(m.serial, m.relPath, m.mode);
+                if (doc) docs.set(doc.relPath, doc.data as FileInfo[]);
+                scannedDocs += 1;
+            }
+            const rawTargets = evaluateMetadataDocs(docs, knownForEval, {
+                includeBareVideo: opts?.includeBareVideo ?? true,
+            });
+            for (const t of rawTargets) {
+                const wk = (t.query ?? '').trim();
+                if (!wk) continue;
+                const prefixed: ScanTarget = {
+                    ...t,
+                    writeRel: `#${docSerial}/${t.writeRel}`,
+                };
+                const existing = byWorkKey.get(wk);
+                // 同一番号跨盘存在时优先保留有封面目录形态（non-'file'）
+                if (!existing || (existing.kind === 'file' && prefixed.kind !== 'file')) {
+                    byWorkKey.set(wk, annotateMetadataTarget(prefixed, docSerial, knownRaw, missingMap, tombstones));
+                }
+            }
+        }
+        return {
+            serial,
+            scope,
+            targets: [...byWorkKey.values()],
+            unmatched: [],
+            skippedCategory: 0,
+            scannedDocs,
+        };
+    }
+
+    const docs = await gatherCacheDocs(serial, scope, opts?.maxDocs ?? MAX_DOCS);
+    const rawTargets = evaluateMetadataDocs(docs, knownForEval, {
+        includeBareVideo: Boolean(opts?.includeBareVideo),
+    });
+    const targets = rawTargets.map((t) => annotateMetadataTarget(t, serial, knownRaw, missingMap, tombstones));
     return { serial, scope, targets, unmatched: [], skippedCategory: 0, scannedDocs: docs.size };
 }
 
@@ -625,33 +752,58 @@ export async function scanMissingMetadata(
 export function evaluateMetadataDocs(
     docs: Map<string, FileInfo[]>,
     known: Map<string, number | null>,
+    opts?: { includeBareVideo?: boolean },
 ): ScanTarget[] {
     const targets: ScanTarget[] = [];
     const seen = new Set<string>();
+    const includeBareVideo = Boolean(opts?.includeBareVideo);
 
     for (const [docDir, entries] of docs) {
         for (const e of entries) {
-            if (e.type !== 'work' && e.type !== 'image') continue;
-            // 收敛卡片的 `dir` 就是它代表的作品目录（`handleCover` 的 storeDir），不是文档 key
-            const atDir = e.dir || docDir;
-            const workKey = queryOf(e.name, atDir);
-            // 认不出番号的**不报**：那是「补封面」的 unmatched 清单管的事，
-            // 两处重复报只会让用户看到两份自相矛盾的待办。
-            if (!workKey) continue;
-            // 已经有完整资料（meta_updated_at 非空）⇒ 不必再抓
-            if (known.get(workKey)) continue;
+            if (e.type === 'work' || e.type === 'image') {
+                // 收敛卡片的 `dir` 就是它代表的作品目录（`handleCover` 的 storeDir），不是文档 key
+                const atDir = e.dir || docDir;
+                const workKey = queryOf(e.name, atDir);
+                // 认不出番号的**不报**：那是「补封面」的 unmatched 清单管的事，
+                // 两处重复报只会让用户看到两份自相矛盾的待办。
+                if (!workKey) continue;
+                // 已经有完整资料（meta_updated_at 非空）⇒ 不必再抓
+                if (known.get(workKey)) continue;
 
-            const writeRel = joinRel(atDir, `${e.name}.jpg`);
-            if (seen.has(writeRel)) continue;
-            seen.add(writeRel);
-            targets.push({
-                kind: 'dir',
-                dir: parentOf(atDir),
-                name: baseName(atDir) || e.name,
-                writeRel,
-                query: workKey,
-                workRel: atDir,
-            });
+                const writeRel = joinRel(atDir, `${e.name}.jpg`);
+                if (seen.has(writeRel)) continue;
+                seen.add(writeRel);
+                targets.push({
+                    kind: 'dir',
+                    dir: parentOf(atDir),
+                    name: baseName(atDir) || e.name,
+                    writeRel,
+                    query: workKey,
+                    workRel: atDir,
+                });
+                continue;
+            }
+
+            if (includeBareVideo && e.type === 'video') {
+                const atDir = e.dir || docDir;
+                const workKey = parseTitle(e.name).id;
+                if (!workKey) continue;
+                if (known.get(workKey)) continue;
+
+                const writeRel = joinRel(atDir, `${e.name}.jpg`);
+                if (seen.has(writeRel)) continue;
+                seen.add(writeRel);
+                const srcRel = joinRel(atDir, e.ext ? `${e.name}.${e.ext}` : e.name);
+                targets.push({
+                    kind: 'file',
+                    dir: atDir,
+                    name: e.name,
+                    writeRel,
+                    srcRel,
+                    workRel: srcRel,
+                    query: workKey,
+                });
+            }
         }
     }
     return targets;

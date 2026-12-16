@@ -15,11 +15,12 @@ import * as fs from 'node:fs';
 import path from 'node:path';
 import { atomicWrite, createKeyedQueue } from '../../../utils/fileAtomic';
 import { applyQueryTransform, expandUrl, type QueryTransform } from '../lib/urlTemplate';
+import type { ActorGender, ExtractedActor, ExtractedFields } from '../../../../shared/contracts';
 
 // 查询词的变换方式原本定义在本文件；为了让 `buildStepScript` 复用模板引擎（且不成环），
 // 已搬到 `urlTemplate.ts` —— 这里转出去，既有调用方（`index.ts` 等）的 import 路径不用改。
 export { applyQueryTransform };
-export type { QueryTransform };
+export type { QueryTransform, ActorGender, ExtractedActor, ExtractedFields };
 
 export type CandidateKind = 'css' | 'meta' | 'xpath' | 'regex' | 'script';
 
@@ -189,34 +190,6 @@ export function flowsOf(rule: SiteRule): Flow[] {
         return rule.flows.map(f => ({ ...f, steps: Array.isArray(f.steps) ? f.steps : [] }));
     }
     return [{ id: 'direct', steps: Array.isArray(rule.steps) ? rule.steps : [] }];
-}
-
-export type ActorGender = 'female' | 'male' | 'unknown';
-
-export interface ExtractedActor {
-    name: string;
-    link?: string;
-    gender?: ActorGender;
-}
-
-/**
- * 从页面抽出的原始字段值（试跑面板要显示这些）。
- * 与 `SiteFields` 一一对应；`imgCount` / `sampleSrcs` 只用于排查"页面取到没"。
- */
-export interface ExtractedFields {
-    cover?: string;
-    title?: string;
-    actors?: ExtractedActor[];
-    releaseDate?: string;
-    duration?: string;
-    director?: string;
-    studio?: string;
-    series?: string;
-    tags?: string[];
-    summary?: string;
-    /** 页面 <img> 数量与样例（排查"页面取到没 / 选择器对不对"用） */
-    imgCount: number;
-    sampleSrcs: string[];
 }
 
 /** 抽取模式（由 `capabilities` 推出的**任务**视角，不是规则视角） */

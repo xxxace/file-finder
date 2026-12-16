@@ -1019,6 +1019,99 @@ export function listWorkMetaStates(): Map<string, number | null> {
     return out;
 }
 
+/**
+ * 一次列出所有已入库（`meta_updated_at IS NOT NULL`）作品的**核心缺失字段**清单
+ * （片名、发行日、时长、片商、标签、演员；不含站点常天然缺省的导演与系列），
+ * 排除已手工锁定（`manual_fields_json`）的字段，并排除「元信息抓取缓存已确认站点无该字段」的情况，
+ * 避免本身就无某字段的作品反复出现在待抓清单中。
+ */
+export function listWorkMissingFieldsMap(): Map<string, string[]> {
+    const out = new Map<string, string[]>();
+    try {
+        const conn = getLibraryDb();
+        const hasActors = new Set(
+            (conn.prepare('SELECT DISTINCT work_key FROM work_actors').all() as Array<{ work_key: string }>)
+                .map((r) => r.work_key),
+        );
+        const hitPayloads = new Map<string, Record<string, unknown>>();
+        const hitRows = conn
+            .prepare("SELECT work_key, payload_json FROM scrape_hits WHERE field_kind = 'metadata' AND tombstone = 0")
+            .all() as Array<{ work_key: string; payload_json: string | null }>;
+        for (const h of hitRows) {
+            const parsed = safeParseJson(h.payload_json);
+            if (parsed && typeof parsed === 'object') {
+                hitPayloads.set(h.work_key, parsed as Record<string, unknown>);
+            }
+        }
+
+        const rows = conn
+            .prepare(`
+                SELECT work_key, title, release_date, duration, studio, tags_json, manual_fields_json
+                FROM works
+                WHERE meta_updated_at IS NOT NULL
+            `)
+            .all() as Array<{
+            work_key: string;
+            title: string | null;
+            release_date: string | null;
+            duration: string | null;
+            studio: string | null;
+            tags_json: string | null;
+            manual_fields_json: string | null;
+        }>;
+
+        for (const r of rows) {
+            const locked = parseManualFields(r.manual_fields_json);
+            const tags = parseTagsJson(r.tags_json);
+            const hit = hitPayloads.get(r.work_key);
+            const missing: string[] = [];
+
+            const siteCanProvide = (field: string): boolean => {
+                if (!hit) return true;
+                if (field === 'tags') return Array.isArray(hit.tags) && hit.tags.length > 0;
+                if (field === 'actors') return Array.isArray(hit.actors) && hit.actors.length > 0;
+                return Boolean(hit[field]);
+            };
+
+            if (!r.title && !locked.has('title') && siteCanProvide('title')) missing.push('title');
+            if (!r.release_date && !locked.has('releaseDate') && siteCanProvide('releaseDate')) missing.push('releaseDate');
+            if (!r.duration && !locked.has('duration') && siteCanProvide('duration')) missing.push('duration');
+            if (!r.studio && !locked.has('studio') && siteCanProvide('studio')) missing.push('studio');
+            if (!tags.length && !locked.has('tags') && siteCanProvide('tags')) missing.push('tags');
+            if (!hasActors.has(r.work_key) && siteCanProvide('actors')) missing.push('actors');
+            if (missing.length) out.set(r.work_key, missing);
+        }
+    } catch (err) {
+        console.warn('[libraryRepo] listWorkMissingFieldsMap 读取失败:', err);
+    }
+    return out;
+}
+
+/**
+ * 找出「已抓过基础资料、但核心 6 字段未齐且对应字段未被手工锁定」的作品 workKey，
+ * 供 `includePartial: true` 补缺扫描使用。
+ */
+export function listPartialWorkKeys(): Set<string> {
+    return new Set(listWorkMissingFieldsMap().keys());
+}
+
+/**
+ * 批量读取已标为元信息墓碑（站点确认无结果）的 workKey 集合。
+ */
+export function listMetadataTombstones(): Set<string> {
+    const out = new Set<string>();
+    try {
+        const conn = getLibraryDb();
+        const rows = conn
+            .prepare("SELECT work_key FROM scrape_hits WHERE field_kind = 'metadata' AND tombstone != 0")
+            .all() as Array<{ work_key: string }>;
+        for (const r of rows) out.add(r.work_key);
+    } catch (err) {
+        console.warn('[libraryRepo] listMetadataTombstones 读取失败:', err);
+    }
+    return out;
+}
+
 export function listWorksMissingActors(): Array<{
     workKey: string;
     title: string | null;

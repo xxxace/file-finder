@@ -279,7 +279,7 @@ export interface NumericRange {
 
 export type LibrarySortMode = 'release_desc' | 'release_asc' | 'created_desc' | 'work_key_asc';
 
-export type LibraryTab = 'works' | 'actors';
+export type LibraryTab = 'works' | 'actors' | 'scrape';
 
 export interface LibraryMultiValueFilter {
     values: string[];
@@ -433,4 +433,212 @@ export interface ActiveFilterChip {
     label: string;
     kind: ActiveFilterChipKind;
     value?: string;
+}
+
+// ── 管理助手 · 元数据抓取与任务状态（纯类型契约） ────────────────────────────
+
+export interface ExtractedActor {
+    name: string;
+    link?: string;
+    gender?: ActorGender;
+}
+
+/**
+ * 从页面抽出的原始字段值（试跑面板、HTTP 抓取、scrape_hits 共用）。
+ * `imgCount` / `sampleSrcs` 用于排查「页面取到没 / 选择器对不对」。
+ */
+export interface ExtractedFields {
+    cover?: string;
+    title?: string;
+    actors?: ExtractedActor[];
+    releaseDate?: string;
+    duration?: string;
+    director?: string;
+    studio?: string;
+    series?: string;
+    tags?: string[];
+    summary?: string;
+    imgCount: number;
+    sampleSrcs: string[];
+}
+
+export type AssistantJobKind =
+    | 'grab'
+    | 'challenge'
+    | 'apply'
+    | 'avatar'
+    | 'avatar-fill'
+    | 'frame'
+    | 'metadata'
+    | 'metadata-http';
+
+export type AssistantJobStatus = 'running' | 'paused' | 'done' | 'cancelled' | 'error';
+
+export type ScrapeJobStatus = AssistantJobStatus | 'interrupted';
+
+export type ScrapeJobItemStatus = 'queued' | 'running' | 'ok' | 'no-id' | 'no-match' | 'blocked' | 'bad-cover' | 'error';
+
+export type ScrapeFailureReason = 'ok' | 'not_found' | 'ambiguous' | 'blocked' | 'error' | 'parse' | 'quality';
+
+export type ScrapeBlockedKind = 'login' | 'cf' | '403' | '429' | '5xx' | 'tls';
+
+export type ScrapeEventLevel = 'info' | 'warn' | 'error';
+
+export type ScrapeEventScope = 'job' | 'work' | 'http' | 'parse' | 'retry' | 'cookie' | 'db' | 'merge';
+
+export interface ScrapeEvent {
+    ts: number;
+    level: ScrapeEventLevel;
+    scope: ScrapeEventScope;
+    action: string;
+    workKey?: string;
+    data?: Record<string, unknown>;
+}
+
+export interface ScrapeEventRecord extends ScrapeEvent {
+    eventId: number;
+    jobId: string;
+}
+
+export interface MetadataHttpRow {
+    writeRel: string;
+    name?: string;
+    kind?: 'dir' | 'file' | 'cover';
+    query: string;
+    workKey: string;
+    status: 'ok' | 'no-id' | 'no-match' | 'blocked' | 'bad-cover' | 'error';
+    hitSite: string | null;
+    route: 'javdb-http';
+    coverUrl: string | null;
+    title: string | null;
+    publisher?: string | null;
+    metadata?: ExtractedFields;
+    blockedSite?: string;
+    blockedUrl?: string;
+    message?: string;
+    persistedAt: number | null;
+    cacheWrittenAt: number | null;
+    reason: ScrapeFailureReason;
+    blockedKind?: ScrapeBlockedKind | null;
+    durations: { searchMs: number; detailMs: number | null; totalMs: number };
+    hitCache: boolean;
+    errorDetail?: string;
+}
+
+export interface MetadataHttpTarget {
+    kind: 'file' | 'dir' | 'cover' | 'person';
+    dir: string;
+    name: string;
+    writeRel: string;
+    workRel?: string;
+    srcRel?: string;
+    hasVideo?: boolean;
+    query?: string;
+}
+
+export interface MetadataHttpOptions {
+    retryFailed?: boolean;
+    retryTombstones?: boolean;
+    includePartial?: boolean;
+    resumeJobId?: string;
+    providers?: string[];
+}
+
+export interface MetadataScanTarget extends MetadataHttpTarget {
+    serial?: string;
+    inLibrary?: boolean;
+    hasMetadata?: boolean;
+    isPartial?: boolean;
+    isTombstone?: boolean;
+    missingFieldCount?: number;
+    missingFields?: string[];
+}
+
+export type ScrapePaceKind = 'pace' | 'long-break' | 'cooldown';
+
+/** 每 N 个实际出网的 work 触发一次长休（对齐 Python 离线脚本 `idx % 12`）。 */
+export const SCRAPE_LONG_BREAK_EVERY = 12;
+
+/** ETA 粗估用的默认单部耗时（含节拍等待的提示值）。 */
+export const SCRAPE_ETA_WORK_HINT_MS = 35_000;
+
+export interface MetadataHttpJobSnapshot {
+    id: string;
+    kind: AssistantJobKind;
+    status: AssistantJobStatus;
+    progress: {
+        total: number;
+        processed: number;
+        hits: number;
+        misses: number;
+        blocked: number;
+        current: string;
+    };
+    rows: MetadataHttpRow[];
+    events?: ScrapeEvent[];
+    inflight: string[];
+    message: string;
+    startedAt: number;
+    endedAt: number | null;
+    cooldownUntil?: number | null;
+    nextPaceAt?: number | null;
+    paceKind?: ScrapePaceKind | null;
+    consecutiveBlocks?: number;
+}
+
+export interface ScrapeArchiveRecord {
+    workKey: string;
+    providerId: string;
+    raw: unknown;
+    durations: unknown;
+    updatedAt: number;
+}
+
+export interface StartMetadataHttpBody extends MetadataHttpOptions {
+    kind?: AssistantJobKind;
+    serial: string;
+    relPath?: string;
+    targets?: MetadataHttpTarget[];
+}
+
+export interface ScrapeJobRecord {
+    jobId: string;
+    kind: AssistantJobKind;
+    status: ScrapeJobStatus;
+    serial: string | null;
+    scope: string | null;
+    total: number;
+    processed: number;
+    hits: number;
+    misses: number;
+    blocked: number;
+    cooldownUntil: number | null;
+    nextPaceAt: number | null;
+    /** 已完成且确实出网过的 work 组数（断点续跑恢复长休节拍用） */
+    netIdx?: number;
+    /** 连续站点拦截组数（断点续跑恢复熔断计数用） */
+    consecutiveBlocks?: number;
+    /** 连续短期网络异常组数（断点续跑恢复退避计数用） */
+    consecutiveTransient?: number;
+    options: MetadataHttpOptions | null;
+    message: string | null;
+    startedAt: number;
+    updatedAt: number;
+    endedAt: number | null;
+}
+
+export interface ScrapeJobItemRow {
+    jobId: string;
+    seq: number;
+    workKey: string;
+    writeRel: string;
+    target: MetadataHttpTarget;
+    status: ScrapeJobItemStatus;
+    reason: ScrapeFailureReason | null;
+    hitSite: string | null;
+    blockedKind: ScrapeBlockedKind | null;
+    errorDetail: string | null;
+    attempts: number;
+    row: MetadataHttpRow | null;
+    updatedAt: number;
 }

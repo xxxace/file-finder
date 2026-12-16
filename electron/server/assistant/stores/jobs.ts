@@ -23,14 +23,17 @@
  *   3. **有上限**。跑完的 job 留在 Map 里供轮询，但不能无限涨 —— 超过上限就淘汰最老的。
  */
 import { randomUUID } from 'node:crypto';
+import type { AssistantJobKind, AssistantJobStatus, ScrapeEvent, ScrapePaceKind } from '../../../../shared/contracts';
 
 /**
  * `avatar` = 女优头像批量写入（2026-11-08 从一次性 POST 改成任务）。
  * 与 `apply` 分开而不是复用：两者的行形状、并发度、缓存失效口径都不同，
  * 塞进一个 kind 只会让下游到处 `if`。
  */
-export type JobKind = 'grab' | 'challenge' | 'apply' | 'avatar' | 'avatar-fill' | 'frame' | 'metadata';
-export type JobStatus = 'running' | 'paused' | 'done' | 'cancelled' | 'error';
+export type JobKind = AssistantJobKind;
+export type JobStatus = AssistantJobStatus;
+
+const MAX_JOB_EVENTS = 500;
 
 export interface JobProgress {
     total: number;
@@ -78,6 +81,8 @@ export interface Job<Row = unknown> {
     status: JobStatus;
     progress: JobProgress;
     rows: Row[];
+    /** 仅 `metadata-http` 等事件流任务使用；未初始化时不出现在 snapshotJob 中 */
+    events?: ScrapeEvent[];
     /**
      * **此刻真正在飞的**目标（`writeRel` 列表），由 worker 在取到/交还一条时维护。
      *
@@ -92,10 +97,17 @@ export interface Job<Row = unknown> {
     endedAt: number | null;
     /** 软取消标记。worker 每处理一条都检查它 */
     cancelled: boolean;
+    /** 暂停时刻（用于恢复时把暂停时长从 startedAt 排掉，避免 ETA 被暂停拉高） */
+    pausedAt?: number;
     /** 给 enqueue / runExtract 用的取消信号 */
     controller: AbortController;
     /** 暂停闸门：worker 在取每一条之前等它 */
     gate: Gate;
+    /** 仅 `metadata-http` 等节拍/冷却任务透出的运行态时间戳（未设置时不出现在 snapshotJob 中） */
+    cooldownUntil?: number | null;
+    nextPaceAt?: number | null;
+    paceKind?: ScrapePaceKind | null;
+    consecutiveBlocks?: number;
 }
 
 /** 跑完的 job 最多留这么多条。轮询是秒级的，20 条足够覆盖任何界面停留时间 */
@@ -116,14 +128,30 @@ function sweep(): void {
     }
 }
 
-export function createJob<Row = unknown>(kind: JobKind, total = 0): Job<Row> {
+export interface CreateJobOptions<Row = unknown> {
+    id?: string;
+    rows?: Row[];
+    progress?: Partial<JobProgress>;
+    events?: ScrapeEvent[];
+}
+
+export function createJob<Row = unknown>(kind: JobKind, total = 0, opts?: CreateJobOptions<Row>): Job<Row> {
     sweep();
     const job: Job<Row> = {
-        id: randomUUID(),
+        id: opts?.id || randomUUID(),
         kind,
         status: 'running',
-        progress: { total, processed: 0, hits: 0, misses: 0, blocked: 0, current: '' },
-        rows: [],
+        progress: {
+            total,
+            processed: 0,
+            hits: 0,
+            misses: 0,
+            blocked: 0,
+            current: '',
+            ...opts?.progress,
+        },
+        rows: opts?.rows ? [...opts.rows] : [],
+        ...(opts?.events !== undefined ? { events: [...opts.events] } : {}),
         inflight: [],
         message: '',
         startedAt: Date.now(),
@@ -167,6 +195,7 @@ export function pauseJob(id: string): boolean {
     const job = JOBS.get(id);
     if (!job || job.status !== 'running') return false;
     job.status = 'paused';
+    job.pausedAt = Date.now();
     job.gate.pause();
     /**
      * ⚠️ 顺序必须**先 abort 再换代**：在飞请求握着的是旧 signal，先换就再也 abort 不到了。
@@ -183,6 +212,11 @@ export function resumeJob(id: string): boolean {
     const job = JOBS.get(id);
     if (!job || job.status !== 'paused') return false;
     job.status = 'running';
+    job.message = '';
+    if (job.pausedAt !== undefined) {
+        job.startedAt += Math.max(0, Date.now() - job.pausedAt);
+        job.pausedAt = undefined;
+    }
     // ⚠️ 不要在这里换 `controller`：在飞的下载还握着旧的 signal，
     // 换掉之后 `cancelJob` 就再也 abort 不到它们了。
     job.gate.resume();
@@ -216,6 +250,7 @@ export function reopenJob<Row>(job: Job<Row>): void {
     job.status = 'running';
     job.cancelled = false;
     job.endedAt = null;
+    job.pausedAt = undefined;
     job.gate.resume();
     // 上一批若异常退出，可能留着一张"永远在飞"的卡 ⇒ 重开时先清干净
     job.inflight = [];
@@ -228,6 +263,15 @@ export function bumpProgress(job: Job, patch: Partial<JobProgress>): void {
 
 export function pushRow<Row>(job: Job<Row>, row: Row): void {
     job.rows.push(row);
+}
+
+/** 仅向需要结构化事件流的任务写入内存滚动日志（最多保留 500 条） */
+export function pushJobEvent(job: Job, event: ScrapeEvent): void {
+    if (!job.events) job.events = [];
+    job.events.push(event);
+    if (job.events.length > MAX_JOB_EVENTS) {
+        job.events.splice(0, job.events.length - MAX_JOB_EVENTS);
+    }
 }
 
 export function finishJob(job: Job, status: Exclude<JobStatus, 'running' | 'paused'>, message = ''): void {
@@ -251,9 +295,14 @@ export function snapshotJob(job: Job): Record<string, unknown> {
         status: job.status,
         progress: { ...job.progress },
         rows: job.rows,
+        ...(job.events !== undefined ? { events: [...job.events] } : {}),
         inflight: [...job.inflight],
         message: job.message,
         startedAt: job.startedAt,
         endedAt: job.endedAt,
+        ...(job.cooldownUntil !== undefined ? { cooldownUntil: job.cooldownUntil } : {}),
+        ...(job.nextPaceAt !== undefined ? { nextPaceAt: job.nextPaceAt } : {}),
+        ...(job.paceKind !== undefined ? { paceKind: job.paceKind } : {}),
+        ...(job.consecutiveBlocks !== undefined ? { consecutiveBlocks: job.consecutiveBlocks } : {}),
     };
 }

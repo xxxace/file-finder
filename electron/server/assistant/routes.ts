@@ -89,18 +89,49 @@ import { relOfPath } from './lib/textNormalize';
 import { matchActorAvatar, startAvatarFillJob } from './pipelines/actorMatch';
 import type { AvatarFillRow } from './pipelines/actorMatch';
 import type { ReqLike, RouteEntry, SendJson } from '../routes/types';
+import type { MetadataHttpTarget, ScrapeJobStatus } from '../../../shared/contracts';
+import { ensureLibraryDbReady } from '../repos/libraryDb';
+import {
+    getScrapeArchive,
+    listScrapeEvents,
+    listScrapeJobItems,
+    listScrapeJobs,
+    runScrapeStartupMaintenance,
+    updateScrapeJob,
+} from '../repos/scrapeRepo';
+import { focusLoginWindow, isLoginWindowOpen, resetLoginWallTracker } from './scrape/loginWindow';
+import {
+    launchFreshMetadataHttpJob,
+    launchResumedMetadataHttpJob,
+    prepareMetadataHttpTargets,
+    prepareResumeMetadataHttp,
+} from './scrape/pipeline';
+import { listScrapeProviders } from './scrape/providers';
+import type { ScrapeRunnerDeps } from './scrape/runner';
+import type { ScrapeProvider } from './scrape/types';
 
 export interface AssistantDeps {
     sendJson: SendJson;
     /** 数据目录（config.userBasePath，即 ~/.file-finder） */
     dataDir: string;
     scanAndCache?: (serial: string, drive: string, relPath: string, mode: OpenMode) => Promise<unknown>;
+    /** 测试注入用：覆盖默认 HTTP 抓取 Provider 与 Runner 依赖 */
+    scrapeProviders?: readonly ScrapeProvider[];
+    scrapeRunnerDeps?: ScrapeRunnerDeps;
 }
 
 export type AssistantRoute = RouteEntry;
 
 export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
     const { sendJson, dataDir } = deps;
+
+    if (process.env.NODE_ENV !== 'test') {
+        void ensureLibraryDbReady()
+            .then(() => runScrapeStartupMaintenance())
+            .catch((err) => {
+                console.warn('[assistant] scrape startup maintenance failed:', err);
+            });
+    }
 
     async function listRules(_req: ReqLike, res: http.ServerResponse) {
         sendJson(res, { code: 200, data: { rules: await loadRules(dataDir) } });
@@ -509,6 +540,11 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             items?: AvatarWriteItem[];
             /** 只对 `kind:'avatar-fill'` 有意义：要给哪些演员补头像 */
             actorIds?: string[];
+            /** 只对 `kind:'metadata-http'` 有意义 */
+            retryFailed?: boolean;
+            includePartial?: boolean;
+            resumeJobId?: string;
+            providers?: string[];
         };
 
         if (body.kind === 'challenge') return startChallenge(body, res);
@@ -517,11 +553,18 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         if (body.kind === 'avatar-fill') return startAvatarFill(body, res);
         if (body.kind === 'frame') return startFrame(body, res);
         if (body.kind === 'metadata') return startMetadata(body, res);
+        if (body.kind === 'metadata-http') return startMetadataHttp(body, res);
         if (body.kind !== 'grab') {
             sendJson(res, { code: 400, error: `未知任务类型：${body.kind ?? '(空)'}` });
             return;
         }
         return startGrab(body, res);
+    }
+
+    function findLiveJobByKinds(kinds: readonly Job['kind'][]): Job | undefined {
+        return listJobs().find(
+            (j) => kinds.includes(j.kind) && (j.status === 'running' || j.status === 'paused'),
+        );
     }
 
     /**
@@ -576,6 +619,20 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         // ── 追加：结果必须并进同一个 job ───────────────────────────────────
         // 起新 job 会把原来命中/失败的行整批丢掉（前端的结果表、确认弹窗都是
         // `job.rows` 的函数）⇒ 重抓完成后用户之前抓到的那些会凭空消失。
+        const httpMetaConflict = findLiveJobByKinds(['metadata-http']);
+        if (httpMetaConflict) {
+            sendJson(
+                res,
+                {
+                    code: 409,
+                    error: 'HTTP 补资料任务正在运行或暂停中，请先处理后再启动抓取',
+                    kind: 'job-conflict',
+                    jobId: httpMetaConflict.id,
+                },
+                409,
+            );
+            return;
+        }
         if (body.jobId) {
             const job = getJob<GrabRow>(body.jobId);
             if (!job || job.kind !== 'grab') {
@@ -922,6 +979,20 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         }
         // 补资料只有一个数据源（javdb，见 metadataSources 的注释）。
         // `body.siteIds` 从此是历史参数 —— 留着是为了旧调用不报错，值一律忽略。
+        const httpConflict = findLiveJobByKinds(['metadata-http']);
+        if (httpConflict) {
+            sendJson(
+                res,
+                {
+                    code: 409,
+                    error: 'HTTP 补资料任务正在运行或暂停中，请先处理后再启动',
+                    kind: 'job-conflict',
+                    jobId: httpConflict.id,
+                },
+                409,
+            );
+            return;
+        }
         const running = listJobs().find(j =>
             j.kind === 'metadata' && (j.status === 'running' || j.status === 'paused'));
         if (running) {
@@ -942,6 +1013,150 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             mode: 'metadata',
         });
         sendJson(res, { code: 200, data: { jobId: job.id, total: targets.length } });
+    }
+
+    /**
+     * HTTP-First 补全影片资料（DB-First + 可中断断点恢复 + 墓碑过滤）。
+     * 全局单飞互斥在所有 await 之后、同步 createJob 之前原子执行。
+     */
+    async function startMetadataHttp(
+        body: {
+            serial?: string;
+            relPath?: string;
+            targets?: ScanTarget[];
+            retryFailed?: boolean;
+            retryTombstones?: boolean;
+            includePartial?: boolean;
+            includeBareVideo?: boolean;
+            resumeJobId?: string;
+            providers?: string[];
+        },
+        res: http.ServerResponse,
+    ) {
+        if (body.providers !== undefined) {
+            if (!Array.isArray(body.providers)) {
+                sendJson(res, { code: 400, error: 'providers 必须是字符串数组' }, 400);
+                return;
+            }
+            const knownIds = new Set([
+                ...listScrapeProviders().map((p) => p.id),
+                ...(deps.scrapeProviders ?? []).map((p) => p.id),
+            ]);
+            const unknownIds = body.providers
+                .map((id) => (typeof id === 'string' ? id.trim() : ''))
+                .filter((id) => !id || !knownIds.has(id));
+            if (unknownIds.length) {
+                sendJson(res, { code: 400, error: `未知抓取源：${unknownIds.join(', ') || '(空)'}` }, 400);
+                return;
+            }
+        }
+        if (body.resumeJobId) {
+            const plan = prepareResumeMetadataHttp(body.resumeJobId);
+            if (!plan) {
+                sendJson(res, { code: 404, error: '找不到可恢复的中断任务' }, 404);
+                return;
+            }
+            const conflict = findLiveJobByKinds(['metadata', 'metadata-http', 'grab', 'challenge']);
+            if (conflict) {
+                sendJson(
+                    res,
+                    {
+                        code: 409,
+                        error: '已有补资料、抓取或验证任务正在运行或暂停中，请先处理后再恢复',
+                        kind: 'job-conflict',
+                        jobId: conflict.id,
+                    },
+                    409,
+                );
+                return;
+            }
+            const job = await launchResumedMetadataHttpJob(plan, {
+                providers: deps.scrapeProviders,
+                runnerDeps: deps.scrapeRunnerDeps,
+                dataDir,
+            });
+            sendJson(res, {
+                code: 200,
+                data: {
+                    jobId: job.id,
+                    total: plan.dbJob.total,
+                    message: '已从断点恢复任务',
+                },
+            });
+            return;
+        }
+
+        const serial = (body.serial || '').trim() || (body.targets?.length ? 'manual' : '');
+        if (!serial) {
+            sendJson(res, { code: 400, error: '缺少 serial' });
+            return;
+        }
+
+        const prepared = await prepareMetadataHttpTargets({
+            serial,
+            relPath: body.relPath || '',
+            targets: body.targets as MetadataHttpTarget[] | undefined,
+            retryFailed: Boolean(body.retryFailed),
+            retryTombstones: Boolean(body.retryTombstones),
+            includePartial: Boolean(body.includePartial),
+            includeBareVideo: body.includeBareVideo ?? serial === '__all__',
+        });
+
+        if (!prepared.targets.length) {
+            sendJson(res, {
+                code: 200,
+                data: {
+                    jobId: null,
+                    total: 0,
+                    skippedCount: prepared.skippedCount,
+                    message:
+                        prepared.message ||
+                        '没有需要补资料的作品（都已齐或认不出番号）',
+                },
+            });
+            return;
+        }
+
+        // 所有 await 之后、同步 createJob 之前执行原子单飞互斥校验
+        const conflict = findLiveJobByKinds(['metadata', 'metadata-http', 'grab', 'challenge']);
+        if (conflict) {
+            sendJson(
+                res,
+                {
+                    code: 409,
+                    error: '已有补资料、抓取或验证任务正在运行或暂停中，请先处理后再启动',
+                    kind: 'job-conflict',
+                    jobId: conflict.id,
+                },
+                409,
+            );
+            return;
+        }
+
+        const job = await launchFreshMetadataHttpJob({
+            serial,
+            dataDir,
+            relPath: body.relPath || '',
+            targets: prepared.targets,
+            options: {
+                retryFailed: Boolean(body.retryFailed),
+                ...(body.retryTombstones ? { retryTombstones: true } : {}),
+                includePartial: Boolean(body.includePartial),
+                providers: body.providers,
+            },
+            providers: deps.scrapeProviders,
+            runnerDeps: deps.scrapeRunnerDeps,
+        });
+
+        sendJson(res, {
+            code: 200,
+            data: {
+                jobId: job.id,
+                total: prepared.targets.length,
+                ...(prepared.skippedCount ? { skippedCount: prepared.skippedCount } : {}),
+                ...(prepared.message ? { message: prepared.message } : {}),
+            },
+        });
     }
 
     /**
@@ -976,6 +1191,21 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         }
         if (!url) {
             sendJson(res, { code: 400, error: '缺少 url 或 siteId' });
+            return;
+        }
+
+        const httpConflict = findLiveJobByKinds(['metadata-http']);
+        if (httpConflict) {
+            sendJson(
+                res,
+                {
+                    code: 409,
+                    error: 'HTTP 补资料任务正在运行或暂停中，请先处理后再发起验证',
+                    kind: 'job-conflict',
+                    jobId: httpConflict.id,
+                },
+                409,
+            );
             return;
         }
 
@@ -1039,10 +1269,33 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             sendJson(res, { code: 400, error: `未知操作：${act || '(空)'}` });
             return;
         }
+        if (act === 'resume' && isLoginWindowOpen() && getJob(id)?.kind === 'metadata-http') {
+            focusLoginWindow();
+            sendJson(
+                res,
+                {
+                    code: 409,
+                    error: '请先在弹出的登录窗口完成 JavDB 登录',
+                    kind: 'login-window-open',
+                },
+                409,
+            );
+            return;
+        }
         const ok = act === 'pause' ? pauseJob(id) : resumeJob(id);
+        const curJob = getJob(id);
+        if (ok && curJob?.kind === 'metadata-http') {
+            if (act === 'resume') {
+                resetLoginWallTracker(id);
+            }
+            void updateScrapeJob(id, {
+                status: curJob.status,
+                ...(act === 'resume' ? { message: null } : {}),
+            }).catch(() => undefined);
+        }
         // ok=false 表示它在你看这一眼的工夫已经换了状态（跑完了 / 没在跑）——
         // 不是错误，但必须如实回给前端，否则按钮会一直显示"暂停中"。
-        sendJson(res, { code: 200, data: { ok, status: getJob(id)?.status ?? '' } });
+        sendJson(res, { code: 200, data: { ok, status: curJob?.status ?? '' } });
     }
 
     /**
@@ -1182,15 +1435,78 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         });
     }
 
-    /** 补全资料的目标清单（零读盘：只读缓存 + 领域库） */
+    /** 补全资料的目标清单（零读盘：只读缓存 + 领域库，支持单盘 / __all__ / manual） */
     async function metadataScan(req: ReqLike, res: http.ServerResponse) {
-        const body = (req.body || {}) as { serial?: string; relPath?: string };
+        const body = (req.body || {}) as {
+            serial?: string;
+            relPath?: string;
+            includePartial?: boolean;
+            includeFull?: boolean;
+            includeBareVideo?: boolean;
+            queries?: string[];
+        };
         if (!body.serial) {
             sendJson(res, { code: 400, error: '缺少 serial（盘序列号，见 /getDisks）' });
             return;
         }
-        const result = await scanMissingMetadata(body.serial, body.relPath || '');
+        const result = await scanMissingMetadata(body.serial, body.relPath || '', {
+            includePartial: Boolean(body.includePartial),
+            includeFull: Boolean(body.includeFull),
+            includeBareVideo: body.includeBareVideo,
+            queries: Array.isArray(body.queries) ? body.queries : undefined,
+        });
         sendJson(res, { code: 200, data: result });
+    }
+
+    function readScrapeItems(req: ReqLike, res: http.ServerResponse) {
+        const jobId = (req.params?.get('jobId') || '').trim();
+        if (!jobId) {
+            sendJson(res, { code: 400, error: '缺少 jobId' }, 400);
+            return;
+        }
+        sendJson(res, { code: 200, data: { items: listScrapeJobItems(jobId) } });
+    }
+
+    function readScrapeArchive(req: ReqLike, res: http.ServerResponse) {
+        const workKey = (req.params?.get('workKey') || '').trim();
+        if (!workKey) {
+            sendJson(res, { code: 400, error: '缺少 workKey' }, 400);
+            return;
+        }
+        const providerId = (req.params?.get('providerId') || '').trim();
+        const archive = getScrapeArchive(workKey, providerId || undefined);
+        sendJson(res, { code: 200, data: { archive } });
+    }
+
+    function readScrapeJobs(req: ReqLike, res: http.ServerResponse) {
+        const rawStatuses = (req.params?.get('statuses') || '').trim();
+        const rawLimit = Number(req.params?.get('limit') || 0);
+        const statuses = rawStatuses
+            ? (rawStatuses
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter(Boolean) as ScrapeJobStatus[])
+            : undefined;
+        const jobs = listScrapeJobs({
+            ...(statuses?.length ? { statuses } : {}),
+            ...(Number.isFinite(rawLimit) && rawLimit > 0 ? { limit: rawLimit } : {}),
+        });
+        sendJson(res, { code: 200, data: { jobs } });
+    }
+
+    function readScrapeEvents(req: ReqLike, res: http.ServerResponse) {
+        const jobId = (req.params?.get('jobId') || '').trim();
+        if (!jobId) {
+            sendJson(res, { code: 400, error: '缺少 jobId' }, 400);
+            return;
+        }
+        const afterEventId = Number(req.params?.get('afterEventId') || 0);
+        const limit = Number(req.params?.get('limit') || 200);
+        const data = listScrapeEvents(jobId, {
+            afterEventId: Number.isFinite(afterEventId) && afterEventId > 0 ? afterEventId : 0,
+            limit: Number.isFinite(limit) && limit > 0 ? limit : 200,
+        });
+        sendJson(res, { code: 200, data });
     }
 
     return [
@@ -1222,6 +1538,10 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         ['POST', '/assistant/avatar/scan', avatarScan],
         ['POST', '/assistant/avatar/match', avatarMatch],
         ['POST', '/assistant/metadata/scan', metadataScan],
+        ['GET', '/assistant/scrape/jobs', readScrapeJobs],
+        ['GET', '/assistant/scrape/items', readScrapeItems],
+        ['GET', '/assistant/scrape/events', readScrapeEvents],
+        ['GET', '/assistant/scrape/archive', readScrapeArchive],
         // 带 act 的 POST = 暂停/继续（与"起任务"共用路径，靠 query 区分）
         ['POST', '/assistant/jobs', (req, res) => (req.params?.get('act') ? controlJob(req, res) : startJob(req, res))],
         ['GET', '/assistant/jobs', readJobs],
