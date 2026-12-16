@@ -1,8 +1,18 @@
 import { apiDelete, apiGet, apiPost } from '@/utils/request';
+import type {
+    MetadataHttpJobSnapshot,
+    MetadataScanTarget,
+    ScrapeArchiveRecord,
+    ScrapeEventRecord,
+    ScrapeJobItemRow,
+    ScrapeJobRecord,
+    ScrapeJobStatus,
+} from '../../shared/contracts';
 
 export interface JobStartResult {
     jobId: string | null;
     total: number;
+    skippedCount?: number;
     message?: string;
     reused?: boolean;
     appended?: boolean;
@@ -134,8 +144,50 @@ export function applyAssistantTargets(payload: {
     return apiPost('/assistant/apply', payload);
 }
 
-export function scanAssistantMetadata(payload: { serial: string; relPath: string }): Promise<{ targets?: unknown[] }> {
+export function scanAssistantMetadata(payload: {
+    serial: string;
+    relPath: string;
+    includePartial?: boolean;
+    includeFull?: boolean;
+    includeBareVideo?: boolean;
+    queries?: string[];
+}): Promise<{ targets?: MetadataScanTarget[]; scannedDocs?: number }> {
     return apiPost('/assistant/metadata/scan', payload);
+}
+
+export function fetchScrapeJobs(
+    statuses?: ScrapeJobStatus[],
+    limit?: number,
+): Promise<{ jobs?: ScrapeJobRecord[] }> {
+    const params = new URLSearchParams();
+    if (statuses?.length) params.set('statuses', statuses.join(','));
+    if (limit && limit > 0) params.set('limit', String(limit));
+    const qs = params.toString();
+    return apiGet(`/assistant/scrape/jobs${qs ? `?${qs}` : ''}`);
+}
+
+export function fetchScrapeJobItems(jobId: string): Promise<{ items?: ScrapeJobItemRow[] }> {
+    const params = new URLSearchParams({ jobId });
+    return apiGet(`/assistant/scrape/items?${params.toString()}`);
+}
+
+export function fetchScrapeArchive(
+    workKey: string,
+    providerId?: string,
+): Promise<{ archive?: ScrapeArchiveRecord | null }> {
+    const params = new URLSearchParams({ workKey });
+    if (providerId) params.set('providerId', providerId);
+    return apiGet(`/assistant/scrape/archive?${params.toString()}`);
+}
+
+export function fetchScrapeEvents(
+    jobId: string,
+    opts?: { afterEventId?: number; limit?: number },
+): Promise<{ events?: ScrapeEventRecord[]; total?: number }> {
+    const params = new URLSearchParams({ jobId });
+    if (opts?.afterEventId) params.set('afterEventId', String(opts.afterEventId));
+    if (opts?.limit) params.set('limit', String(opts.limit));
+    return apiGet(`/assistant/scrape/events?${params.toString()}`);
 }
 
 export function scanAssistantAvatars(payload: {
@@ -193,11 +245,11 @@ export function startAssistantJob(payload: Record<string, unknown>): Promise<Job
     return apiPost('/assistant/jobs', payload);
 }
 
-export function fetchAssistantJob<T = unknown>(id: string): Promise<{ job?: T | null }> {
+export function fetchAssistantJob<T = MetadataHttpJobSnapshot>(id: string): Promise<{ job?: T | null }> {
     return apiGet(`/assistant/jobs?id=${encodeURIComponent(id)}`);
 }
 
-export function fetchAssistantJobs<T = unknown>(): Promise<{ jobs?: T[] }> {
+export function fetchAssistantJobs<T = MetadataHttpJobSnapshot>(): Promise<{ jobs?: T[] }> {
     return apiGet('/assistant/jobs');
 }
 

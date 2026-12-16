@@ -6,6 +6,20 @@
     <div class="mts">
         <!-- ── 选片 ── -->
         <template v-if="task.phase.value === 'pick'">
+            <div v-if="task.interruptedJobs.value.length" class="mts-resume">
+                <span class="mts-resume__text">
+                    检测到上次未完成的补资料任务（已处理
+                    {{ task.interruptedJobs.value[0].processed }}/{{ task.interruptedJobs.value[0].total }}）
+                </span>
+                <button
+                    type="button"
+                    class="ffw-btn ffw-btn--primary"
+                    @click="task.resumeInterrupted(task.interruptedJobs.value[0].jobId)"
+                >
+                    断点继续
+                </button>
+            </div>
+
             <div v-if="task.scanning.value" class="ffw-empty">正在找需要补资料的作品…</div>
 
             <div v-else-if="!task.candidates.value.length" class="ffw-empty">
@@ -23,6 +37,15 @@
                         待补 <b>{{ task.candidates.value.length }}</b> 部 · 已选
                         <b>{{ task.selected.value.size }}</b> 部
                     </span>
+                    <button
+                        v-if="task.engineKind.value === 'metadata-http'"
+                        type="button"
+                        class="ffw-filter-chip"
+                        :class="{ 'is-on': task.includePartial.value }"
+                        @click="toggleIncludePartial"
+                    >
+                        含字段不全作品
+                    </button>
                 </div>
 
                 <div class="ffw-rows">
@@ -39,6 +62,8 @@
 
         <!-- ── 执行 / 报告 ── -->
         <template v-else>
+            <div v-if="statusNotice" class="mts-notice">{{ statusNotice }}</div>
+
             <TaskPanel
                 :rows="rows"
                 :empty-text="task.phase.value === 'run' ? '正在抓第一部…' : '这一批没有产生结果'"
@@ -88,6 +113,12 @@ const allOn = computed(() =>
     props.task.candidates.value.length > 0
     && props.task.selected.value.size === props.task.candidates.value.length);
 const note = computed(() => completenessNote(props.task.report.value));
+const statusNotice = computed(() => {
+    const j = props.task.job.value;
+    if (!j?.message) return '';
+    if (j.status === 'paused' || j.status === 'error') return j.message;
+    return '';
+});
 
 /**
  * "正在处理"读 `inflight`，**不用** `progress.current`：抓取是并发的，`current` 是单值，
@@ -99,6 +130,11 @@ function busyOf(row: GrabRowLike): boolean {
     if (!job || job.status !== 'running') return false;
     const flying = job.inflight ?? [];
     return Boolean(row.writeRel && flying.includes(row.writeRel));
+}
+
+function toggleIncludePartial() {
+    props.task.includePartial.value = !props.task.includePartial.value;
+    void props.task.scan();
 }
 </script>
 
@@ -153,5 +189,30 @@ function busyOf(row: GrabRowLike): boolean {
     margin: 0;
     font-size: var(--ff-fs-meta);
     color: var(--ff-text-2);
+}
+
+.mts-resume {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--ff-sp-2);
+    padding: var(--ff-sp-2) var(--ff-sp-3);
+    border-radius: var(--ff-r-card);
+    background: var(--ff-raised);
+    border: 1px solid var(--ff-line);
+}
+
+.mts-resume__text {
+    font-size: var(--ff-fs-meta);
+    color: var(--ff-text-1);
+}
+
+.mts-notice {
+    padding: var(--ff-sp-2) var(--ff-sp-3);
+    border-radius: var(--ff-r-card);
+    background: var(--ff-raised);
+    border: 1px solid var(--ff-line);
+    font-size: var(--ff-fs-meta);
+    color: var(--ff-text-1);
 }
 </style>

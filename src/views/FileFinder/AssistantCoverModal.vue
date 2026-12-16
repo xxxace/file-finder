@@ -56,6 +56,15 @@
                         </button>
                         补资料 <b>{{ metaStatusText }}</b>
                         · 数据源 javdb
+                        <button
+                            type="button"
+                            class="ffw-meta-link"
+                            :disabled="busy"
+                            v-tip="'切换补资料抓取引擎（HTTP 引擎默认更快更省内存，浏览器引擎兼容旧方式）'"
+                            @click="toggleMetaEngine"
+                        >
+                            （{{ metaTask.engineKind.value === 'metadata-http' ? 'HTTP 引擎' : '浏览器引擎' }}）
+                        </button>
                     </template>
                     <!-- 补全影片资料（2026-11-29 重构）：点进去先看**清单**，勾了才跑。
                          它是"补封面"的兄弟动作而不是其中一步 —— 所以放在元信息行里当入口。 -->
@@ -64,7 +73,7 @@
                         <button type="button" class="ffw-meta-link" :disabled="busy"
                             v-tip="'扫描已识别番号但资料不全的作品，抓站写入资料库（不改动盘上任何文件）'"
                             @click="metaOpen = true">
-                            补全影片资料
+                            {{ metaTask.interruptedJobs.value.length ? '补全影片资料（可续跑）' : '补全影片资料' }}
                         </button>
                     </template>
                     <!-- 系统盘上没人引用的抽帧帧：只给一条去设置清理的入口，不在工作流里插动作 -->
@@ -571,12 +580,22 @@ const metaOpen = ref(false);
 const metaTask = useMetadataTask({
     getSerial: () => selectedSerial.value || '',
     getScope: () => scope.value || '',
+    kind: 'metadata-http',
     onDone: () => emit('refresh'),
+    onNotice: (msg) => notify('info', '补资料提示', msg),
 });
+const toggleMetaEngine = () => {
+    if (busy.value) return;
+    metaTask.engineKind.value =
+        metaTask.engineKind.value === 'metadata-http' ? 'metadata' : 'metadata-http';
+    if (metaOpen.value && metaTask.phase.value === 'pick' && selectedSerial.value) {
+        void metaTask.scan();
+    }
+};
 watch(metaOpen, (on) => {
     if (!on) return;
-    // 已经有任务（跑着 / 暂停 / 刚跑完）就回到它 —— 重进不该把结果冲成一张空清单
-    if (metaTask.job.value) return;
+    // 已经有任务（跑着 / 暂停 / 刚跑完）或已切入执行态（刚回挂尚未拉回快照）时不再重扫覆盖 phase
+    if (metaTask.job.value || metaTask.phase.value !== 'pick') return;
     void metaTask.scan();
 });
 
@@ -606,15 +625,21 @@ const metaDock = computed(() => {
         };
     }
     if (metaTask.phase.value === 'report' || !j) {
-        return { phase: 'done' as const, ratio: 1, status: metaTask.report.value.headline, detail: '' };
+        return {
+            phase: 'done' as const,
+            ratio: 1,
+            status: metaTask.report.value.headline,
+            detail: j?.status === 'error' ? (j.message || '') : '',
+        };
     }
     const p = j.progress;
     const paused = j.status === 'paused';
+    const countsText = `命中 ${p.hits} · 未命中 ${p.misses}${p.blocked ? ` · 被拦 ${p.blocked}` : ''}`;
     return {
         phase: (paused ? 'pause' : 'run') as 'pause' | 'run',
         ratio: p.total ? Math.min(1, p.processed / p.total) : 0,
         status: `${paused ? '已暂停' : '补资料'} ${p.processed}/${p.total}`,
-        detail: `命中 ${p.hits} · 未命中 ${p.misses}${p.blocked ? ` · 被拦 ${p.blocked}` : ''}`,
+        detail: paused && j.message ? j.message : countsText,
     };
 });
 
@@ -1105,7 +1130,12 @@ const applyScanResult = (result: ScanResult) => {
  */
 const runScan = async (nextScope?: string) => {
     // 任务在跑/暂停时不许重扫：重扫会把已抓到的结果整批顶掉
-    if (isLiveJob(grabJob.value) || isLiveJob(applyJob.value) || isLiveJob(frameJob.value)) {
+    if (
+        isLiveJob(grabJob.value) ||
+        isLiveJob(applyJob.value) ||
+        isLiveJob(frameJob.value) ||
+        metaTask.live.value
+    ) {
         notify('info', '先处理当前任务', '任务还在（暂停中），继续或终止它之后再重扫');
         return;
     }
@@ -1154,6 +1184,10 @@ const onDiskChange = (serial: string) => {
     scope.value = '';
     openScope.value = '';
     void runScan();
+    void metaTask.checkInterrupted();
+    if (metaOpen.value && !metaTask.live.value) {
+        void metaTask.scan();
+    }
 };
 
 /** 深度重扫：把写入过的目录用实时清单（readdir+stat，不抽帧）复核后重出清单 */
@@ -1185,8 +1219,8 @@ const deepRescan = async () => {
 
 // ── 任务 ────────────────────────────────────────────────────
 const startGrab = async (list?: ScanTargetLike[], appendTo?: string) => {
-    if (isLiveJob(frameJob.value) || isLiveJob(applyJob.value)) {
-        notify('info', '任务进行中', '请等待抽帧或写入结束后再开始抓取');
+    if (isLiveJob(frameJob.value) || isLiveJob(applyJob.value) || metaTask.live.value) {
+        notify('info', '任务进行中', '请等待抽帧、写入或补资料结束后再开始抓取');
         return;
     }
     const picked = list ?? targets.value.filter(t => sel.value.has(t.writeRel));
@@ -1268,8 +1302,8 @@ const startFrame = async (list?: ScanTargetLike[]) => {
         return;
     }
     // 写盘或抓取正在进行：避免争用与读写冲突
-    if (isLiveJob(applyJob.value) || isLiveJob(grabJob.value)) {
-        notify('info', '任务进行中', '请等待抓取或写入结束后再抽帧');
+    if (isLiveJob(applyJob.value) || isLiveJob(grabJob.value) || metaTask.live.value) {
+        notify('info', '任务进行中', '请等待抓取、写入或补资料结束后再抽帧');
         return;
     }
     const picked = list ?? targets.value.filter(t =>
@@ -1307,7 +1341,7 @@ const startFrame = async (list?: ScanTargetLike[]) => {
 
 const startApply = async () => {
     if (isLiveJob(applyJob.value)) return;
-    if (isLiveJob(grabJob.value) || isLiveJob(frameJob.value)) return;
+    if (isLiveJob(grabJob.value) || isLiveJob(frameJob.value) || metaTask.live.value) return;
     const picks = items.value
         .filter(i => i.state === 'ok' && i.writeRels.some(r => sel.value.has(r)))
         .flatMap(i => i.writeRels);
@@ -1362,9 +1396,11 @@ const setShowModal = async (v: boolean, picks?: FacePick[], presetPath?: string)
     visible.value = v;
     if (!v) {
         filterMode.value = 'all';
-    detachGrab();
+        detachGrab();
         detachApply();
         detachFrame();
+        metaTask.detach();
+        metaOpen.value = false;
         // 关面板时任务可能还在跑（job 在主进程）。在途标记必须一起清：
         // 重开时它已经不是 live job，`onFrameSettled` 再也不会触发 ⇒ 那张卡会永久转圈。
         frameBusy.value = new Set();
@@ -1411,11 +1447,20 @@ const setShowModal = async (v: boolean, picks?: FacePick[], presetPath?: string)
     try {
         const res = await fetchAssistantJobs<JobSnapshot>();
         const live = (res.jobs ?? []).find(j =>
-            (j.kind === 'grab' || j.kind === 'apply' || j.kind === 'frame') && isLiveJob(j));
+            (j.kind === 'grab' ||
+                j.kind === 'apply' ||
+                j.kind === 'frame' ||
+                j.kind === 'metadata' ||
+                j.kind === 'metadata-http') &&
+            isLiveJob(j));
         if (live) {
             if (live.kind === 'grab') trackGrab(live.id);
             else if (live.kind === 'frame') trackFrame(live.id);
-            else trackApply(live.id);
+            else if (live.kind === 'metadata' || live.kind === 'metadata-http') {
+                metaTask.engineKind.value = live.kind;
+                metaTask.attachJob(live.id);
+                metaOpen.value = true;
+            } else trackApply(live.id);
             attached = true;
         }
     } catch {
@@ -1424,7 +1469,10 @@ const setShowModal = async (v: boolean, picks?: FacePick[], presetPath?: string)
 
     // 没有在跑的任务就必须重算清单：否则第二次打开会显示上一次的清单
     //（跨模式、换盘重开都要重算）
-    if (!attached) await runScan(openScope.value);
+    if (!attached) {
+        void metaTask.checkInterrupted();
+        await runScan(openScope.value);
+    }
 };
 
 defineExpose({ setShowModal });
