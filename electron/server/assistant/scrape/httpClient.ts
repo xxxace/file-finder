@@ -98,7 +98,7 @@ export async function classifyHtmlResponse(input: ClassifyResponseInput): Promis
         throw new HttpBlockedError(status, '5xx', url, `HTTP ${status}`);
     }
     if (status >= 400) {
-        throw new ParseError(`HTTP ${status}`, url);
+        throw new ParseError(`HTTP ${status}`, url, status);
     }
     if (cfHit) {
         throw new CloudflareChallengeError(url, status);

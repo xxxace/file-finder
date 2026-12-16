@@ -1,6 +1,15 @@
 import { apiDelete, apiGet, apiPost } from '@/utils/request';
 import type {
+    ActorProfileOptions,
+    ActorProfileOverride,
+    ActorProfileOverrideRequest,
+    ActorProfilePendingResponse,
+    ActorProfileScanResponse,
+    AssistantJobKind,
     MetadataHttpJobSnapshot,
+    MetadataHttpOptions,
+    MetadataHttpRow,
+    MetadataHttpTarget,
     MetadataScanTarget,
     ScrapeArchiveRecord,
     ScrapeEventRecord,
@@ -155,20 +164,53 @@ export function scanAssistantMetadata(payload: {
     return apiPost('/assistant/metadata/scan', payload);
 }
 
-export function fetchScrapeJobs(
+export function fetchScrapeJobs<TOptions = MetadataHttpOptions>(
     statuses?: ScrapeJobStatus[],
     limit?: number,
-): Promise<{ jobs?: ScrapeJobRecord[] }> {
+    kind?: AssistantJobKind | AssistantJobKind[],
+): Promise<{ jobs?: ScrapeJobRecord<TOptions>[] }> {
     const params = new URLSearchParams();
     if (statuses?.length) params.set('statuses', statuses.join(','));
     if (limit && limit > 0) params.set('limit', String(limit));
+    if (Array.isArray(kind)) {
+        const list = kind.filter(Boolean);
+        if (list.length) params.set('kind', list.join(','));
+    } else if (kind) {
+        params.set('kind', kind);
+    }
     const qs = params.toString();
     return apiGet(`/assistant/scrape/jobs${qs ? `?${qs}` : ''}`);
 }
 
-export function fetchScrapeJobItems(jobId: string): Promise<{ items?: ScrapeJobItemRow[] }> {
+export function fetchScrapeJobItems<TTarget = MetadataHttpTarget, TRow = MetadataHttpRow>(
+    jobId: string,
+): Promise<{ items?: ScrapeJobItemRow<TTarget, TRow>[] }> {
     const params = new URLSearchParams({ jobId });
     return apiGet(`/assistant/scrape/items?${params.toString()}`);
+}
+
+export function scanActorProfiles(payload: {
+    includeHidden?: boolean;
+    includeDone?: boolean;
+    includeTombstone?: boolean;
+    minWorks?: number;
+    missingFields?: string[];
+} = {}): Promise<ActorProfileScanResponse> {
+    return apiPost('/assistant/actors/profile/scan', payload);
+}
+
+export function fetchPendingActorProfiles(): Promise<ActorProfilePendingResponse> {
+    return apiGet('/assistant/actors/profile/pending');
+}
+
+export function saveActorProfileOverride(
+    payload: ActorProfileOverrideRequest,
+): Promise<{ override: ActorProfileOverride | null }> {
+    return apiPost('/assistant/actors/profile/override', payload);
+}
+
+export function startActorProfileJob(payload: ActorProfileOptions): Promise<JobStartResult> {
+    return apiPost('/assistant/jobs', { kind: 'actor-profile-http', ...payload });
 }
 
 export function fetchScrapeArchive(

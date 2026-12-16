@@ -271,6 +271,7 @@ export async function upsertActorProfileApi(input: {
     canonicalName: string;
     gender?: 'female' | 'male' | 'unknown';
     bio?: Record<string, string | string[]>;
+    unlock?: string[];
     aliases?: string[];
     avatarUrl?: string;
 }): Promise<{ actorId: string; canonicalName: string; created: boolean; avatarFailed?: boolean }> {

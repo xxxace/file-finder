@@ -70,7 +70,7 @@ function metadataSources(): SiteRule[] {
     return [javdbRule()];
 }
 import type { GrabRow } from './pipelines/grab';
-import { bumpProgress, cancelJob, createJob, finishJob, getJob, listJobs, pauseJob, reopenJob, resumeJob, snapshotJob } from './stores/jobs';
+import { bumpProgress, cancelJob, createJob, finishJob, getJob, listJobs, pauseJob, pushJobEvent, reopenJob, resumeJob, snapshotJob } from './stores/jobs';
 import type { Job } from './stores/jobs';
 import { CappedPreviewCache } from './stores/previewCache';
 import { loadMeta } from '../repos/cacheRepo';
@@ -89,9 +89,21 @@ import { relOfPath } from './lib/textNormalize';
 import { matchActorAvatar, startAvatarFillJob } from './pipelines/actorMatch';
 import type { AvatarFillRow } from './pipelines/actorMatch';
 import type { ReqLike, RouteEntry, SendJson } from '../routes/types';
-import type { MetadataHttpTarget, ScrapeJobStatus } from '../../../shared/contracts';
+import type {
+    ActorProfileOptions,
+    ActorProfileOverrideRequest,
+    AssistantJobKind,
+    MetadataHttpTarget,
+    ScrapeJobStatus,
+} from '../../../shared/contracts';
 import { ensureLibraryDbReady } from '../repos/libraryDb';
 import {
+    listActorProfileCandidates,
+    listPendingActorProfiles,
+    upsertActorProfileOverride,
+} from '../repos/libraryRepo';
+import {
+    appendScrapeEventsBatch,
     getScrapeArchive,
     listScrapeEvents,
     listScrapeJobItems,
@@ -106,6 +118,13 @@ import {
     prepareMetadataHttpTargets,
     prepareResumeMetadataHttp,
 } from './scrape/pipeline';
+import {
+    launchFreshActorProfileJob,
+    launchResumedActorProfileJob,
+    prepareActorProfileTargets,
+    prepareResumeActorProfileJob,
+    type ActorJobDeps,
+} from './scrape/providers/actorJob';
 import { listScrapeProviders } from './scrape/providers';
 import type { ScrapeRunnerDeps } from './scrape/runner';
 import type { ScrapeProvider } from './scrape/types';
@@ -118,6 +137,7 @@ export interface AssistantDeps {
     /** 测试注入用：覆盖默认 HTTP 抓取 Provider 与 Runner 依赖 */
     scrapeProviders?: readonly ScrapeProvider[];
     scrapeRunnerDeps?: ScrapeRunnerDeps;
+    actorJobDeps?: ActorJobDeps;
 }
 
 export type AssistantRoute = RouteEntry;
@@ -545,6 +565,12 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             includePartial?: boolean;
             resumeJobId?: string;
             providers?: string[];
+            /** 只对 `kind:'actor-profile-http'` 有意义 */
+            refresh?: boolean;
+            missingFields?: string[];
+            limit?: number;
+            searchWord?: string;
+            searchWords?: Record<string, string>;
         };
 
         if (body.kind === 'challenge') return startChallenge(body, res);
@@ -554,6 +580,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         if (body.kind === 'frame') return startFrame(body, res);
         if (body.kind === 'metadata') return startMetadata(body, res);
         if (body.kind === 'metadata-http') return startMetadataHttp(body, res);
+        if (body.kind === 'actor-profile-http') return startActorProfileHttp(body as ActorProfileOptions, res);
         if (body.kind !== 'grab') {
             sendJson(res, { code: 400, error: `未知任务类型：${body.kind ?? '(空)'}` });
             return;
@@ -1159,6 +1186,84 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         });
     }
 
+    async function startActorProfileHttp(body: ActorProfileOptions, res: http.ServerResponse) {
+        if (body.resumeJobId) {
+            const plan = prepareResumeActorProfileJob(body.resumeJobId);
+            if (!plan) {
+                sendJson(res, { code: 404, error: '找不到可恢复的演员补资料中断任务' }, 404);
+                return;
+            }
+            const conflict = findLiveJobByKinds(['actor-profile-http']);
+            if (conflict) {
+                sendJson(
+                    res,
+                    {
+                        code: 409,
+                        error: '演员补资料任务正在运行或暂停中，请先处理后再恢复',
+                        kind: 'job-conflict',
+                        jobId: conflict.id,
+                    },
+                    409,
+                );
+                return;
+            }
+            const job = await launchResumedActorProfileJob(plan, { deps: deps.actorJobDeps });
+            sendJson(res, {
+                code: 200,
+                data: {
+                    jobId: job.id,
+                    total: plan.dbJob.total,
+                    message: '已从断点恢复演员补资料任务',
+                },
+            });
+            return;
+        }
+
+        const prepared = prepareActorProfileTargets(body);
+        if (!prepared.targets.length) {
+            sendJson(res, {
+                code: 200,
+                data: {
+                    jobId: null,
+                    total: 0,
+                    skippedCount: prepared.skippedCount,
+                    message: prepared.message || '没有需要补资料的演员',
+                },
+            });
+            return;
+        }
+
+        const conflict = findLiveJobByKinds(['actor-profile-http']);
+        if (conflict) {
+            sendJson(
+                res,
+                {
+                    code: 409,
+                    error: '演员补资料任务正在运行或暂停中，请先处理后再启动',
+                    kind: 'job-conflict',
+                    jobId: conflict.id,
+                },
+                409,
+            );
+            return;
+        }
+
+        const job = await launchFreshActorProfileJob({
+            targets: prepared.targets,
+            options: body,
+            deps: deps.actorJobDeps,
+        });
+        sendJson(res, {
+            code: 200,
+            data: {
+                jobId: job.id,
+                total: prepared.targets.length,
+                skippedCount: prepared.skippedCount,
+                ...(prepared.message ? { message: prepared.message } : {}),
+            },
+        });
+    }
+
     /**
      * 批量补演员头像（「演员」页的显式动作）。
      * 结果只写 `library.sqlite` + `bin.sqlite`，**不碰移动硬盘**；创建逻辑在
@@ -1245,13 +1350,27 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         sendJson(res, { code: 200, data: { jobs: listJobs().map(snapshotJob) } });
     }
 
+    const SCRAPE_JOB_KINDS = new Set<AssistantJobKind>(['metadata-http', 'actor-profile-http']);
+
     function removeJob(req: ReqLike, res: http.ServerResponse) {
         const id = req.params?.get('id') || '';
         if (!id) {
             sendJson(res, { code: 400, error: '缺少 id' });
             return;
         }
-        sendJson(res, { code: 200, data: { cancelled: cancelJob(id) } });
+        const curJob = getJob(id);
+        const cancelled = cancelJob(id);
+        if (cancelled && curJob && SCRAPE_JOB_KINDS.has(curJob.kind)) {
+            const now = Date.now();
+            void updateScrapeJob(id, { status: 'cancelled', endedAt: now }).catch(() => undefined);
+            if (!curJob.cancelEventEmitted) {
+                curJob.cancelEventEmitted = true;
+                const ev = { ts: now, level: 'info' as const, scope: 'job' as const, action: 'job_cancelled' };
+                pushJobEvent(curJob, ev);
+                void appendScrapeEventsBatch([{ ...ev, jobId: id }]).catch(() => undefined);
+            }
+        }
+        sendJson(res, { code: 200, data: { cancelled } });
     }
 
     /**
@@ -1284,14 +1403,22 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         }
         const ok = act === 'pause' ? pauseJob(id) : resumeJob(id);
         const curJob = getJob(id);
-        if (ok && curJob?.kind === 'metadata-http') {
-            if (act === 'resume') {
+        if (ok && curJob && SCRAPE_JOB_KINDS.has(curJob.kind)) {
+            if (act === 'resume' && curJob.kind === 'metadata-http') {
                 resetLoginWallTracker(id);
             }
             void updateScrapeJob(id, {
                 status: curJob.status,
                 ...(act === 'resume' ? { message: null } : {}),
             }).catch(() => undefined);
+            const ev = {
+                ts: Date.now(),
+                level: 'info' as const,
+                scope: 'job' as const,
+                action: act === 'pause' ? 'job_paused' : 'job_resumed',
+            };
+            pushJobEvent(curJob, ev);
+            void appendScrapeEventsBatch([{ ...ev, jobId: id }]).catch(() => undefined);
         }
         // ok=false 表示它在你看这一眼的工夫已经换了状态（跑完了 / 没在跑）——
         // 不是错误，但必须如实回给前端，否则按钮会一直显示"暂停中"。
@@ -1478,8 +1605,43 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         sendJson(res, { code: 200, data: { archive } });
     }
 
+    function actorProfileScan(req: ReqLike, res: http.ServerResponse) {
+        const body = (req.body || {}) as {
+            includeHidden?: boolean;
+            includeDone?: boolean;
+            includeTombstone?: boolean;
+            minWorks?: number;
+            missingFields?: string[];
+        };
+        const result = listActorProfileCandidates({
+            includeHidden: Boolean(body.includeHidden),
+            includeDone: Boolean(body.includeDone),
+            includeTombstone: Boolean(body.includeTombstone),
+            ...(typeof body.minWorks === 'number' ? { minWorks: body.minWorks } : {}),
+            ...(Array.isArray(body.missingFields) ? { missingFields: body.missingFields } : {}),
+        });
+        sendJson(res, { code: 200, data: result });
+    }
+
+    function actorProfilePending(_req: ReqLike, res: http.ServerResponse) {
+        const items = listPendingActorProfiles();
+        sendJson(res, { code: 200, data: { items } });
+    }
+
+    async function actorProfileOverride(req: ReqLike, res: http.ServerResponse) {
+        const body = (req.body || {}) as ActorProfileOverrideRequest;
+        const out = await upsertActorProfileOverride(body);
+        if (!out.ok) {
+            const status = out.reason === 'notfound' ? 404 : 400;
+            sendJson(res, { code: status, error: out.message }, status);
+            return;
+        }
+        sendJson(res, { code: 200, data: { override: out.override } });
+    }
+
     function readScrapeJobs(req: ReqLike, res: http.ServerResponse) {
         const rawStatuses = (req.params?.get('statuses') || '').trim();
+        const rawKind = (req.params?.get('kind') || '').trim();
         const rawLimit = Number(req.params?.get('limit') || 0);
         const statuses = rawStatuses
             ? (rawStatuses
@@ -1487,8 +1649,15 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
                   .map((s) => s.trim())
                   .filter(Boolean) as ScrapeJobStatus[])
             : undefined;
+        const kinds = rawKind
+            ? (rawKind
+                  .split(',')
+                  .map((s) => s.trim())
+                  .filter(Boolean) as AssistantJobKind[])
+            : undefined;
         const jobs = listScrapeJobs({
             ...(statuses?.length ? { statuses } : {}),
+            ...(kinds?.length ? { kind: kinds.length === 1 ? kinds[0] : kinds } : {}),
             ...(Number.isFinite(rawLimit) && rawLimit > 0 ? { limit: rawLimit } : {}),
         });
         sendJson(res, { code: 200, data: { jobs } });
@@ -1538,6 +1707,9 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         ['POST', '/assistant/avatar/scan', avatarScan],
         ['POST', '/assistant/avatar/match', avatarMatch],
         ['POST', '/assistant/metadata/scan', metadataScan],
+        ['POST', '/assistant/actors/profile/scan', actorProfileScan],
+        ['GET', '/assistant/actors/profile/pending', actorProfilePending],
+        ['POST', '/assistant/actors/profile/override', actorProfileOverride],
         ['GET', '/assistant/scrape/jobs', readScrapeJobs],
         ['GET', '/assistant/scrape/items', readScrapeItems],
         ['GET', '/assistant/scrape/events', readScrapeEvents],

@@ -1,5 +1,8 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type {
+    ActorProfileOptions,
+    ActorProfileRow,
+    ActorProfileTarget,
     AssistantJobKind,
     MetadataHttpOptions,
     MetadataHttpRow,
@@ -72,7 +75,7 @@ interface RawScrapeJobRow {
     ended_at: number | null;
 }
 
-function mapJobRow(r: RawScrapeJobRow): ScrapeJobRecord {
+function mapJobRow<TOptions = MetadataHttpOptions>(r: RawScrapeJobRow): ScrapeJobRecord<TOptions> {
     return {
         jobId: r.job_id,
         kind: r.kind as AssistantJobKind,
@@ -89,7 +92,7 @@ function mapJobRow(r: RawScrapeJobRow): ScrapeJobRecord {
         netIdx: r.net_idx ?? 0,
         consecutiveBlocks: r.consecutive_blocks ?? 0,
         consecutiveTransient: r.consecutive_transient ?? 0,
-        options: safeParseJson<MetadataHttpOptions>(r.options_json),
+        options: safeParseJson<TOptions>(r.options_json),
         message: r.message,
         startedAt: r.started_at,
         updatedAt: r.updated_at,
@@ -113,13 +116,27 @@ interface RawScrapeJobItemRow {
     updated_at: number;
 }
 
-function mapJobItemRow(r: RawScrapeJobItemRow): ScrapeJobItemRow {
-    const target = safeParseJson<MetadataHttpTarget>(r.target_json) ?? {
+function defaultTargetForKind(kind: string, r: RawScrapeJobItemRow): MetadataHttpTarget | ActorProfileTarget {
+    if (kind === 'actor-profile-http') {
+        return {
+            actorId: r.work_key,
+            writeRel: r.write_rel,
+            canonicalName: r.work_key,
+        };
+    }
+    return {
         kind: 'dir',
         dir: '',
         name: r.work_key,
         writeRel: r.write_rel,
     };
+}
+
+function mapJobItemRow<TTarget = MetadataHttpTarget, TRow = MetadataHttpRow>(
+    r: RawScrapeJobItemRow,
+    kind = 'metadata-http',
+): ScrapeJobItemRow<TTarget, TRow> {
+    const target = (safeParseJson<TTarget>(r.target_json) ?? defaultTargetForKind(kind, r)) as TTarget;
     return {
         jobId: r.job_id,
         seq: r.seq,
@@ -132,7 +149,7 @@ function mapJobItemRow(r: RawScrapeJobItemRow): ScrapeJobItemRow {
         blockedKind: (r.blocked_kind as ScrapeBlockedKind | null) ?? null,
         errorDetail: r.error_detail,
         attempts: r.attempts,
-        row: safeParseJson<MetadataHttpRow>(r.row_json),
+        row: safeParseJson<TRow>(r.row_json),
         updatedAt: r.updated_at,
     };
 }
@@ -144,14 +161,14 @@ export interface CreateScrapeJobInput {
     serial?: string | null;
     scope?: string | null;
     total: number;
-    options?: MetadataHttpOptions | null;
+    options?: MetadataHttpOptions | ActorProfileOptions | null;
     message?: string | null;
     startedAt?: number;
     items?: Array<{
         seq: number;
         workKey: string;
         writeRel: string;
-        target: MetadataHttpTarget;
+        target: MetadataHttpTarget | ActorProfileTarget;
         status?: ScrapeJobItemStatus;
     }>;
 }
@@ -253,29 +270,49 @@ export function getScrapeJob(jobId: string): ScrapeJobRecord | null {
     return row ? mapJobRow(row) : null;
 }
 
-export function listScrapeJobs(opts?: { statuses?: ScrapeJobStatus[]; limit?: number }): ScrapeJobRecord[] {
+export function listScrapeJobs<TOptions = MetadataHttpOptions>(opts?: {
+    statuses?: ScrapeJobStatus[];
+    kind?: AssistantJobKind | AssistantJobKind[];
+    limit?: number;
+}): ScrapeJobRecord<TOptions>[] {
     const conn = getLibraryDb();
     const limit = Math.max(1, Math.min(200, opts?.limit ?? 50));
     const statuses = opts?.statuses?.filter(Boolean) ?? [];
+    const kinds = Array.isArray(opts?.kind)
+        ? opts!.kind.filter(Boolean)
+        : opts?.kind
+          ? [opts.kind]
+          : [];
+
+    const clauses: string[] = [];
+    const params: Array<string | number> = [];
     if (statuses.length) {
-        const placeholders = statuses.map(() => '?').join(', ');
-        const rows = conn
-            .prepare(`SELECT * FROM scrape_jobs WHERE status IN (${placeholders}) ORDER BY started_at DESC LIMIT ?`)
-            .all(...statuses, limit) as unknown as RawScrapeJobRow[];
-        return rows.map(mapJobRow);
+        clauses.push(`status IN (${statuses.map(() => '?').join(', ')})`);
+        params.push(...statuses);
     }
+    if (kinds.length) {
+        clauses.push(`kind IN (${kinds.map(() => '?').join(', ')})`);
+        params.push(...kinds);
+    }
+    const whereClause = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
     const rows = conn
-        .prepare('SELECT * FROM scrape_jobs ORDER BY started_at DESC LIMIT ?')
-        .all(limit) as unknown as RawScrapeJobRow[];
-    return rows.map(mapJobRow);
+        .prepare(`SELECT * FROM scrape_jobs ${whereClause} ORDER BY started_at DESC LIMIT ?`)
+        .all(...params, limit) as unknown as RawScrapeJobRow[];
+    return rows.map((r) => mapJobRow<TOptions>(r));
 }
 
-export function listScrapeJobItems(jobId: string): ScrapeJobItemRow[] {
+export function listScrapeJobItems<TTarget = MetadataHttpTarget, TRow = MetadataHttpRow>(
+    jobId: string,
+): ScrapeJobItemRow<TTarget, TRow>[] {
     const conn = getLibraryDb();
+    const jobRow = conn
+        .prepare('SELECT kind FROM scrape_jobs WHERE job_id = ?')
+        .get(jobId) as { kind: string } | undefined;
+    const jobKind = jobRow?.kind ?? 'metadata-http';
     const rows = conn
         .prepare('SELECT * FROM scrape_job_items WHERE job_id = ? ORDER BY seq ASC')
         .all(jobId) as unknown as RawScrapeJobItemRow[];
-    return rows.map(mapJobItemRow);
+    return rows.map((r) => mapJobItemRow<TTarget, TRow>(r, jobKind));
 }
 
 export interface UpdateScrapeJobItemInput {
@@ -289,7 +326,7 @@ export interface UpdateScrapeJobItemInput {
     /** 增量增加 attempts（与直接赋值 attempts 二选一） */
     attemptsDelta?: number;
     attempts?: number;
-    row?: MetadataHttpRow | null;
+    row?: MetadataHttpRow | ActorProfileRow | null;
     updatedAt?: number;
 }
 
@@ -539,7 +576,8 @@ export interface PruneScrapeJobsOptions {
 }
 
 /**
- * 清理已结束的历史任务：删除早于 30 天（或超出最近 50 条）的已结束任务及其子项与事件。
+ * 清理已结束的历史任务：按 `kind` 各自保留最近 50 条（且不早于 30 天），
+ * 防止某一种任务把另一种任务的历史记录全部挤掉。
  * 保留所有 running / paused / interrupted 任务以及 scrape_archives。
  */
 export function pruneExpiredScrapeJobs(opts?: PruneScrapeJobsOptions): Promise<{ prunedJobs: number }> {
@@ -551,17 +589,19 @@ export function pruneExpiredScrapeJobs(opts?: PruneScrapeJobsOptions): Promise<{
 
         const finished = conn
             .prepare(`
-                SELECT job_id, COALESCE(ended_at, updated_at) AS end_ts
+                SELECT job_id, kind, COALESCE(ended_at, updated_at) AS end_ts
                 FROM scrape_jobs
                 WHERE status IN ('done', 'cancelled', 'error')
                 ORDER BY COALESCE(ended_at, updated_at) DESC, started_at DESC, job_id DESC
             `)
-            .all() as Array<{ job_id: string; end_ts: number }>;
+            .all() as Array<{ job_id: string; kind: string; end_ts: number }>;
 
         const victims: string[] = [];
-        for (let i = 0; i < finished.length; i++) {
-            const row = finished[i];
-            if (i >= keepRecent || row.end_ts < cutoff) {
+        const seenPerKind = new Map<string, number>();
+        for (const row of finished) {
+            const idxInKind = seenPerKind.get(row.kind) ?? 0;
+            seenPerKind.set(row.kind, idxInKind + 1);
+            if (idxInKind >= keepRecent || row.end_ts < cutoff) {
                 victims.push(row.job_id);
             }
         }

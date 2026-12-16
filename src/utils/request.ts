@@ -58,11 +58,21 @@ export function apiUrl(url: string): string {
  * 覆盖之后行为和"抛字符串"**逐字一致**，它们一行都不用改。
  */
 export class ApiError extends Error {
-    /** 服务端给的机器可读分类（`kind`）：'offline' | 'unreadable' | 'unknown' … */
+    /** 服务端给的机器可读分类（`kind`）：'offline' | 'unreadable' | 'job-conflict' | 'unknown' … */
     readonly kind: string;
-    constructor(message: string, kind: string) {
+    readonly status: number;
+    readonly jobId?: string;
+    readonly detail?: unknown;
+    constructor(
+        message: string,
+        kind: string,
+        extra?: { status?: number; jobId?: string; detail?: unknown },
+    ) {
         super(message);
         this.kind = kind;
+        this.status = extra?.status ?? 0;
+        this.jobId = extra?.jobId;
+        this.detail = extra?.detail;
     }
     toString() {
         return this.message;
@@ -75,10 +85,14 @@ export class ApiError extends Error {
  */
 function assertOk(response: Response, json: any) {
     if (!response.ok || (json && json.code && json.code !== 200)) {
-        const message = (json && json.error) ? json.error : `请求失败(${response.status})`
-        throw new ApiError(message, (json && json.kind) || 'unknown')
+        const message = (json && json.error) ? json.error : `请求失败(${response.status})`;
+        throw new ApiError(message, (json && json.kind) || 'unknown', {
+            status: response.status,
+            jobId: typeof json?.jobId === 'string' ? json.jobId : undefined,
+            detail: json?.detail,
+        });
     }
-    return json
+    return json;
 }
 
 /**
@@ -91,11 +105,11 @@ async function requestEnvelope<T>(url: string, init?: RequestInit): Promise<T> {
     try {
         json = await response.json();
     } catch {
-        throw new ApiError(`请求失败(${response.status})`, 'unknown');
+        throw new ApiError(`请求失败(${response.status})`, 'unknown', { status: response.status });
     }
     const ok = assertOk(response, json) as { code?: number; data?: T };
     if (!ok || ok.code !== 200 || !('data' in ok)) {
-        throw new ApiError('响应不符合 { code: 200, data } 契约', 'unknown');
+        throw new ApiError('响应不符合 { code: 200, data } 契约', 'unknown', { status: response.status });
     }
     return ok.data as T;
 }

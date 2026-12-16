@@ -229,6 +229,7 @@ export function blockedKindLabel(kind: ScrapeBlockedKind | null | undefined): st
     if (kind === 'login') return '登录墙';
     if (kind === '429') return '429';
     if (kind === '403') return '403';
+    if (kind === '4xx') return '4xx';
     if (kind === '5xx') return '5xx';
     if (kind === 'tls') return 'TLS';
     return String(kind);

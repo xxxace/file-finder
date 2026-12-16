@@ -66,7 +66,7 @@ export function useMetadataTask(opts: {
 
     async function checkInterrupted() {
         try {
-            const res = await fetchScrapeJobs(['interrupted'], 10);
+            const res = await fetchScrapeJobs(['interrupted'], 10, 'metadata-http');
             const list = res?.jobs ?? [];
             const serial = opts.getSerial();
             interruptedJobs.value = serial

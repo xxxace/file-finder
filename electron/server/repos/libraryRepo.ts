@@ -4,10 +4,27 @@ import { getLibraryDb, enqueueLibraryWrite } from './libraryDb';
 import { parseTagsJson, syncWorkTagsInConn } from './libraryTags';
 import { locationsForMany, locationsOf } from '../services/locationIndex';
 import { actorNameTokens, normalizeActorName, toKanjiVariant } from '../assistant/lib/textNormalize';
+import {
+    BIO_KEYS,
+    extractMinnanoIdFromUrl,
+    isPlaceholderValue,
+    validateMinnanoManualUrl,
+    type MinnanoDetailProfile,
+} from '../assistant/scrape/providers/minnanoParser';
 
 export type WorkLocationKind = 'work' | 'bare-file';
-export type ScrapeFieldKind = 'cover' | 'metadata';
-import type { ActorGender } from '../../../shared/contracts';
+export type ScrapeFieldKind = 'cover' | 'metadata' | 'actor_bio';
+import type {
+    ActorGender,
+    ActorProfileBucket,
+    ActorProfileCandidate,
+    ActorProfileOverride,
+    ActorProfileOverrideRequest,
+    ActorProfilePendingItem,
+    ActorProfileScanCandidate,
+    ActorProfileScanCounts,
+    ActorProfileScanResponse,
+} from '../../../shared/contracts';
 export type { ActorGender };
 
 function normalizeGender(raw?: string | null): ActorGender {
@@ -89,6 +106,8 @@ export interface ActorSummary {
 
 export interface ActorDetail extends ActorSummary {
     bioJson: string | null;
+    manualFields: string[];
+    override: ActorProfileOverride | null;
     aliases: Array<{ aliasNorm: string; aliasRaw: string; source: string; createdAt: number | null }>;
     siteRefs: Array<{ siteId: string; externalKey: string }>;
     works: Array<{ workKey: string; title: string | null; releaseDate: string | null; roleOrder: number; source: string }>;
@@ -108,6 +127,7 @@ const PROVENANCE_RANK: Record<string, number> = {
     manual: 3,
     folder: 2,
     scraped: 1,
+    minnano: 1,
 };
 
 function provenanceRank(source: string): number {
@@ -483,7 +503,7 @@ export function mergeActors(
 
     return withWriteTx((conn) => {
         const fromActor = conn
-            .prepare('SELECT actor_id, canonical_name, avatar_url, avatar_sig, avatar_source FROM actors WHERE actor_id = ?')
+            .prepare('SELECT actor_id, canonical_name, avatar_url, avatar_sig, avatar_source, bio_json, manual_fields_json FROM actors WHERE actor_id = ?')
             .get(fromActorId) as
             | {
                   actor_id: string;
@@ -491,6 +511,8 @@ export function mergeActors(
                   avatar_url: string | null;
                   avatar_sig: string | null;
                   avatar_source: string | null;
+                  bio_json: string | null;
+                  manual_fields_json: string | null;
               }
             | undefined;
 
@@ -499,8 +521,15 @@ export function mergeActors(
         }
 
         const toActor = conn
-            .prepare('SELECT actor_id, avatar_url FROM actors WHERE actor_id = ?')
-            .get(toActorId) as { actor_id: string; avatar_url: string | null } | undefined;
+            .prepare('SELECT actor_id, avatar_url, bio_json, manual_fields_json FROM actors WHERE actor_id = ?')
+            .get(toActorId) as
+            | {
+                  actor_id: string;
+                  avatar_url: string | null;
+                  bio_json: string | null;
+                  manual_fields_json: string | null;
+              }
+            | undefined;
         if (!toActor) {
             throw new Error(`目标演员不存在: ${toActorId}`);
         }
@@ -579,12 +608,98 @@ export function mergeActors(
             );
         }
 
-        // 迁移站点引用
+        // 迁移站点引用（保证合并后最多保留一条 minnano ref；若继承自源演员则补齐缺失 bio 与对应锁）
+        const toMinnanoRef = conn
+            .prepare("SELECT external_key FROM actor_site_refs WHERE site_id = 'minnano' AND actor_id = ?")
+            .get(toActorId) as { external_key: string } | undefined;
+        const fromMinnanoRef = conn
+            .prepare("SELECT external_key FROM actor_site_refs WHERE site_id = 'minnano' AND actor_id = ?")
+            .get(fromActorId) as { external_key: string } | undefined;
+
+        if (toMinnanoRef) {
+            conn.prepare("DELETE FROM actor_site_refs WHERE actor_id = ? AND site_id = 'minnano'").run(fromActorId);
+        }
         conn.prepare('UPDATE OR IGNORE actor_site_refs SET actor_id = ? WHERE actor_id = ?').run(
             toActorId,
             fromActorId,
         );
         conn.prepare('DELETE FROM actor_site_refs WHERE actor_id = ?').run(fromActorId);
+
+        if (!toMinnanoRef && fromMinnanoRef && fromActor.bio_json) {
+            const toBio = (safeParseJson(toActor.bio_json) as Record<string, unknown> | null) ?? {};
+            const fromBio = (safeParseJson(fromActor.bio_json) as Record<string, unknown> | null) ?? {};
+            const toLocked = parseManualFields(toActor.manual_fields_json);
+            const fromLocked = parseManualFields(fromActor.manual_fields_json);
+            let bioChanged = false;
+            for (const [k, v] of Object.entries(fromBio)) {
+                const cur = toBio[k];
+                const curEmpty = cur === undefined || cur === null || cur === '' || (Array.isArray(cur) && cur.length === 0);
+                const incEmpty = v === undefined || v === null || v === '' || (Array.isArray(v) && v.length === 0);
+                if (curEmpty && !incEmpty) {
+                    toBio[k] = v;
+                    if (fromLocked.has(k)) toLocked.add(k);
+                    bioChanged = true;
+                }
+            }
+            if (bioChanged) {
+                conn.prepare('UPDATE actors SET bio_json = ?, manual_fields_json = ?, updated_at = ? WHERE actor_id = ?').run(
+                    JSON.stringify(toBio),
+                    toLocked.size ? JSON.stringify([...toLocked]) : null,
+                    now,
+                    toActorId,
+                );
+            }
+        }
+
+        // overrides 与 actor_bio hits：仅当目标缺少时迁入非废弃/非冲突记录，绝不继承源方的 deprecated=1
+        const toOverride = conn
+            .prepare("SELECT 1 AS x FROM actor_profile_overrides WHERE actor_id = ? AND provider_id = 'minnano'")
+            .get(toActorId);
+        const fromOverride = conn
+            .prepare("SELECT * FROM actor_profile_overrides WHERE actor_id = ? AND provider_id = 'minnano'")
+            .get(fromActorId) as LibraryActorProfileOverrideRow | undefined;
+        if (!toOverride && fromOverride && Number(fromOverride.deprecated) !== 1) {
+            conn.prepare(`
+                INSERT INTO actor_profile_overrides (
+                    actor_id, provider_id, manual_url, selected_minnano_id, search_word, note, deprecated, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, 0, ?)
+            `).run(
+                toActorId,
+                fromOverride.provider_id,
+                fromOverride.manual_url,
+                fromOverride.selected_minnano_id,
+                fromOverride.search_word,
+                fromOverride.note,
+                fromOverride.updated_at,
+            );
+        }
+        conn.prepare('DELETE FROM actor_profile_overrides WHERE actor_id = ?').run(fromActorId);
+
+        const toHit = conn
+            .prepare("SELECT 1 AS x FROM scrape_hits WHERE work_key = ? AND field_kind = 'actor_bio'")
+            .get(toActorId);
+        const fromHit = conn
+            .prepare("SELECT * FROM scrape_hits WHERE work_key = ? AND field_kind = 'actor_bio'")
+            .get(fromActorId) as LibraryScrapeHitRow | undefined;
+        if (!toHit && fromHit) {
+            const payload = safeParseJson(fromHit.payload_json) as { reason?: string } | null;
+            const isRefConflict = Number(fromHit.tombstone) === 1 && payload?.reason === 'ref_conflict';
+            if (!isRefConflict) {
+                conn.prepare(`
+                    INSERT INTO scrape_hits (work_key, field_kind, hit_site, cover_url, payload_json, tombstone, updated_at)
+                    VALUES (?, 'actor_bio', ?, ?, ?, ?, ?)
+                `).run(
+                    toActorId,
+                    fromHit.hit_site,
+                    fromHit.cover_url,
+                    fromHit.payload_json,
+                    fromHit.tombstone,
+                    fromHit.updated_at,
+                );
+            }
+        }
+        conn.prepare("DELETE FROM scrape_hits WHERE work_key = ? AND field_kind = 'actor_bio'").run(fromActorId);
+        conn.prepare("DELETE FROM scrape_archives WHERE work_key = ? AND provider_id = 'minnano'").run(fromActorId);
 
         // 若目标演员缺少头像，继承源演员头像
         if (!toActor.avatar_url && fromActor.avatar_url) {
@@ -665,6 +780,10 @@ export function splitMergedActor(
         }
 
         conn.prepare('DELETE FROM actor_merges WHERE merge_id = ?').run(row.merge_id);
+        // 拆出只清留存方名下的 tombstone=1 待处理标记（如 ref_conflict），严禁删有效 overrides 与成功 hit
+        conn.prepare("DELETE FROM scrape_hits WHERE work_key = ? AND field_kind = 'actor_bio' AND tombstone = 1").run(
+            toActorId,
+        );
         return { actorId, movedWorks };
     });
 }
@@ -779,6 +898,14 @@ function unionManualFields(a: string | null | undefined, b: string | null | unde
 /** 可手改、且会被"锁定"保护的作品字段（与 `updateWorkMeta` 的白名单同一份） */
 export const MANUAL_WORK_FIELDS = ['title', 'releaseDate', 'duration', 'director', 'studio', 'series', 'summary', 'tags'] as const;
 export type ManualWorkField = (typeof MANUAL_WORK_FIELDS)[number];
+
+/** 可手改、且会被"锁定"保护的演员资料字段（与 `upsertActorProfile` / `applyActorProfile` 共用） */
+export const MANUAL_ACTOR_FIELDS = [
+    'birthday', 'bloodType', 'birthplace', 'agency', 'debutYear', 'activeYears', 'hobby',
+    'heightCm', 'bustCm', 'waistCm', 'hipCm', 'cup', 'shoeSize', 'tags',
+] as const;
+export type ManualActorField = (typeof MANUAL_ACTOR_FIELDS)[number];
+const MANUAL_ACTOR_FIELDS_SET = new Set<string>(MANUAL_ACTOR_FIELDS);
 
 /**
  * 解析 `works.manual_fields_json`。
@@ -915,7 +1042,7 @@ export function getActorDetail(actorId: string): ActorDetail | null {
     const conn = getLibraryDb();
     const actor = conn
         .prepare(`
-            SELECT actor_id, canonical_name, gender, avatar_url, avatar_sig, avatar_source, avatar_skip, wall_hidden, bio_json, updated_at
+            SELECT actor_id, canonical_name, gender, avatar_url, avatar_sig, avatar_source, avatar_skip, wall_hidden, bio_json, manual_fields_json, updated_at
             FROM actors
             WHERE actor_id = ?
         `)
@@ -930,11 +1057,16 @@ export function getActorDetail(actorId: string): ActorDetail | null {
               avatar_skip: number | null;
               wall_hidden: number | null;
               bio_json: string | null;
+              manual_fields_json: string | null;
               updated_at: number | null;
           }
         | undefined;
 
     if (!actor) return null;
+
+    const overrideRow = conn
+        .prepare("SELECT actor_id, provider_id, manual_url, selected_minnano_id, search_word, note, deprecated, updated_at FROM actor_profile_overrides WHERE actor_id = ? AND provider_id = 'minnano'")
+        .get(actorId) as LibraryActorProfileOverrideRow | undefined;
 
     const aliases = conn
         .prepare('SELECT alias_norm, alias_raw, source, created_at FROM actor_aliases WHERE actor_id = ? ORDER BY created_at ASC')
@@ -975,6 +1107,8 @@ export function getActorDetail(actorId: string): ActorDetail | null {
         avatarSkip: Number(actor.avatar_skip) === 1,
         onWall: isOnWall(actor.gender, actor.wall_hidden),
         bioJson: actor.bio_json,
+        manualFields: [...parseManualFields(actor.manual_fields_json)],
+        override: overrideRow ? mapOverrideRow(overrideRow) : null,
         updatedAt: actor.updated_at,
         workCount: works.length,
         aliasRaw: aliases.map((a) => a.alias_raw).filter((v, i, arr) => arr.indexOf(v) === i),
@@ -1318,6 +1452,8 @@ export interface ActorProfileInput {
     gender?: ActorGender;
     /** 基础资料补丁：只提交用户改过的项；**空串 / 空数组 = 删除该项**（不想留就清空） */
     bio?: Record<string, string | string[]>;
+    /** 显式解除人工保护锁的字段（白名单过滤 MANUAL_ACTOR_FIELDS） */
+    unlock?: string[];
     /** 别名列表（新建写入；编辑传了才同步，且保护 source='merge' 不被误删） */
     aliases?: string[];
     /** 头像网址（新建时可直接给；编辑用「更换头像」，那里还有本地文件与站点候选） */
@@ -1367,11 +1503,11 @@ export function upsertActorProfile(input: ActorProfileInput): Promise<ActorProfi
         if (!trimmed || !norm) return { ok: false as const, reason: 'invalid' as const };
 
         const selfId = input.actorId || null;
-        let self: { canonical_name: string; gender: string | null; bio_json: string | null } | undefined;
+        let self: { canonical_name: string; gender: string | null; bio_json: string | null; manual_fields_json: string | null } | undefined;
         if (selfId) {
             self = conn
-                .prepare('SELECT canonical_name, gender, bio_json FROM actors WHERE actor_id = ?')
-                .get(selfId) as { canonical_name: string; gender: string | null; bio_json: string | null } | undefined;
+                .prepare('SELECT canonical_name, gender, bio_json, manual_fields_json FROM actors WHERE actor_id = ?')
+                .get(selfId) as { canonical_name: string; gender: string | null; bio_json: string | null; manual_fields_json: string | null } | undefined;
             if (!self) return { ok: false as const, reason: 'notfound' as const };
         }
 
@@ -1454,8 +1590,17 @@ export function upsertActorProfile(input: ActorProfileInput): Promise<ActorProfi
             }
             applyActorBioPatch(bio, input.bio);
 
-            conn.prepare('UPDATE actors SET canonical_name = ?, gender = ?, bio_json = ?, updated_at = ? WHERE actor_id = ?')
-                .run(trimmed, gender, JSON.stringify(bio), now, selfId);
+            const locked = parseManualFields(self.manual_fields_json);
+            for (const key of Object.keys(input.bio ?? {})) {
+                if (MANUAL_ACTOR_FIELDS_SET.has(key)) locked.add(key);
+            }
+            for (const u of input.unlock ?? []) {
+                if (MANUAL_ACTOR_FIELDS_SET.has(u)) locked.delete(u);
+            }
+            const manualFieldsJson = locked.size ? JSON.stringify([...locked]) : null;
+
+            conn.prepare('UPDATE actors SET canonical_name = ?, gender = ?, bio_json = ?, manual_fields_json = ?, updated_at = ? WHERE actor_id = ?')
+                .run(trimmed, gender, JSON.stringify(bio), manualFieldsJson, now, selfId);
 
             const oldNorm = normalizeActorName(self.canonical_name);
             if (input.aliases !== undefined) {
@@ -1489,11 +1634,19 @@ export function upsertActorProfile(input: ActorProfileInput): Promise<ActorProfi
         // ── 新建 ──
         const gender = normalizeGender(input.gender);
         const bio = applyActorBioPatch({}, input.bio);
+        const locked = new Set<string>();
+        for (const key of Object.keys(input.bio ?? {})) {
+            if (MANUAL_ACTOR_FIELDS_SET.has(key)) locked.add(key);
+        }
+        for (const u of input.unlock ?? []) {
+            if (MANUAL_ACTOR_FIELDS_SET.has(u)) locked.delete(u);
+        }
+        const manualFieldsJson = locked.size ? JSON.stringify([...locked]) : null;
         const actorId = crypto.randomUUID();
         conn.prepare(`
-            INSERT INTO actors (actor_id, canonical_name, gender, avatar_url, avatar_source, bio_json, updated_at)
-            VALUES (?, ?, ?, ?, 'manual', ?, ?)
-        `).run(actorId, trimmed, gender, input.avatarUrl?.trim() || null, JSON.stringify(bio), now);
+            INSERT INTO actors (actor_id, canonical_name, gender, avatar_url, avatar_source, bio_json, manual_fields_json, updated_at)
+            VALUES (?, ?, ?, ?, 'manual', ?, ?, ?)
+        `).run(actorId, trimmed, gender, input.avatarUrl?.trim() || null, JSON.stringify(bio), manualFieldsJson, now);
         conn.prepare(
             "INSERT OR IGNORE INTO actor_aliases (alias_norm, alias_raw, actor_id, source, created_at) VALUES (?, ?, ?, 'manual', ?)",
         ).run(norm, trimmed, actorId, now);
@@ -1821,19 +1974,632 @@ export function saveScrapeHit(hit: {
 export function markScrapeTombstone(
     workKey: string,
     fieldKind: ScrapeFieldKind = 'cover',
+    opts?: { hitSite?: string; payload?: unknown },
 ): Promise<void> {
     return withWriteTx((conn) => {
         const now = Date.now();
+        const hitSite = opts?.hitSite || 'unknown';
+        const payloadJson = opts?.payload !== undefined ? JSON.stringify(opts.payload) : null;
         conn.prepare(`
             INSERT INTO scrape_hits (
                 work_key, field_kind, hit_site, cover_url, payload_json, tombstone, updated_at
-            ) VALUES (?, ?, 'unknown', NULL, NULL, 1, ?)
+            ) VALUES (?, ?, ?, NULL, ?, 1, ?)
             ON CONFLICT(work_key, field_kind) DO UPDATE SET
+                hit_site = excluded.hit_site,
                 cover_url = NULL,
+                payload_json = excluded.payload_json,
                 tombstone = 1,
                 updated_at = excluded.updated_at
-        `).run(workKey, fieldKind, now);
+        `).run(workKey, fieldKind, hitSite, payloadJson, now);
     });
+}
+
+// ── minnano 演员资料写库 / 人工裁定 / 候选扫描 ────────────────────────────────
+
+export interface LibraryActorProfileOverrideRow {
+    actor_id: string;
+    provider_id: string;
+    manual_url: string | null;
+    selected_minnano_id: string | null;
+    search_word: string | null;
+    note: string | null;
+    deprecated: number;
+    updated_at: number;
+}
+
+function mapOverrideRow(r: LibraryActorProfileOverrideRow): ActorProfileOverride {
+    return {
+        actorId: r.actor_id,
+        providerId: r.provider_id,
+        manualUrl: r.manual_url,
+        selectedMinnanoId: r.selected_minnano_id,
+        searchWord: r.search_word,
+        note: r.note,
+        deprecated: Number(r.deprecated) === 1,
+        updatedAt: Number(r.updated_at),
+    };
+}
+
+export function getActorProfileOverride(actorId: string, providerId = 'minnano'): ActorProfileOverride | null {
+    const conn = getLibraryDb();
+    const row = conn
+        .prepare(
+            'SELECT actor_id, provider_id, manual_url, selected_minnano_id, search_word, note, deprecated, updated_at FROM actor_profile_overrides WHERE actor_id = ? AND provider_id = ?',
+        )
+        .get(actorId, providerId) as LibraryActorProfileOverrideRow | undefined;
+    return row ? mapOverrideRow(row) : null;
+}
+
+/**
+ * 局部补丁语义更新 `actor_profile_overrides`：
+ * - 仅更新本次显式传入的字段（如仅切换 deprecated 不抹掉 manualUrl / searchWord / selectedMinnanoId）；
+ * - `clear: true` 整条删除；
+ * - 写后清理该 actor 名下待处理墓碑（含 `ref_conflict`）。
+ */
+export function upsertActorProfileOverride(
+    input: ActorProfileOverrideRequest,
+): Promise<{ ok: true; override: ActorProfileOverride | null } | { ok: false; reason: 'notfound' | 'invalid'; message: string }> {
+    const providerId = (input.providerId || 'minnano').trim() || 'minnano';
+    if (!input.actorId) {
+        return Promise.resolve({ ok: false, reason: 'invalid', message: '缺少 actorId' });
+    }
+
+    if (input.selectedMinnanoId !== undefined && input.selectedMinnanoId !== null && input.selectedMinnanoId !== '') {
+        if (!/^\d+$/.test(input.selectedMinnanoId.trim())) {
+            return Promise.resolve({ ok: false, reason: 'invalid', message: 'selectedMinnanoId 必须是纯数字' });
+        }
+    }
+    let normalizedManualUrl: string | null | undefined = undefined;
+    if (input.manualUrl !== undefined) {
+        if (input.manualUrl === null || input.manualUrl.trim() === '') {
+            normalizedManualUrl = null;
+        } else {
+            const validated = validateMinnanoManualUrl(input.manualUrl);
+            if (!validated) {
+                return Promise.resolve({ ok: false, reason: 'invalid', message: 'manualUrl 仅接受本站 actress<数字>.html 链接' });
+            }
+            normalizedManualUrl = validated;
+        }
+    }
+
+    return withWriteTx((conn) => {
+        const actor = conn.prepare('SELECT actor_id FROM actors WHERE actor_id = ?').get(input.actorId);
+        if (!actor) {
+            return { ok: false as const, reason: 'notfound' as const, message: '演员不存在' };
+        }
+
+        if (input.clear) {
+            conn.prepare('DELETE FROM actor_profile_overrides WHERE actor_id = ? AND provider_id = ?').run(
+                input.actorId,
+                providerId,
+            );
+            conn.prepare("DELETE FROM scrape_hits WHERE work_key = ? AND field_kind = 'actor_bio' AND tombstone = 1").run(
+                input.actorId,
+            );
+            return { ok: true as const, override: null };
+        }
+
+        const existing = conn
+            .prepare(
+                'SELECT actor_id, provider_id, manual_url, selected_minnano_id, search_word, note, deprecated, updated_at FROM actor_profile_overrides WHERE actor_id = ? AND provider_id = ?',
+            )
+            .get(input.actorId, providerId) as LibraryActorProfileOverrideRow | undefined;
+
+        const manualUrl = normalizedManualUrl !== undefined ? normalizedManualUrl : (existing?.manual_url ?? null);
+        const selectedMinnanoId =
+            input.selectedMinnanoId !== undefined
+                ? (input.selectedMinnanoId ? input.selectedMinnanoId.trim() : null)
+                : (existing?.selected_minnano_id ?? null);
+        const searchWord =
+            input.searchWord !== undefined
+                ? (input.searchWord ? input.searchWord.trim() : null)
+                : (existing?.search_word ?? null);
+        const note =
+            input.note !== undefined
+                ? (input.note ? input.note.trim() : null)
+                : (existing?.note ?? null);
+        const deprecated =
+            input.deprecated !== undefined ? (input.deprecated ? 1 : 0) : (existing ? Number(existing.deprecated) : 0);
+        const now = Date.now();
+
+        conn.prepare(`
+            INSERT INTO actor_profile_overrides (
+                actor_id, provider_id, manual_url, selected_minnano_id, search_word, note, deprecated, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(actor_id, provider_id) DO UPDATE SET
+                manual_url = excluded.manual_url,
+                selected_minnano_id = excluded.selected_minnano_id,
+                search_word = excluded.search_word,
+                note = excluded.note,
+                deprecated = excluded.deprecated,
+                updated_at = excluded.updated_at
+        `).run(input.actorId, providerId, manualUrl, selectedMinnanoId, searchWord, note, deprecated, now);
+
+        conn.prepare("DELETE FROM scrape_hits WHERE work_key = ? AND field_kind = 'actor_bio' AND tombstone = 1").run(
+            input.actorId,
+        );
+
+        return {
+            ok: true as const,
+            override: {
+                actorId: input.actorId,
+                providerId,
+                manualUrl,
+                selectedMinnanoId,
+                searchWord,
+                note,
+                deprecated: deprecated === 1,
+                updatedAt: now,
+            },
+        };
+    });
+}
+
+export interface ApplyActorProfileInput {
+    actorId: string;
+    minnanoId: string;
+    profile: MinnanoDetailProfile;
+    providerId?: string;
+}
+
+export interface ApplyActorProfileResult {
+    ok: boolean;
+    refConflict?: boolean;
+    occupiedByActorId?: string;
+    filledCount: number;
+    minnanoId: string;
+    dupIds: string[];
+    aliasConflicts: string[];
+    conflicts: string[];
+}
+
+/**
+ * minnano 演员资料唯一写库入口（每演员一独立事务）：
+ * - 先校验 minnano_id 是否被其他演员占用；冲突则整条不写、标 ref_conflict 待人工；
+ * - bio 非空覆盖空/旧值，跳过 `manual_fields_json` 锁定字段（尺寸任一项锁住时不重写 `sizeRaw`）；
+ * - 写入 `actor_aliases(source='minnano')` 前按 `actors.canonical_name` + `actor_aliases` 归一防撞名。
+ */
+export function applyActorProfile(input: ApplyActorProfileInput): Promise<ApplyActorProfileResult> {
+    const minnanoId = (input.minnanoId || '').trim();
+    if (!/^\d+$/.test(minnanoId)) {
+        return Promise.resolve({
+            ok: false,
+            filledCount: 0,
+            minnanoId,
+            dupIds: [],
+            aliasConflicts: [],
+            conflicts: ['invalid_minnano_id'],
+        });
+    }
+
+    return withWriteTx((conn) => {
+        const actor = conn
+            .prepare('SELECT actor_id, canonical_name, bio_json, manual_fields_json FROM actors WHERE actor_id = ?')
+            .get(input.actorId) as
+            | { actor_id: string; canonical_name: string; bio_json: string | null; manual_fields_json: string | null }
+            | undefined;
+
+        if (!actor) {
+            return {
+                ok: false,
+                filledCount: 0,
+                minnanoId,
+                dupIds: [],
+                aliasConflicts: [],
+                conflicts: ['actor_not_found'],
+            };
+        }
+
+        // 1. actor_site_refs 冲突前置检验
+        const existingRefOwner = conn
+            .prepare("SELECT actor_id FROM actor_site_refs WHERE site_id = 'minnano' AND external_key = ?")
+            .get(minnanoId) as { actor_id: string } | undefined;
+
+        if (existingRefOwner && existingRefOwner.actor_id !== input.actorId) {
+            const nowMs = Date.now();
+            const payloadJson = JSON.stringify({
+                reason: 'ref_conflict',
+                minnanoId,
+                occupiedByActorId: existingRefOwner.actor_id,
+            });
+            conn.prepare(`
+                INSERT INTO scrape_hits (
+                    work_key, field_kind, hit_site, cover_url, payload_json, tombstone, updated_at
+                ) VALUES (?, 'actor_bio', 'minnano', NULL, ?, 1, ?)
+                ON CONFLICT(work_key, field_kind) DO UPDATE SET
+                    hit_site = excluded.hit_site,
+                    cover_url = NULL,
+                    payload_json = excluded.payload_json,
+                    tombstone = 1,
+                    updated_at = excluded.updated_at
+            `).run(input.actorId, payloadJson, nowMs);
+            return {
+                ok: false,
+                refConflict: true,
+                occupiedByActorId: existingRefOwner.actor_id,
+                filledCount: 0,
+                minnanoId,
+                dupIds: [],
+                aliasConflicts: [],
+                conflicts: ['ref_conflict'],
+            };
+        }
+
+        // 替换本人旧的不同 minnano ref（保证一人最多一条 minnano ref）
+        conn.prepare("DELETE FROM actor_site_refs WHERE site_id = 'minnano' AND actor_id = ? AND external_key != ?").run(
+            input.actorId,
+            minnanoId,
+        );
+        conn.prepare("INSERT OR IGNORE INTO actor_site_refs (site_id, external_key, actor_id) VALUES ('minnano', ?, ?)").run(
+            minnanoId,
+            input.actorId,
+        );
+
+        // 2. bio 合并（非空覆盖、空沿用旧、锁定保护）
+        const bio = ((safeParseJson(actor.bio_json) as Record<string, unknown> | null) ?? {});
+        const locked = parseManualFields(actor.manual_fields_json);
+        const sizeLocked = [...ACTOR_SIZE_KEYS].some((k) => locked.has(k));
+
+        let filledCount = 0;
+        for (const k of BIO_KEYS) {
+            const rawVal = (input.profile[k] || '').trim();
+            const isEmpty = !rawVal || isPlaceholderValue(rawVal);
+            if (!isEmpty) filledCount++;
+            if (isEmpty) continue;
+            if (locked.has(k)) continue;
+            if (k === 'sizeRaw' && sizeLocked) continue;
+            bio[k] = rawVal;
+        }
+
+        const displayFields = ['minnano_name', 'kana', 'romaji'] as const;
+        for (const df of displayFields) {
+            const v = (input.profile[df] || '').trim();
+            if (v && !isPlaceholderValue(v)) bio[df] = v;
+        }
+        if (Array.isArray(input.profile.aliasReadings) && input.profile.aliasReadings.length > 0) {
+            bio.aliasReadings = input.profile.aliasReadings;
+        }
+        if (!locked.has('tags') && Array.isArray(input.profile.tags) && input.profile.tags.length > 0) {
+            bio.tags = input.profile.tags;
+        }
+        delete bio.minnano_id;
+        bio._src = 'minnano';
+        bio._at = Math.floor(Date.now() / 1000);
+
+        const nowMs = Date.now();
+        conn.prepare('UPDATE actors SET bio_json = ?, updated_at = ? WHERE actor_id = ?').run(
+            JSON.stringify(bio),
+            nowMs,
+            input.actorId,
+        );
+
+        // 3. actor_aliases 写入（只写别名与与本地主名不同的站点主名；读音不进别名表）
+        const occupied = new Set<string>();
+        for (const row of conn
+            .prepare('SELECT canonical_name FROM actors WHERE actor_id != ?')
+            .all(input.actorId) as Array<{ canonical_name: string }>) {
+            const n = normalizeActorName(row.canonical_name);
+            if (n) occupied.add(n);
+            const kn = normalizeActorName(toKanjiVariant(row.canonical_name));
+            if (kn) occupied.add(kn);
+        }
+        for (const row of conn
+            .prepare('SELECT alias_norm FROM actor_aliases WHERE actor_id != ?')
+            .all(input.actorId) as Array<{ alias_norm: string }>) {
+            if (row.alias_norm) occupied.add(row.alias_norm);
+        }
+
+        const aliasCandidates: string[] = [];
+        for (const raw of input.profile.aliases ?? []) {
+            const t = (raw || '').trim();
+            if (t && !aliasCandidates.includes(t)) aliasCandidates.push(t);
+        }
+        const siteName = (input.profile.minnano_name || '').trim();
+        if (siteName && normalizeActorName(siteName) !== normalizeActorName(actor.canonical_name)) {
+            if (!aliasCandidates.includes(siteName)) aliasCandidates.push(siteName);
+        }
+
+        const aliasConflicts: string[] = [];
+        for (const rawAlias of aliasCandidates) {
+            const v1 = normalizeActorName(rawAlias);
+            const v2 = normalizeActorName(toKanjiVariant(rawAlias));
+            if ((v1 && occupied.has(v1)) || (v2 && occupied.has(v2))) {
+                if (!aliasConflicts.includes(rawAlias)) aliasConflicts.push(rawAlias);
+                continue;
+            }
+            recordActorAliases(conn, input.actorId, rawAlias, 'minnano', nowMs);
+        }
+
+        conn.prepare("DELETE FROM scrape_hits WHERE work_key = ? AND field_kind = 'actor_bio' AND tombstone = 1").run(
+            input.actorId,
+        );
+
+        return {
+            ok: true,
+            refConflict: false,
+            filledCount,
+            minnanoId,
+            dupIds: [],
+            aliasConflicts,
+            conflicts: [],
+        };
+    });
+}
+
+export function isActorOverrideUnconsumed(
+    override: ActorProfileOverride | null | undefined,
+    refMinnanoId: string | null,
+    successHitUpdatedAt: number | null,
+): boolean {
+    if (!override || override.deprecated) return false;
+    const clueId = override.selectedMinnanoId || extractMinnanoIdFromUrl(override.manualUrl);
+    const hasClue = Boolean(clueId || override.searchWord);
+    if (!hasClue) return false;
+
+    const hasSuccess = Boolean(refMinnanoId || successHitUpdatedAt !== null);
+    if (!hasSuccess) return true;
+    if (clueId && clueId !== refMinnanoId) return true;
+    return override.updatedAt > (successHitUpdatedAt ?? 0);
+}
+
+const MISSING_CHECK_FIELDS = ['birthday', 'bloodType', 'heightCm', 'bustCm', 'waistCm', 'hipCm', 'cup', 'birthplace', 'debutYear', 'agency', 'hobby', 'activeYears', 'sizeRaw', 'shoeSize', 'tags'] as const;
+
+function computeMissingBioFields(bioJson: string | null): string[] {
+    const bio = (safeParseJson(bioJson) as Record<string, unknown> | null) ?? {};
+    const missing: string[] = [];
+    for (const f of MISSING_CHECK_FIELDS) {
+        const v = bio[f];
+        if (f === 'tags') {
+            if (!Array.isArray(v) || v.length === 0) missing.push(f);
+        } else if (typeof v !== 'string' || !v.trim() || isPlaceholderValue(v)) {
+            missing.push(f);
+        }
+    }
+    return missing;
+}
+
+export interface ListActorProfileCandidatesOptions {
+    includeHidden?: boolean;
+    includeDone?: boolean;
+    includeTombstone?: boolean;
+    minWorks?: number;
+    missingFields?: string[];
+}
+
+export function listActorProfileCandidates(
+    opts: ListActorProfileCandidatesOptions = {},
+): ActorProfileScanResponse {
+    const conn = getLibraryDb();
+    const minWorks = Math.max(0, opts.minWorks ?? 1);
+    const includeHidden = Boolean(opts.includeHidden);
+    const includeDone = Boolean(opts.includeDone);
+    const includeTombstone = Boolean(opts.includeTombstone);
+    const requiredMissing = (opts.missingFields ?? []).filter(Boolean);
+
+    const rows = conn
+        .prepare(`
+            SELECT a.actor_id, a.canonical_name, a.gender, a.avatar_sig, a.avatar_skip, a.wall_hidden,
+                   a.bio_json, COUNT(wa.work_key) AS work_count
+            FROM actors a
+            LEFT JOIN work_actors wa ON wa.actor_id = a.actor_id
+            GROUP BY a.actor_id
+            ORDER BY work_count DESC, a.canonical_name ASC
+        `)
+        .all() as Array<{
+        actor_id: string;
+        canonical_name: string;
+        gender: string | null;
+        avatar_sig: string | null;
+        avatar_skip: number | null;
+        wall_hidden: number | null;
+        bio_json: string | null;
+        work_count: number;
+    }>;
+
+    const aliasMap = new Map<string, string[]>();
+    for (const a of conn
+        .prepare('SELECT actor_id, alias_raw FROM actor_aliases ORDER BY created_at ASC')
+        .all() as Array<{ actor_id: string; alias_raw: string }>) {
+        const trimmed = (a.alias_raw || '').trim();
+        if (!trimmed) continue;
+        const list = aliasMap.get(a.actor_id) ?? [];
+        if (!list.includes(trimmed)) list.push(trimmed);
+        aliasMap.set(a.actor_id, list);
+    }
+
+    const refMap = new Map<string, string>();
+    for (const r of conn
+        .prepare("SELECT actor_id, external_key FROM actor_site_refs WHERE site_id = 'minnano'")
+        .all() as Array<{ actor_id: string; external_key: string }>) {
+        if (!refMap.has(r.actor_id)) refMap.set(r.actor_id, r.external_key);
+    }
+
+    const hitMap = new Map<string, { tombstone: number; payload_json: string | null; updated_at: number | null }>();
+    for (const h of conn
+        .prepare("SELECT work_key, tombstone, payload_json, updated_at FROM scrape_hits WHERE field_kind = 'actor_bio'")
+        .all() as Array<{ work_key: string; tombstone: number; payload_json: string | null; updated_at: number | null }>) {
+        hitMap.set(h.work_key, h);
+    }
+
+    const overrideMap = new Map<string, ActorProfileOverride>();
+    for (const o of conn
+        .prepare(
+            "SELECT actor_id, provider_id, manual_url, selected_minnano_id, search_word, note, deprecated, updated_at FROM actor_profile_overrides WHERE provider_id = 'minnano'",
+        )
+        .all() as unknown as LibraryActorProfileOverrideRow[]) {
+        overrideMap.set(o.actor_id, mapOverrideRow(o));
+    }
+
+    const counts: ActorProfileScanCounts = {
+        pending: 0,
+        done: 0,
+        tombstone: 0,
+        refConflict: 0,
+        deprecated: 0,
+        hidden: 0,
+        male: 0,
+        noWork: 0,
+    };
+
+    const candidates: ActorProfileScanCandidate[] = [];
+
+    for (const r of rows) {
+        const workCount = Number(r.work_count ?? 0);
+        const onWall = isOnWall(r.gender, r.wall_hidden);
+        const refId = refMap.get(r.actor_id) ?? null;
+        const hit = hitMap.get(r.actor_id);
+        const override = overrideMap.get(r.actor_id) ?? null;
+        const payload = hit ? (safeParseJson(hit.payload_json) as { reason?: string } | null) : null;
+        const successHitAt = hit && Number(hit.tombstone) === 0 ? (hit.updated_at ?? 0) : null;
+        const unconsumedOverride = isActorOverrideUnconsumed(override, refId, successHitAt);
+
+        let bucket: ActorProfileBucket;
+        if (normalizeGender(r.gender) === 'male') {
+            bucket = 'male';
+        } else if (!onWall) {
+            bucket = 'hidden';
+        } else if (workCount < minWorks) {
+            bucket = 'noWork';
+        } else if (override?.deprecated) {
+            bucket = 'deprecated';
+        } else if (hit && Number(hit.tombstone) === 1 && payload?.reason === 'ref_conflict') {
+            bucket = 'refConflict';
+        } else if (hit && Number(hit.tombstone) === 1 && !unconsumedOverride) {
+            bucket = 'tombstone';
+        } else if ((refId || successHitAt !== null) && !unconsumedOverride) {
+            bucket = 'done';
+        } else {
+            bucket = 'pending';
+        }
+
+        counts[bucket] += 1;
+
+        let include = false;
+        if (bucket === 'pending') include = true;
+        else if (bucket === 'hidden' && includeHidden && workCount >= minWorks) include = true;
+        else if (bucket === 'done' && includeDone) include = true;
+        else if (bucket === 'tombstone' && includeTombstone) include = true;
+
+        if (!include) continue;
+
+        const missingFields = computeMissingBioFields(r.bio_json);
+        if (requiredMissing.length > 0 && !requiredMissing.some((f) => missingFields.includes(f))) {
+            continue;
+        }
+
+        const aliases = (aliasMap.get(r.actor_id) ?? []).filter(
+            (al) => al !== r.canonical_name.trim(),
+        );
+
+        candidates.push({
+            actorId: r.actor_id,
+            canonicalName: r.canonical_name,
+            aliases,
+            workCount,
+            onWall,
+            minnanoId: refId,
+            bucket,
+            override,
+            ...(bucket === 'tombstone'
+                ? { tombstoneReason: payload?.reason === 'ambiguous' ? 'ambiguous' : 'not_found' }
+                : {}),
+            missingFields,
+        });
+    }
+
+    return { candidates, counts };
+}
+
+export function listPendingActorProfiles(): ActorProfilePendingItem[] {
+    const conn = getLibraryDb();
+    const actorsMap = new Map<string, string>();
+    for (const a of conn.prepare('SELECT actor_id, canonical_name FROM actors').all() as Array<{
+        actor_id: string;
+        canonical_name: string;
+    }>) {
+        actorsMap.set(a.actor_id, a.canonical_name);
+    }
+
+    const overrideMap = new Map<string, ActorProfileOverride>();
+    for (const o of conn
+        .prepare(
+            "SELECT actor_id, provider_id, manual_url, selected_minnano_id, search_word, note, deprecated, updated_at FROM actor_profile_overrides WHERE provider_id = 'minnano'",
+        )
+        .all() as unknown as LibraryActorProfileOverrideRow[]) {
+        overrideMap.set(o.actor_id, mapOverrideRow(o));
+    }
+
+    const refMap = new Map<string, string>();
+    for (const r of conn
+        .prepare("SELECT actor_id, external_key FROM actor_site_refs WHERE site_id = 'minnano'")
+        .all() as Array<{ actor_id: string; external_key: string }>) {
+        if (!refMap.has(r.actor_id)) refMap.set(r.actor_id, r.external_key);
+    }
+
+    const hits = conn
+        .prepare("SELECT work_key, tombstone, payload_json, updated_at FROM scrape_hits WHERE field_kind = 'actor_bio'")
+        .all() as Array<{ work_key: string; tombstone: number; payload_json: string | null; updated_at: number | null }>;
+
+    const items: ActorProfilePendingItem[] = [];
+    const seen = new Set<string>();
+
+    for (const h of hits) {
+        if (Number(h.tombstone) !== 1) continue;
+        const canonicalName = actorsMap.get(h.work_key);
+        if (!canonicalName) continue;
+        const override = overrideMap.get(h.work_key) ?? null;
+        if (override?.deprecated) continue;
+
+        const payload = (safeParseJson(h.payload_json) as {
+            reason?: string;
+            subtype?: string;
+            searchWord?: string;
+            candidates?: ActorProfileCandidate[];
+        } | null) ?? {};
+
+        const reason: ActorProfilePendingItem['reason'] =
+            payload.reason === 'ref_conflict'
+                ? 'ref_conflict'
+                : payload.reason === 'ambiguous'
+                  ? 'ambiguous'
+                  : 'not_found';
+
+        seen.add(h.work_key);
+        items.push({
+            actorId: h.work_key,
+            canonicalName,
+            reason,
+            subtype: payload.subtype ?? (reason === 'ref_conflict' ? 'ref_conflict' : null),
+            searchWord: payload.searchWord ?? null,
+            candidates: Array.isArray(payload.candidates) ? payload.candidates : [],
+            override,
+        });
+    }
+
+    const successHitMap = new Map<string, number>();
+    for (const h of hits) {
+        if (Number(h.tombstone) === 0) successHitMap.set(h.work_key, h.updated_at ?? 0);
+    }
+
+    for (const [actorId, override] of overrideMap.entries()) {
+        if (seen.has(actorId) || override.deprecated) continue;
+        const canonicalName = actorsMap.get(actorId);
+        if (!canonicalName) continue;
+        const refId = refMap.get(actorId) ?? null;
+        const successAt = successHitMap.get(actorId) ?? null;
+        if (!isActorOverrideUnconsumed(override, refId, successAt)) continue;
+        items.push({
+            actorId,
+            canonicalName,
+            reason: 'override',
+            subtype: null,
+            searchWord: override.searchWord,
+            candidates: [],
+            override,
+        });
+    }
+
+    return items;
 }
 
 export interface LibraryWorkRow {
@@ -1867,6 +2633,8 @@ export interface LibraryActorRow {
     avatar_skip?: number | null;
     /** 裁定：手动移出演员墙 */
     wall_hidden?: number | null;
+    /** 主人手改过的资料字段名（JSON 数组） */
+    manual_fields_json?: string | null;
 }
 
 export interface LibraryActorAliasRow {
@@ -1940,6 +2708,7 @@ export interface LibraryBackupSnapshot {
     workActorExclusions: LibraryWorkActorExclusionRow[];
     actorMerges: LibraryActorMergeRow[];
     actorAvatarCandidates: LibraryActorAvatarCandidateRow[];
+    actorProfileOverrides?: LibraryActorProfileOverrideRow[];
 }
 
 const SIG_HEX_RE = /^[0-9a-f]{40}$/i;
@@ -2011,6 +2780,9 @@ export function exportLibrarySnapshot(): LibraryBackupSnapshot {
         actorAvatarCandidates: conn
             .prepare('SELECT * FROM actor_avatar_candidates')
             .all() as unknown as LibraryActorAvatarCandidateRow[],
+        actorProfileOverrides: conn
+            .prepare('SELECT * FROM actor_profile_overrides')
+            .all() as unknown as LibraryActorProfileOverrideRow[],
     };
 }
 
@@ -2119,7 +2891,13 @@ export function mergeLibrarySnapshot(incoming: LibraryBackupSnapshot): Promise<L
          *   用本地值覆盖包里的值会丢掉换机前的标；反过来用包里的 0 抹掉本地的 1 更糟。
          * ⚠️ 以后再加"裁定类"布尔列，必须加到下面这两个 case 里，否则恢复时会被包里的 0 抹掉。
          */
-        const mergeActorColumn = (col: string, cur: unknown, inc: unknown, incomingNewer: boolean): unknown => {
+        const mergeActorColumn = (
+            col: string,
+            cur: unknown,
+            inc: unknown,
+            incomingNewer: boolean,
+            existingRow?: Record<string, unknown>,
+        ): unknown => {
             switch (col) {
                 case 'gender': {
                     const known = (v: unknown): boolean => typeof v === 'string' && v !== '' && v !== 'unknown';
@@ -2130,6 +2908,26 @@ export function mergeLibrarySnapshot(incoming: LibraryBackupSnapshot): Promise<L
                 case 'avatar_skip':
                 case 'wall_hidden':
                     return Math.max(Number(cur) || 0, Number(inc) || 0);
+                case 'manual_fields_json':
+                    return unionManualFields(cur as string | null, inc as string | null);
+                case 'bio_json': {
+                    if (!incomingNewer) return cur ?? inc;
+                    if (!inc) return cur;
+                    if (!cur) return inc;
+                    const localLocked = parseManualFields(existingRow?.manual_fields_json as string | null | undefined);
+                    if (localLocked.size === 0) return inc;
+                    const curBio = (safeParseJson(cur as string) as Record<string, unknown> | null) ?? {};
+                    const incBio = { ...((safeParseJson(inc as string) as Record<string, unknown> | null) ?? {}) };
+                    for (const key of localLocked) {
+                        if (key in curBio) incBio[key] = curBio[key];
+                        else delete incBio[key];
+                    }
+                    if ([...ACTOR_SIZE_KEYS].some((k) => localLocked.has(k))) {
+                        if ('sizeRaw' in curBio) incBio.sizeRaw = curBio.sizeRaw;
+                        else delete incBio.sizeRaw;
+                    }
+                    return JSON.stringify(incBio);
+                }
                 case 'canonical_name':
                     return incomingNewer && inc ? inc : (cur ?? inc);
                 default:
@@ -2275,7 +3073,7 @@ export function mergeLibrarySnapshot(incoming: LibraryBackupSnapshot): Promise<L
                     const writer = rowWriter('actors', 'actor_id', present);
                     if (writer.update && cols.length) {
                         writer.update.run(
-                            ...cols.map((c) => toSqlValue(mergeActorColumn(c, existing[c], row[c], incomingNewer))),
+                            ...cols.map((c) => toSqlValue(mergeActorColumn(c, existing[c], row[c], incomingNewer, existing))),
                             localId,
                         );
                     }
@@ -2321,14 +3119,18 @@ export function mergeLibrarySnapshot(incoming: LibraryBackupSnapshot): Promise<L
             }
         }
 
-        // 5. 合并 actor_site_refs
+        // 5. 合并 actor_site_refs（保证同一演员最多保留一条 minnano ref）
         const insertSiteRefRowStmt = conn.prepare(
             'INSERT OR IGNORE INTO actor_site_refs (site_id, external_key, actor_id) VALUES (?, ?, ?)',
+        );
+        const findMinnanoRefByActorStmt = conn.prepare(
+            "SELECT 1 AS x FROM actor_site_refs WHERE site_id = 'minnano' AND actor_id = ?",
         );
         for (const ref of Array.isArray(incoming.actorSiteRefs) ? incoming.actorSiteRefs : []) {
             if (!ref?.site_id || !ref?.external_key || !ref?.actor_id) continue;
             const targetActorId = actorIdMap.get(ref.actor_id) ?? ref.actor_id;
             if (!findActorByIdStmt.get(targetActorId)) continue;
+            if (ref.site_id === 'minnano' && findMinnanoRefByActorStmt.get(targetActorId)) continue;
             insertSiteRefRowStmt.run(ref.site_id, ref.external_key, targetActorId);
         }
 
@@ -2374,10 +3176,16 @@ export function mergeLibrarySnapshot(incoming: LibraryBackupSnapshot): Promise<L
 
         for (const h of Array.isArray(incoming.scrapeHits) ? incoming.scrapeHits : []) {
             if (!h?.work_key || !h?.field_kind) continue;
-            const existing = findHitStmt.get(h.work_key, h.field_kind) as { updated_at: number | null } | undefined;
+            let targetKey = h.work_key;
+            if (h.field_kind === 'actor_bio') {
+                const mapped = actorIdMap.get(h.work_key);
+                if (!mapped) continue;
+                targetKey = mapped;
+            }
+            const existing = findHitStmt.get(targetKey, h.field_kind) as { updated_at: number | null } | undefined;
             if (!existing) {
                 insertHitStmt.run(
-                    h.work_key,
+                    targetKey,
                     h.field_kind,
                     h.hit_site || 'unknown',
                     h.cover_url ?? null,
@@ -2393,10 +3201,45 @@ export function mergeLibrarySnapshot(incoming: LibraryBackupSnapshot): Promise<L
                     h.payload_json ?? null,
                     h.tombstone ? 1 : 0,
                     h.updated_at ?? null,
-                    h.work_key,
+                    targetKey,
                     h.field_kind,
                 );
                 hitsCount += 1;
+            }
+        }
+
+        // 7.5 合并 actor_profile_overrides（按 actorIdMap 重映射，按 updated_at 取较新）
+        const findOverrideStmt = conn.prepare(
+            'SELECT updated_at FROM actor_profile_overrides WHERE actor_id = ? AND provider_id = ?',
+        );
+        const upsertOverrideStmt = conn.prepare(`
+            INSERT INTO actor_profile_overrides (
+                actor_id, provider_id, manual_url, selected_minnano_id, search_word, note, deprecated, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(actor_id, provider_id) DO UPDATE SET
+                manual_url = excluded.manual_url,
+                selected_minnano_id = excluded.selected_minnano_id,
+                search_word = excluded.search_word,
+                note = excluded.note,
+                deprecated = excluded.deprecated,
+                updated_at = excluded.updated_at
+        `);
+        for (const o of Array.isArray(incoming.actorProfileOverrides) ? incoming.actorProfileOverrides : []) {
+            if (!o?.actor_id || !o?.provider_id) continue;
+            const targetActorId = actorIdMap.get(o.actor_id) ?? o.actor_id;
+            if (!findActorByIdStmt.get(targetActorId)) continue;
+            const existing = findOverrideStmt.get(targetActorId, o.provider_id) as { updated_at: number } | undefined;
+            if (!existing || Number(o.updated_at ?? 0) > Number(existing.updated_at ?? 0)) {
+                upsertOverrideStmt.run(
+                    targetActorId,
+                    o.provider_id,
+                    o.manual_url ?? null,
+                    o.selected_minnano_id ?? null,
+                    o.search_word ?? null,
+                    o.note ?? null,
+                    o.deprecated ? 1 : 0,
+                    Number(o.updated_at ?? Date.now()),
+                );
             }
         }
 

@@ -5,11 +5,15 @@
             ref="actorProfileRef"
             :actor-id="activeId"
             :filling="jobRunning"
+            :profile-filling="profileJobRunning"
+            :profile-job-status="profileJob?.status ?? ''"
             :refresh-tick="profileRefreshTick"
             :header-owner="isHeaderOwner"
             @back="openActorWall"
             @merge="onMerge"
             @fill-avatar="fillOne"
+            @fill-profile="fillProfileOne"
+            @override-changed="onActorOverrideChanged"
             @removed-from-wall="onRemovedFromWall"
             @renamed="onActorMutated"
             @actor-name="actorName = $event"
@@ -129,6 +133,29 @@
                 >
                     <span v-if="jobRunning" class="job-dot" />
                     <span class="job-text">{{ jobText }}</span>
+                </button>
+
+                <button
+                    v-if="showProfileJobState"
+                    type="button"
+                    class="job-pill"
+                    :class="{ 'is-paused': profileJob?.status === 'paused' }"
+                    v-tip="'点击查看演员补资料详情'"
+                    @click="onProfileJobPillClick"
+                >
+                    <span v-if="profileJobRunning" class="job-dot" />
+                    <span class="job-text">{{ profileJobText }}</span>
+                </button>
+
+                <button
+                    v-if="tab === 'actors'"
+                    type="button"
+                    class="head-btn"
+                    v-tip="'从 minnano 补全演员资料'"
+                    @click="openActorProfilePanel"
+                >
+                    <span>补资料</span>
+                    <span v-if="profileBadgeCount > 0" class="head-badge">{{ profileBadgeCount }}</span>
                 </button>
 
                 <button
@@ -505,6 +532,24 @@
             @skip="onSkipActors"
             @open-actor="openActorById"
         />
+        <ActorProfilePanel
+            v-model:show="profilePanelShow"
+            :job="profileJob"
+            :scan="profileScan"
+            :pending-items="profilePendingItems"
+            :interrupted-job="profileInterruptedJob"
+            :loading="profileScanLoading"
+            :acting="profileJobActing"
+            @start="startActorProfileBatch"
+            @resume-interrupted="resumeActorProfileInterrupted"
+            @control="onControlProfileJob"
+            @pick-candidate="onPickProfileCandidate"
+            @save-manual-url="onSaveProfileManualUrl"
+            @research-word="onResearchProfileWord"
+            @deprecate="onDeprecateProfileActor"
+            @open-actor="openActorById"
+            @refresh-scan="reloadActorProfileState"
+        />
         <ActorEditModal v-model:show="newActorEditor" :actor="null" @saved="onActorCreated" />
         <WorkMetaEditModal
             v-model:show="unknownCreate.show"
@@ -583,13 +628,16 @@ import { locateInFiles } from '@/components/WorkPreview/locationTarget';
 import { useWorkDetailSession } from '@/components/WorkPreview/useWorkDetailSession';
 import { useZoomScale } from '@/components/WorkPreview/useZoomScale';
 import useNotify from '@/hooks/useNotify';
-import { apiUrl } from '@/utils/request';
+import { useAssistantJob } from '@/hooks/useAssistantJob';
+import type { JobSnapshot } from '@/hooks/jobTypes';
+import { ApiError, apiUrl } from '@/utils/request';
 import { previewUrl, thumbUrl } from '@/utils/thumb';
 import { clearThumbPrefetch, handleThumbError, handleThumbLoad, mountThumbImg, prefetchPayloadThumbs } from '@/utils/thumbPipeline';
 import type { VirtualGridExpose, VirtualRangePayload } from '@/utils/virtualGrid';
 import { menuIcon } from '@/utils/dropdown';
 import ActorAliasModal from '@/views/Actors/ActorAliasModal.vue';
 import ActorEditModal from '@/views/Actors/ActorEditModal.vue';
+import ActorProfilePanel from '@/views/Actors/ActorProfilePanel.vue';
 import ActorProfileView from '@/views/Actors/ActorProfileView.vue';
 import AvatarFillPanel from '@/views/Actors/AvatarFillPanel.vue';
 import MissingAssign from '@/views/Actors/MissingAssign.vue';
@@ -600,7 +648,16 @@ import { targetPath, useGlobalHistory, type LibraryHistoryPayload } from '@/view
 import { RAIL_PATHS } from '@/views/Shell/nav';
 import { useShellHeader, SHELL_HEADER_SLOTS } from '@/views/Shell/useShellHeader';
 import {
+    fetchAssistantJobs,
+    fetchPendingActorProfiles,
+    fetchScrapeJobs,
+    saveActorProfileOverride,
+    scanActorProfiles,
+    startActorProfileJob,
+} from '@/api/assistant';
+import {
     controlAvatarFillJob,
+    fetchActor,
     fetchAvatarFillJob,
     fetchMissingActorWorks,
     fetchWorkDetail,
@@ -619,6 +676,13 @@ import {
     type NotInLibraryRow,
     type WorkLocationRow,
 } from '@/api/library';
+import type {
+    ActorProfileOptions,
+    ActorProfilePendingItem,
+    ActorProfileRow,
+    ActorProfileScanResponse,
+    ScrapeJobRecord,
+} from '../../../shared/contracts';
 import ActiveFilterBar from './ActiveFilterBar.vue';
 import LibraryFilterSidebar from './LibraryFilterSidebar.vue';
 import { serializeLibraryFilter } from './filterState';
@@ -1103,7 +1167,8 @@ function openGovernance(initialTab: 'missing' | 'unknown' = 'missing') {
 
 async function onGovernanceMutated() {
     state.invalidateAllCaches();
-    await Promise.all([reloadGovernance(), loadFacets(), refreshCurrentTab({ force: true })]);
+    await Promise.all([reloadGovernance(), loadFacets(), refreshCurrentTab({ force: true }), reloadActorProfileState()]);
+    profileRefreshTick.value += 1;
 }
 
 const unknownCreate = ref({ show: false, workKey: '', fromPath: '' });
@@ -1133,7 +1198,7 @@ function onMerge(actor: ActorDetailRow) {
 
 async function onAliasChanged(target: ActorDetailRow | null) {
     state.invalidateAllCaches();
-    await Promise.all([loadFacets(), refreshCurrentTab({ force: true })]);
+    await Promise.all([loadFacets(), refreshCurrentTab({ force: true }), reloadActorProfileState()]);
     if (target) activeId.value = target.actorId;
     profileRefreshTick.value += 1;
 }
@@ -1142,6 +1207,7 @@ function onActorCreated(actorId: string) {
     state.invalidateAllCaches();
     void loadFacets();
     void refreshCurrentTab({ force: true });
+    void reloadActorProfileState();
     if (actorId) openActorById(actorId);
 }
 
@@ -1149,10 +1215,13 @@ function onActorMutated() {
     state.invalidateAllCaches();
     void loadFacets();
     void refreshCurrentTab({ force: true });
+    void reloadActorProfileState();
 }
 
 function onRemovedFromWall() {
     state.invalidateAllCaches();
+    void loadFacets();
+    void reloadActorProfileState();
     void closeActor();
 }
 
@@ -1161,6 +1230,8 @@ function onWorkUpdated() {
     void loadFacets();
     void refreshCurrentTab({ force: true });
     void reloadMissing();
+    void reloadActorProfileState();
+    profileRefreshTick.value += 1;
 }
 
 const filling = ref(false);
@@ -1243,6 +1314,281 @@ async function startFill(opts: { ids?: string[]; scope?: 'wall' | 'hidden'; incl
 const fillScope = computed<'wall' | 'hidden'>(() => (actorScope.value === 'hidden' ? 'hidden' : 'wall'));
 const fillOne = (actorId: string) => startFill({ ids: [actorId] });
 const fillHiddenAvatar = (a: ActorSummaryRow) => { void startFill({ ids: [a.actorId] }); };
+
+// ── minnano 演员资料补全任务（与头像补全完全独立，互不阻塞）──────────────────
+const profilePanelShow = ref(false);
+const profileResultSeen = ref(true);
+const profileScanLoading = ref(false);
+const profileScan = ref<ActorProfileScanResponse | null>(null);
+const profilePendingItems = ref<ActorProfilePendingItem[]>([]);
+const profileInterruptedJob = ref<ScrapeJobRecord<ActorProfileOptions> | null>(null);
+let profileObservedHits = 0;
+let profileObservedProcessed = 0;
+
+const {
+    job: profileJob,
+    acting: profileJobActing,
+    track: trackProfileJob,
+    pause: pauseProfileJob,
+    resume: resumeProfileJob,
+    stop: stopProfileJob,
+    detach: detachProfileJob,
+} = useAssistantJob<ActorProfileRow>(
+    (settled) => {
+        notify(
+            settled.status === 'error' ? 'error' : 'success',
+            '演员资料',
+            settled.message || '演员资料补全已结束',
+        );
+        state.invalidateAllCaches();
+        void loadFacets();
+        void refreshCurrentTab({ force: true });
+        profileRefreshTick.value += 1;
+        void reloadActorProfileState();
+        void syncActorProfileJobsFromServer();
+    },
+    (msg) => notify('error', '演员资料', msg),
+);
+
+const profileJobRunning = computed(
+    () => profileJob.value?.status === 'running' || profileJob.value?.status === 'paused',
+);
+const showProfileJobState = computed(
+    () => profileJobRunning.value || (profileJob.value != null && !profileResultSeen.value),
+);
+const profileJobText = computed(() => {
+    const j = profileJob.value;
+    if (!j) return '';
+    const p = j.progress;
+    if (j.status === 'running' || j.status === 'paused') {
+        const head = `${j.status === 'paused' ? '补资料已暂停' : '补资料'} ${p.processed}/${p.total}`;
+        return p.current ? `${head} · ${p.current}` : head;
+    }
+    return `补资料结果 · 命中 ${p.hits}/${p.total}`;
+});
+const profileBadgeCount = computed(() => {
+    // 未消费 override 同时计入 pending 桶与待处理列表，按 actorId 去重避免重复计数
+    const ids = new Set<string>();
+    for (const c of profileScan.value?.candidates ?? []) {
+        if (c.bucket === 'pending') ids.add(c.actorId);
+    }
+    for (const item of profilePendingItems.value) ids.add(item.actorId);
+    return ids.size;
+});
+
+watch(
+    () => profileJob.value?.progress.processed ?? 0,
+    (processed) => {
+        if (processed > profileObservedProcessed) {
+            profileObservedProcessed = processed;
+            void reloadActorProfileState();
+        }
+    },
+);
+
+watch(
+    () => profileJob.value?.progress.hits ?? 0,
+    (hits) => {
+        if (hits > profileObservedHits) {
+            profileObservedHits = hits;
+            state.invalidateAllCaches();
+            void loadFacets();
+            void refreshCurrentTab({ force: true });
+            profileRefreshTick.value += 1;
+        }
+    },
+);
+
+watch(
+    () => profileJob.value?.status ?? '',
+    (status, prev) => {
+        if (status === 'paused' && prev !== 'paused') {
+            void reloadActorProfileState();
+            const msg = profileJob.value?.message;
+            if (msg) {
+                profileResultSeen.value = true;
+                if (!profilePanelShow.value) profilePanelShow.value = true;
+                notify('info', '演员资料', msg);
+            }
+        }
+    },
+);
+
+async function reloadActorProfileState() {
+    profileScanLoading.value = true;
+    try {
+        const [scanRes, pendingRes] = await Promise.all([
+            scanActorProfiles(),
+            fetchPendingActorProfiles(),
+        ]);
+        profileScan.value = scanRes;
+        profilePendingItems.value = pendingRes.items ?? [];
+    } catch {
+        // 静默兜底
+    } finally {
+        profileScanLoading.value = false;
+    }
+}
+
+async function syncActorProfileJobsFromServer() {
+    try {
+        const [liveRes, interruptedRes] = await Promise.all([
+            fetchAssistantJobs<JobSnapshot<ActorProfileRow>>(),
+            fetchScrapeJobs<ActorProfileOptions>(['interrupted'], 5, 'actor-profile-http'),
+        ]);
+        const live = (liveRes?.jobs ?? []).find(
+            (j) => j.kind === 'actor-profile-http' && (j.status === 'running' || j.status === 'paused'),
+        );
+        if (live) {
+            if (profileJob.value?.id !== live.id || !profileJobRunning.value) {
+                profileObservedHits = live.progress.hits;
+                profileObservedProcessed = live.progress.processed;
+                trackProfileJob(live.id);
+            }
+        } else if (profileJobRunning.value) {
+            // 服务端已无活任务（例如在后台跑完或重启转为 interrupted），主动对账释放前端状态
+            detachProfileJob();
+            state.invalidateAllCaches();
+            void loadFacets();
+            void refreshCurrentTab({ force: true });
+            profileRefreshTick.value += 1;
+            void reloadActorProfileState();
+        }
+        profileInterruptedJob.value = interruptedRes?.jobs?.[0] ?? null;
+    } catch {
+        // 服务端未就绪时静默
+    }
+}
+
+function openActorProfilePanel() {
+    profileResultSeen.value = true;
+    profilePanelShow.value = true;
+    void reloadActorProfileState();
+    void syncActorProfileJobsFromServer();
+}
+
+function onProfileJobPillClick() {
+    openActorProfilePanel();
+}
+
+async function launchActorProfileJobWithConflictAttach(opts: ActorProfileOptions) {
+    profileObservedHits = 0;
+    profileObservedProcessed = 0;
+    profileResultSeen.value = false;
+    try {
+        const res = await startActorProfileJob(opts);
+        if (res.jobId) {
+            profileInterruptedJob.value = null;
+            trackProfileJob(res.jobId);
+        } else {
+            notify('info', '演员资料', res.message || '没有需要补资料的演员');
+            void reloadActorProfileState();
+        }
+    } catch (e) {
+        if (e instanceof ApiError && e.status === 409 && e.jobId) {
+            trackProfileJob(e.jobId);
+            profilePanelShow.value = true;
+            notify('info', '演员资料', '已有演员补资料任务在进行，已为你接入');
+            return;
+        }
+        notify('error', '演员资料', String(e));
+    }
+}
+
+async function startActorProfileBatch(opts: ActorProfileOptions) {
+    await launchActorProfileJobWithConflictAttach(opts);
+}
+
+async function resumeActorProfileInterrupted(jobId: string) {
+    await launchActorProfileJobWithConflictAttach({ resumeJobId: jobId });
+}
+
+function onControlProfileJob(act: 'pause' | 'resume' | 'cancel') {
+    if (act === 'pause') void pauseProfileJob();
+    else if (act === 'resume') void resumeProfileJob();
+    else void stopProfileJob();
+}
+
+async function fillProfileOne(actorId: string) {
+    if (profileJobRunning.value) {
+        openActorProfilePanel();
+        return;
+    }
+    try {
+        const detail = await fetchActor(actorId);
+        const hasMinnanoRef = Boolean(detail?.siteRefs.some((r) => r.siteId === 'minnano'));
+        const ov = detail?.override;
+        // 有 override 人工线索时走普通模式按线索抓（优先级高于旧 ref 的 refresh）
+        const hasOverrideClue = Boolean(ov && (ov.selectedMinnanoId || ov.manualUrl || ov.searchWord));
+        await launchActorProfileJobWithConflictAttach({
+            actorIds: [actorId],
+            ...(hasMinnanoRef && !hasOverrideClue ? { refresh: true } : {}),
+        });
+    } catch (e) {
+        notify('error', '演员资料', String(e));
+    }
+}
+
+async function syncAllAfterActorMutation() {
+    state.invalidateAllCaches();
+    void loadFacets();
+    void refreshCurrentTab({ force: true });
+    profileRefreshTick.value += 1;
+    await reloadActorProfileState();
+}
+
+async function onActorOverrideChanged() {
+    await syncAllAfterActorMutation();
+}
+
+async function onPickProfileCandidate(payload: { actorId: string; minnanoId: string }) {
+    try {
+        await saveActorProfileOverride({
+            actorId: payload.actorId,
+            selectedMinnanoId: payload.minnanoId,
+        });
+        await syncAllAfterActorMutation();
+        await launchActorProfileJobWithConflictAttach({ actorIds: [payload.actorId] });
+    } catch (e) {
+        notify('error', '演员资料', String(e));
+    }
+}
+
+async function onSaveProfileManualUrl(payload: { actorId: string; manualUrl: string }) {
+    try {
+        await saveActorProfileOverride({
+            actorId: payload.actorId,
+            manualUrl: payload.manualUrl,
+        });
+        await syncAllAfterActorMutation();
+        await launchActorProfileJobWithConflictAttach({ actorIds: [payload.actorId] });
+    } catch (e) {
+        notify('error', '演员资料', String(e));
+    }
+}
+
+async function onResearchProfileWord(payload: { actorId: string; searchWord: string }) {
+    try {
+        await saveActorProfileOverride({
+            actorId: payload.actorId,
+            searchWord: payload.searchWord,
+        });
+        await syncAllAfterActorMutation();
+        await launchActorProfileJobWithConflictAttach({ actorIds: [payload.actorId] });
+    } catch (e) {
+        notify('error', '演员资料', String(e));
+    }
+}
+
+async function onDeprecateProfileActor(actorId: string) {
+    try {
+        await saveActorProfileOverride({ actorId, deprecated: true });
+        notify('success', '演员资料', '已标记放弃，后续不再自动补');
+        await syncAllAfterActorMutation();
+    } catch (e) {
+        notify('error', '演员资料', String(e));
+    }
+}
 
 async function onControlJob(act: 'pause' | 'resume' | 'cancel') {
     if (!activeJob.value) return;
@@ -1540,6 +1886,8 @@ onMounted(async () => {
     pageActive.value = true;
     void loadFacets();
     void reloadGovernance();
+    void reloadActorProfileState();
+    void syncActorProfileJobsFromServer();
     scrapeWb.onWorkbenchActivated();
     if (await flushPendingRestore()) return;
     openFromQuery();
@@ -1558,6 +1906,8 @@ onActivated(async () => {
     pageActive.value = true;
     void loadFacets();
     void reloadGovernance();
+    void reloadActorProfileState();
+    void syncActorProfileJobsFromServer();
     scrapeWb.onWorkbenchActivated();
     if (await flushPendingRestore()) return;
     openFromQuery();
@@ -1583,6 +1933,7 @@ onDeactivated(() => {
     // 页内浮层不属于"历史"：离开时必须收掉，否则回来第一下 `Alt+←` 会被 `onBackShortcut`
     // 吃成"关抽屉"，看起来就是快捷键失灵。⚠️ 只收这两个 —— 文本编辑类浮层关掉会丢用户输入。
     governanceOpen.value = false;
+    profilePanelShow.value = false;
     sidebarRef.value?.closeOverlay();
     globalHistory.freezeSnapshot('library', currentSnapshot());
 });
@@ -1600,6 +1951,7 @@ const hasBlockingOverlay = () =>
         || scrapeDetailOpen.value
         || aliasShow.value
         || taskPanelShow.value
+        || profilePanelShow.value
         || newActorEditor.value
         || unknownCreate.value.show
         || governanceOpen.value
@@ -1656,6 +2008,10 @@ registerHeader('library', {
         }
         if (taskPanelShow.value) {
             taskPanelShow.value = false;
+            return true;
+        }
+        if (profilePanelShow.value) {
+            profilePanelShow.value = false;
             return true;
         }
         if (newActorEditor.value) {

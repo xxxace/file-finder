@@ -35,6 +35,10 @@ export interface RatePolicy {
     maxConsecutiveBlocks: number;
     /** 单次 HTTP 请求超时（ms） */
     requestTimeoutMs: number;
+    /** 每次出网请求前（含首请求与 step 边界）使用对数正态随机等待（ms） */
+    perRequestLognormalGapMs?: readonly [number, number];
+    /** 是否每次节拍等待都将 nextPaceAt 写入 scrape_jobs（JavDB 保持 false，仅长休落库） */
+    persistAllPaceWaits?: boolean;
 }
 
 /** 用户取消或暂停触发的中断（继承 CancelledError 以便复用既有控制流判定） */
@@ -104,10 +108,12 @@ export class LoginWallError extends Error {
 /** 页面结构异常或解析失败（直接记为 parse 失败，不再冷却重试；绝不写墓碑） */
 export class ParseError extends Error {
     readonly url: string;
-    constructor(message: string, url = '') {
+    readonly httpStatus?: number;
+    constructor(message: string, url = '', httpStatus?: number) {
         super(message);
         this.name = 'ParseError';
         this.url = url;
+        this.httpStatus = httpStatus;
     }
 }
 

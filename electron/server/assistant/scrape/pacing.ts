@@ -172,6 +172,11 @@ export class PaceState {
 
     private refreshBucket(now: number): void {
         const cap = Math.max(0, this.policy.bucketCapacity ?? 4);
+        if (cap <= 0) {
+            this.bucketTokens = 0;
+            this.bucketUpdatedAt = now;
+            return;
+        }
         const refillMs = Math.max(1, this.policy.bucketRefillMs ?? 15_000);
         if (!this.bucketUpdatedAt) {
             this.bucketUpdatedAt = now;
@@ -243,6 +248,14 @@ export class PaceState {
                 this.nextPaceAt = 0;
                 this.paceKind = null;
             }
+        } else if (this.policy.perRequestLognormalGapMs) {
+            const [lo, hi] = this.policy.perRequestLognormalGapMs;
+            const delay = humanPauseMs(lo, hi, this.rand);
+            const target = now + delay;
+            if (target > now) {
+                this.nextPaceAt = target;
+                this.paceKind = 'pace';
+            }
         } else {
             let delay: number | null = null;
             let kindLabel: 'pace' | 'long-break' | null = null;
@@ -280,17 +293,22 @@ export class PaceState {
             }
         }
 
-        if (this.bucketTokens >= 1) {
+        const bucketCap = Math.max(0, this.policy.bucketCapacity ?? 4);
+        if (bucketCap <= 0) {
             this.nextBucketAt = 0;
-        } else if (this.nextBucketAt > 0 && this.nextBucketAt <= now) {
-            this.nextBucketAt = 0;
-        }
+        } else {
+            if (this.bucketTokens >= 1) {
+                this.nextBucketAt = 0;
+            } else if (this.nextBucketAt > 0 && this.nextBucketAt <= now) {
+                this.nextBucketAt = 0;
+            }
 
-        if (this.bucketTokens < 1 && this.nextBucketAt === 0) {
-            const refillMs = Math.max(1, this.policy.bucketRefillMs ?? 15_000);
-            const deficitMs = Math.ceil((1 - this.bucketTokens) * refillMs);
-            const jitter = uniformMs(0, Math.round(deficitMs * 0.3), this.rand);
-            this.nextBucketAt = now + deficitMs + jitter;
+            if (this.bucketTokens < 1 && this.nextBucketAt === 0) {
+                const refillMs = Math.max(1, this.policy.bucketRefillMs ?? 15_000);
+                const deficitMs = Math.ceil((1 - this.bucketTokens) * refillMs);
+                const jitter = uniformMs(0, Math.round(deficitMs * 0.3), this.rand);
+                this.nextBucketAt = now + deficitMs + jitter;
+            }
         }
 
         return {
@@ -299,11 +317,14 @@ export class PaceState {
         };
     }
 
-    /** 请求真正发出前扣掉 1 个令牌，并清空本次等待挂起状态。 */
+    /** 请求真正发出前扣掉 1 个令牌（关闭令牌桶时跳过），并清空本次等待挂起状态。 */
     completeRequestWait(now: number): void {
-        this.refreshBucket(now);
-        this.bucketTokens = Math.max(0, this.bucketTokens - 1);
-        this.bucketUpdatedAt = now;
+        const bucketCap = Math.max(0, this.policy.bucketCapacity ?? 4);
+        if (bucketCap > 0) {
+            this.refreshBucket(now);
+            this.bucketTokens = Math.max(0, this.bucketTokens - 1);
+            this.bucketUpdatedAt = now;
+        }
         this.nextPaceAt = 0;
         this.nextBucketAt = 0;
         this.paceKind = null;

@@ -123,6 +123,18 @@ function applyPragmasAndSchema(conn: DatabaseSync): void {
         CREATE INDEX IF NOT EXISTS idx_actor_site_refs_actor_id
             ON actor_site_refs (actor_id);
 
+        CREATE TABLE IF NOT EXISTS actor_profile_overrides (
+            actor_id TEXT NOT NULL,
+            provider_id TEXT NOT NULL DEFAULT 'minnano',
+            manual_url TEXT,
+            selected_minnano_id TEXT,
+            search_word TEXT,
+            note TEXT,
+            deprecated INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (actor_id, provider_id)
+        );
+
         CREATE TABLE IF NOT EXISTS work_actors (
             work_key TEXT NOT NULL,
             actor_id TEXT NOT NULL,
@@ -267,6 +279,9 @@ function applyPragmasAndSchema(conn: DatabaseSync): void {
      */
     if (!cols.some((c) => c.name === 'wall_hidden')) {
         conn.exec('ALTER TABLE actors ADD COLUMN wall_hidden INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!cols.some((c) => c.name === 'manual_fields_json')) {
+        conn.exec('ALTER TABLE actors ADD COLUMN manual_fields_json TEXT');
     }
 
     /**

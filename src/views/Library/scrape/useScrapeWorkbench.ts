@@ -369,7 +369,7 @@ export function useScrapeWorkbench(options: {
     async function loadHistory() {
         historyLoading.value = true;
         try {
-            const res = await fetchScrapeJobs(undefined, 50);
+            const res = await fetchScrapeJobs(undefined, 50, 'metadata-http');
             historyJobs.value = res?.jobs ?? [];
         } catch {
             // 保持已有列表

@@ -25,7 +25,7 @@ import {
     setActorWallHidden,
     listAvatarCandidates, useAvatarCandidate,
     clearWorkMeta,
-    MANUAL_WORK_FIELDS, updateWorkMeta, upsertActorProfile,
+    MANUAL_ACTOR_FIELDS, MANUAL_WORK_FIELDS, updateWorkMeta, upsertActorProfile,
 } from '../repos/libraryRepo';
 import type { ActorGender, ManualWorkField, WorkLocationRecord, WorkMetaPatch } from '../repos/libraryRepo';
 import { getLibraryFacets, queryLibraryActors, queryLibraryWorks } from '../repos/libraryQuery';
@@ -507,6 +507,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             canonicalName?: string;
             gender?: string;
             bio?: Record<string, unknown>;
+            unlock?: unknown[];
             aliases?: unknown[];
             avatarUrl?: string;
         };
@@ -542,11 +543,17 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             return;
         }
 
+        const allowedActorFields = new Set<string>(MANUAL_ACTOR_FIELDS);
+        const unlock = Array.isArray(body.unlock)
+            ? body.unlock.filter((u): u is string => typeof u === 'string' && allowedActorFields.has(u))
+            : [];
+
         const out = await upsertActorProfile({
             actorId: body.actorId || null,
             canonicalName: name,
             gender,
             bio,
+            unlock,
             aliases,
             avatarUrl,
         });

@@ -17,6 +17,9 @@ export interface ApiErrorBody {
     code: number;
     error: string;
     kind?: string;
+    jobId?: string;
+    detail?: unknown;
+    [key: string]: unknown;
 }
 
 export type ApiResponse<T = unknown> = ApiSuccess<T> | ApiErrorBody;
@@ -222,8 +225,21 @@ export interface ActorWorkRow {
     locations: WorkLocationRow[];
 }
 
+export interface ActorProfileOverride {
+    actorId: string;
+    providerId: string;
+    manualUrl: string | null;
+    selectedMinnanoId: string | null;
+    searchWord: string | null;
+    note: string | null;
+    deprecated: boolean;
+    updatedAt: number;
+}
+
 export interface ActorDetailRow extends ActorSummaryRow {
     bioJson: string | null;
+    manualFields?: string[];
+    override?: ActorProfileOverride | null;
     aliases: Array<{ aliasNorm: string; aliasRaw: string; source: string; createdAt: number | null }>;
     siteRefs: Array<{ siteId: string; externalKey: string }>;
     works: ActorWorkRow[];
@@ -470,7 +486,8 @@ export type AssistantJobKind =
     | 'avatar-fill'
     | 'frame'
     | 'metadata'
-    | 'metadata-http';
+    | 'metadata-http'
+    | 'actor-profile-http';
 
 export type AssistantJobStatus = 'running' | 'paused' | 'done' | 'cancelled' | 'error';
 
@@ -480,7 +497,7 @@ export type ScrapeJobItemStatus = 'queued' | 'running' | 'ok' | 'no-id' | 'no-ma
 
 export type ScrapeFailureReason = 'ok' | 'not_found' | 'ambiguous' | 'blocked' | 'error' | 'parse' | 'quality';
 
-export type ScrapeBlockedKind = 'login' | 'cf' | '403' | '429' | '5xx' | 'tls';
+export type ScrapeBlockedKind = 'login' | 'cf' | '403' | '429' | '5xx' | 'tls' | '4xx';
 
 export type ScrapeEventLevel = 'info' | 'warn' | 'error';
 
@@ -601,7 +618,7 @@ export interface StartMetadataHttpBody extends MetadataHttpOptions {
     targets?: MetadataHttpTarget[];
 }
 
-export interface ScrapeJobRecord {
+export interface ScrapeJobRecord<TOptions = MetadataHttpOptions> {
     jobId: string;
     kind: AssistantJobKind;
     status: ScrapeJobStatus;
@@ -620,25 +637,182 @@ export interface ScrapeJobRecord {
     consecutiveBlocks?: number;
     /** 连续短期网络异常组数（断点续跑恢复退避计数用） */
     consecutiveTransient?: number;
-    options: MetadataHttpOptions | null;
+    options: TOptions | null;
     message: string | null;
     startedAt: number;
     updatedAt: number;
     endedAt: number | null;
 }
 
-export interface ScrapeJobItemRow {
+export interface ScrapeJobItemRow<TTarget = MetadataHttpTarget, TRow = MetadataHttpRow> {
     jobId: string;
     seq: number;
     workKey: string;
     writeRel: string;
-    target: MetadataHttpTarget;
+    target: TTarget;
     status: ScrapeJobItemStatus;
     reason: ScrapeFailureReason | null;
     hitSite: string | null;
     blockedKind: ScrapeBlockedKind | null;
     errorDetail: string | null;
     attempts: number;
-    row: MetadataHttpRow | null;
+    row: TRow | null;
     updatedAt: number;
+}
+
+// ── minnano 演员资料抓取与人工裁定契约 ───────────────────────────────────────
+
+export interface ActorProfileCandidate {
+    id: string;
+    name: string;
+    kana: string;
+    romaji: string;
+    url: string;
+    note?: string;
+}
+
+export type ActorProfileMatchSubtype =
+    | 'equal'
+    | 'contains'
+    | 'override_id'
+    | 'refresh'
+    | 'zero_candidates'
+    | 'no_name_match'
+    | 'multiple_equal'
+    | 'multiple_contains'
+    | 'short_query'
+    | 'truncated'
+    | 'empty_query'
+    | 'ref_conflict';
+
+export interface ActorProfileTarget {
+    actorId: string;
+    writeRel: string;
+    canonicalName: string;
+    searchWord?: string;
+}
+
+export interface ActorProfileRow {
+    writeRel: string;
+    actorId: string;
+    canonicalName: string;
+    query: string;
+    searchWord: string;
+    workKey: string;
+    status: ScrapeJobItemStatus;
+    hitSite: string | null;
+    route: 'minnano-http';
+    minnanoId: string | null;
+    minnanoName: string | null;
+    filledCount: number;
+    matchedBy?: 'equal' | 'contains' | 'override_id' | 'refresh' | null;
+    matchSubtype?: ActorProfileMatchSubtype | string | null;
+    candidates?: ActorProfileCandidate[];
+    equalNames?: string[];
+    containsNames?: string[];
+    aliasConflicts?: string[];
+    dupIds?: string[];
+    blockedSite?: string;
+    blockedUrl?: string;
+    message?: string;
+    persistedAt: number | null;
+    reason: ScrapeFailureReason;
+    blockedKind?: ScrapeBlockedKind | null;
+    durations: { searchMs: number; detailMs: number | null; totalMs: number };
+    hitCache: boolean;
+    errorDetail?: string;
+}
+
+export interface ActorProfileOptions {
+    actorIds?: string[];
+    retryFailed?: boolean;
+    /** retryFailed 时只重跑该类墓碑；缺省为全部 not_found/ambiguous */
+    retrySubtype?: 'not_found' | 'ambiguous';
+    refresh?: boolean;
+    missingFields?: string[];
+    limit?: number;
+    resumeJobId?: string;
+    searchWord?: string;
+    searchWords?: Record<string, string>;
+}
+
+export interface ActorProfileJobSnapshot {
+    id: string;
+    kind: AssistantJobKind;
+    status: AssistantJobStatus;
+    progress: {
+        total: number;
+        processed: number;
+        hits: number;
+        misses: number;
+        blocked: number;
+        current: string;
+    };
+    rows: ActorProfileRow[];
+    events?: ScrapeEvent[];
+    inflight: string[];
+    message: string;
+    startedAt: number;
+    endedAt: number | null;
+    cooldownUntil?: number | null;
+    nextPaceAt?: number | null;
+    paceKind?: ScrapePaceKind | null;
+    consecutiveBlocks?: number;
+}
+
+export interface ActorProfileScanCounts {
+    pending: number;
+    done: number;
+    tombstone: number;
+    refConflict: number;
+    deprecated: number;
+    hidden: number;
+    male: number;
+    noWork: number;
+}
+
+export type ActorProfileBucket = keyof ActorProfileScanCounts;
+
+export interface ActorProfileScanCandidate {
+    actorId: string;
+    canonicalName: string;
+    aliases: string[];
+    workCount: number;
+    onWall: boolean;
+    minnanoId: string | null;
+    bucket: ActorProfileBucket;
+    override: ActorProfileOverride | null;
+    /** tombstone 桶对应原因（供 retrySubtype 分组重试过滤） */
+    tombstoneReason?: 'not_found' | 'ambiguous' | null;
+    missingFields?: string[];
+}
+
+export interface ActorProfileScanResponse {
+    candidates: ActorProfileScanCandidate[];
+    counts: ActorProfileScanCounts;
+}
+
+export interface ActorProfilePendingItem {
+    actorId: string;
+    canonicalName: string;
+    reason: 'not_found' | 'ambiguous' | 'ref_conflict' | 'override';
+    subtype: string | null;
+    searchWord: string | null;
+    candidates: ActorProfileCandidate[];
+    override: ActorProfileOverride | null;
+}
+
+export interface ActorProfilePendingResponse {
+    items: ActorProfilePendingItem[];
+}
+
+export interface ActorProfileOverrideRequest {
+    actorId: string;
+    providerId?: string;
+    selectedMinnanoId?: string | null;
+    manualUrl?: string | null;
+    searchWord?: string | null;
+    note?: string | null;
+    deprecated?: boolean;
+    clear?: boolean;
 }

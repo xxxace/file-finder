@@ -22,7 +22,14 @@
             <div class="group-lbl">基础资料</div>
             <div class="grid">
                 <div v-for="f in TEXT_FIELDS" :key="f.key" class="field">
-                    <span class="lbl">{{ f.label }}</span>
+                    <div class="field-head">
+                        <span class="lbl">{{ f.label }}</span>
+                        <button v-if="isLocked(f.key)" type="button" class="lock" :class="{ off: unlocked.has(f.key) }"
+                            v-tip="unlocked.has(f.key) ? '保存后解除锁定，下次补资料会重新抓' : '你改过，补资料时不会被覆盖（点一下解除）'"
+                            @click="toggleLock(f.key)">
+                            <n-icon :component="unlocked.has(f.key) ? LockOpenOutline : LockClosedOutline" :size="11" />
+                        </button>
+                    </div>
                     <n-input v-model:value="bioDraft[f.key]" size="small" :placeholder="f.hint" />
                 </div>
             </div>
@@ -30,13 +37,27 @@
             <div class="group-lbl">尺寸</div>
             <div class="grid">
                 <div v-for="f in SIZE_FIELDS" :key="f.key" class="field">
-                    <span class="lbl">{{ f.label }}</span>
+                    <div class="field-head">
+                        <span class="lbl">{{ f.label }}</span>
+                        <button v-if="isLocked(f.key)" type="button" class="lock" :class="{ off: unlocked.has(f.key) }"
+                            v-tip="unlocked.has(f.key) ? '保存后解除锁定，下次补资料会重新抓' : '你改过，补资料时不会被覆盖（点一下解除）'"
+                            @click="toggleLock(f.key)">
+                            <n-icon :component="unlocked.has(f.key) ? LockOpenOutline : LockClosedOutline" :size="11" />
+                        </button>
+                    </div>
                     <n-input v-model:value="bioDraft[f.key]" size="small" :placeholder="f.hint" />
                 </div>
             </div>
 
             <div class="field">
-                <span class="lbl">标签</span>
+                <div class="field-head">
+                    <span class="lbl">标签</span>
+                    <button v-if="isLocked('tags')" type="button" class="lock" :class="{ off: unlocked.has('tags') }"
+                        v-tip="unlocked.has('tags') ? '保存后解除锁定，下次补资料会重新抓' : '你改过，补资料时不会被覆盖（点一下解除）'"
+                        @click="toggleLock('tags')">
+                        <n-icon :component="unlocked.has('tags') ? LockOpenOutline : LockClosedOutline" :size="11" />
+                    </button>
+                </div>
                 <n-input v-model:value="tagsDraft" size="small" placeholder="多个用逗号分隔，如：巨乳, 人妻" />
             </div>
 
@@ -69,8 +90,8 @@
 <script setup lang="ts">
 import { splitTags } from '@/utils/tags';
 import { computed, ref, watch } from 'vue';
-import { NButton, NInput, NModal } from 'naive-ui';
-import { FemaleOutline, MaleOutline } from '@vicons/ionicons5';
+import { NButton, NIcon, NInput, NModal } from 'naive-ui';
+import { FemaleOutline, LockClosedOutline, LockOpenOutline, MaleOutline } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
 import FfSegment, { type FfSegmentOption } from '@/components/FfSegment/index.vue';
 import { normalizeActorName } from '@/utils/actorName';
@@ -117,6 +138,16 @@ const initialAliasesKey = ref('');
 /** 仅新建：头像网址 */
 const avatarUrlDraft = ref('');
 const saving = ref(false);
+const unlocked = ref(new Set<string>());
+
+const isLocked = (key: string) => (props.actor?.manualFields ?? []).includes(key);
+
+function toggleLock(key: string) {
+    const next = new Set(unlocked.value);
+    if (next.has(key)) next.delete(key);
+    else next.add(key);
+    unlocked.value = next;
+}
 
 const genderOptions: FfSegmentOption[] = [
     { label: '女', value: 'female', icon: FemaleOutline, iconColor: 'var(--ff-gender-female)' },
@@ -144,6 +175,7 @@ watch(() => props.show, (v) => {
     initialAliasesKey.value = initAliases.join('\u0001');
     aliasesDraft.value = initAliases.join(', ');
     avatarUrlDraft.value = '';
+    unlocked.value = new Set();
 });
 
 function parseBio(raw: string | null | undefined): Record<string, unknown> {
@@ -190,17 +222,20 @@ const dirty = computed(() => {
     return nameDraft.value.trim() !== (props.actor.canonicalName ?? '').trim()
         || gender.value !== props.actor.gender
         || aliasesDirty.value
-        || Object.keys(bioPatch.value).length > 0;
+        || Object.keys(bioPatch.value).length > 0
+        || unlocked.value.size > 0;
 });
 
 const hintText = computed(() => {
     if (!props.actor) return '创建后会出现在演员墙上，性别随时可改';
     const changed = Object.keys(bioPatch.value).length;
+    const free = unlocked.value.size;
     const renamed = nameDraft.value.trim() !== (props.actor.canonicalName ?? '').trim();
     const parts: string[] = [];
     if (renamed) parts.push('主名会改（旧名自动留成别名）');
     if (aliasesDirty.value) parts.push('别名会改');
     if (changed) parts.push(`资料 ${changed} 项`);
+    if (free) parts.push(`解锁 ${free} 项`);
     if (gender.value !== props.actor.gender) parts.push('性别会改');
     return parts.length ? parts.join(' · ') : '还没有改动';
 });
@@ -216,6 +251,7 @@ async function save() {
             canonicalName: name,
             gender: gender.value,
             bio: bioPatch.value,
+            ...(props.actor && unlocked.value.size ? { unlock: [...unlocked.value] } : {}),
             aliases: !props.actor || aliasesDirty.value ? splitTags(aliasesDraft.value) : undefined,
             // 头像网址走同一个入参通道：没有 actorId 也能在创建那一刻就写上
             avatarUrl: avatarUrl || undefined,
@@ -268,6 +304,34 @@ function onShow(v: boolean) {
     flex-direction: column;
     gap: 4px;
     min-width: 0;
+}
+
+.field-head {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.lock {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--ff-text-2);
+    cursor: pointer;
+    transition: color 140ms var(--ff-ease-move), background-color 140ms var(--ff-ease-move);
+
+    &:hover {
+        color: var(--ff-text-1);
+        background: var(--ff-ctl-hover);
+    }
+
+    &.off { opacity: 0.45; }
 }
 
 .lbl {

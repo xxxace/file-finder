@@ -52,6 +52,12 @@
                     <n-icon :component="CreateOutline" :size="14" />
                     <span>编辑资料</span>
                 </button>
+                <button type="button" class="nav-btn"
+                    :class="{ 'is-paused': profileJobStatus === 'paused' }"
+                    @click="emit('fill-profile', actor.actorId)">
+                    <n-icon :component="SparklesOutline" :size="14" />
+                    <span>{{ profileButtonLabel }}</span>
+                </button>
                 <button type="button" class="nav-btn" :disabled="filling" @click="openAvatarModal">
                     <n-icon :component="ImageOutline" :size="14" />
                     <span>{{ filling ? '正在匹配头像…' : '更换头像' }}</span>
@@ -120,6 +126,9 @@
                                 v-tip="'恢复后她重新进入自动补头像队列'"
                                 @click="unskipAutoFill">已跳过自动补 · 点击恢复</span>
                             <span v-else-if="!actor.avatarThumb" class="pill pill-muted">暂无头像</span>
+                            <span v-if="actor.override?.deprecated" class="pill pill-muted pill-click" role="button" tabindex="0"
+                                v-tip="'恢复后她重新进入自动补资料队列'"
+                                @click="toggleProfileDeprecated(false)">已不再自动补资料 · 点击恢复</span>
                         </div>
 
                         <!-- 读音行：站点给的「かな / Romaji」，同一个人的另外两种写法 -->
@@ -180,12 +189,21 @@
                             </div>
                         </div>
 
-                        <div v-if="actor.siteRefs.length" class="meta-group">
+                        <div v-if="actor.siteRefs.length || actor.override?.manualUrl || actor.override?.selectedMinnanoId || actor.override?.searchWord" class="meta-group">
                             <span class="meta-label">站点锚点</span>
                             <div class="chips">
                                 <span v-for="r in actor.siteRefs" :key="`${r.siteId}${r.externalKey}`"
                                     class="chip mono">
                                     {{ r.siteId }} · {{ r.externalKey }}
+                                </span>
+                                <span v-if="actor.override?.selectedMinnanoId" class="chip mono">
+                                    指定ID · {{ actor.override.selectedMinnanoId }}
+                                </span>
+                                <span v-if="actor.override?.manualUrl" class="chip mono">
+                                    指定链接 · {{ actor.override.manualUrl }}
+                                </span>
+                                <span v-if="actor.override?.searchWord" class="chip">
+                                    搜索词 · {{ actor.override.searchWord }}
                                 </span>
                             </div>
                         </div>
@@ -537,6 +555,7 @@ import { useSharpLoader } from '@/components/WorkPreview/useSharpLoader';
 import { useZoomScale } from '@/components/WorkPreview/useZoomScale';
 import { actorFaceUrl } from './actorFace';
 import ActorEditModal from './ActorEditModal.vue';
+import { saveActorProfileOverride } from '@/api/assistant';
 import {
     clearWorkMetaApi, fetchActor, fetchAvatarCandidates, fetchWorkDetail, removeActorAliasApi,
     splitActorAliasApi, setActorAvatarApi, setActorAvatarSkipApi, setActorWallHiddenApi,
@@ -547,9 +566,17 @@ import {
 const props = defineProps<{
     actorId: string;
     filling?: boolean;
+    profileFilling?: boolean;
+    profileJobStatus?: '' | 'running' | 'paused' | 'done' | 'error' | 'cancelled';
     refreshTick?: number;
     headerOwner?: boolean;
 }>();
+
+const profileButtonLabel = computed(() => {
+    if (props.profileJobStatus === 'paused') return '补资料已暂停';
+    if (props.profileFilling || props.profileJobStatus === 'running') return '补资料中…';
+    return '补资料';
+});
 
 const emit = defineEmits<{
     back: [];
@@ -560,6 +587,8 @@ const emit = defineEmits<{
     'actor-name': [string];
     loading: [boolean];
     'fill-avatar': [string];
+    'fill-profile': [string];
+    'override-changed': [];
     'removed-from-wall': [];
     'open-actor': [string];
     'view-in-library': [string];
@@ -825,6 +854,9 @@ const moreOptions = computed<DropdownOption[]>(() => {
             key: 'merge',
             icon: menuIcon(GitMergeOutline),
         },
+        actor.value?.override?.deprecated
+            ? { label: '恢复自动补资料', key: 'profile-undeprecate', icon: menuIcon(SparklesOutline) }
+            : { label: '不再自动补资料', key: 'profile-deprecate', icon: menuIcon(SparklesOutline) },
     ];
     // 已在墙外：只给「恢复」—— 再摆两条"移出"是死路，点多少次都不会有变化
     if (actor.value && actor.value.onWall === false) {
@@ -884,10 +916,24 @@ function onMoreSelect(key: string) {
         editing.value = !editing.value;
     }
     else if (key === 'merge') emit('merge', actor.value);
+    else if (key === 'profile-deprecate') void toggleProfileDeprecated(true);
+    else if (key === 'profile-undeprecate') void toggleProfileDeprecated(false);
     else if (key === 'restore') void restoreFromWall();
     else if (key === 'hide-male' || key === 'hide-female') {
         hideGender.value = key === 'hide-male' ? 'male' : 'female';
         hideConfirmShow.value = true;
+    }
+}
+
+async function toggleProfileDeprecated(deprecated: boolean) {
+    if (!actor.value) return;
+    try {
+        await saveActorProfileOverride({ actorId: actor.value.actorId, deprecated });
+        notify('success', '演员资料', deprecated ? '已标记不再自动补资料' : '已恢复自动补资料');
+        await reload();
+        emit('override-changed');
+    } catch (e) {
+        notify('error', '演员资料', String(e));
     }
 }
 
@@ -1713,6 +1759,8 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     }
 
     &:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    &.is-paused { color: var(--ff-status-warn); }
 
     &:focus-visible {
         outline: 2px solid var(--ff-highlight);

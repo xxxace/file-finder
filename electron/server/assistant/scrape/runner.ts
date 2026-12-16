@@ -2,7 +2,6 @@ import { session, type Session } from 'electron';
 import type {
     MetadataHttpRow,
     MetadataHttpTarget,
-    ScrapeBlockedKind,
     ScrapeEvent,
     ScrapeFailureReason,
 } from '../../../../shared/contracts';
@@ -33,7 +32,6 @@ import {
     bumpProgress,
     finishJob,
     pauseJob,
-    pushJobEvent,
     pushRow,
     type Job,
 } from '../stores/jobs';
@@ -50,6 +48,12 @@ import { isFullWork, mergeDrafts, toMergedWorkInput, type MergedWorkDraft } from
 import { normalizeCachedMetadata } from './normalize';
 import { DEFAULT_JAVDB_RATE_POLICY, PaceState } from './pacing';
 import {
+    createScrapeController,
+    EVENT_FLUSH_INTERVAL_MS,
+    EventBatcher,
+    isUserInterrupt,
+} from './scrapeControl';
+import {
     CloudflareChallengeError,
     HttpBlockedError,
     LoginWallError,
@@ -64,76 +68,7 @@ import {
     type WorkGroup,
 } from './types';
 
-const EVENT_BATCH_SIZE = 50;
-const EVENT_FLUSH_INTERVAL_MS = 1_000;
-
-export class EventBatcher {
-    private readonly job: Job<MetadataHttpRow>;
-    private readonly appendFn: (events: AppendScrapeEventInput[]) => Promise<number>;
-    private readonly flushIntervalMs: number;
-    private pending: AppendScrapeEventInput[] = [];
-    private timer: ReturnType<typeof setTimeout> | null = null;
-    private flushChain: Promise<void> = Promise.resolve();
-
-    constructor(
-        job: Job<MetadataHttpRow>,
-        appendFn: (events: AppendScrapeEventInput[]) => Promise<number> = appendScrapeEventsBatch,
-        flushIntervalMs = EVENT_FLUSH_INTERVAL_MS,
-    ) {
-        this.job = job;
-        this.appendFn = appendFn;
-        this.flushIntervalMs = flushIntervalMs;
-    }
-
-    push(ev: Omit<ScrapeEvent, 'ts'> & { ts?: number }): void {
-        const full: ScrapeEvent = {
-            ts: ev.ts ?? Date.now(),
-            level: ev.level,
-            scope: ev.scope,
-            action: ev.action,
-            ...(ev.workKey !== undefined ? { workKey: ev.workKey } : {}),
-            ...(ev.data !== undefined ? { data: ev.data } : {}),
-        };
-        pushJobEvent(this.job, full);
-        this.pending.push({ ...full, jobId: this.job.id });
-
-        if (this.pending.length >= EVENT_BATCH_SIZE) {
-            void this.flush();
-        } else if (!this.timer) {
-            this.timer = setTimeout(() => {
-                this.timer = null;
-                void this.flush();
-            }, this.flushIntervalMs);
-            if (typeof (this.timer as { unref?: () => void }).unref === 'function') {
-                (this.timer as { unref: () => void }).unref();
-            }
-        }
-    }
-
-    flush(): Promise<void> {
-        if (this.timer) {
-            clearTimeout(this.timer);
-            this.timer = null;
-        }
-        if (!this.pending.length) {
-            return this.flushChain;
-        }
-        const batch = this.pending.splice(0, this.pending.length);
-        this.flushChain = this.flushChain
-            .then(async () => {
-                await this.appendFn(batch);
-            })
-            .catch(() => {
-                // 事件落盘失败不能拖垮主抓取队列
-            });
-        return this.flushChain;
-    }
-}
-
-export function isUserInterrupt(err: unknown, job: Pick<Job, 'cancelled' | 'status'>): boolean {
-    if (err instanceof CancelledError || err instanceof UserCancelledError) return true;
-    return job.cancelled || job.status === 'paused';
-}
+export { EventBatcher, isUserInterrupt };
 
 export function classifyFinalFailure(err: unknown): ClassifiedFailure {
     if (err instanceof LoginWallError) {
@@ -303,56 +238,19 @@ export async function runScrapeQueue(options: RunScrapeQueueOptions): Promise<vo
     const loginTracker = getLoginWallTracker(job.id);
     loginTracker.reset();
     const preparedProviders = new Set<string>();
-    const eventBatcher = new EventBatcher(
+    const eventBatcher = new EventBatcher<MetadataHttpRow>(
         job,
         deps.appendScrapeEventsBatch ?? appendScrapeEventsBatch,
         deps.eventFlushIntervalMs ?? EVENT_FLUSH_INTERVAL_MS,
     );
 
-    const syncJobCounters = async (extra: UpdateScrapeJobPatch = {}) => {
-        const visibleNextPaceAt =
-            paceState.paceKind === 'long-break' && paceState.nextPaceAt > 0 ? paceState.nextPaceAt : null;
-        job.cooldownUntil = paceState.cooldownUntil || null;
-        job.nextPaceAt = visibleNextPaceAt;
-        job.consecutiveBlocks = paceState.consecutiveBlocks;
-        try {
-            await updateJobFn(job.id, {
-                processed: job.progress.processed,
-                hits: job.progress.hits,
-                misses: job.progress.misses,
-                blocked: job.progress.blocked,
-                cooldownUntil: paceState.cooldownUntil || null,
-                nextPaceAt: visibleNextPaceAt,
-                netIdx: paceState.netIdx,
-                consecutiveBlocks: paceState.consecutiveBlocks,
-                consecutiveTransient: paceState.consecutiveTransient,
-                ...extra,
-            });
-        } catch {
-            // DB 审计更新失败不阻断队列
-        }
-    };
-
-    const waitUntil = async (targetAt: number): Promise<void> => {
-        for (;;) {
-            await job.gate.wait();
-            if (job.cancelled) throw new CancelledError();
-            const rem = targetAt - nowFn();
-            if (rem <= 0) return;
-            await sleepFn(rem, job.controller.signal);
-        }
-    };
-
-    const waitCooldown = async (): Promise<void> => {
-        if (paceState.cooldownUntil <= 0) return;
-        const target = paceState.cooldownUntil;
-        job.cooldownUntil = target;
-        job.paceKind = 'cooldown';
-        await waitUntil(target);
-        paceState.cooldownUntil = 0;
-        job.cooldownUntil = null;
-        if (job.paceKind === 'cooldown') job.paceKind = null;
-    };
+    const { syncJobCounters, waitCooldown, waitNextRequest } = createScrapeController({
+        job,
+        paceState,
+        nowFn,
+        sleepFn,
+        updateJobFn,
+    });
 
     const markGroupQueued = async (group: WorkGroup): Promise<void> => {
         await updateItemsFn(
@@ -362,24 +260,6 @@ export async function runScrapeQueue(options: RunScrapeQueueOptions): Promise<vo
                 status: 'queued',
             })),
         ).catch(() => undefined);
-    };
-
-    const waitNextRequest = async (
-        kind: 'work' | 'step',
-        stepRange: readonly [number, number] | null = null,
-    ): Promise<void> => {
-        const plan = paceState.prepareNextRequest(kind, stepRange, nowFn());
-        if (plan.targetAt > nowFn()) {
-            job.paceKind = plan.paceKind ?? 'pace';
-            job.nextPaceAt = plan.targetAt;
-            if (plan.paceKind === 'long-break') await syncJobCounters();
-            await waitUntil(plan.targetAt);
-        }
-        paceState.completeRequestWait(nowFn());
-        if (job.paceKind === 'long-break' || job.paceKind === 'pace') {
-            job.paceKind = null;
-            job.nextPaceAt = null;
-        }
     };
 
     const emit = (ev: Omit<ScrapeEvent, 'ts'> & { ts?: number }) => {
@@ -989,23 +869,29 @@ export async function runScrapeQueue(options: RunScrapeQueueOptions): Promise<vo
         job.paceKind = null;
         finishJob(job, finalStatus, msg);
         await syncJobCounters({ status: finalStatus, message: msg, endedAt: job.endedAt ?? nowFn() });
-        emit({
-            level: 'info',
-            scope: 'job',
-            action: finalStatus === 'cancelled' ? 'job_cancelled' : 'job_done',
-            data: { ...job.progress },
-        });
+        if (finalStatus !== 'cancelled' || !job.cancelEventEmitted) {
+            if (finalStatus === 'cancelled') job.cancelEventEmitted = true;
+            emit({
+                level: 'info',
+                scope: 'job',
+                action: finalStatus === 'cancelled' ? 'job_cancelled' : 'job_done',
+                data: { ...job.progress },
+            });
+        }
     } catch (err) {
         if (job.cancelled || err instanceof CancelledError || err instanceof UserCancelledError) {
             const msg = buildSummaryMessage(job);
             finishJob(job, 'cancelled', msg);
             await syncJobCounters({ status: 'cancelled', message: msg, endedAt: job.endedAt ?? nowFn() });
-            emit({
-                level: 'info',
-                scope: 'job',
-                action: 'job_cancelled',
-                data: { ...job.progress },
-            });
+            if (!job.cancelEventEmitted) {
+                job.cancelEventEmitted = true;
+                emit({
+                    level: 'info',
+                    scope: 'job',
+                    action: 'job_cancelled',
+                    data: { ...job.progress },
+                });
+            }
         } else {
             const msg = err instanceof Error ? err.message : String(err);
             finishJob(job, 'error', msg);

@@ -97,6 +97,8 @@ export interface Job<Row = unknown> {
     endedAt: number | null;
     /** 软取消标记。worker 每处理一条都检查它 */
     cancelled: boolean;
+    /** 防止 removeJob 与 worker 退出路径重复写入 job_cancelled 事件 */
+    cancelEventEmitted?: boolean;
     /** 暂停时刻（用于恢复时把暂停时长从 startedAt 排掉，避免 ETA 被暂停拉高） */
     pausedAt?: number;
     /** 给 enqueue / runExtract 用的取消信号 */
