@@ -14,14 +14,20 @@
         <!-- 有资料 -->
         <template v-else-if="work">
             <header class="mp-head">
-                <!-- 编辑资料：静息不可见，hover / focus 才现（与演员区的 ＋ 同一条规矩） -->
-                <button type="button" class="panel-act head-act" v-tip="'编辑资料'" aria-label="编辑作品资料"
-                    @click="emit('edit-meta')">
-                    <n-icon :component="CreateOutline" :size="13" />
-                </button>
+                <!-- 复制 + 编辑：静息不可见，hover / focus 才现（与演员区的 ＋ 同一条规矩） -->
+                <div class="mp-head-acts">
+                    <CopyButton v-if="work.title" class="mp-copy" :text="work.title" label="复制标题" />
+                    <button type="button" class="panel-act" v-tip="'编辑资料'" aria-label="编辑作品资料"
+                        @click="emit('edit-meta')">
+                        <n-icon :component="CreateOutline" :size="13" />
+                    </button>
+                </div>
                 <h2 class="mp-title" :title="work.title || work.workKey">{{ work.title || work.workKey }}</h2>
                 <div class="mp-sub">
-                    <span class="mono code-text">{{ work.workKey }}</span>
+                    <span class="code-wrap">
+                        <span class="mono code-text">{{ work.workKey }}</span>
+                        <CopyButton v-if="work.workKey" class="mp-copy" :text="work.workKey" label="复制番号" />
+                    </span>
                     <template v-if="work.releaseDate">
                         <span class="dot">·</span>
                         <button v-if="releaseYear" type="button" class="meta-link"
@@ -145,6 +151,7 @@ import { AddOutline, CreateOutline, FemaleOutline, LocateOutline, MaleOutline } 
 import useNotify from '@/hooks/useNotify';
 import { thumbUrl } from '@/utils/thumb';
 import { durationLabel } from './durationLabel';
+import CopyButton from '@/components/CopyButton.vue';
 import type { WorkDetailRow, WorkLocationRow } from '@/api/library';
 
 const props = defineProps<{
@@ -215,7 +222,7 @@ async function openLocation(loc: WorkLocationRow) {
 .sk-short { width: 64%; }
 
 .mp-head {
-    position: relative;   /* 标题右上角那枚铅笔是绝对定位，不参与标题的排版 */
+    position: relative;   /* 标题右上角动作组是绝对定位，不参与标题的排版 */
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -223,7 +230,7 @@ async function openLocation(loc: WorkLocationRow) {
 
 .mp-title {
     margin: 0;
-    padding-right: 22px;   /* 给右上角那枚铅笔留位，长标题不会压到它下面 */
+    padding-right: 42px;   /* 给右上角「复制标题 + 铅笔」两枚 18px 按钮留位 */
     font-size: 18px;
     font-weight: 600;
     line-height: 1.4;
@@ -241,7 +248,19 @@ async function openLocation(loc: WorkLocationRow) {
     font-variant-numeric: tabular-nums;
 }
 
+.code-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    max-width: 100%;
+}
+
 .code-text {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     color: var(--ff-text-1);
     font-weight: 500;
 }
@@ -346,12 +365,16 @@ async function openLocation(loc: WorkLocationRow) {
 }
 
 .mp:hover .panel-act { opacity: 1; }
+.mp:hover .mp-copy { opacity: 1; }
 
-/* 标题那枚绝对定位在右上角：不占标题的排版位，标题再长也不会把它挤走 */
-.head-act {
+/* 标题右上角动作组：不占标题的排版位，标题再长也不会把按钮挤走 */
+.mp-head-acts {
     position: absolute;
     top: -1px;
     right: 0;
+    display: flex;
+    align-items: center;
+    gap: 2px;
 }
 
 .mp-block {

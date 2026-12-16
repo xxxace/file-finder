@@ -126,7 +126,10 @@
 
                     <div class="wgc-info">
                         <div class="wgc-code-row">
-                            <span class="wgc-code-text mono" :title="w.workKey">{{ w.workKey }}</span>
+                            <span class="wgc-code-wrap">
+                                <span class="wgc-code-text mono" :title="w.workKey">{{ w.workKey }}</span>
+                                <CopyButton v-if="w.workKey" class="wgc-copy" :text="w.workKey" label="复制番号" />
+                            </span>
                             <span
                                 v-if="!lightweight && !isWorkOnline(w)"
                                 class="wgc-off-pill"
@@ -134,7 +137,10 @@
                             >离线</span>
                         </div>
 
-                        <h3 v-if="w.title" class="wgc-title" :title="w.title">{{ w.title }}</h3>
+                        <div v-if="w.title" class="wgc-title-row">
+                            <h3 class="wgc-title" :title="w.title">{{ w.title }}</h3>
+                            <CopyButton class="wgc-copy" :text="w.title" label="复制标题" />
+                        </div>
 
                         <div v-if="!lightweight && visibleActors(w).length" class="wgc-actors">
                             <button
@@ -233,6 +239,7 @@ import { ipcRenderer } from 'electron';
 import type { ActorGender, WorkDetailRow, WorkLocationRow } from '../../../shared/contracts';
 import { fetchWorkDetail } from '@/api/library';
 import EmptyState from '@/components/EmptyState.vue';
+import CopyButton from '@/components/CopyButton.vue';
 import VirtualGrid from '@/components/VirtualGrid.vue';
 import WorkDetailOverlay from './WorkDetailOverlay.vue';
 import WorkEditModals from './WorkEditModals.vue';
@@ -704,6 +711,11 @@ defineExpose({
             color: var(--ff-highlight);
         }
     }
+
+    &:hover .wgc-copy,
+    &[data-cursor] .wgc-copy {
+        opacity: 1;
+    }
 }
 
 .wgc-scroll.is-key-repeat .wgc-card,
@@ -853,7 +865,16 @@ defineExpose({
     min-width: 0;
 }
 
+.wgc-code-wrap {
+    flex: 0 1 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+}
+
 .wgc-code-text {
+    flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -875,9 +896,19 @@ defineExpose({
     line-height: 1.1;
 }
 
-.wgc-title {
+.wgc-title-row {
     margin: 4px 0 0;
     flex: 0 1 auto;
+    display: flex;
+    align-items: flex-start;
+    gap: 2px;
+    min-width: 0;
+}
+
+.wgc-title {
+    margin: 0;
+    flex: 1 1 auto;
+    min-width: 0;
     font-size: var(--ff-fs-meta);
     font-weight: 400;
     line-height: 1.4;

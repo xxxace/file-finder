@@ -1106,7 +1106,22 @@
     gap: 8px;
 }
 
+.scrape-insp-title {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+}
+
+.scrape-insp-head:hover .insp-copy {
+    opacity: 1;
+}
+
 .insp-key {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: var(--ff-fs-body);
     font-weight: 600;
     color: var(--ff-text-1);

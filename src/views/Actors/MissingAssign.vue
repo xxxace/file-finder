@@ -60,9 +60,15 @@
                         <img v-if="current.coverThumb" :src="thumbUrl(current.coverThumb)" alt="" />
                     </span>
                     <span class="mq-panel-title">
-                        <span class="mq-code mono">{{ current.workKey }}</span>
-                        <span class="mq-panel-sub" :title="current.title || current.workKey">
-                            {{ current.title || current.workKey }}
+                        <span class="mq-code-row">
+                            <span class="mq-code mono">{{ current.workKey }}</span>
+                            <CopyButton v-if="current.workKey" class="mq-copy" :text="current.workKey" label="复制番号" />
+                        </span>
+                        <span class="mq-title-row">
+                            <span class="mq-panel-sub" :title="current.title || current.workKey">
+                                {{ current.title || current.workKey }}
+                            </span>
+                            <CopyButton v-if="current.title" class="mq-copy" :text="current.title" label="复制标题" />
                         </span>
                     </span>
                 </template>
@@ -114,6 +120,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { NSelect } from 'naive-ui';
+import CopyButton from '@/components/CopyButton.vue';
 import useNotify from '@/hooks/useNotify';
 import { thumbUrl } from '@/utils/thumb';
 import {
@@ -457,10 +464,29 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     gap: 1px;
 }
 
+.mq-code-row {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+}
+
 .mq-code {
     font-size: var(--ff-fs-eyebrow);
     color: var(--ff-text-1);
     font-weight: 500;
+}
+
+.mq-title-row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+}
+
+.mq-panel-head:hover .mq-copy {
+    opacity: 1;
 }
 
 .mq-name {
@@ -555,6 +581,8 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 }
 
 .mq-panel-sub {
+    flex: 0 1 auto;
+    min-width: 0;
     font-size: var(--ff-fs-meta);
     font-weight: 400;
     color: var(--ff-text-2);

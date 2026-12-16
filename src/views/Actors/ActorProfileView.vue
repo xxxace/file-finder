@@ -335,13 +335,19 @@
 
                                 <div class="work-info">
                                     <div class="work-code-row">
-                                        <span class="code-text mono">{{ w.workKey }}</span>
+                                        <span class="work-code-wrap">
+                                            <span class="code-text mono">{{ w.workKey }}</span>
+                                            <CopyButton v-if="w.workKey" class="work-copy" :text="w.workKey" label="复制番号" />
+                                        </span>
                                         <!-- 提示同样用盘别名（有录的话）：serial 是一串没人认得的数字 -->
                                         <span v-if="!lightweight && !hasOnlineLoc(w)" class="off-pill"
                                             :title="primaryLoc(w) ? `#${primaryLoc(w)!.label || primaryLoc(w)!.serial}/${primaryLoc(w)!.relPath}` : '所在磁盘当前未连接'">离线</span>
                                     </div>
 
-                                    <h3 v-if="w.title" class="work-title" :title="w.title">{{ w.title }}</h3>
+                                    <div v-if="w.title" class="work-title-row">
+                                        <h3 class="work-title" :title="w.title">{{ w.title }}</h3>
+                                        <CopyButton class="work-copy" :text="w.title" label="复制标题" />
+                                    </div>
                                     <span v-else-if="lightweight" class="sk-static sk-wtitle" aria-hidden="true" />
 
                                     <div v-if="lightweight" class="work-acts-sk" aria-hidden="true">
@@ -539,6 +545,7 @@ import { SHELL_HEADER_SLOTS } from '@/views/Shell/useShellHeader';
 import useNotify from '@/hooks/useNotify';
 import { useVirtualGridCursor } from '@/hooks/useVirtualGridCursor';
 import VirtualGrid from '@/components/VirtualGrid.vue';
+import CopyButton from '@/components/CopyButton.vue';
 import type { VirtualGridExpose, VirtualRangePayload } from '@/utils/virtualGrid';
 import { previewUrl, thumbUrl } from '@/utils/thumb';
 import { clearThumbPrefetch, handleThumbError, handleThumbLoad, mountThumbImg, prefetchPayloadThumbs } from '@/utils/thumbPipeline';
@@ -2395,6 +2402,11 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
             color: var(--ff-highlight);
         }
     }
+
+    &:hover .work-copy,
+    &[data-cursor] .work-copy {
+        opacity: 1;
+    }
 }
 
 .profile-body.is-key-repeat .work-card {
@@ -2538,9 +2550,19 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     align-items: center;
     justify-content: space-between;
     gap: var(--ff-sp-2);
+    min-width: 0;
+}
+
+.work-code-wrap {
+    flex: 0 1 auto;
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
 }
 
 .code-text {
+    flex: 0 1 auto;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -2562,8 +2584,19 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     line-height: 1.1;
 }
 
-.work-title {
+.work-title-row {
     margin: 4px 0 0;
+    flex: 0 1 auto;
+    display: flex;
+    align-items: flex-start;
+    gap: 2px;
+    min-width: 0;
+}
+
+.work-title {
+    margin: 0;
+    flex: 1 1 auto;
+    min-width: 0;
     font-size: var(--ff-fs-meta);
     font-weight: 400;
     line-height: 1.4;
