@@ -12,9 +12,9 @@
 | 档 | 篇数 |
 |---|---|
 | 在用 | 27 |
-| 历史 | 93 |
+| 历史 | 96 |
 | 已失效 | 13 |
-| **合计** | **133** |
+| **合计** | **136** |
 
 ## 在用（27）
 
@@ -48,7 +48,7 @@
 | [UX-DESIGN-INPUT-2026-09-24.md](UX-DESIGN-INPUT-2026-09-24.md) | 交互设计输入（2026-09-24） |
 | [VERDICT-2026-10-03.md](VERDICT-2026-10-03.md) | 终版：值得做的 / 该删的 · 2026-10-03（三神技核查后） |
 
-## 历史（93）
+## 历史（96）
 
 | 文件 | 一句话 |
 |---|---|
@@ -56,6 +56,7 @@
 | [ANALYSIS-BACKUP-ZIP-COMPRESSION-2026-11-15.md](ANALYSIS-BACKUP-ZIP-COMPRESSION-2026-11-15.md) | 备份包（导出 zip）还能不能更小？—— 实测结论 2026-11-15 |
 | [ANALYSIS-cover-blur-2026-10-02.md](ANALYSIS-cover-blur-2026-10-02.md) | 分析 · 「封面很模糊，但扫不出来」 |
 | [ANALYSIS-folder-size-2026-10-02.md](ANALYSIS-folder-size-2026-10-02.md) | 分析 · 文件夹条目为什么不显示大小（以及要修的话怎么修） |
+| [ARCHIVE-SCRAPE-HTTP-FIRST-HISTORY.md](ARCHIVE-SCRAPE-HTTP-FIRST-HISTORY.md) | ARCHIVE · 抓取支线 HTTP-First 历史与误判台账（只做追溯，不参与实现） |
 | [AUDIT-2026-09-24.md](AUDIT-2026-09-24.md) | file-finder 全面审计（2026-09-24） |
 | [AUDIT-BACKEND-2026-12-06.md](AUDIT-BACKEND-2026-12-06.md) | 后端体检报告（`electron/`） |
 | [AUDIT-BACKUP-RESTORE-2026-10-05.md](AUDIT-BACKUP-RESTORE-2026-10-05.md) | 备份 / 还原 商业级验收审计（2026-10-05） |
@@ -130,6 +131,7 @@
 | [PLAN-PREVIEW-PERF-2026-12-02.md](PLAN-PREVIEW-PERF-2026-12-02.md) | 作品预览（含资料卡）快速切换 · 卡顿/闪屏/风扇 优化方案 |
 | [PLAN-REFINE-UI-2026-11-07.md](PLAN-REFINE-UI-2026-11-07.md) | 界面改造 v2 · 实施计划（B 档 · 完全无彩） |
 | [PLAN-RULE-BUILDER-P3.1-2026-10-05.md](PLAN-RULE-BUILDER-P3.1-2026-10-05.md) | 可视化规则编写器 · P3.1 实施计划 |
+| [PLAN-SCRAPE-HTTP-FIRST.md](PLAN-SCRAPE-HTTP-FIRST.md) | 抓取支线重构总纲：DB-First · 可扩展 HTTP 引擎（v2.0） |
 | [PLAN-SITE-ACTION-V2-2026-11-27.md](PLAN-SITE-ACTION-V2-2026-11-27.md) | 站内动作 v2 · 整改优化方案（2026-11-27） |
 | [PLAN-UI-BILIBILI-2026-10-21.md](PLAN-UI-BILIBILI-2026-10-21.md) | B 站化 UI · 实施计划（2026-10-21） |
 | [PRD-manager-assistant-2026-09-25.md](PRD-manager-assistant-2026-09-25.md) | PRD · 管理助手（JAV 封面 / 演员头像抓取） |
@@ -140,6 +142,7 @@
 | [REVIEW-MINNANO-SCRAPER-2026-11-30.md](REVIEW-MINNANO-SCRAPER-2026-11-30.md) | 采集中间层评审：minnano 演员资料脚本（2026-11-30） |
 | [REVIEW-PREVIEW-UIUX-2026-12-02.md](REVIEW-PREVIEW-UIUX-2026-12-02.md) | 作品预览（详情 + 放大）× 资料卡 · 设计与体验评审 |
 | [RISK-FLAT-PERF-2026-11-10.md](RISK-FLAT-PERF-2026-11-10.md) | 平铺（任意层级）性能与隐患体检 —— 2026-11-10 |
+| [SPEC-SCRAPE-HTTP-JAVDB.md](SPEC-SCRAPE-HTTP-JAVDB.md) | SPEC · 抓取支线：DB-First 可扩展 HTTP 引擎与 JavDB 实现（v2.0） |
 | [spike-S1-result.md](spike-S1-result.md) | Spike S1 结果（实测 · 2026-09-25 真机） |
 | [SPIKE-S1-runbook-2026-09-25.md](SPIKE-S1-runbook-2026-09-25.md) | Spike S1 运行手册（新会话 · 真机） |
 | [STUDY-MOTION-2026-11-08.md](STUDY-MOTION-2026-11-08.md) | 动效学习与提取 · 2026-11-08 |
