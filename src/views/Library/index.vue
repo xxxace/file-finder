@@ -42,7 +42,12 @@
         </Teleport>
 
         <Teleport v-if="isHeaderOwner && !activeId" :to="SHELL_HEADER_SLOTS.center">
+            <div v-if="tab === 'scrape'" class="scrape-head-bar" :title="scrapeWb.headerTitle.value">
+                <n-icon class="scrape-head-icon" :size="14" :component="FilmOutline" />
+                <span>{{ scrapeWb.headerTitle.value }}</span>
+            </div>
             <ActiveFilterBar
+                v-else
                 :chips="chips"
                 :total="tab === 'works' ? worksTotal : shownActorsCount"
                 :title-prefix="tab === 'works' ? '片库 · 作品' : '片库 · 演员'"
@@ -52,7 +57,32 @@
         </Teleport>
 
         <Teleport v-if="isHeaderOwner && !activeId" :to="SHELL_HEADER_SLOTS.actions">
-            <div class="head-acts">
+            <div v-if="tab === 'scrape'" class="head-acts">
+                <button
+                    type="button"
+                    class="icon-menu-btn"
+                    :class="{ 'is-on': !scrapeWb.railCollapsed.value }"
+                    v-tip="scrapeWb.railCollapsed.value ? '展开任务与历史轨' : '收起任务与历史轨'"
+                    aria-label="切换任务与历史轨"
+                    @click="scrapeWb.railCollapsed.value = !scrapeWb.railCollapsed.value"
+                >
+                    <n-icon :component="MenuOutline" :size="16" />
+                </button>
+
+                <button
+                    v-if="showJobState"
+                    type="button"
+                    class="job-pill"
+                    v-tip="'点击查看补头像任务详情'"
+                    @click="onJobPillClick"
+                >
+                    <span v-if="jobRunning" class="job-dot" />
+                    <span class="job-text">{{ jobText }}</span>
+                </button>
+
+            </div>
+
+            <div v-else class="head-acts">
                 <button
                     type="button"
                     class="icon-menu-btn"
@@ -77,6 +107,18 @@
                         <n-icon :component="SwapVerticalOutline" :size="15" />
                     </button>
                 </n-dropdown>
+
+                <button
+                    v-if="scrapeWb.crossTabPill.value"
+                    type="button"
+                    class="scrape-pill"
+                    :class="{ 'is-active': scrapeWb.crossTabPill.value.dot === 'active' }"
+                    v-tip="'点击切到抓取工作台'"
+                    @click="onScrapePillClick"
+                >
+                    <span class="scrape-pill-dot" :class="`is-${scrapeWb.crossTabPill.value.dot}`" />
+                    <span class="job-text">{{ scrapeWb.crossTabPill.value.text }}</span>
+                </button>
 
                 <button
                     v-if="showJobState"
@@ -125,7 +167,7 @@
 
         <div v-show="!activeId" class="lib-shell">
             <LibraryFilterSidebar
-                v-if="facetsReady"
+                v-if="facetsReady && tab !== 'scrape'"
                 ref="sidebarRef"
                 :filter="filter"
                 :facets="facets"
@@ -136,6 +178,15 @@
             />
 
             <main class="lib-main">
+                <ScrapeWorkbench
+                    v-if="tab === 'scrape'"
+                    :workbench="scrapeWb"
+                    @open-work="openScrapeWorkDetail"
+                    @open-actor="openActorById"
+                    @view-works="viewScrapedWorks"
+                    @go-files="goFilesForScan"
+                />
+
                 <div v-show="tab === 'works'" class="lib-works-pane">
                     <div v-if="filter.missingActorsOnly" class="lib-missing-bar">
                         <span>当前仅显示未关联演员的待分配作品（{{ worksTotal }} 部）</span>
@@ -389,6 +440,14 @@
                 <div class="gov-body">
                     <div class="gov-head-bar">
                         <FfSegment v-model="govTab" :options="govTabOptions" />
+                        <button
+                            v-if="govTab === 'unknown' && notInLibrary.length > 0"
+                            type="button"
+                            class="gov-batch-btn"
+                            @click="jumpToScrapeNotInLibrary"
+                        >
+                            批量去抓取 ({{ notInLibrary.length }})
+                        </button>
                     </div>
                     <div v-if="govTab === 'missing'" class="gov-pane">
                         <EmptyState
@@ -454,6 +513,39 @@
             :from-path="unknownCreate.fromPath"
             @saved="onUnknownMetaSaved"
         />
+
+        <!-- 抓取工作台页内作品详情浮层（不打断盯盘上下文） -->
+        <WorkDetailOverlay
+            :show="scrapeDetailOpen"
+            :src="scrapeDetailSrc"
+            :name="scrapeDetailKey"
+            :index="0"
+            :total="1"
+            :zoom="scrapeZoomScale"
+            :work="scrapeDetailWork"
+            :loading="scrapeDetailLoading"
+            :keys-paused="scrapeDetailKeysPaused"
+            :show-locate="false"
+            @close="closeScrapeDetail"
+            @zoom="stepScrapeZoom"
+            @open-actor="openActorFromScrapeDetail"
+            @click-tag="(v) => jumpFromScrapeDetailFilter({ tags: { values: [v], mode: 'all' } })"
+            @click-studio="(v) => jumpFromScrapeDetailFilter({ studios: [v] })"
+            @click-series="(v) => jumpFromScrapeDetailFilter({ series: [v] })"
+            @click-year="(v) => jumpFromScrapeDetailFilter({ years: [v] })"
+            @click-director="(v) => jumpFromScrapeDetailFilter({ directors: [v] })"
+            @locate-in-files="locateScrapeWorkInFiles"
+            @refresh-work="scrapeDetailKey && loadScrapeDetailByKey(scrapeDetailKey)"
+            @edit-actors="openScrapeActorEditor"
+            @edit-meta="scrapeMetaEditor = true"
+        />
+        <WorkEditModals
+            :actor-editor="scrapeActorEditor"
+            :meta-editor="scrapeMetaEditor"
+            :work="scrapeDetailWork"
+            @update:meta-editor="scrapeMetaEditor = $event"
+            @saved="reloadScrapeDetail"
+        />
     </div>
 </template>
 
@@ -473,6 +565,7 @@ import {
     FilmOutline,
     FunnelOutline,
     MaleOutline,
+    MenuOutline,
     PeopleOutline,
     SparklesOutline,
     SwapVerticalOutline,
@@ -480,12 +573,18 @@ import {
 } from '@vicons/ionicons5';
 import { SortNameAsc24 } from '@/components/icons/sort';
 import EmptyState from '@/components/EmptyState.vue';
-import FfSegment from '@/components/FfSegment/index.vue';
+import FfSegment, { type FfSegmentOption } from '@/components/FfSegment/index.vue';
 import VirtualGrid from '@/components/VirtualGrid.vue';
+import WorkDetailOverlay from '@/components/WorkPreview/WorkDetailOverlay.vue';
+import WorkEditModals from '@/components/WorkPreview/WorkEditModals.vue';
 import WorkGridCanvas from '@/components/WorkPreview/WorkGridCanvas.vue';
 import WorkMetaEditModal from '@/components/WorkPreview/WorkMetaEditModal.vue';
+import { locateInFiles } from '@/components/WorkPreview/locationTarget';
+import { useWorkDetailSession } from '@/components/WorkPreview/useWorkDetailSession';
+import { useZoomScale } from '@/components/WorkPreview/useZoomScale';
 import useNotify from '@/hooks/useNotify';
-import { thumbUrl } from '@/utils/thumb';
+import { apiUrl } from '@/utils/request';
+import { previewUrl, thumbUrl } from '@/utils/thumb';
 import { clearThumbPrefetch, handleThumbError, handleThumbLoad, mountThumbImg, prefetchPayloadThumbs } from '@/utils/thumbPipeline';
 import type { VirtualGridExpose, VirtualRangePayload } from '@/utils/virtualGrid';
 import { menuIcon } from '@/utils/dropdown';
@@ -504,8 +603,10 @@ import {
     controlAvatarFillJob,
     fetchAvatarFillJob,
     fetchMissingActorWorks,
+    fetchWorkDetail,
     fetchWorksNotInLibrary,
     fillActorAvatars,
+    queryLibraryWorks,
     setActorAvatarSkipApi,
     setActorWallHiddenApi,
     type ActorDetailRow,
@@ -516,10 +617,13 @@ import {
     type LibraryTab,
     type MissingActorWorkRow,
     type NotInLibraryRow,
+    type WorkLocationRow,
 } from '@/api/library';
 import ActiveFilterBar from './ActiveFilterBar.vue';
 import LibraryFilterSidebar from './LibraryFilterSidebar.vue';
 import { serializeLibraryFilter } from './filterState';
+import ScrapeWorkbench from './scrape/ScrapeWorkbench.vue';
+import { useScrapeWorkbench } from './scrape/useScrapeWorkbench';
 import { useLibraryState } from './useLibraryState';
 
 const notify = useNotify();
@@ -583,20 +687,26 @@ watch(queryInput, (val) => {
     setQuery(val);
 });
 
-const tabOptions = computed(() => [
+const tabOptions = computed<FfSegmentOption[]>(() => [
     { label: '作品', value: 'works' },
     { label: '演员', value: 'actors' },
+    { label: '抓取', value: 'scrape', dot: scrapeWb.crossTabPill.value?.dot },
 ]);
 
 const tabModel = computed<string>({
     get: () => tab.value,
     set: (next) => {
-        const targetTab: LibraryTab = next === 'actors' ? 'actors' : 'works';
+        const targetTab: LibraryTab = next === 'actors' ? 'actors' : next === 'scrape' ? 'scrape' : 'works';
         if (targetTab === tab.value) return;
         state.clearQueryTimer();
         clearThumbPrefetch('library-actors');
-        pushHistoryEntry(targetTab);
+        pushHistoryEntry(targetTab, filter.value, '', targetTab === 'scrape' ? scrapeWb.activeJobId.value : undefined);
         tab.value = targetTab;
+        if (targetTab === 'scrape') {
+            scrapeWb.markScrapeTabViewed();
+            void nextTick(() => globalHistory.markShown('library'));
+            return;
+        }
         void refreshCurrentTab().then(() => globalHistory.markShown('library'));
     },
 });
@@ -637,16 +747,22 @@ function currentScrollY(): number {
 }
 
 function currentSnapshot(): LibraryHistoryPayload {
-    return snapshotPayload(currentScrollY(), lastCursorKey, activeId.value);
+    return snapshotPayload(currentScrollY(), lastCursorKey, activeId.value, scrapeWb.activeJobId.value);
 }
 
-function pushHistoryEntry(nextTab = tab.value, nextFilter = filter.value, nextActorId = activeId.value) {
+function pushHistoryEntry(
+    nextTab = tab.value,
+    nextFilter = filter.value,
+    nextActorId = activeId.value,
+    nextScrapeJobId = nextTab === 'scrape' ? scrapeWb.activeJobId.value : undefined,
+) {
     globalHistory.pushInPage('library', {
         kind: 'library',
         payload: {
             tab: nextTab,
             filterJson: serializeLibraryFilter(nextFilter),
             actorId: nextActorId || undefined,
+            ...(nextTab === 'scrape' ? { scrapeJobId: nextScrapeJobId ?? '' } : {}),
             scrollY: 0,
             cursorKey: '',
         },
@@ -1213,6 +1329,131 @@ function onWallMenu(key: string) {
  */
 let restoreSeq = 0;
 
+// ── 抓取工作台状态与页内作品详情 ──────────────────────────────────────────
+const scrapeWb = useScrapeWorkbench({
+    isTabActive: () => pageActive.value && !activeId.value && tab.value === 'scrape',
+    onLibraryMutated: () => {
+        state.invalidateAllCaches();
+        void loadFacets();
+        void reloadGovernance();
+        if (tab.value !== 'scrape') {
+            void refreshCurrentTab({ force: true });
+        }
+    },
+    onNotify: (type, title, message) => notify(type, title, message),
+    onJobSelected: (jobId) => {
+        if (tab.value === 'scrape' && pageActive.value && !activeId.value) {
+            pushHistoryEntry('scrape', filter.value, '', jobId);
+            void nextTick(() => globalHistory.markShown('library'));
+        }
+    },
+});
+
+const scrapeDetailOpen = ref(false);
+const scrapeDetailKey = ref('');
+const scrapeDetailSrc = ref('');
+const { zoomScale: scrapeZoomScale, resetZoom: resetScrapeZoom, stepZoom: stepScrapeZoom } = useZoomScale();
+const {
+    work: scrapeDetailWork,
+    loading: scrapeDetailLoading,
+    actorEditor: scrapeActorEditor,
+    metaEditor: scrapeMetaEditor,
+    keysPaused: scrapeDetailKeysPaused,
+    load: loadScrapeDetailByKey,
+    clear: clearScrapeDetail,
+    openActorEditor: openScrapeActorEditor,
+    reloadDetail: reloadScrapeDetail,
+} = useWorkDetailSession({
+    fetcher: fetchWorkDetail,
+    onUpdated: () => {
+        onWorkUpdated();
+        if (scrapeDetailKey.value) {
+            void scrapeWb.loadCompareData(scrapeDetailKey.value, scrapeWb.selectedRow.value?.hitSite);
+        }
+    },
+});
+
+let scrapeCoverSeq = 0;
+async function openScrapeWorkDetail(workKey: string, coverUrl: string | null) {
+    if (!workKey) return;
+    const my = ++scrapeCoverSeq;
+    scrapeDetailKey.value = workKey;
+    scrapeDetailSrc.value = coverUrl ? apiUrl(`/assistant/preview?url=${encodeURIComponent(coverUrl)}`) : '';
+    scrapeDetailOpen.value = true;
+    resetScrapeZoom();
+    void loadScrapeDetailByKey(workKey);
+
+    try {
+        const res = await queryLibraryWorks({ filter: { q: workKey }, limit: 10 });
+        if (my !== scrapeCoverSeq) return;
+        const hit = res.items.find((it) => it.workKey === workKey);
+        const localSrc = hit?.coverPreview
+            ? previewUrl(hit.coverPreview)
+            : hit?.coverThumb
+              ? thumbUrl(hit.coverThumb)
+              : '';
+        if (localSrc) scrapeDetailSrc.value = localSrc;
+    } catch {
+        // 保持回退图
+    }
+}
+
+function closeScrapeDetail() {
+    scrapeDetailOpen.value = false;
+    scrapeDetailKey.value = '';
+    scrapeDetailSrc.value = '';
+    clearScrapeDetail();
+}
+
+function openActorFromScrapeDetail(actorId: string) {
+    closeScrapeDetail();
+    openActorById(actorId);
+}
+
+function jumpFromScrapeDetailFilter(nextFilter: LibraryFilterState) {
+    closeScrapeDetail();
+    jumpToLibraryFilter(nextFilter);
+}
+
+function locateScrapeWorkInFiles(loc: WorkLocationRow) {
+    const workKey = scrapeDetailWork.value?.workKey || scrapeDetailKey.value;
+    if (!workKey) return;
+    locateInFiles(loc, {
+        beforeNavigate: closeScrapeDetail,
+        navigate: (target) => locateWorkInFiles({ workKey, path: target.path, focusKey: target.focusKey }),
+    });
+}
+
+function onScrapePillClick() {
+    const targetJobId = scrapeWb.jumpFromCrossTabPill();
+    pushHistoryEntry('scrape', filter.value, '', targetJobId);
+    tab.value = 'scrape';
+    scrapeWb.markScrapeTabViewed();
+    void scrapeWb.selectJob(targetJobId, { notifyHistory: false });
+    void nextTick(() => globalHistory.markShown('library'));
+}
+
+function jumpToScrapeNotInLibrary() {
+    governanceOpen.value = false;
+    scrapeWb.pickSource.value = 'not-in-library';
+    pushHistoryEntry('scrape', filter.value, '', '');
+    tab.value = 'scrape';
+    scrapeWb.markScrapeTabViewed();
+    void scrapeWb.selectJob('', { notifyHistory: false }).then(() => scrapeWb.scanCandidates());
+    void nextTick(() => globalHistory.markShown('library'));
+}
+
+function viewScrapedWorks() {
+    state.invalidateAllCaches();
+    sort.value = 'created_desc';
+    jumpToLibraryFilter({});
+}
+
+function goFilesForScan() {
+    globalHistory.freezeSnapshot('library', currentSnapshot());
+    void router.push('/');
+}
+
 async function restoreLibraryView(payload: LibraryHistoryPayload): Promise<boolean> {
     const my = ++restoreSeq;
     activeId.value = payload.actorId ?? '';
@@ -1220,6 +1461,11 @@ async function restoreLibraryView(payload: LibraryHistoryPayload): Promise<boole
     await nextTick();
     if (my !== restoreSeq) return false;
     if (activeId.value) return true;
+    if (payload.tab === 'scrape') {
+        scrapeWb.markScrapeTabViewed();
+        await scrapeWb.selectJob(payload.scrapeJobId ?? '', { notifyHistory: false });
+        return my === restoreSeq;
+    }
     if (payload.tab === 'works') {
         lastWorksScrollY = payload.scrollY;
         lastCursorKey = payload.cursorKey;
@@ -1266,6 +1512,7 @@ function ensureOwnTrackNode() {
             typeof legacy?.scrollY === 'number' ? legacy.scrollY : 0,
             typeof legacy?.cursorKey === 'string' ? legacy.cursorKey : '',
             activeId.value,
+            scrapeWb.activeJobId.value,
         ),
     });
 }
@@ -1293,6 +1540,7 @@ onMounted(async () => {
     pageActive.value = true;
     void loadFacets();
     void reloadGovernance();
+    scrapeWb.onWorkbenchActivated();
     if (await flushPendingRestore()) return;
     openFromQuery();
     ensureOwnTrackNode();
@@ -1310,6 +1558,7 @@ onActivated(async () => {
     pageActive.value = true;
     void loadFacets();
     void reloadGovernance();
+    scrapeWb.onWorkbenchActivated();
     if (await flushPendingRestore()) return;
     openFromQuery();
     ensureOwnTrackNode();
@@ -1348,6 +1597,7 @@ const hasBlockingOverlay = () =>
     Boolean(
         sidebarRef.value?.isOverlayOpen()
         || workGridRef.value?.isDetailOpen()
+        || scrapeDetailOpen.value
         || aliasShow.value
         || taskPanelShow.value
         || newActorEditor.value
@@ -1363,12 +1613,24 @@ registerHeader('library', {
             profileRefreshTick.value += 1;
             return;
         }
+        if (tab.value === 'scrape') {
+            scrapeWb.onWorkbenchRefresh();
+            return;
+        }
         state.invalidateAllCaches();
         void loadFacets();
         void reloadGovernance();
         void refreshCurrentTab({ force: true });
     },
-    refreshing: computed(() => (activeId.value ? actorLoading.value : tab.value === 'works' ? worksLoading.value : actorsLoading.value)),
+    refreshing: computed(() =>
+        activeId.value
+            ? actorLoading.value
+            : tab.value === 'scrape'
+              ? scrapeWb.scanning.value || scrapeWb.acting.value
+              : tab.value === 'works'
+                ? worksLoading.value
+                : actorsLoading.value,
+    ),
     onBackShortcut: () => {
         /**
          * 后退的消费顺序：**页内浮层 → 页内视图 → 历史**。
@@ -1382,6 +1644,10 @@ registerHeader('library', {
         }
         if (workGridRef.value?.isDetailOpen()) {
             workGridRef.value.closeDetail();
+            return true;
+        }
+        if (scrapeDetailOpen.value) {
+            closeScrapeDetail();
             return true;
         }
         if (aliasShow.value) {

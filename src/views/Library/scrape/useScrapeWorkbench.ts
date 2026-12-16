@@ -1,0 +1,890 @@
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import type {
+    MetadataHttpJobSnapshot,
+    MetadataHttpTarget,
+    MetadataScanTarget,
+    ScrapeArchiveRecord,
+    ScrapeEventRecord,
+    ScrapeJobItemRow,
+    ScrapeJobRecord,
+    WorkDetailRow,
+} from '../../../../shared/contracts';
+import {
+    cancelAssistantJob,
+    controlAssistantJob,
+    fetchAssistantJob,
+    fetchAssistantJobs,
+    fetchScrapeArchive,
+    fetchScrapeEvents,
+    fetchScrapeJobItems,
+    fetchScrapeJobs,
+    scanAssistantMetadata,
+    startAssistantJob,
+} from '@/api/assistant';
+import { fetchWorkDetail } from '@/api/library';
+import { useDisks } from '@/hooks/useDisks';
+import { ApiError } from '@/utils/request';
+import {
+    buildScrapeSummary,
+    classifyItemFilter,
+    computeCrossTabPill,
+    computePaceBanner,
+    mergeLiveJobItems,
+    parseManualWorkKeys,
+    resolveScopeLabel,
+    scanTargetKey,
+    shortJobId,
+    sortPickCandidates,
+    type ScrapeDisplayRow,
+    type ScrapeRowFilter,
+} from './scrapeModel';
+
+export type ScrapePickSource = 'cache' | 'not-in-library' | 'manual';
+
+export function useScrapeWorkbench(options: {
+    isTabActive: () => boolean;
+    onLibraryMutated: () => void;
+    onNotify: (type: 'info' | 'success' | 'warning' | 'error', title: string, message: string) => void;
+    onJobSelected?: (jobId: string) => void;
+}) {
+    const { disks, loading: disksLoading, reload: reloadDisks } = useDisks({ autoLoad: true });
+
+    const railCollapsed = ref(false);
+    const activeJobId = ref('');
+
+    // ── 历史任务与在线快照 ──────────────────────────────────────────────
+    const historyJobs = ref<ScrapeJobRecord[]>([]);
+    const historyLoading = ref(false);
+    const dismissedInterruptedIds = ref<Set<string>>(new Set());
+
+    const liveSnap = ref<MetadataHttpJobSnapshot | null>(null);
+    const unseenJob = ref<MetadataHttpJobSnapshot | null>(null);
+    const acting = ref(false);
+    const nowMs = ref(Date.now());
+
+    let pollTimer: number | undefined;
+    let clockTimer: number | undefined;
+    let lastObservedHits = 0;
+    let pollFails = 0;
+    let lastEventId = 0;
+
+    // ── 选材态（activeJobId === ''） ──────────────────────────────────────
+    const pickSource = ref<ScrapePickSource>('cache');
+    const selectedSerial = ref('__all__');
+    const scopeFilter = ref('');
+    const includePartial = ref(false);
+    const skipTombstones = ref(true);
+    const forceRescrape = ref(false);
+    const manualText = ref('');
+    const candidates = ref<MetadataScanTarget[]>([]);
+    const selectedKeys = ref<Set<string>>(new Set());
+    const forcedTombstones = ref<Set<string>>(new Set());
+    const scanning = ref(false);
+    const scanError = ref('');
+    const scannedOnce = ref(false);
+    let scanSeq = 0;
+    let manualTimer: ReturnType<typeof setTimeout> | null = null;
+
+    // ── 任务明细与右侧检查器（activeJobId !== ''） ────────────────────────
+    const jobItems = ref<ScrapeJobItemRow[]>([]);
+    const itemsLoading = ref(false);
+    const rowFilter = ref<ScrapeRowFilter>('all');
+    const rowQuery = ref('');
+
+    const inspectorOpen = ref(false);
+    const inspectorTab = ref<'compare' | 'events'>('compare');
+    const selectedWorkKey = ref('');
+    const selectedRow = ref<ScrapeDisplayRow | null>(null);
+    const archiveRecord = ref<ScrapeArchiveRecord | null>(null);
+    const libraryDetail = ref<WorkDetailRow | null>(null);
+    const compareLoading = ref(false);
+    let compareSeq = 0;
+
+    const events = ref<ScrapeEventRecord[]>([]);
+    const eventsTotal = ref(0);
+    const eventsScope = ref<'job' | 'work'>('job');
+    const eventsLevel = ref<'all' | 'warn_err'>('all');
+    const eventsLoading = ref(false);
+
+    // ── 派生状态 ──────────────────────────────────────────────────────────
+    const isLiveRunningOrPaused = computed(
+        () => liveSnap.value?.status === 'running' || liveSnap.value?.status === 'paused',
+    );
+
+    const interruptedJobs = computed(() =>
+        historyJobs.value.filter(
+            (j) =>
+                j.status === 'interrupted' &&
+                !dismissedInterruptedIds.value.has(j.jobId) &&
+                liveSnap.value?.id !== j.jobId,
+        ),
+    );
+
+    const activeHistoryRecord = computed<ScrapeJobRecord | null>(() => {
+        if (!activeJobId.value) return null;
+        return historyJobs.value.find((j) => j.jobId === activeJobId.value) ?? null;
+    });
+
+    const viewingIsLive = computed(
+        () => Boolean(activeJobId.value && liveSnap.value && liveSnap.value.id === activeJobId.value),
+    );
+
+    const viewingSnap = computed<MetadataHttpJobSnapshot | null>(() => {
+        if (!activeJobId.value) return null;
+        if (viewingIsLive.value && liveSnap.value) return liveSnap.value;
+        const rec = activeHistoryRecord.value;
+        if (!rec) return null;
+        return {
+            id: rec.jobId,
+            kind: rec.kind,
+            status: rec.status === 'interrupted' ? 'paused' : rec.status,
+            progress: {
+                total: rec.total,
+                processed: rec.processed,
+                hits: rec.hits,
+                misses: rec.misses,
+                blocked: rec.blocked,
+                current: '',
+            },
+            rows: [],
+            inflight: [],
+            message: rec.message ?? '',
+            startedAt: rec.startedAt,
+            endedAt: rec.endedAt,
+            cooldownUntil: rec.cooldownUntil,
+            nextPaceAt: rec.nextPaceAt,
+        };
+    });
+
+    const displayRows = computed<ScrapeDisplayRow[]>(() => {
+        if (!activeJobId.value) return [];
+        const snap = viewingIsLive.value ? liveSnap.value : null;
+        return mergeLiveJobItems(jobItems.value, snap);
+    });
+
+    const summary = computed(() =>
+        buildScrapeSummary(
+            displayRows.value,
+            viewingSnap.value?.progress.total ?? activeHistoryRecord.value?.total ?? displayRows.value.length,
+        ),
+    );
+
+    const filteredRows = computed<ScrapeDisplayRow[]>(() => {
+        const q = rowQuery.value.trim().toLowerCase();
+        return displayRows.value.filter((r) => {
+            if (rowFilter.value !== 'all') {
+                if (classifyItemFilter(r.status) !== rowFilter.value) return false;
+            }
+            if (q) {
+                const hay = `${r.workKey} ${r.title ?? ''} ${r.target.workRel ?? ''} ${r.writeRel}`.toLowerCase();
+                if (!hay.includes(q)) return false;
+            }
+            return true;
+        });
+    });
+
+    const paceBanner = computed(() => {
+        if (activeHistoryRecord.value?.status === 'interrupted' && !viewingIsLive.value) {
+            return {
+                kind: 'paused' as const,
+                text: `任务因应用退出中断（已完成 ${activeHistoryRecord.value.processed}/${activeHistoryRecord.value.total}）· 点击「断点继续」恢复剩余队列`,
+                remainingMs: 0,
+                tone: 'warn' as const,
+            };
+        }
+        return computePaceBanner(viewingSnap.value, nowMs.value);
+    });
+
+    const crossTabPill = computed(() =>
+        computeCrossTabPill({
+            liveSnap: liveSnap.value,
+            interruptedJobs: interruptedJobs.value,
+            unseenJob: unseenJob.value,
+            nowMs: nowMs.value,
+        }),
+    );
+
+    const headerTitle = computed(() => {
+        if (!activeJobId.value) return '片库 › 抓取 › 新建批次';
+        const rec = activeHistoryRecord.value;
+        const snap = viewingSnap.value;
+        const scope = resolveScopeLabel(rec?.serial ?? null, rec?.scope ?? null, disks.value);
+        if (paceBanner.value && snap?.status === 'running') {
+            return `片库 › 抓取 › #${shortJobId(activeJobId.value)} · ${scope} · ${paceBanner.value.text.split(' · ')[0]}`;
+        }
+        const statusText =
+            rec?.status === 'interrupted'
+                ? '已中断'
+                : snap?.status === 'running'
+                  ? `运行中 ${snap.progress.processed}/${snap.progress.total}`
+                  : snap?.status === 'paused'
+                    ? '已暂停'
+                    : snap?.status === 'cancelled'
+                      ? '已终止'
+                      : snap?.status === 'error'
+                        ? '异常结束'
+                        : '已完成';
+        return `片库 › 抓取 › #${shortJobId(activeJobId.value)} · ${scope} · ${statusText}`;
+    });
+
+    const pickStats = computed(() => {
+        let notInLib = 0;
+        let noMeta = 0;
+        let partial = 0;
+        let tombstoneSkipped = 0;
+        let selected = 0;
+        for (const c of candidates.value) {
+            const k = scanTargetKey(c);
+            const isChecked = selectedKeys.value.has(k);
+            if (isChecked) selected += 1;
+            if (c.isTombstone && !isChecked) {
+                tombstoneSkipped += 1;
+            }
+            if (!c.inLibrary) notInLib += 1;
+            else if (!c.hasMetadata) noMeta += 1;
+            else if (c.isPartial) partial += 1;
+        }
+        return {
+            total: candidates.value.length,
+            selected,
+            notInLib,
+            noMeta,
+            partial,
+            tombstoneSkipped,
+        };
+    });
+
+    const filteredEvents = computed(() =>
+        events.value.filter((ev) => {
+            if (eventsScope.value === 'work' && selectedWorkKey.value && ev.workKey !== selectedWorkKey.value) {
+                return false;
+            }
+            if (eventsLevel.value === 'warn_err' && ev.level === 'info') {
+                return false;
+            }
+            return true;
+        }),
+    );
+
+    // ── 250ms 节拍倒计时器与轮询控制 ─────────────────────────────────────
+    function stopClock() {
+        if (clockTimer !== undefined) {
+            window.clearInterval(clockTimer);
+            clockTimer = undefined;
+        }
+    }
+
+    function syncClock() {
+        const running = liveSnap.value?.status === 'running';
+        if (running && clockTimer === undefined) {
+            nowMs.value = Date.now();
+            clockTimer = window.setInterval(() => {
+                nowMs.value = Date.now();
+            }, 250);
+        } else if (!running) {
+            stopClock();
+        }
+    }
+
+    function stopPoll() {
+        if (pollTimer !== undefined) {
+            window.clearTimeout(pollTimer);
+            pollTimer = undefined;
+        }
+    }
+
+    async function pollLiveJob(jobId: string) {
+        stopPoll();
+        try {
+            const res = await fetchAssistantJob<MetadataHttpJobSnapshot>(jobId);
+            pollFails = 0;
+            const snap = res?.job ?? null;
+            if (!snap) return;
+
+            liveSnap.value = snap;
+            nowMs.value = Date.now();
+            syncClock();
+
+            if (snap.progress.hits > lastObservedHits) {
+                lastObservedHits = snap.progress.hits;
+                options.onLibraryMutated();
+            }
+
+            if (activeJobId.value === jobId && inspectorOpen.value && inspectorTab.value === 'events') {
+                void fetchIncrementalEvents(jobId);
+            }
+
+            if (snap.status === 'running' || snap.status === 'paused') {
+                pollTimer = window.setTimeout(() => {
+                    void pollLiveJob(jobId);
+                }, 800);
+                return;
+            }
+
+            // 任务收尾
+            stopClock();
+            if (!options.isTabActive()) {
+                unseenJob.value = snap;
+            }
+            await loadHistory();
+            if (activeJobId.value === jobId) {
+                await Promise.all([loadJobItems(jobId), fetchIncrementalEvents(jobId)]);
+            }
+            options.onLibraryMutated();
+        } catch {
+            if (pollFails >= 5) {
+                stopClock();
+                return;
+            }
+            pollFails += 1;
+            pollTimer = window.setTimeout(() => {
+                void pollLiveJob(jobId);
+            }, 1000);
+        }
+    }
+
+    function trackLiveJob(jobId: string) {
+        pollFails = 0;
+        lastObservedHits = liveSnap.value?.id === jobId ? liveSnap.value.progress.hits : 0;
+        void pollLiveJob(jobId);
+    }
+
+    async function syncLiveJobsFromServer() {
+        try {
+            const res = await fetchAssistantJobs<MetadataHttpJobSnapshot>();
+            const live = (res?.jobs ?? []).find(
+                (j) => j.kind === 'metadata-http' && (j.status === 'running' || j.status === 'paused'),
+            );
+            if (live) {
+                liveSnap.value = live;
+                lastObservedHits = live.progress.hits;
+                syncClock();
+                trackLiveJob(live.id);
+            }
+        } catch {
+            // 服务端未就绪时静默
+        }
+    }
+
+    async function loadHistory() {
+        historyLoading.value = true;
+        try {
+            const res = await fetchScrapeJobs(undefined, 50);
+            historyJobs.value = res?.jobs ?? [];
+        } catch {
+            // 保持已有列表
+        } finally {
+            historyLoading.value = false;
+        }
+    }
+
+    async function loadJobItems(jobId: string) {
+        if (!jobId) {
+            jobItems.value = [];
+            return;
+        }
+        itemsLoading.value = true;
+        try {
+            const res = await fetchScrapeJobItems(jobId);
+            if (activeJobId.value === jobId) {
+                jobItems.value = res?.items ?? [];
+            }
+        } catch (err) {
+            options.onNotify('error', '读取任务明细失败', String(err));
+        } finally {
+            itemsLoading.value = false;
+        }
+    }
+
+    async function fetchIncrementalEvents(jobId: string) {
+        if (!jobId) return;
+        try {
+            const res = await fetchScrapeEvents(jobId, {
+                afterEventId: lastEventId,
+                limit: 300,
+            });
+            if (activeJobId.value !== jobId) return;
+            const list = res?.events ?? [];
+            if (list.length) {
+                events.value = [...events.value, ...list];
+                lastEventId = list[list.length - 1]!.eventId;
+            }
+            eventsTotal.value = res?.total ?? events.value.length;
+        } catch {
+            // 静默
+        }
+    }
+
+    async function loadAllEvents(jobId: string) {
+        if (!jobId) {
+            events.value = [];
+            eventsTotal.value = 0;
+            lastEventId = 0;
+            return;
+        }
+        eventsLoading.value = true;
+        events.value = [];
+        lastEventId = 0;
+        try {
+            await fetchIncrementalEvents(jobId);
+        } finally {
+            eventsLoading.value = false;
+        }
+    }
+
+    // ── 选材扫描 ──────────────────────────────────────────────────────────
+    function applyDefaultSelection(list: MetadataScanTarget[]) {
+        const next = new Set<string>();
+        for (const t of list) {
+            const k = scanTargetKey(t);
+            const complete = Boolean(t.hasMetadata && !t.isPartial);
+            if (t.isTombstone) {
+                if (!skipTombstones.value || forcedTombstones.value.has(k)) next.add(k);
+                continue;
+            }
+            if (complete && !forceRescrape.value) continue;
+            // 资料不全作品固定排尾，默认不勾选（由用户显式勾选或全选）。
+            if (t.hasMetadata && t.isPartial) continue;
+            next.add(k);
+        }
+        selectedKeys.value = next;
+    }
+
+    async function scanCandidates() {
+        const mySeq = ++scanSeq;
+        scanning.value = true;
+        scanError.value = '';
+        try {
+            if (pickSource.value === 'manual') {
+                const queries = parseManualWorkKeys(manualText.value);
+                if (!queries.length) {
+                    if (mySeq !== scanSeq) return;
+                    candidates.value = [];
+                    selectedKeys.value = new Set();
+                    scannedOnce.value = true;
+                    return;
+                }
+                const res = await scanAssistantMetadata({
+                    serial: 'manual',
+                    relPath: '',
+                    queries,
+                });
+                if (mySeq !== scanSeq) return;
+                const list = sortPickCandidates(res?.targets ?? []);
+                candidates.value = list;
+                applyDefaultSelection(list);
+                scannedOnce.value = true;
+                return;
+            }
+
+            const isNotInLib = pickSource.value === 'not-in-library';
+            const serial = isNotInLib ? '__all__' : selectedSerial.value || '__all__';
+            const res = await scanAssistantMetadata({
+                serial,
+                relPath: isNotInLib ? '' : scopeFilter.value.trim(),
+                includePartial: isNotInLib ? false : includePartial.value,
+                includeFull: !isNotInLib && forceRescrape.value,
+                includeBareVideo: true,
+            });
+            if (mySeq !== scanSeq) return;
+            let list = res?.targets ?? [];
+            if (isNotInLib) {
+                list = list.filter((t) => !t.inLibrary);
+            }
+            list = sortPickCandidates(list);
+            candidates.value = list;
+            applyDefaultSelection(list);
+            scannedOnce.value = true;
+        } catch (err) {
+            if (mySeq === scanSeq) {
+                scanError.value = err instanceof Error ? err.message : String(err);
+            }
+        } finally {
+            if (mySeq === scanSeq) scanning.value = false;
+        }
+    }
+
+    function toggleCandidate(key: string) {
+        const next = new Set(selectedKeys.value);
+        if (next.has(key)) next.delete(key);
+        else next.add(key);
+        selectedKeys.value = next;
+    }
+
+    function selectAllCandidates(on: boolean) {
+        if (!on) {
+            selectedKeys.value = new Set();
+            return;
+        }
+        const next = new Set<string>();
+        for (const t of candidates.value) {
+            const k = scanTargetKey(t);
+            if (t.isTombstone && skipTombstones.value && !forcedTombstones.value.has(k)) continue;
+            next.add(k);
+        }
+        selectedKeys.value = next;
+    }
+
+    function forceIncludeTombstone(key: string) {
+        const ft = new Set(forcedTombstones.value);
+        ft.add(key);
+        forcedTombstones.value = ft;
+        const next = new Set(selectedKeys.value);
+        next.add(key);
+        selectedKeys.value = next;
+    }
+
+    // ── 任务起停与导航 ────────────────────────────────────────────────────
+    async function selectJob(jobId: string, opts?: { notifyHistory?: boolean }) {
+        const nextId = jobId || '';
+        const changed = activeJobId.value !== nextId;
+        activeJobId.value = nextId;
+        if (changed) {
+            rowFilter.value = 'all';
+            rowQuery.value = '';
+            selectedWorkKey.value = '';
+            selectedRow.value = null;
+            archiveRecord.value = null;
+            libraryDetail.value = null;
+            jobItems.value = [];
+        }
+        if (nextId && liveSnap.value?.id === nextId && liveSnap.value.status !== 'running' && liveSnap.value.status !== 'paused') {
+            unseenJob.value = null;
+        }
+        if (!nextId) {
+            jobItems.value = [];
+            events.value = [];
+            inspectorOpen.value = false;
+            // 回到选材页时重新扫一次：刚抓完的任务会改变库/待补状态，不能沿用旧候选。
+            void scanCandidates();
+        } else {
+            await Promise.all([loadJobItems(nextId), loadAllEvents(nextId)]);
+            if (liveSnap.value?.id === nextId && isLiveRunningOrPaused.value) {
+                trackLiveJob(nextId);
+            }
+        }
+        if (opts?.notifyHistory !== false && changed) {
+            options.onJobSelected?.(nextId);
+        }
+    }
+
+    async function startNewJob() {
+        const picked = candidates.value.filter((c) => selectedKeys.value.has(scanTargetKey(c)));
+        if (!picked.length) return;
+        const hasTombstone = picked.some((c) => c.isTombstone);
+        const serial =
+            pickSource.value === 'manual'
+                ? 'manual'
+                : pickSource.value === 'not-in-library'
+                  ? '__all__'
+                  : selectedSerial.value || '__all__';
+
+        acting.value = true;
+        try {
+            const res = await startAssistantJob({
+                kind: 'metadata-http',
+                serial,
+                relPath: pickSource.value === 'cache' ? scopeFilter.value.trim() : '',
+                targets: picked,
+                retryFailed: forceRescrape.value,
+                retryTombstones: hasTombstone || !skipTombstones.value,
+                includePartial: includePartial.value,
+            });
+            if (!res?.jobId) {
+                options.onNotify('info', '抓取提示', res?.message || '没有需要抓取的作品');
+                return;
+            }
+            if (res.message) {
+                options.onNotify('info', '抓取提示', res.message);
+            }
+            await loadHistory();
+            await selectJob(String(res.jobId));
+            trackLiveJob(String(res.jobId));
+        } catch (err) {
+            options.onNotify('error', '无法启动抓取', String(err));
+        } finally {
+            acting.value = false;
+        }
+    }
+
+    async function resumeInterrupted(jobId: string) {
+        acting.value = true;
+        try {
+            const res = await startAssistantJob({
+                kind: 'metadata-http',
+                resumeJobId: jobId,
+            });
+            const targetId = String(res?.jobId || jobId);
+            await loadHistory();
+            await selectJob(targetId);
+            trackLiveJob(targetId);
+        } catch (err) {
+            options.onNotify('error', '断点恢复失败', String(err));
+        } finally {
+            acting.value = false;
+        }
+    }
+
+    function ignoreInterrupted(jobId: string) {
+        const next = new Set(dismissedInterruptedIds.value);
+        next.add(jobId);
+        dismissedInterruptedIds.value = next;
+    }
+
+    async function pauseLiveJob() {
+        if (!liveSnap.value) return;
+        acting.value = true;
+        try {
+            await controlAssistantJob(liveSnap.value.id, 'pause');
+            await pollLiveJob(liveSnap.value.id);
+        } catch (err) {
+            options.onNotify('error', '暂停失败', String(err));
+        } finally {
+            acting.value = false;
+        }
+    }
+
+    async function resumeLiveJob() {
+        if (!liveSnap.value) return;
+        acting.value = true;
+        try {
+            await controlAssistantJob(liveSnap.value.id, 'resume');
+            await pollLiveJob(liveSnap.value.id);
+        } catch (err) {
+            if (err instanceof ApiError && err.kind === 'login-window-open') {
+                options.onNotify('warning', '需完成登录', '已在前景唤起 JavDB 登录窗口，请登录后再继续');
+            } else {
+                options.onNotify('error', '继续失败', String(err));
+            }
+        } finally {
+            acting.value = false;
+        }
+    }
+
+    async function stopLiveJob() {
+        if (!liveSnap.value) return;
+        acting.value = true;
+        try {
+            await cancelAssistantJob(liveSnap.value.id);
+            await pollLiveJob(liveSnap.value.id);
+        } catch (err) {
+            options.onNotify('error', '终止失败', String(err));
+        } finally {
+            acting.value = false;
+        }
+    }
+
+    async function retryTargets(targets: MetadataHttpTarget[]) {
+        if (!targets.length) return;
+        acting.value = true;
+        try {
+            const res = await startAssistantJob({
+                kind: 'metadata-http',
+                serial: activeHistoryRecord.value?.serial || 'manual',
+                targets,
+                retryFailed: true,
+                retryTombstones: true,
+                includePartial: true,
+            });
+            if (!res?.jobId) {
+                options.onNotify('info', '重试提示', res?.message || '没有可重试的目标');
+                return;
+            }
+            await loadHistory();
+            await selectJob(String(res.jobId));
+            trackLiveJob(String(res.jobId));
+        } catch (err) {
+            options.onNotify('error', '重抓启动失败', String(err));
+        } finally {
+            acting.value = false;
+        }
+    }
+
+    // ── 右置检查器 ────────────────────────────────────────────────────────
+    async function loadCompareData(workKey: string, providerId?: string | null) {
+        if (!workKey) {
+            archiveRecord.value = null;
+            libraryDetail.value = null;
+            return;
+        }
+        const my = ++compareSeq;
+        compareLoading.value = true;
+        try {
+            const [archRes, workRes] = await Promise.all([
+                fetchScrapeArchive(workKey, providerId || undefined).catch(() => ({ archive: null })),
+                fetchWorkDetail(workKey).catch(() => null),
+            ]);
+            if (my !== compareSeq) return;
+            archiveRecord.value = archRes?.archive ?? null;
+            libraryDetail.value = workRes ?? null;
+        } finally {
+            if (my === compareSeq) compareLoading.value = false;
+        }
+    }
+
+    function openInspectorRow(row: ScrapeDisplayRow, tab?: 'compare' | 'events') {
+        selectedRow.value = row;
+        selectedWorkKey.value = row.workKey;
+        inspectorOpen.value = true;
+        if (tab) inspectorTab.value = tab;
+        void loadCompareData(row.workKey, row.hitSite);
+    }
+
+    function toggleInspectorTab(tab: 'compare' | 'events') {
+        if (inspectorOpen.value && inspectorTab.value === tab) {
+            inspectorOpen.value = false;
+            return;
+        }
+        inspectorTab.value = tab;
+        inspectorOpen.value = true;
+        if (tab === 'compare' && selectedWorkKey.value) {
+            void loadCompareData(selectedWorkKey.value, selectedRow.value?.hitSite);
+        }
+    }
+
+    function jumpFromCrossTabPill() {
+        const pill = crossTabPill.value;
+        if (!pill) return '';
+        unseenJob.value = null;
+        if (liveSnap.value?.id === pill.targetJobId && liveSnap.value.status === 'paused' && (liveSnap.value.message || '').includes('登录')) {
+            void resumeLiveJob();
+        }
+        return pill.targetJobId;
+    }
+
+    function markScrapeTabViewed() {
+        unseenJob.value = null;
+        void loadHistory();
+        if (activeJobId.value === '' && !scannedOnce.value) {
+            void scanCandidates();
+        }
+    }
+
+    function onWorkbenchActivated() {
+        void reloadDisks();
+        void loadHistory();
+        void syncLiveJobsFromServer();
+    }
+
+    function onWorkbenchRefresh() {
+        void reloadDisks(true);
+        void loadHistory();
+        if (!activeJobId.value) {
+            void scanCandidates();
+        } else {
+            void loadJobItems(activeJobId.value);
+            void loadAllEvents(activeJobId.value);
+            if (viewingIsLive.value && liveSnap.value) {
+                void pollLiveJob(liveSnap.value.id);
+            }
+        }
+    }
+
+    // ── 响应式联动 ────────────────────────────────────────────────────────
+    watch(skipTombstones, () => {
+        if (activeJobId.value === '' && candidates.value.length) {
+            applyDefaultSelection(candidates.value);
+        }
+    });
+
+    watch(forceRescrape, () => {
+        if (activeJobId.value === '' && options.isTabActive()) {
+            void scanCandidates();
+        }
+    });
+
+    watch([pickSource, selectedSerial, includePartial], () => {
+        if (activeJobId.value === '' && options.isTabActive()) {
+            void scanCandidates();
+        }
+    });
+
+    watch(manualText, () => {
+        if (activeJobId.value !== '' || pickSource.value !== 'manual') return;
+        if (manualTimer !== null) clearTimeout(manualTimer);
+        manualTimer = setTimeout(() => {
+            manualTimer = null;
+            void scanCandidates();
+        }, 250);
+    });
+
+    onBeforeUnmount(() => {
+        stopPoll();
+        stopClock();
+        if (manualTimer !== null) clearTimeout(manualTimer);
+    });
+
+    return {
+        disks,
+        disksLoading,
+        railCollapsed,
+        activeJobId,
+        historyJobs,
+        historyLoading,
+        interruptedJobs,
+        liveSnap,
+        viewingSnap,
+        viewingIsLive,
+        isLiveRunningOrPaused,
+        acting,
+        nowMs,
+
+        pickSource,
+        selectedSerial,
+        scopeFilter,
+        includePartial,
+        skipTombstones,
+        forceRescrape,
+        manualText,
+        candidates,
+        selectedKeys,
+        scanning,
+        scanError,
+        scannedOnce,
+        pickStats,
+
+        displayRows,
+        filteredRows,
+        summary,
+        rowFilter,
+        rowQuery,
+        paceBanner,
+        crossTabPill,
+        headerTitle,
+
+        inspectorOpen,
+        inspectorTab,
+        selectedWorkKey,
+        selectedRow,
+        archiveRecord,
+        libraryDetail,
+        compareLoading,
+        filteredEvents,
+        eventsTotal,
+        eventsScope,
+        eventsLevel,
+        eventsLoading,
+
+        scanCandidates,
+        toggleCandidate,
+        selectAllCandidates,
+        forceIncludeTombstone,
+        selectJob,
+        startNewJob,
+        resumeInterrupted,
+        ignoreInterrupted,
+        pauseLiveJob,
+        resumeLiveJob,
+        stopLiveJob,
+        retryTargets,
+        openInspectorRow,
+        toggleInspectorTab,
+        loadCompareData,
+        jumpFromCrossTabPill,
+        markScrapeTabViewed,
+        onWorkbenchActivated,
+        onWorkbenchRefresh,
+        loadHistory,
+        syncLiveJobsFromServer,
+    };
+}

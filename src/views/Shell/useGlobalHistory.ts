@@ -11,15 +11,17 @@
  *    失活时冻结快照并阻止 `isFrozen` 期间读取实时 DOM，直至页面重新激活落地。
  */
 import { computed, inject, provide, ref, type ComputedRef, type InjectionKey, type Ref } from 'vue';
+import type { LibraryTab } from '../../../shared/contracts';
 import type { NavEntry } from '@/views/FileFinder/useNavStack';
 import type { RailKey } from './nav';
 
 export type HistoryRouteKey = RailKey | 'library';
 
 export interface LibraryHistoryPayload {
-    tab: 'works' | 'actors';
+    tab: LibraryTab;
     filterJson: string;
     actorId?: string;
+    scrapeJobId?: string;
     scrollY: number;
     cursorKey: string;
     loadedCount?: number;

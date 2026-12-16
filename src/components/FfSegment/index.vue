@@ -19,6 +19,7 @@
             <n-icon v-if="o.icon" :component="o.icon" :size="13" :color="o.iconColor" class="ff-seg-ico" />
             <span class="ff-seg-label">{{ o.label }}</span>
             <b v-if="o.badge !== undefined" class="ff-seg-badge" :class="{ 'is-zero': o.badge === 0 || o.badge === '0' }">{{ o.badge }}</b>
+            <span v-else-if="o.dot && o.value !== modelValue" class="ff-seg-dot" :class="`is-${o.dot}`" aria-hidden="true" />
         </button>
     </div>
 </template>
@@ -35,6 +36,8 @@ export interface FfSegmentOption {
     iconColor?: string;
     /** 可选徽标数字（如「待分配 32」的 32）；非零走红底白字角标，0 走中性灰胶囊 */
     badge?: string | number;
+    /** 可选克制状态圆点（仅非当前激活段渲染 5px 圆点，不破坏等宽对称） */
+    dot?: 'active' | 'warn' | 'ok';
 }
 
 const props = defineProps<{ options: FfSegmentOption[]; modelValue: string }>();
@@ -133,5 +136,27 @@ const activeIndex = computed(() => {
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+.ff-seg-dot {
+    position: absolute;
+    top: 4px;
+    right: 5px;
+    width: 5px;
+    height: 5px;
+    border-radius: 50%;
+    pointer-events: none;
+
+    &.is-active {
+        background: var(--ff-highlight);
+    }
+
+    &.is-warn {
+        background: var(--ff-status-warn);
+    }
+
+    &.is-ok {
+        background: var(--ff-status-ok);
+    }
 }
 </style>
