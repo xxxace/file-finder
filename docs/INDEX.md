@@ -12,9 +12,9 @@
 | 档 | 篇数 |
 |---|---|
 | 在用 | 27 |
-| 历史 | 96 |
+| 历史 | 98 |
 | 已失效 | 13 |
-| **合计** | **136** |
+| **合计** | **138** |
 
 ## 在用（27）
 
@@ -48,7 +48,7 @@
 | [UX-DESIGN-INPUT-2026-09-24.md](UX-DESIGN-INPUT-2026-09-24.md) | 交互设计输入（2026-09-24） |
 | [VERDICT-2026-10-03.md](VERDICT-2026-10-03.md) | 终版：值得做的 / 该删的 · 2026-10-03（三神技核查后） |
 
-## 历史（96）
+## 历史（98）
 
 | 文件 | 一句话 |
 |---|---|
@@ -76,6 +76,7 @@
 | [DESIGN-AVATAR-FILL-UX-2026-12-01.md](DESIGN-AVATAR-FILL-UX-2026-12-01.md) | DESIGN · 补头像任务的 UX 缺陷与「抓不到头像」治理方案（2026-12-01） |
 | [DESIGN-BILIBILI-2026-10-21.md](DESIGN-BILIBILI-2026-10-21.md) | B 站化 UI 重构 · 方案（2026-10-21） |
 | [DESIGN-CACHE-PANEL-2026-09-30.md](DESIGN-CACHE-PANEL-2026-09-30.md) | 「缓存记录」面板 · 产品 / UIUX / 用户三视角方案（v3 · 定稿候选） |
+| [DESIGN-COPY-AFFORDANCE-2026-12-16.md](DESIGN-COPY-AFFORDANCE-2026-12-16.md) | 复制番号 / 标题 · 交互与落点设计（2026-12-16） |
 | [DESIGN-CURSOR-IMPERATIVE-2026-11-10.md](DESIGN-CURSOR-IMPERATIVE-2026-11-10.md) | 光标标记改命令式（`data-cursor`）—— 2026-11-10 |
 | [DESIGN-DETAIL-OVERLAY-2026-11-28.md](DESIGN-DETAIL-OVERLAY-2026-11-28.md) | 详情浮层（阶段 2）· 实现与裁决（2026-11-28） |
 | [DESIGN-DISK-FILTER-2026-10-04.md](DESIGN-DISK-FILTER-2026-10-04.md) | 盘筛选控件重设计（2026-10-04） |
@@ -125,6 +126,7 @@
 | [PLAN-COVER-FRAME-2026-11-10.md](PLAN-COVER-FRAME-2026-11-10.md) | 补封面 · 抽帧当封面 + 自动带盘 · 实施计划 |
 | [PLAN-GRID-DENSITY-2026-10-29.md](PLAN-GRID-DENSITY-2026-10-29.md) | 网格密度三档 · 实现计划 |
 | [PLAN-LUCKY-DRAW-2026-11-15.md](PLAN-LUCKY-DRAW-2026-11-15.md) | 手气不错 · 随机抽取（CD 专辑版）实施计划 |
+| [PLAN-MINNANO-ACTOR-PROFILE-2026-12-16.md](PLAN-MINNANO-ACTOR-PROFILE-2026-12-16.md) | 方案（第六版）· minnano 演员资料补全接入程序（2026-12-16） |
 | [PLAN-NAV-FORWARD-2026-11-10.md](PLAN-NAV-FORWARD-2026-11-10.md) | 双向导航（后退 / 前进）实施计划 |
 | [PLAN-nav-header-2026-10-01.md](PLAN-nav-header-2026-10-01.md) | 头部布局 + 导航语义 · 实施计划 |
 | [PLAN-POLISH-2026-10-03.md](PLAN-POLISH-2026-10-03.md) | 完善计划（功能 / 体验 / UIUX）· 2026-10-03 |
