@@ -11,10 +11,18 @@
  */
 import { findCache, updateCacheDataQuiet } from '../repos/cacheRepo';
 import { diskNameOf, getExt, makeRenditions, queueCacheWrite } from './folderCache';
+import { dropEphemeralFolder, getEphemeralFolder } from './ephemeralFolder';
 import { findDriveByLetter, toFullPath } from '../../utils/driveIdentity';
 import type { FileInfo, OpenMode, SearchCache } from '../../../shared/contracts';
 
-export interface RenditionJobCtx { serial: string; drive: string; relPath: string; mode: OpenMode }
+export interface RenditionJobCtx {
+    serial: string;
+    drive: string;
+    relPath: string;
+    mode: OpenMode;
+    /** 'ephemeral' = 「仅打开（不缓存）」的内存文档（不落 cache.sqlite）；缺省 'cache' */
+    source?: 'cache' | 'ephemeral';
+}
 
 interface RenditionUpdate {
     srcMtime?: number;
@@ -57,7 +65,7 @@ export function noteBulkScanActivity(windowMs = 5000): void {
 }
 
 const jobKeyOf = (ctx: RenditionJobCtx) =>
-    `${ctx.serial}\u0000${(ctx.relPath || '').toLowerCase()}\u0000${ctx.mode}`;
+    `${ctx.source === 'ephemeral' ? 'e' : 'c'}\u0000${ctx.serial}\u0000${(ctx.relPath || '').toLowerCase()}\u0000${ctx.mode}`;
 const applyKeyOf = (item: FileInfo) =>
     `${item.type}\u0000${item.dir}\u0000${item.name}\u0000${item.ext || ''}`;
 const attemptKeyOf = (item: FileInfo) =>
@@ -66,7 +74,14 @@ const attemptKeyOf = (item: FileInfo) =>
 /** 入队 / 心跳续期（同一目录重复调用只刷新；刷新后排到最新 = 优先） */
 export function enqueueRenditionJob(ctx: RenditionJobCtx): void {
     if (!ctx.serial || !ctx.drive) return;
-    const key = jobKeyOf(ctx);
+    const norm: RenditionJobCtx = {
+        serial: ctx.serial,
+        drive: ctx.drive,
+        relPath: ctx.relPath || '',
+        mode: ctx.mode,
+        source: ctx.source === 'ephemeral' ? 'ephemeral' : 'cache',
+    };
+    const key = jobKeyOf(norm);
     const now = Date.now();
     const until = stalledUntil.get(key);
     if (until !== undefined) {
@@ -81,7 +96,7 @@ export function enqueueRenditionJob(ctx: RenditionJobCtx): void {
     } else {
         jobs.set(key, {
             key,
-            ctx: { serial: ctx.serial, drive: ctx.drive, relPath: ctx.relPath || '', mode: ctx.mode },
+            ctx: norm,
             watchUntil: now + heartbeatMs,
             attempted: new Set(),
             updates: new Map(),
@@ -93,9 +108,10 @@ export function enqueueRenditionJob(ctx: RenditionJobCtx): void {
 }
 
 /** `/openFolder` 命中缓存文档时：还有待补条就挂队列（重启/离开后续补） */
-export function resumeRenditionForDoc(doc: SearchCache, drive: string): void {
+export function resumeRenditionForDoc(doc: SearchCache, drive: string, source: 'cache' | 'ephemeral' = 'cache'): void {
     if (!drive || !doc?.data?.some(it => it.rendition === 'pending')) return;
-    enqueueRenditionJob({ serial: doc.serial, drive, relPath: doc.relPath, mode: doc.mode });
+    if (source === 'cache') dropEphemeralFolder(doc.serial, doc.relPath, doc.mode);
+    enqueueRenditionJob({ serial: doc.serial, drive, relPath: doc.relPath, mode: doc.mode, source });
 }
 
 /**
@@ -117,8 +133,10 @@ export function resumeFromItems(serial: string, drive: string, mode: OpenMode, i
 }
 
 /** 写回停摆冷却期内 ⇒ 前端本轮先别轮询（下次重新打开再试） */
-export function isRenditionStalled(serial: string, relPath: string, mode: OpenMode): boolean {
-    const key = jobKeyOf({ serial, drive: '', relPath, mode });
+export function isRenditionStalled(
+    serial: string, relPath: string, mode: OpenMode, source: 'cache' | 'ephemeral' = 'cache',
+): boolean {
+    const key = jobKeyOf({ serial, drive: '', relPath, mode, source });
     const until = stalledUntil.get(key);
     if (until === undefined) return false;
     if (Date.now() >= until) {
@@ -128,30 +146,43 @@ export function isRenditionStalled(serial: string, relPath: string, mode: OpenMo
     return true;
 }
 
+/** 把一批补图结果应用到某份文档（只动仍是 pending 且源身份未变的条目） */
+function applyUpdates(data: FileInfo[], updates: Map<string, RenditionUpdate>): boolean {
+    let changed = false;
+    for (const it of data) {
+        if (it.rendition !== 'pending') continue;
+        const u = updates.get(applyKeyOf(it));
+        // 源文件在扫描后又变了（或整层被 rescan 替换）⇒ 这条更新作废，交给新扫描/下一轮
+        if (!u || it.srcMtime !== u.srcMtime || it.srcBytes !== u.srcBytes) continue;
+        if (u.sig) {
+            it.sig = u.sig;
+            delete it.rendition;
+        } else {
+            it.rendition = 'failed';
+        }
+        changed = true;
+    }
+    return changed;
+}
+
 async function flushJob(job: RenditionJob): Promise<void> {
     const updates = job.updates;
     if (!updates.size || job.writeFailed) return;
     job.updates = new Map();
     job.lastFlushAt = Date.now();
+    if (job.ctx.source === 'ephemeral') {
+        // 「仅打开（不缓存）」的内存文档：只改内存，不落 cache.sqlite
+        const doc = getEphemeralFolder(job.ctx.serial, job.ctx.relPath, job.ctx.mode, false);
+        if (doc) applyUpdates(doc.data, updates);
+        return;
+    }
     try {
         await queueCacheWrite(job.ctx.serial, job.ctx.relPath, job.ctx.mode, async () => {
             const fresh = await findCache(job.ctx.serial, job.ctx.relPath, job.ctx.mode);
             if (!fresh) return;
-            let changed = false;
-            for (const it of fresh.data) {
-                if (it.rendition !== 'pending') continue;
-                const u = updates.get(applyKeyOf(it));
-                // 源文件在扫描后又变了（或整层被 rescan 替换）⇒ 这条更新作废，交给新扫描/下一轮
-                if (!u || it.srcMtime !== u.srcMtime || it.srcBytes !== u.srcBytes) continue;
-                if (u.sig) {
-                    it.sig = u.sig;
-                    delete it.rendition;
-                } else {
-                    it.rendition = 'failed';
-                }
-                changed = true;
+            if (applyUpdates(fresh.data, updates)) {
+                await updateCacheDataQuiet(job.ctx.serial, job.ctx.relPath, job.ctx.mode, fresh.data);
             }
-            if (changed) await updateCacheDataQuiet(job.ctx.serial, job.ctx.relPath, job.ctx.mode, fresh.data);
         });
     } catch (e) {
         // 写库失败：丢掉这批结果、停任务并进冷却（条目仍是 pending，下次打开再试）；
@@ -207,7 +238,10 @@ async function pump(): Promise<void> {
                 await new Promise(resolve => setTimeout(resolve, 250));
                 continue;
             }
-            const doc = await findCache(job.ctx.serial, job.ctx.relPath, job.ctx.mode).catch(() => null);
+            // ephemeral 文档用 touch=false：没人轮询时它应该按 TTL 正常过期
+            const doc = job.ctx.source === 'ephemeral'
+                ? getEphemeralFolder(job.ctx.serial, job.ctx.relPath, job.ctx.mode, false)
+                : await findCache(job.ctx.serial, job.ctx.relPath, job.ctx.mode).catch(() => null);
             if (!doc) {
                 jobs.delete(job.key);
                 continue;

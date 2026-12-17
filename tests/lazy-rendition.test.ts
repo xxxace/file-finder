@@ -9,6 +9,7 @@ import {
 import { initBinStore, closeBinStoreForTest, hasBin, thumbNameOf } from '../electron/utils/binStore';
 import { encodeCacheData, decodeCacheData } from '../electron/server/cacheCodec';
 import { readFolder, scanAndCache, wire } from '../electron/server/services/folderCache';
+import { getEphemeralFolder, putEphemeralFolder } from '../electron/server/services/ephemeralFolder';
 import {
     __setRenditionQueueForTest,
     enqueueRenditionJob,
@@ -199,6 +200,39 @@ test('5. 生成失败标 failed 只试一次；盘离线 / 心跳过期保持 pe
         await whenRenditionQueueIdle(10000);
         const hbAfter = await findCache(SERIAL, hbDoc.relPath, 'cover');
         assert.equal(hbAfter?.data[0].rendition, 'pending');
+    } finally {
+        await cleanup(env.dir);
+    }
+});
+
+test('6. 仅打开不缓存（ephemeral）：同样后台补图，但不落 cache.sqlite', async () => {
+    const env = await setup();
+    __setRenditionQueueForTest({ driveCheck: driveOnline });
+    try {
+        const folder = path.join(env.dir, 'tmpview');
+        await fs.mkdir(folder);
+        await fs.writeFile(path.join(folder, 'a.png'), PNG_1X1);
+        await fs.writeFile(path.join(folder, 'b.png'), PNG_1X1);
+        const fp = splitPath(folder);
+        assert.ok(fp);
+
+        const data = await readFolder(folder, 'cover', SERIAL, fp.relPath, undefined, { lazyRenditions: true });
+        assert.equal(data.length, 2);
+        assert.equal(data.every(it => it.rendition === 'pending' && !it.sig), true);
+
+        const eph = putEphemeralFolder({ serial: SERIAL, relPath: fp.relPath, mode: 'cover', data });
+        resumeRenditionForDoc(eph, fp.drive, 'ephemeral');
+        await whenRenditionQueueIdle(20000);
+
+        const after = getEphemeralFolder(SERIAL, fp.relPath, 'cover');
+        assert.ok(after);
+        for (const it of after.data) {
+            assert.equal(it.rendition, undefined);
+            assert.ok(it.sig && /^[0-9a-f]{40}$/.test(it.sig));
+            assert.equal(hasBin(thumbNameOf(it.sig)), true);
+        }
+        // 不落盘：缓存库里查不到这条文档
+        assert.equal(await findCache(SERIAL, fp.relPath, 'cover'), null);
     } finally {
         await cleanup(env.dir);
     }

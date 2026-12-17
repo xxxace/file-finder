@@ -22,6 +22,7 @@ import {
     resumeFromItems,
     resumeRenditionForDoc,
 } from '../services/renditionQueue';
+import { getEphemeralFolder, putEphemeralFolder } from '../services/ephemeralFolder';
 import type { FileInfo, FolderThumbState, OpenMode } from '../../../shared/contracts';
 import type { ReqLike, RouteDeps, RouteEntry } from './types';
 
@@ -211,8 +212,17 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
             data = doc.data;
             if (!deferRender) resumeRenditionForDoc(doc, drive);
         } else {
+            // 不落盘视图（仅打开不缓存 / F5 刷新未缓存目录）：同样快速扫描 + 后台补图，
+            // 只是补图状态写回进程内存里的临时文档（不写 cache.sqlite）；三屏体验一致。
+            // 同一目录短时间再次打开（临时文档还在）可复用既有 sig，少重抽一遍
             if (deferRender) noteBulkScanActivity();
-            data = await readFolderChecked(drive, serial, relPath, mode, existing?.data);
+            const prevEph = getEphemeralFolder(serial, relPath, mode, false);
+            const lazyData = await readFolderChecked(
+                drive, serial, relPath, mode, existing?.data ?? prevEph?.data, { lazyRenditions: true },
+            );
+            const eph = putEphemeralFolder({ serial, relPath, mode, data: lazyData });
+            if (!deferRender) resumeRenditionForDoc(eph, drive, 'ephemeral');
+            data = lazyData;
         }
 
         sendJson(res, { code: 200, data: await toWire(data, drive, serial, relPath) });
@@ -257,14 +267,20 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
         const relPath = parts.relPath;
 
         let items: FileInfo[];
+        let source: 'cache' | 'ephemeral' = 'cache';
         if (flat) {
             items = await findSubtreeLeafItems(serial, relPath, mode);
             resumeFromItems(serial, drive, mode, items);
         } else {
-            const doc = await findCache(serial, relPath, mode);
+            // 缓存库优先；没有就是「仅打开（不缓存）」的内存临时文档（同一套轮询口）
+            let doc = await findCache(serial, relPath, mode);
+            if (!doc) {
+                doc = getEphemeralFolder(serial, relPath, mode);
+                if (doc) source = 'ephemeral';
+            }
             if (!doc) return sendJson(res, { code: 200, data: empty });
             items = doc.data;
-            resumeRenditionForDoc(doc, drive);
+            resumeRenditionForDoc(doc, drive, source);
         }
 
         const wired = await toWire(items, drive, serial, relPath);
@@ -284,7 +300,7 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
             data: {
                 pending,
                 items: states,
-                ...(isRenditionStalled(serial, relPath, mode) ? { stalled: true } : {}),
+                ...(isRenditionStalled(serial, relPath, mode, source) ? { stalled: true } : {}),
             },
         });
     }
