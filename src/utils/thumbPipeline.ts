@@ -57,7 +57,13 @@ function updateCoverGapFlag(img: HTMLImageElement, cover: HTMLElement | null): v
 function markElementLoaded(img: HTMLImageElement, reveal = false): void {
     img.dataset.loaded = '1';
     // 只有在「先上屏、后到图」这条路上才打 reveal：触发封面径向显影动画（见 list.less）
-    if (reveal && img.classList.contains('card-img')) img.dataset.reveal = '1';
+    if (reveal && img.classList.contains('card-img')) {
+        img.dataset.reveal = '1';
+        // 动画结束即摘属性：mask / 动画只在这 560ms 内存在，之后交还底层样式（不压 hover）
+        img.addEventListener('animationend', () => {
+            delete img.dataset.reveal;
+        }, { once: true });
+    }
     const cover = findCoverBox(img);
     if (cover) {
         cover.dataset.loaded = '1';
