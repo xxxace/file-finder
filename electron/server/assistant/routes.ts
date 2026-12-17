@@ -139,7 +139,9 @@ export interface AssistantDeps {
     sendJson: SendJson;
     /** 数据目录（config.userBasePath，即 ~/.file-finder） */
     dataDir: string;
-    scanAndCache?: (serial: string, drive: string, relPath: string, mode: OpenMode) => Promise<unknown>;
+    scanAndCache?: (
+        serial: string, drive: string, relPath: string, mode: OpenMode, opts?: { lazyRenditions?: boolean },
+    ) => Promise<unknown>;
     /** 测试注入用：覆盖默认 HTTP 抓取 Provider 与 Runner 依赖 */
     scrapeProviders?: readonly ScrapeProvider[];
     scrapeRunnerDeps?: ScrapeRunnerDeps;

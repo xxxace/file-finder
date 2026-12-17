@@ -16,7 +16,13 @@ import {
     verifyAndEvictIfDeleted,
     wire,
 } from '../services/folderCache';
-import type { FileInfo, OpenMode } from '../../../shared/contracts';
+import {
+    isRenditionStalled,
+    noteBulkScanActivity,
+    resumeFromItems,
+    resumeRenditionForDoc,
+} from '../services/renditionQueue';
+import type { FileInfo, FolderThumbState, OpenMode } from '../../../shared/contracts';
 import type { ReqLike, RouteDeps, RouteEntry } from './types';
 
 async function collectCodeList(root: string, level = 0): Promise<Record<string, any>[]> {
@@ -71,6 +77,8 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
         const mode = (body.mode || 'cover') as OpenMode;
         const rels = (body.rels ?? []).filter(r => typeof r === 'string');
         if (!serial || !rels.length) return sendJson(res, { code: 200, data: [] });
+        // 批量扫描的步进探测也算"正在读盘"：后台补图队列据此让路（同一时刻一路读盘）
+        noteBulkScanActivity();
 
         const drive = (await getDrives()).find(d => d.serial === serial);
         if (!drive) {
@@ -141,6 +149,8 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
         const saveIfCached = req.params?.get('saveIfCached') === 'true';
         const verifyRequested = req.params?.get('verify') === 'true';
         const flat = req.params?.get('flat') === 'true';
+        // 批量扫描专用：不挂后台补图（图等用户打开这层时再补）；真读盘时让后台补图队列让路
+        const deferRender = req.params?.get('deferRender') === 'true';
 
         if (!raw) return sendJson(res, { code: 200, data: [] });
 
@@ -177,6 +187,8 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
 
         if (flat) {
             const items = await findSubtreeLeafItems(serial, relPath, mode);
+            // 平铺把多层文档合在一起：有待补条目时按条目反推所在文档续补（见 renditionQueue）
+            if (!deferRender) resumeFromItems(serial, drive, mode, items);
             return sendJson(res, { code: 200, data: await toWire(items, drive, serial, relPath) });
         }
 
@@ -187,13 +199,19 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
         let data: FileInfo[];
         if (cached) {
             data = cached.data;
+            // 上次离开/重启时没补完的图：列表照旧秒回，后台接着补（心跳由 /folderThumbs 轮询续）
+            if (!deferRender) resumeRenditionForDoc(cached, drive);
             if (verifyRequested) {
                 await verifyAndEvictIfDeleted(drive, serial, relPath);
             }
         } else if (shouldWriteCache) {
-            const doc = await scanAndCache(serial, drive, relPath, mode);
+            // 快速扫描：列表先回，封面/抽帧交给后台补图队列（见 renditionQueue）
+            if (deferRender) noteBulkScanActivity();
+            const doc = await scanAndCache(serial, drive, relPath, mode, { lazyRenditions: true });
             data = doc.data;
+            if (!deferRender) resumeRenditionForDoc(doc, drive);
         } else {
+            if (deferRender) noteBulkScanActivity();
             data = await readFolderChecked(drive, serial, relPath, mode, existing?.data);
         }
 
@@ -221,6 +239,56 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
         sendJson(res, { code: 200, data: { items, total: items.length } });
     }
 
+    /**
+     * 增量补图状态（前后端唯一轮询口）：返回本目录全部条目的最小状态 + 还差几张。
+     * 同时它是「心跳」：页面在轮询 ⇒ 后台补图队列继续；离开不再轮询 ⇒ ~15s 后自动停。
+     */
+    async function folderThumbsController(req: ReqLike, res: http.ServerResponse) {
+        const raw = req.params?.get('path') || '';
+        const mode = (req.params?.get('mode') || 'cover') as OpenMode;
+        const flat = req.params?.get('flat') === 'true';
+        const empty = { pending: 0, items: [] as FolderThumbState[] };
+        if (!raw || parseAnchor(raw)) return sendJson(res, { code: 200, data: empty });
+        const parts = splitPath(raw);
+        if (!parts) return sendJson(res, { code: 200, data: empty });
+        const disk = await findDriveByLetter(parts.drive);
+        if (!disk) return sendJson(res, { code: 200, data: empty });
+        const { serial, drive } = disk;
+        const relPath = parts.relPath;
+
+        let items: FileInfo[];
+        if (flat) {
+            items = await findSubtreeLeafItems(serial, relPath, mode);
+            resumeFromItems(serial, drive, mode, items);
+        } else {
+            const doc = await findCache(serial, relPath, mode);
+            if (!doc) return sendJson(res, { code: 200, data: empty });
+            items = doc.data;
+            resumeRenditionForDoc(doc, drive);
+        }
+
+        const wired = await toWire(items, drive, serial, relPath);
+        const states: FolderThumbState[] = wired.map(it => ({
+            dir: it.dir,
+            name: it.name,
+            ...(it.ext !== undefined ? { ext: it.ext } : {}),
+            type: it.type,
+            ...(it.thumb ? { thumb: it.thumb } : {}),
+            ...(it.preview ? { preview: it.preview } : {}),
+            ...(it.previewReady ? { previewReady: true } : {}),
+            ...(it.thumbPending ? { thumbPending: true } : {}),
+        }));
+        const pending = wired.reduce((n, it) => n + (it.thumbPending ? 1 : 0), 0);
+        sendJson(res, {
+            code: 200,
+            data: {
+                pending,
+                items: states,
+                ...(isRenditionStalled(serial, relPath, mode) ? { stalled: true } : {}),
+            },
+        });
+    }
+
     return [
         ['GET', '/getFileTree', getFileTree],
         ['GET', '/anchorOf', anchorOfController],
@@ -228,6 +296,7 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
         ['GET', '/isFolderCached', isFolderCachedController],
         ['POST', '/unCacheFolder', unCacheFolderController],
         ['GET', '/openFolder', openFolderController],
+        ['GET', '/folderThumbs', folderThumbsController],
         ['GET', '/resolveAnchor', resolveAnchorController],
         ['GET', '/getAllCovers', getAllCoversController],
     ];

@@ -824,6 +824,31 @@ export async function insertCache(doc: SearchCache): Promise<void> {
     notifyCacheChanged();
 }
 
+/**
+ * 后台补图队列专用：只更新文档 data/blob，**不发缓存变更通知**。
+ * 判据：它只改条目上的缩略图指纹与 rendition，不改目录/条目名单；
+ * 唯一订阅方 locationIndex 派生的是"目录与名字"，不需要为补图整库重建。
+ * ⚠️ 调用方必须在 `queueCacheWrite` 的同一主键队列里先重读最新文档（见 renditionQueue），
+ *    否则会把并发 rescan 写进来的新文档盖掉。
+ */
+export async function updateCacheDataQuiet(
+    serial: string,
+    relPath: string,
+    mode: OpenMode,
+    data: FileInfo[],
+): Promise<void> {
+    const conn = await ensureReady();
+    const normRel = normalizeRelPath(relPath || '');
+    const items = normalizeItemDirs(data);
+    const blob = encodeCacheData(normRel, items);
+    const bytes = computeBytes(items);
+    conn.prepare(`
+        UPDATE cache_entries
+        SET data_zstd = ?, count = ?, bytes = ?
+        WHERE serial = ? AND rel_path_lower = ? AND mode = ?
+    `).run(blob, items.length, bytes, serial, normRel.toLowerCase(), mode);
+}
+
 export async function removeCache(serial: string, relPath: string, mode: OpenMode): Promise<number> {
     const conn = await ensureReady();
     const res = conn.prepare(`
@@ -1430,6 +1455,7 @@ export default {
     reloadFromDisk,
     findCache,
     insertCache,
+    updateCacheDataQuiet,
     removeCache,
     loadMeta,
     loadSubtreeBytes,

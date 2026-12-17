@@ -109,7 +109,7 @@ export function useScanFlow(deps: ScanFlowDeps) {
      * 用户正在看的网格会被那个目录的内容顶掉，进度条也会跟着乱闪。
      */
     const requestFolder = (path: string, noCache: boolean) =>
-        openFolder({ path, mode: SCAN_MODE, noCache });
+        openFolder({ path, mode: SCAN_MODE, noCache, deferRender: true });
 
     /**
      * 把 `盘符:路径` 拆成「盘符 + 盘内相对路径」。
