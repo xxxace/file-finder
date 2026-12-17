@@ -147,10 +147,10 @@
                      同一层的两个文件夹若都叫 cover.jpg，就会生成两个 key="cover"。
                      加上 dir 就唯一了（folder 模式下 dir 是父目录，同样唯一）。 -->
                 <!-- ⚠️ `v-memo`：配合行虚拟化，仅重绘变化字段的卡片，光标走 `[data-cursor]` 命令式打标。 -->
-                <template #item="{ item, lightweight, colIndex, rowIndex }">
+                <template #item="{ item, lightweight }">
                     <div
                         v-memo="[
-                            item, lightweight, colIndex, rowIndex, picking && isPickable(item), isPicked(item),
+                            item, lightweight, picking && isPickable(item), isPicked(item),
                             opening === itemKeyOf(item), plMember.has(itemKeyOf(item)),
                         ]"
                         class="image-box-item"
@@ -177,11 +177,9 @@
                             <div v-if="lightweight" class="card-cover-sk" aria-hidden="true" />
                             <!-- 待补封面：全可视区的连补卡都垫一层纯 CSS 显影（点阵 + 光带），
                                  光带相位按行列错开 ⇒ 一道波扫过网格（细节与性能判据见 list.less） -->
-                            <div v-else-if="item.thumbPending"
-                                class="card-cover-sk is-pending"
-                                :style="{ '--ff-dev-delay': `${-((colIndex + rowIndex) * 0.16)}s` }"
-                                aria-hidden="true">
-                                <i class="card-cover-sheen" aria-hidden="true" />
+                            <div v-else-if="item.thumbPending" class="card-cover-sk is-pending" aria-hidden="true">
+                                <!-- 与补封面工作台 pending 卡同一套加载场；30fps 对慢扫光无感，重绘量减半 -->
+                                <DotField :active="true" :fps="30" />
                             </div>
                             <template v-else>
                                 <template v-if="(item.type === 'work' || item.type === 'image' || item.type === 'video') && !!item.thumb">
@@ -512,6 +510,7 @@ import type { VirtualGridExpose, VirtualRangePayload } from '@/utils/virtualGrid
 import { clearThumbPrefetch, handleThumbError, handleThumbLoad, mountThumbImg, prefetchPayloadThumbs } from '@/utils/thumbPipeline';
 import { useVirtualGridCursor } from '@/hooks/useVirtualGridCursor';
 import GridDensityMenu from './GridDensityMenu.vue';
+import DotField from '@/components/DotField/DotField.vue';
 import GalaxyLoadingBar from '@/components/GalaxyLoadingBar/index.vue';
 // 右键菜单 / 面包屑过渡的全局样式（DOM 被 teleport 或由 naive 渲染，scoped 够不到）。
 // ⚠️ 预览层的样式**不再**在这里：2026-11-27 起预览是自绘浮层（WorkPreviewOverlay.vue），

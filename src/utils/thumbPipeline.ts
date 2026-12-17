@@ -54,8 +54,10 @@ function updateCoverGapFlag(img: HTMLImageElement, cover: HTMLElement | null): v
     }
 }
 
-function markElementLoaded(img: HTMLImageElement): void {
+function markElementLoaded(img: HTMLImageElement, reveal = false): void {
     img.dataset.loaded = '1';
+    // 只有在「先上屏、后到图」这条路上才打 reveal：触发封面径向显影动画（见 list.less）
+    if (reveal && img.classList.contains('card-img')) img.dataset.reveal = '1';
     const cover = findCoverBox(img);
     if (cover) {
         cover.dataset.loaded = '1';
@@ -93,10 +95,12 @@ export function mountThumbImg(el: unknown): void {
 export function handleThumbLoad(e: Event): void {
     const img = (e.currentTarget ?? e.target) as HTMLImageElement | null;
     if (!img) return;
+    // 挂载时已同步标就绪（切回缓存目录等）⇒ load 事件是迟到的重复通知，别再打 data-reveal 重放显影
+    if (img.dataset.loaded === '1') return;
     const src = img.currentSrc || img.src;
     if (src && prefetchKeepAlive.has(src) && img.complete && img.naturalWidth > 0) {
         touchLru(decodedUrls, src, true, MAX_DECODED_URLS);
-        markElementLoaded(img);
+        markElementLoaded(img, true);
         return;
     }
 
@@ -105,7 +109,7 @@ export function handleThumbLoad(e: Event): void {
         const activeSrc = img.currentSrc || img.src;
         if (src && activeSrc && activeSrc !== src) return;
         if (activeSrc) touchLru(decodedUrls, activeSrc, true, MAX_DECODED_URLS);
-        markElementLoaded(img);
+        markElementLoaded(img, true);
     };
     if (typeof img.decode === 'function') {
         void img.decode().then(finish, finish);

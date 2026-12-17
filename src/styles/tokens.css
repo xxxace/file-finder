@@ -313,8 +313,6 @@
   --ff-media-ambient-bg: #e4e6ea;
   --ff-media-ambient-filter: blur(4px) saturate(1.12) brightness(0.90);
   --ff-media-ambient-scrim: rgba(255, 255, 255, 0.22);
-  /* 待补封面的显影光带（CSS 点阵 loading，见 list.less `.card-cover-sheen`）：浅色靠白高光扫过灰底 */
-  --ff-cover-sheen: rgba(255, 255, 255, 0.72);
 
   /* ════════ L2 语义 · 抽卡（手气不错 · CD 专辑，2026-11-15） ════════
      只服务 `views/Lucky` 与 `components/LuckyDisc*`。**两族，不许混用**：
@@ -871,8 +869,6 @@
   --ff-media-ambient-bg: #16171a;
   --ff-media-ambient-filter: blur(4px) saturate(1.15) brightness(0.52);
   --ff-media-ambient-scrim: radial-gradient(ellipse 80% 80% at 50% 50%, rgba(12, 13, 16, 0.18) 0%, rgba(15, 16, 19, 0.65) 90%, #111215 100%);
-  /* 深色下同样的光带必须很薄，否则 30 张卡一起扫会发灰（值独立声明，不 alias） */
-  --ff-cover-sheen: rgba(255, 255, 255, 0.09);
 
   /* 选区开花（深色）：只换"勾轮廓"的两支笔 —— 花瓣/叶子在深底上本来就够亮，同值即可。
      ⚠️ 深色的描边必须**纯黑**：它只需要在花瓣边缘内侧勾一道暗线（把相邻花瓣分开），

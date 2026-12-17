@@ -100,36 +100,15 @@
             }
         }
 
-        /* 待补封面（后台抽帧/压图）：点阵「显影」+ 斜向光带扫过 —— 视觉来自补封面工作台的
-           DotField（点阵 + 光带），但这里是**静态点阵 + 一条 transform 光带**的纯 CSS 版：
-           30+ 张可见卡各挂一个 canvas 逐帧重绘会掉帧（记录见 assistant/coverModel.ts），
-           纯 CSS 只动合成层。光带相位由 `--ff-dev-delay`（行列号）斜向错开，
-           是一道波扫过网格，而不是整屏同明同暗地闪。
-           ⚠️ 底色透明：不盖 `.card-cover` 的 `--ff-fill`，出图换回 img 时底色不变。 */
+        /* 待补封面（后台抽帧/压图）：容器铺满 + 透明底，内部挂 DotField 加载场
+           （点阵 + 斜向扫光，与补封面工作台 pending 卡同一套视觉）；虚线相框不显示，
+           只留 `--ff-fill` 底 + 点阵场。出图后容器卸载、img 接手。 */
         .card-cover-sk.is-pending {
-            background-color: transparent;
-            background-image: radial-gradient(circle,
-                color-mix(in srgb, var(--ff-text-1) 18%, transparent) 0 1px,
-                transparent 1.3px);
-            background-size: 13px 13px;
-            background-position: center;
+            background: transparent;
 
             &::after {
                 display: none;
             }
-        }
-
-        .card-cover-sheen {
-            position: absolute;
-            inset: -25% -15%;
-            pointer-events: none;
-            background: linear-gradient(105deg,
-                transparent 38%,
-                var(--ff-cover-sheen) 50%,
-                transparent 62%);
-            transform: translateX(-115%);
-            animation: ff-cover-sheen-sweep 2.2s linear infinite;
-            animation-delay: var(--ff-dev-delay, 0s);
         }
 
         /* 同源 24% 降采样模糊衬底（演员目录常驻 + 媒体封面仅在比例不匹配 3:2 时由 [data-gap='1'] 激活） */
@@ -184,7 +163,6 @@
             object-fit: contain;
             object-position: center;
             opacity: 0;
-            /* 封面显形：淡入 240ms，同时把下方那条「略大的取景」收回原位（260ms，落定比淡入稍晚一拍） */
             transition: transform 260ms var(--ff-ease-move), opacity 240ms var(--ff-ease-size);
 
             &[data-loaded] {
@@ -192,11 +170,13 @@
             }
         }
 
-        /* 未就绪时先略放大；data-loaded 一落就退出这条规则，由 transition 收回 1。
-           ⚠️ 不写在 `[data-loaded]` 上：`&[data-loaded]` 的权重会压过 hover 的 scale(1.03)，
-           图片加载完后 hover 放大就失效了。 */
-        &:not([data-loaded]) .card-img {
-            transform: scale(1.02);
+        /* 后续补出的封面（`thumbPipeline.handleThumbLoad` 打 `data-reveal`）：径向「显影」——
+           从中心向外扩开，同时去模糊、从略大取景落定。
+           只跑一次、不挂 fill：结束后交还底层样式，不压住 hover 的 scale(1.03)。
+           ⚠️ 挂载时已就绪的图（切回已缓存目录 / 慢滚回来）在 mountThumbImg 同步标 loaded，
+           不打 data-reveal ⇒ 不会整屏重放一轮（那才是"花钱买卡顿"）。 */
+        .card-img[data-reveal] {
+            animation: ff-thumb-bloom 420ms var(--ff-ease-move);
         }
 
         &.is-folder-stage {
@@ -635,13 +615,24 @@
  * 看一次"从中间胀出来"的运动。主人已经明确"换层时不许有别的东西在动"，
  * 而角标是纯信息 —— 只留透明度。
  */
-@keyframes ff-cover-sheen-sweep {
+@keyframes ff-thumb-bloom {
     from {
-        transform: translateX(-115%);
+        opacity: 0;
+        transform: scale(1.06);
+        filter: blur(8px);
+        clip-path: circle(10% at 50% 50%);
+    }
+
+    55% {
+        opacity: 1;
     }
 
     to {
-        transform: translateX(115%);
+        opacity: 1;
+        transform: scale(1);
+        filter: blur(0);
+        /* 80% 足够盖过四角（circle 百分比按斜边归一，16:9 约 71% 到角） */
+        clip-path: circle(80% at 50% 50%);
     }
 }
 
@@ -661,18 +652,12 @@
         transition: transform .25s ease;
     }
 
-    /* 不要入场缩放（上面那条 `:not([data-loaded])` 的初始 scale 在这里抹掉） */
-    .image-box-item .card-cover:not([data-loaded]) .card-img {
-        transform: none;
+    /* 径向显影也不跑：图直接出现（待补卡仍保留 DotField 的静态一帧） */
+    .image-box-item .card-cover .card-img[data-reveal] {
+        animation: none;
     }
 
     .image-box-item .card-badges {
         animation: none;
-    }
-
-    /* 待补封面的显影波不跑；只留静态点阵（仍是「这里还在补图」的提示） */
-    .image-box-item .card-cover-sheen {
-        animation: none;
-        opacity: 0;
     }
 }
