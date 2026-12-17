@@ -211,6 +211,8 @@ export interface ScrapeDisplayRow {
     errorDetail: string | null;
     metadata: ExtractedFields | null;
     row: MetadataHttpRow | null;
+    coverThumb: string | null;
+    coverPreview: string | null;
 }
 
 export function classifyItemFilter(
@@ -316,6 +318,8 @@ export function mergeLiveJobItems(
             errorDetail: r.errorDetail ?? null,
             metadata: r.metadata ?? null,
             row: r,
+            coverThumb: null,
+            coverPreview: null,
         }));
     }
 
@@ -345,6 +349,8 @@ export function mergeLiveJobItems(
             errorDetail: row?.errorDetail ?? item.errorDetail ?? null,
             metadata: row?.metadata ?? null,
             row,
+            coverThumb: item.coverThumb ?? null,
+            coverPreview: item.coverPreview ?? null,
         };
     });
 }

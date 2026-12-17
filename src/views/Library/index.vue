@@ -542,6 +542,7 @@
             :acting="profileJobActing"
             @start="startActorProfileBatch"
             @resume-interrupted="resumeActorProfileInterrupted"
+            @delete-interrupted="deleteActorProfileInterrupted"
             @control="onControlProfileJob"
             @pick-candidate="onPickProfileCandidate"
             @save-manual-url="onSaveProfileManualUrl"
@@ -564,14 +565,20 @@
             :show="scrapeDetailOpen"
             :src="scrapeDetailSrc"
             :name="scrapeDetailKey"
-            :index="0"
-            :total="1"
+            :index="scrapeDetailIndex"
+            :total="scrapeDetailTotal"
             :zoom="scrapeZoomScale"
             :work="scrapeDetailWork"
             :loading="scrapeDetailLoading"
+            :bursting="scrapeBursting"
+            :burst-chain="scrapeBurstChain"
+            :burst-dir="scrapeBurstDir"
+            :step-seq="scrapeStepSeq"
             :keys-paused="scrapeDetailKeysPaused"
             :show-locate="false"
             @close="closeScrapeDetail"
+            @prev="(repeat) => stepScrapeDetail(-1, repeat)"
+            @next="(repeat) => stepScrapeDetail(1, repeat)"
             @zoom="stepScrapeZoom"
             @open-actor="openActorFromScrapeDetail"
             @click-tag="(v) => jumpFromScrapeDetailFilter({ tags: { values: [v], mode: 'all' } })"
@@ -625,8 +632,12 @@ import WorkEditModals from '@/components/WorkPreview/WorkEditModals.vue';
 import WorkGridCanvas from '@/components/WorkPreview/WorkGridCanvas.vue';
 import WorkMetaEditModal from '@/components/WorkPreview/WorkMetaEditModal.vue';
 import { locateInFiles } from '@/components/WorkPreview/locationTarget';
+import { useBurstStep } from '@/components/WorkPreview/useBurstStep';
+import { useImagePreload } from '@/components/WorkPreview/useImagePreload';
+import { useSharpLoader } from '@/components/WorkPreview/useSharpLoader';
 import { useWorkDetailSession } from '@/components/WorkPreview/useWorkDetailSession';
 import { useZoomScale } from '@/components/WorkPreview/useZoomScale';
+import useConfirm from '@/hooks/useConfirm';
 import useNotify from '@/hooks/useNotify';
 import { useAssistantJob } from '@/hooks/useAssistantJob';
 import type { JobSnapshot } from '@/hooks/jobTypes';
@@ -648,9 +659,11 @@ import { targetPath, useGlobalHistory, type LibraryHistoryPayload } from '@/view
 import { RAIL_PATHS } from '@/views/Shell/nav';
 import { useShellHeader, SHELL_HEADER_SLOTS } from '@/views/Shell/useShellHeader';
 import {
+    deleteScrapeJobs,
     fetchAssistantJobs,
     fetchPendingActorProfiles,
     fetchScrapeJobs,
+    restoreScrapeJobs,
     saveActorProfileOverride,
     scanActorProfiles,
     startActorProfileJob,
@@ -691,6 +704,7 @@ import { useScrapeWorkbench } from './scrape/useScrapeWorkbench';
 import { useLibraryState } from './useLibraryState';
 
 const notify = useNotify();
+const dialog = useConfirm();
 const route = useRoute();
 const router = useRouter();
 const globalHistory = useGlobalHistory();
@@ -1503,6 +1517,49 @@ async function resumeActorProfileInterrupted(jobId: string) {
     await launchActorProfileJobWithConflictAttach({ resumeJobId: jobId });
 }
 
+function deleteActorProfileInterrupted(jobId: string) {
+    const job = profileInterruptedJob.value;
+    const progressHint = job ? `（进度 ${job.processed} / ${job.total}）` : '';
+    dialog.warning({
+        title: '删除这条演员抓取记录？',
+        content:
+            `将移除演员资料补全的中断任务记录${progressHint}。` +
+            '已入库的演员资料与抓取原始档案（scrape_archives）不会被删除。',
+        positiveText: '删除',
+        negativeText: '取消',
+        maskClosable: false,
+        async onPositiveClick() {
+            try {
+                const res = await deleteScrapeJobs([jobId]);
+                const deletedIds = res?.deletedIds ?? [];
+                if (!deletedIds.length) return;
+                if (profileInterruptedJob.value?.jobId === jobId) {
+                    profileInterruptedJob.value = null;
+                }
+                notify('info', '已删除演员抓取记录', '7 秒内可点击撤销恢复', {
+                    duration: 7000,
+                    action: {
+                        label: '撤销',
+                        onClick: async () => {
+                            try {
+                                const r = await restoreScrapeJobs(deletedIds);
+                                if (r?.restoredIds?.length) {
+                                    await syncActorProfileJobsFromServer();
+                                    notify('success', '已撤销删除', '已恢复演员断点任务记录');
+                                }
+                            } catch (e) {
+                                notify('error', '撤销删除失败', String(e));
+                            }
+                        },
+                    },
+                });
+            } catch (e) {
+                notify('error', '删除任务记录失败', String(e));
+            }
+        },
+    });
+}
+
 function onControlProfileJob(act: 'pause' | 'resume' | 'cancel') {
     if (act === 'pause') void pauseProfileJob();
     else if (act === 'resume') void resumeProfileJob();
@@ -1686,7 +1743,8 @@ const scrapeWb = useScrapeWorkbench({
             void refreshCurrentTab({ force: true });
         }
     },
-    onNotify: (type, title, message) => notify(type, title, message),
+    onNotify: (type, title, message, opts) => notify(type, title, message, opts),
+    onConfirm: (opts) => dialog.warning({ ...opts, maskClosable: false }),
     onJobSelected: (jobId) => {
         if (tab.value === 'scrape' && pageActive.value && !activeId.value) {
             pushHistoryEntry('scrape', filter.value, '', jobId);
@@ -1695,10 +1753,105 @@ const scrapeWb = useScrapeWorkbench({
     },
 });
 
+interface ScrapePreviewEntry {
+    key: string;
+    workKey: string;
+    coverThumb: string | null;
+    coverPreview: string | null;
+    coverUrl: string | null;
+}
+
+const scrapePreviewList = computed<ScrapePreviewEntry[]>(() => {
+    if (!scrapeWb.activeJobId.value) return [];
+    const out: ScrapePreviewEntry[] = [];
+    for (const r of scrapeWb.filteredRows.value) {
+        if (r.status !== 'ok' || !r.workKey) continue;
+        out.push({
+            key: r.writeRel || r.workKey,
+            workKey: r.workKey,
+            coverThumb: r.coverThumb,
+            coverPreview: r.coverPreview,
+            coverUrl: r.row?.coverUrl ?? null,
+        });
+    }
+    return out;
+});
+
 const scrapeDetailOpen = ref(false);
 const scrapeDetailKey = ref('');
-const scrapeDetailSrc = ref('');
+const scrapeDetailCursorKey = ref('');
+const scrapeSingleEntry = ref<ScrapePreviewEntry | null>(null);
+const scrapeResolvedKey = ref('');
+const scrapeResolvedSrc = ref('');
+
+const scrapeCurrentEntry = computed<ScrapePreviewEntry | null>(() => {
+    if (scrapeSingleEntry.value) return scrapeSingleEntry.value;
+    const list = scrapePreviewList.value;
+    if (!list.length) return null;
+    const byCursor = scrapeDetailCursorKey.value
+        ? list.find((it) => it.key === scrapeDetailCursorKey.value)
+        : undefined;
+    if (byCursor) return byCursor;
+    return list.find((it) => it.workKey === scrapeDetailKey.value) ?? null;
+});
+
+const scrapeDetailIndex = computed(() => {
+    if (scrapeSingleEntry.value) return 0;
+    const cur = scrapeCurrentEntry.value;
+    if (!cur) return 0;
+    const idx = scrapePreviewList.value.indexOf(cur);
+    return idx >= 0 ? idx : 0;
+});
+
+const scrapeDetailTotal = computed(() =>
+    scrapeSingleEntry.value ? 1 : Math.max(1, scrapePreviewList.value.length),
+);
+
 const { zoomScale: scrapeZoomScale, resetZoom: resetScrapeZoom, stepZoom: stepScrapeZoom } = useZoomScale();
+const {
+    bursting: scrapeBursting,
+    burstChain: scrapeBurstChain,
+    burstDir: scrapeBurstDir,
+    stepSeq: scrapeStepSeq,
+    noteStep: noteScrapeStep,
+    resetBurst: resetScrapeBurst,
+} = useBurstStep();
+let scrapeBurstWorkDirty = false;
+const {
+    sharpKey: scrapeSharpKey,
+    sharpSrc: scrapeSharpSrc,
+    schedule: scheduleScrapeSharp,
+    cancel: cancelScrapeSharp,
+    reset: resetScrapeSharp,
+} = useSharpLoader(() => scrapeDetailKey.value);
+const { warm: warmScrapePreload, clear: clearScrapePreload } = useImagePreload();
+
+function scrapePreviewBaseSrc(entry: ScrapePreviewEntry): string {
+    if (entry.coverThumb) return thumbUrl(entry.coverThumb);
+    if (entry.coverUrl) return apiUrl(`/assistant/preview?url=${encodeURIComponent(entry.coverUrl)}`);
+    return '';
+}
+
+function scheduleScrapeSharpUpgrade(entry: ScrapePreviewEntry) {
+    if (entry.coverPreview) {
+        scheduleScrapeSharp(entry.workKey, previewUrl(entry.coverPreview));
+    } else {
+        resetScrapeSharp();
+    }
+}
+
+const scrapeDetailSrc = computed(() => {
+    const entry = scrapeCurrentEntry.value;
+    if (!entry) return '';
+    if (entry.coverPreview && scrapeSharpKey.value === entry.workKey && scrapeSharpSrc.value) {
+        return scrapeSharpSrc.value;
+    }
+    if (scrapeResolvedKey.value === entry.workKey && scrapeResolvedSrc.value) {
+        return scrapeResolvedSrc.value;
+    }
+    return scrapePreviewBaseSrc(entry);
+});
+
 const {
     work: scrapeDetailWork,
     loading: scrapeDetailLoading,
@@ -1720,36 +1873,141 @@ const {
 });
 
 let scrapeCoverSeq = 0;
-async function openScrapeWorkDetail(workKey: string, coverUrl: string | null) {
-    if (!workKey) return;
+async function hydrateScrapeCoverFallback(entry: ScrapePreviewEntry) {
+    if (entry.coverThumb || entry.coverPreview) return;
     const my = ++scrapeCoverSeq;
-    scrapeDetailKey.value = workKey;
-    scrapeDetailSrc.value = coverUrl ? apiUrl(`/assistant/preview?url=${encodeURIComponent(coverUrl)}`) : '';
-    scrapeDetailOpen.value = true;
-    resetScrapeZoom();
-    void loadScrapeDetailByKey(workKey);
-
     try {
-        const res = await queryLibraryWorks({ filter: { q: workKey }, limit: 10 });
-        if (my !== scrapeCoverSeq) return;
-        const hit = res.items.find((it) => it.workKey === workKey);
+        const res = await queryLibraryWorks({ filter: { q: entry.workKey }, limit: 10 });
+        if (my !== scrapeCoverSeq || !scrapeDetailOpen.value || scrapeDetailKey.value !== entry.workKey) return;
+        const hit = res.items.find((it) => it.workKey === entry.workKey);
         const localSrc = hit?.coverPreview
             ? previewUrl(hit.coverPreview)
             : hit?.coverThumb
               ? thumbUrl(hit.coverThumb)
               : '';
-        if (localSrc) scrapeDetailSrc.value = localSrc;
+        if (localSrc) {
+            scrapeResolvedKey.value = entry.workKey;
+            scrapeResolvedSrc.value = localSrc;
+        }
     } catch {
         // 保持回退图
     }
 }
 
+function warmScrapeNeighbors(index: number) {
+    if (scrapeSingleEntry.value) return;
+    const list = scrapePreviewList.value;
+    const total = list.length;
+    if (total <= 1) return;
+    const urls: string[] = [];
+    for (const offset of [-1, 1, 2]) {
+        const item = list[(index + offset + total) % total];
+        if (!item) continue;
+        const u = scrapePreviewBaseSrc(item);
+        if (u) urls.push(u);
+    }
+    warmScrapePreload(urls);
+}
+
+watch(scrapeBursting, (b) => {
+    if (b || !scrapeDetailOpen.value) return;
+    const entry = scrapeCurrentEntry.value;
+    if (!entry) return;
+    if (scrapeBurstWorkDirty) {
+        scrapeBurstWorkDirty = false;
+        void loadScrapeDetailByKey(entry.workKey);
+        void hydrateScrapeCoverFallback(entry);
+    }
+    if (scrapeSharpKey.value !== entry.workKey) {
+        scheduleScrapeSharpUpgrade(entry);
+    }
+});
+
+async function openScrapeWorkDetail(workKey: string, coverUrl: string | null, itemKey?: string) {
+    if (!workKey) return;
+    resetScrapeBurst();
+    scrapeBurstWorkDirty = false;
+    scrapeResolvedKey.value = '';
+    scrapeResolvedSrc.value = '';
+
+    const list = scrapePreviewList.value;
+    const matched =
+        (itemKey ? list.find((it) => it.key === itemKey) : undefined) ??
+        list.find((it) => it.workKey === workKey);
+
+    let activeEntry: ScrapePreviewEntry;
+    if (matched) {
+        scrapeSingleEntry.value = null;
+        scrapeDetailCursorKey.value = matched.key;
+        activeEntry = matched;
+    } else {
+        activeEntry = {
+            key: itemKey || workKey,
+            workKey,
+            coverThumb: null,
+            coverPreview: null,
+            coverUrl,
+        };
+        scrapeSingleEntry.value = activeEntry;
+        scrapeDetailCursorKey.value = activeEntry.key;
+    }
+
+    scrapeDetailKey.value = activeEntry.workKey;
+    scrapeDetailOpen.value = true;
+    resetScrapeZoom();
+    scheduleScrapeSharpUpgrade(activeEntry);
+    warmScrapeNeighbors(scrapeDetailIndex.value);
+    void loadScrapeDetailByKey(activeEntry.workKey);
+    await hydrateScrapeCoverFallback(activeEntry);
+}
+
+function stepScrapeDetail(delta: -1 | 1, holding = false) {
+    if (scrapeSingleEntry.value) return;
+    const list = scrapePreviewList.value;
+    const total = list.length;
+    if (total <= 1) return;
+    noteScrapeStep(delta, holding);
+    const nextIdx = (scrapeDetailIndex.value + delta + total) % total;
+    const next = list[nextIdx];
+    if (!next) return;
+    scrapeDetailCursorKey.value = next.key;
+    scrapeDetailKey.value = next.workKey;
+    scrapeResolvedKey.value = '';
+    scrapeResolvedSrc.value = '';
+    resetScrapeZoom();
+    warmScrapeNeighbors(nextIdx);
+    if (scrapeBursting.value) {
+        resetScrapeSharp();
+        scrapeBurstWorkDirty = true;
+        return;
+    }
+    scheduleScrapeSharpUpgrade(next);
+    scrapeBurstWorkDirty = false;
+    void loadScrapeDetailByKey(next.workKey);
+    void hydrateScrapeCoverFallback(next);
+}
+
 function closeScrapeDetail() {
     scrapeDetailOpen.value = false;
     scrapeDetailKey.value = '';
-    scrapeDetailSrc.value = '';
+    scrapeDetailCursorKey.value = '';
+    scrapeSingleEntry.value = null;
+    scrapeResolvedKey.value = '';
+    scrapeResolvedSrc.value = '';
+    scrapeCoverSeq += 1;
+    cancelScrapeSharp();
+    resetScrapeSharp();
+    resetScrapeBurst();
+    clearScrapePreload();
+    scrapeBurstWorkDirty = false;
     clearScrapeDetail();
 }
+
+watch([tab, pageActive], ([nextTab, active]) => {
+    if ((!active || nextTab !== 'scrape') && scrapeDetailOpen.value) {
+        closeScrapeDetail();
+    }
+});
 
 function openActorFromScrapeDetail(actorId: string) {
     closeScrapeDetail();

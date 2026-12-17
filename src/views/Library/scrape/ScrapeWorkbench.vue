@@ -1,13 +1,16 @@
 <template>
     <div class="scrape-workbench">
         <ScrapeHistoryRail
+            ref="railRef"
             :collapsed="wb.railCollapsed.value"
             :active-job-id="wb.activeJobId.value"
             :live-snap="wb.liveSnap.value"
             :interrupted-jobs="wb.interruptedJobs.value"
             :history-jobs="wb.historyJobs.value"
             :disks="wb.disks.value"
+            :deleting="wb.deletingJobs.value"
             @select="(id) => wb.selectJob(id)"
+            @delete-jobs="(ids) => wb.deleteJobs(ids, () => railRef?.exitManage())"
         />
 
         <div class="scrape-main">
@@ -70,7 +73,7 @@
                 @view-works="emit('view-works')"
                 @toggle-inspector="wb.toggleInspectorTab"
                 @inspect-row="(r) => wb.openInspectorRow(r)"
-                @open-work="(r) => emit('open-work', r.workKey, r.row?.coverUrl ?? null)"
+                @open-work="(r) => emit('open-work', r.workKey, r.row?.coverUrl ?? null, r.writeRel || r.workKey)"
                 @rescrape-row="(r) => wb.retryTargets([r.target])"
             />
             </Transition>
@@ -91,7 +94,7 @@
             :events="wb.filteredEvents.value"
             :events-loading="wb.eventsLoading.value"
             @close="wb.inspectorOpen.value = false"
-            @open-work="(wk) => emit('open-work', wk, wb.selectedRow.value?.row?.coverUrl ?? null)"
+            @open-work="(wk) => emit('open-work', wk, wb.selectedRow.value?.row?.coverUrl ?? null, wb.selectedRow.value?.writeRel || wk)"
             @open-actor="(id) => emit('open-actor', id)"
             @rescrape="wb.selectedRow.value && wb.retryTargets([wb.selectedRow.value.target])"
         />
@@ -99,7 +102,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import type { useScrapeWorkbench } from './useScrapeWorkbench';
 import ScrapeHistoryRail from './ScrapeHistoryRail.vue';
 import ScrapeInspector from './ScrapeInspector.vue';
@@ -111,13 +114,14 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-    'open-work': [workKey: string, coverUrl: string | null];
+    'open-work': [workKey: string, coverUrl: string | null, itemKey?: string];
     'open-actor': [actorId: string];
     'view-works': [];
     'go-files': [];
 }>();
 
 const wb = props.workbench;
+const railRef = ref<InstanceType<typeof ScrapeHistoryRail> | null>(null);
 
 const isViewingInterrupted = computed(() =>
     wb.interruptedJobs.value.some((j) => j.jobId === wb.activeJobId.value),

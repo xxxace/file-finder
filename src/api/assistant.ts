@@ -182,6 +182,14 @@ export function fetchScrapeJobs<TOptions = MetadataHttpOptions>(
     return apiGet(`/assistant/scrape/jobs${qs ? `?${qs}` : ''}`);
 }
 
+export function deleteScrapeJobs(jobIds: string[]): Promise<{ deletedIds: string[] }> {
+    return apiPost('/assistant/scrape/jobs/delete', { jobIds });
+}
+
+export function restoreScrapeJobs(jobIds: string[]): Promise<{ restoredIds: string[] }> {
+    return apiPost('/assistant/scrape/jobs/restore', { jobIds });
+}
+
 export function fetchScrapeJobItems<TTarget = MetadataHttpTarget, TRow = MetadataHttpRow>(
     jobId: string,
 ): Promise<{ items?: ScrapeJobItemRow<TTarget, TRow>[] }> {

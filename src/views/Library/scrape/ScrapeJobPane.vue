@@ -263,10 +263,26 @@
                                     <button
                                         v-if="row.status === 'ok' && row.workKey"
                                         type="button"
-                                        class="row-link-btn"
+                                        class="scrape-thumb-btn"
+                                        :aria-label="`预览 ${row.workKey}`"
+                                        v-tip="'查看预览图与详情'"
                                         @click="emit('open-work', row)"
                                     >
-                                        看详情
+                                        <img
+                                            v-if="rowThumbSrc(row) && !isThumbBroken(row)"
+                                            :src="rowThumbSrc(row)"
+                                            :alt="row.title || row.workKey"
+                                            class="scrape-thumb-img"
+                                            loading="lazy"
+                                            decoding="async"
+                                            @error="markThumbBroken(row)"
+                                        />
+                                        <span v-else class="scrape-thumb-fallback" aria-hidden="true">
+                                            <n-icon :component="ImageOutline" :size="15" />
+                                        </span>
+                                        <span class="scrape-thumb-mask" aria-hidden="true">
+                                            <n-icon :component="EyeOutline" :size="16" class="scrape-thumb-eye" />
+                                        </span>
                                     </button>
                                     <button
                                         v-if="row.workKey && !isBusyAny && row.status !== 'ok'"
@@ -287,9 +303,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import { NIcon } from 'naive-ui';
-import { PauseOutline, PlayOutline, RefreshOutline, StopOutline } from '@vicons/ionicons5';
+import { EyeOutline, ImageOutline, PauseOutline, PlayOutline, RefreshOutline, StopOutline } from '@vicons/ionicons5';
+import { apiUrl } from '@/utils/request';
+import { thumbUrl } from '@/utils/thumb';
 import type { MetadataHttpJobSnapshot } from '../../../../shared/contracts';
 import {
     describeRowStatus,
@@ -399,6 +417,30 @@ function fieldTip(row: ScrapeDisplayRow): string {
     if (info.count === 0) return '暂无抽取字段';
     if (info.count === info.total) return '核心 6 项字段全部齐全';
     return `缺失核心字段：${info.missingLabels.join('、')}`;
+}
+
+const brokenSrcs = ref<Set<string>>(new Set());
+
+function rowThumbSrc(row: ScrapeDisplayRow): string {
+    if (row.coverThumb) return thumbUrl(row.coverThumb);
+    const remote = row.row?.coverUrl;
+    return remote ? apiUrl(`/assistant/preview?url=${encodeURIComponent(remote)}`) : '';
+}
+
+function rowThumbKey(row: ScrapeDisplayRow): string {
+    return `${row.writeRel}|${rowThumbSrc(row)}`;
+}
+
+function isThumbBroken(row: ScrapeDisplayRow): boolean {
+    return brokenSrcs.value.has(rowThumbKey(row));
+}
+
+function markThumbBroken(row: ScrapeDisplayRow) {
+    const key = rowThumbKey(row);
+    if (brokenSrcs.value.has(key)) return;
+    const next = new Set(brokenSrcs.value);
+    next.add(key);
+    brokenSrcs.value = next;
 }
 </script>
 

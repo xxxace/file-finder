@@ -19,7 +19,9 @@ import {
     listScrapeJobs,
     pruneExpiredScrapeJobs,
     recoverInterruptedScrapeJobs,
+    restoreScrapeJobs,
     runScrapeStartupMaintenance,
+    softDeleteScrapeJobs,
     updateScrapeJob,
     updateScrapeJobItemsBatch,
     upsertScrapeArchive,
@@ -385,5 +387,53 @@ test('listScrapeEvents tail 返回最近 N 条并保持 event_id 升序，默认
         for (let i = 1; i < latest.events.length; i++) {
             assert.ok(latest.events[i].eventId > latest.events[i - 1].eventId, 'tail 结果必须按 event_id 升序');
         }
+    });
+});
+
+test('softDeleteScrapeJobs 软删与 restoreScrapeJobs 撤销恢复及宽限期后物理清理', async () => {
+    await withTempDb(async () => {
+        const now = 5_000_000;
+        await createScrapeJob({
+            jobId: 'job-del-done',
+            kind: 'metadata-http',
+            total: 1,
+            items: [
+                {
+                    seq: 0,
+                    workKey: 'DEL-1',
+                    writeRel: 'DEL-1/a.jpg',
+                    target: { kind: 'dir', dir: 'DEL-1', name: 'DEL-1', writeRel: 'DEL-1/a.jpg' },
+                },
+            ],
+        });
+        await updateScrapeJob('job-del-done', { status: 'done', endedAt: now - 1000 });
+        await appendScrapeEventsBatch([
+            { jobId: 'job-del-done', ts: now, level: 'info', scope: 'job', action: 'job_done' },
+        ]);
+
+        await createScrapeJob({ jobId: 'job-del-running', kind: 'metadata-http', total: 1 });
+
+        const delRes = await softDeleteScrapeJobs(['job-del-done', 'job-del-running'], now);
+        assert.deepEqual(delRes.deletedIds, ['job-del-done'], 'running 任务不能被软删');
+        assert.equal(getScrapeJob('job-del-done'), null);
+        assert.ok(getScrapeJob('job-del-done', { includeDeleted: true }));
+        assert.equal(listScrapeJobs().some((j) => j.jobId === 'job-del-done'), false);
+
+        // 撤销恢复：明细与事件日志一并回到可见态
+        const resRes = await restoreScrapeJobs(delRes.deletedIds);
+        assert.deepEqual(resRes.restoredIds, ['job-del-done']);
+        assert.ok(getScrapeJob('job-del-done'));
+        assert.equal(listScrapeJobItems('job-del-done').length, 1);
+        assert.equal(listScrapeEvents('job-del-done').total, 1);
+
+        // 再软删后超过宽限期，pruneExpiredScrapeJobs 物理清掉
+        await softDeleteScrapeJobs(['job-del-done'], now);
+        await pruneExpiredScrapeJobs({ nowMs: now + 5 * 60_000, softDeleteGraceMs: 10 * 60_000 });
+        assert.ok(getScrapeJob('job-del-done', { includeDeleted: true }), '宽限期内保留');
+
+        await pruneExpiredScrapeJobs({ nowMs: now + 11 * 60_000, softDeleteGraceMs: 10 * 60_000 });
+        assert.equal(getScrapeJob('job-del-done', { includeDeleted: true }), null, '过宽限期物理清除');
+        assert.equal(listScrapeJobItems('job-del-done').length, 0);
+        assert.equal(listScrapeEvents('job-del-done').total, 0);
     });
 });

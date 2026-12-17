@@ -137,6 +137,8 @@ test('mergeLiveJobItems 与 buildScrapeSummary 合并 DB 队列、实时行与�
             attempts: 0,
             row: null,
             updatedAt: 1,
+            coverThumb: 't-w1.enc',
+            coverPreview: 'p-w1.enc',
         },
         {
             jobId: 'j1',
@@ -198,8 +200,12 @@ test('mergeLiveJobItems 与 buildScrapeSummary 合并 DB 队列、实时行与�
     const merged = mergeLiveJobItems(dbItems, liveSnap);
     assert.equal(merged[0]?.status, 'ok');
     assert.equal(merged[0]?.isInflight, false);
+    assert.equal(merged[0]?.coverThumb, 't-w1.enc');
+    assert.equal(merged[0]?.coverPreview, 'p-w1.enc');
     assert.equal(merged[1]?.status, 'running');
     assert.equal(merged[1]?.isInflight, true);
+    assert.equal(merged[1]?.coverThumb, null);
+    assert.equal(merged[1]?.coverPreview, null);
 
     const summary = buildScrapeSummary(merged, 2);
     assert.equal(summary.ok, 1);

@@ -12,15 +12,18 @@ import type {
 import {
     cancelAssistantJob,
     controlAssistantJob,
+    deleteScrapeJobs,
     fetchAssistantJob,
     fetchAssistantJobs,
     fetchScrapeArchive,
     fetchScrapeEvents,
     fetchScrapeJobItems,
     fetchScrapeJobs,
+    restoreScrapeJobs,
     scanAssistantMetadata,
     startAssistantJob,
 } from '@/api/assistant';
+import type { ToastAction } from '@/components/Overlay/store';
 import { fetchWorkDetail } from '@/api/library';
 import { useDisks } from '@/hooks/useDisks';
 import { ApiError } from '@/utils/request';
@@ -41,10 +44,24 @@ import {
 
 export type ScrapePickSource = 'cache' | 'not-in-library' | 'manual';
 
+export interface ScrapeWorkbenchConfirmOptions {
+    title: string;
+    content: string;
+    positiveText?: string;
+    negativeText?: string;
+    onPositiveClick: () => void | Promise<void>;
+}
+
 export function useScrapeWorkbench(options: {
     isTabActive: () => boolean;
     onLibraryMutated: () => void;
-    onNotify: (type: 'info' | 'success' | 'warning' | 'error', title: string, message: string) => void;
+    onNotify: (
+        type: 'info' | 'success' | 'warning' | 'error',
+        title: string,
+        message: string,
+        opts?: { duration?: number; action?: ToastAction },
+    ) => void;
+    onConfirm: (opts: ScrapeWorkbenchConfirmOptions) => void;
     onJobSelected?: (jobId: string) => void;
 }) {
     const { disks, loading: disksLoading, reload: reloadDisks } = useDisks({ autoLoad: true });
@@ -60,6 +77,7 @@ export function useScrapeWorkbench(options: {
     const liveSnap = ref<MetadataHttpJobSnapshot | null>(null);
     const unseenJob = ref<MetadataHttpJobSnapshot | null>(null);
     const acting = ref(false);
+    const deletingJobs = ref(false);
     const nowMs = ref(Date.now());
 
     let pollTimer: number | undefined;
@@ -700,6 +718,93 @@ export function useScrapeWorkbench(options: {
         }
     }
 
+    async function undoDeleteJobs(jobIds: string[]) {
+        if (!jobIds.length) return;
+        try {
+            const res = await restoreScrapeJobs(jobIds);
+            const restored = res?.restoredIds ?? [];
+            await loadHistory();
+            if (restored.length) {
+                await selectJob(restored[0]!);
+                options.onNotify('success', '已撤销删除', `已恢复 ${restored.length} 条任务记录`);
+            }
+        } catch (err) {
+            options.onNotify('error', '撤销删除失败', String(err));
+        }
+    }
+
+    function deleteJobs(jobIds: string[], onDone?: () => void) {
+        const liveId =
+            liveSnap.value && (liveSnap.value.status === 'running' || liveSnap.value.status === 'paused')
+                ? liveSnap.value.id
+                : '';
+        const targetIds = [...new Set(jobIds.map((id) => id.trim()).filter((id) => id && id !== liveId))];
+        if (!targetIds.length || deletingJobs.value) return;
+
+        let title = `删除选中的 ${targetIds.length} 条抓取记录？`;
+        let content =
+            `将移除这 ${targetIds.length} 条任务记录与运行日志。` +
+            '已入库的作品资料、演员资料与抓取原始档案（scrape_archives）不会被删除。';
+
+        if (targetIds.length === 1) {
+            const job = historyJobs.value.find((j) => j.jobId === targetIds[0]);
+            const scope = job ? resolveScopeLabel(job.serial, job.scope, disks.value) : '';
+            const detailHint = job ? `${scope ? `${scope} · ` : ''}共 ${job.total} 条明细` : '含明细与运行日志';
+            title = '删除这条抓取记录？';
+            content =
+                `将移除任务 #${shortJobId(targetIds[0]!)}（${detailHint}）。` +
+                '已入库的作品资料、演员资料与抓取原始档案（scrape_archives）不会被删除。';
+        }
+
+        options.onConfirm({
+            title,
+            content,
+            positiveText: '删除',
+            negativeText: '取消',
+            async onPositiveClick() {
+                deletingJobs.value = true;
+                try {
+                    const res = await deleteScrapeJobs(targetIds);
+                    const deletedIds = res?.deletedIds ?? [];
+                    if (!deletedIds.length) {
+                        options.onNotify('info', '删除提示', '未删除任何记录');
+                        return;
+                    }
+                    const delSet = new Set(deletedIds);
+                    historyJobs.value = historyJobs.value.filter((j) => !delSet.has(j.jobId));
+                    if (dismissedInterruptedIds.value.size) {
+                        const nextDismissed = new Set(
+                            [...dismissedInterruptedIds.value].filter((id) => !delSet.has(id)),
+                        );
+                        dismissedInterruptedIds.value = nextDismissed;
+                    }
+
+                    if (activeJobId.value && delSet.has(activeJobId.value)) {
+                        const fallback = historyJobs.value[0]?.jobId ?? '';
+                        await selectJob(fallback);
+                    }
+                    onDone?.();
+
+                    const label =
+                        deletedIds.length === 1
+                            ? `已删除任务记录 #${shortJobId(deletedIds[0]!)}`
+                            : `已删除 ${deletedIds.length} 条任务记录`;
+                    options.onNotify('info', label, '7 秒内可点击撤销恢复', {
+                        duration: 7000,
+                        action: {
+                            label: '撤销',
+                            onClick: () => undoDeleteJobs(deletedIds),
+                        },
+                    });
+                } catch (err) {
+                    options.onNotify('error', '删除任务记录失败', String(err));
+                } finally {
+                    deletingJobs.value = false;
+                }
+            },
+        });
+    }
+
     // ── 右置检查器 ────────────────────────────────────────────────────────
     async function loadCompareData(workKey: string, providerId?: string | null) {
         if (!workKey) {
@@ -827,6 +932,7 @@ export function useScrapeWorkbench(options: {
         viewingIsLive,
         isLiveRunningOrPaused,
         acting,
+        deletingJobs,
         nowMs,
 
         pickSource,
@@ -877,6 +983,7 @@ export function useScrapeWorkbench(options: {
         resumeLiveJob,
         stopLiveJob,
         retryTargets,
+        deleteJobs,
         openInspectorRow,
         toggleInspectorTab,
         loadCompareData,

@@ -889,3 +889,39 @@ test('launchFresh/launchResumed 写库失败时内存 job 收尾为 error 不再
     assert.equal(resumedJob?.status, 'error');
     assert.match(resumedJob?.message ?? '', /领域库/);
 });
+
+test('POST /assistant/scrape/jobs/delete 与 /restore 软删、拦截运行中任务与撤销', async () => {
+    await withTempEnv(async (tmpDir) => {
+        const dispatch = makeRouter(tmpDir);
+
+        await createScrapeJob({ jobId: 'r-done-1', kind: 'metadata-http', total: 1 });
+        await updateScrapeJob('r-done-1', { status: 'done', endedAt: Date.now() });
+        await createScrapeJob({ jobId: 'r-run-1', kind: 'metadata-http', total: 1 });
+
+        // 运行中任务返回 409
+        const conflictRes = await dispatch('POST', '/assistant/scrape/jobs/delete', {}, {
+            jobIds: ['r-run-1'],
+        });
+        assert.equal(conflictRes.status, 409);
+
+        // 已完成任务软删成功
+        const delRes = await dispatch('POST', '/assistant/scrape/jobs/delete', {}, {
+            jobIds: ['r-done-1'],
+        });
+        assert.equal(delRes.status, 200);
+        assert.deepEqual(delRes.body.data.deletedIds, ['r-done-1']);
+
+        const listAfterDel = await dispatch('GET', '/assistant/scrape/jobs', { kind: 'metadata-http' });
+        assert.equal(listAfterDel.body.data.jobs.some((j: any) => j.jobId === 'r-done-1'), false);
+
+        // 撤销恢复
+        const restoreRes = await dispatch('POST', '/assistant/scrape/jobs/restore', {}, {
+            jobIds: ['r-done-1'],
+        });
+        assert.equal(restoreRes.status, 200);
+        assert.deepEqual(restoreRes.body.data.restoredIds, ['r-done-1']);
+
+        const listAfterRestore = await dispatch('GET', '/assistant/scrape/jobs', { kind: 'metadata-http' });
+        assert.equal(listAfterRestore.body.data.jobs.some((j: any) => j.jobId === 'r-done-1'), true);
+    });
+});

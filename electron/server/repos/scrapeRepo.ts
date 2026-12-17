@@ -22,6 +22,7 @@ import type {
 import { enqueueLibraryWrite, getLibraryDb } from './libraryDb';
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+const SOFT_DELETE_GRACE_MS = 10 * 60 * 1000;
 const DEFAULT_KEEP_RECENT_FINISHED = 50;
 
 function withWriteTx<T>(fn: (conn: DatabaseSync) => T): Promise<T> {
@@ -262,11 +263,12 @@ export function updateScrapeJob(jobId: string, patch: UpdateScrapeJobPatch): Pro
     });
 }
 
-export function getScrapeJob(jobId: string): ScrapeJobRecord | null {
+export function getScrapeJob(jobId: string, opts?: { includeDeleted?: boolean }): ScrapeJobRecord | null {
     const conn = getLibraryDb();
-    const row = conn
-        .prepare('SELECT * FROM scrape_jobs WHERE job_id = ?')
-        .get(jobId) as RawScrapeJobRow | undefined;
+    const sql = opts?.includeDeleted
+        ? 'SELECT * FROM scrape_jobs WHERE job_id = ?'
+        : 'SELECT * FROM scrape_jobs WHERE job_id = ? AND deleted_at IS NULL';
+    const row = conn.prepare(sql).get(jobId) as RawScrapeJobRow | undefined;
     return row ? mapJobRow(row) : null;
 }
 
@@ -284,7 +286,7 @@ export function listScrapeJobs<TOptions = MetadataHttpOptions>(opts?: {
           ? [opts.kind]
           : [];
 
-    const clauses: string[] = [];
+    const clauses: string[] = ['deleted_at IS NULL'];
     const params: Array<string | number> = [];
     if (statuses.length) {
         clauses.push(`status IN (${statuses.map(() => '?').join(', ')})`);
@@ -294,7 +296,7 @@ export function listScrapeJobs<TOptions = MetadataHttpOptions>(opts?: {
         clauses.push(`kind IN (${kinds.map(() => '?').join(', ')})`);
         params.push(...kinds);
     }
-    const whereClause = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const whereClause = `WHERE ${clauses.join(' AND ')}`;
     const rows = conn
         .prepare(`SELECT * FROM scrape_jobs ${whereClause} ORDER BY started_at DESC LIMIT ?`)
         .all(...params, limit) as unknown as RawScrapeJobRow[];
@@ -552,7 +554,7 @@ export function recoverInterruptedScrapeJobs(): Promise<{ recoveredJobs: number;
             .prepare(`
                 UPDATE scrape_jobs
                 SET status = 'interrupted', updated_at = ?
-                WHERE status IN ('running', 'paused')
+                WHERE status IN ('running', 'paused') AND deleted_at IS NULL
             `)
             .run(now);
         const itemRes = conn
@@ -560,6 +562,7 @@ export function recoverInterruptedScrapeJobs(): Promise<{ recoveredJobs: number;
                 UPDATE scrape_job_items
                 SET status = 'queued', updated_at = ?
                 WHERE status = 'running'
+                  AND job_id IN (SELECT job_id FROM scrape_jobs WHERE deleted_at IS NULL)
             `)
             .run(now);
         return {
@@ -569,29 +572,81 @@ export function recoverInterruptedScrapeJobs(): Promise<{ recoveredJobs: number;
     });
 }
 
+/**
+ * 软删除已结束或中断的历史任务（running / paused 不可删），
+ * 子表明细与事件日志原样保留以支持即时“撤销”恢复。
+ */
+export function softDeleteScrapeJobs(
+    jobIds: readonly string[],
+    nowMs = Date.now(),
+): Promise<{ deletedIds: string[] }> {
+    const ids = [...new Set(jobIds.map((id) => id.trim()).filter(Boolean))];
+    if (!ids.length) return Promise.resolve({ deletedIds: [] });
+
+    return withWriteTx((conn) => {
+        const ph = ids.map(() => '?').join(', ');
+        const rows = conn
+            .prepare(`
+                SELECT job_id
+                FROM scrape_jobs
+                WHERE job_id IN (${ph})
+                  AND deleted_at IS NULL
+                  AND status NOT IN ('running', 'paused')
+            `)
+            .all(...ids) as Array<{ job_id: string }>;
+        const deletedIds = rows.map((r) => r.job_id);
+        if (!deletedIds.length) return { deletedIds: [] };
+
+        const phDel = deletedIds.map(() => '?').join(', ');
+        conn.prepare(`UPDATE scrape_jobs SET deleted_at = ? WHERE job_id IN (${phDel})`).run(nowMs, ...deletedIds);
+        return { deletedIds };
+    });
+}
+
+/** 撤销软删除，恢复对应任务记录及其明细/事件日志 */
+export function restoreScrapeJobs(jobIds: readonly string[]): Promise<{ restoredIds: string[] }> {
+    const ids = [...new Set(jobIds.map((id) => id.trim()).filter(Boolean))];
+    if (!ids.length) return Promise.resolve({ restoredIds: [] });
+
+    return withWriteTx((conn) => {
+        const ph = ids.map(() => '?').join(', ');
+        const rows = conn
+            .prepare(`SELECT job_id FROM scrape_jobs WHERE job_id IN (${ph}) AND deleted_at IS NOT NULL`)
+            .all(...ids) as Array<{ job_id: string }>;
+        const restoredIds = rows.map((r) => r.job_id);
+        if (!restoredIds.length) return { restoredIds: [] };
+
+        const phRes = restoredIds.map(() => '?').join(', ');
+        conn.prepare(`UPDATE scrape_jobs SET deleted_at = NULL WHERE job_id IN (${phRes})`).run(...restoredIds);
+        return { restoredIds };
+    });
+}
+
 export interface PruneScrapeJobsOptions {
     nowMs?: number;
     maxAgeMs?: number;
     keepRecentFinished?: number;
+    softDeleteGraceMs?: number;
 }
 
 /**
- * 清理已结束的历史任务：按 `kind` 各自保留最近 50 条（且不早于 30 天），
- * 防止某一种任务把另一种任务的历史记录全部挤掉。
- * 保留所有 running / paused / interrupted 任务以及 scrape_archives。
+ * 清理已结束的历史任务及已过撤销宽限期的软删任务：
+ * 按 `kind` 各自保留最近 50 条（且不早于 30 天）；保留所有 running / paused / interrupted 任务以及 scrape_archives。
  */
 export function pruneExpiredScrapeJobs(opts?: PruneScrapeJobsOptions): Promise<{ prunedJobs: number }> {
     return withWriteTx((conn) => {
         const now = opts?.nowMs ?? Date.now();
         const maxAgeMs = opts?.maxAgeMs ?? THIRTY_DAYS_MS;
         const keepRecent = Math.max(0, opts?.keepRecentFinished ?? DEFAULT_KEEP_RECENT_FINISHED);
+        const softGraceMs = Math.max(0, opts?.softDeleteGraceMs ?? SOFT_DELETE_GRACE_MS);
         const cutoff = now - maxAgeMs;
+        const softCutoff = now - softGraceMs;
 
         const finished = conn
             .prepare(`
                 SELECT job_id, kind, COALESCE(ended_at, updated_at) AS end_ts
                 FROM scrape_jobs
-                WHERE status IN ('done', 'cancelled', 'error')
+                WHERE deleted_at IS NULL AND status IN ('done', 'cancelled', 'error')
                 ORDER BY COALESCE(ended_at, updated_at) DESC, started_at DESC, job_id DESC
             `)
             .all() as Array<{ job_id: string; kind: string; end_ts: number }>;
@@ -604,6 +659,13 @@ export function pruneExpiredScrapeJobs(opts?: PruneScrapeJobsOptions): Promise<{
             if (idxInKind >= keepRecent || row.end_ts < cutoff) {
                 victims.push(row.job_id);
             }
+        }
+
+        const softVictims = conn
+            .prepare('SELECT job_id FROM scrape_jobs WHERE deleted_at IS NOT NULL AND deleted_at < ?')
+            .all(softCutoff) as Array<{ job_id: string }>;
+        for (const r of softVictims) {
+            if (!victims.includes(r.job_id)) victims.push(r.job_id);
         }
 
         if (!victims.length) return { prunedJobs: 0 };

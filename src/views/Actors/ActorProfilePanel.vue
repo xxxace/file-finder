@@ -71,10 +71,16 @@
                         <span class="ap-section-title">上次有未完成任务</span>
                         <span class="ap-sub-lbl">进度 {{ interruptedJob.processed }} / {{ interruptedJob.total }}，可从断点直接继续</span>
                     </div>
-                    <button type="button" class="ffw-btn ffw-btn--primary"
-                        @click="emit('resume-interrupted', interruptedJob.jobId)">
-                        继续运行
-                    </button>
+                    <div class="ap-interrupt-acts">
+                        <button type="button" class="ffw-btn ffw-btn--primary"
+                            @click="emit('resume-interrupted', interruptedJob.jobId)">
+                            继续运行
+                        </button>
+                        <button type="button" class="ffw-btn ffw-btn--ghost ap-compact-btn"
+                            @click="emit('delete-interrupted', interruptedJob.jobId)">
+                            删除
+                        </button>
+                    </div>
                 </section>
 
                 <!-- 3. 当前 / 最近任务进度与明细（视觉同 AvatarFillPanel + TaskPanel） -->
@@ -277,6 +283,7 @@ const emit = defineEmits<{
     'update:show': [boolean];
     start: [ActorProfileOptions];
     'resume-interrupted': [string];
+    'delete-interrupted': [string];
     control: ['pause' | 'resume' | 'cancel'];
     'pick-candidate': [{ actorId: string; minnanoId: string }];
     'save-manual-url': [{ actorId: string; manualUrl: string }];
@@ -576,6 +583,13 @@ function onResearchWord(actorId: string) {
     flex-direction: column;
     gap: 2px;
     min-width: 0;
+}
+
+.ap-interrupt-acts {
+    flex: 0 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 6px;
 }
 
 .bar-track {

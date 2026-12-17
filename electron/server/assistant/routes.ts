@@ -99,18 +99,24 @@ import type {
 import { ensureLibraryDbReady } from '../repos/libraryDb';
 import {
     listActorProfileCandidates,
+    listLocationsFor,
     listPendingActorProfiles,
     upsertActorProfileOverride,
 } from '../repos/libraryRepo';
 import {
     appendScrapeEventsBatch,
     getScrapeArchive,
+    getScrapeJob,
     listScrapeEvents,
     listScrapeJobItems,
     listScrapeJobs,
+    restoreScrapeJobs,
     runScrapeStartupMaintenance,
+    softDeleteScrapeJobs,
     updateScrapeJob,
 } from '../repos/scrapeRepo';
+import { ensureLocationsReady } from '../services/locationIndex';
+import { resolveWorkMediaFromCache } from '../services/workMedia';
 import { focusLoginWindow, isLoginWindowOpen, resetLoginWallTracker } from './scrape/loginWindow';
 import {
     launchFreshMetadataHttpJob,
@@ -1585,13 +1591,37 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         sendJson(res, { code: 200, data: result });
     }
 
-    function readScrapeItems(req: ReqLike, res: http.ServerResponse) {
+    async function readScrapeItems(req: ReqLike, res: http.ServerResponse) {
         const jobId = (req.params?.get('jobId') || '').trim();
         if (!jobId) {
             sendJson(res, { code: 400, error: '缺少 jobId' }, 400);
             return;
         }
-        sendJson(res, { code: 200, data: { items: listScrapeJobItems(jobId) } });
+        const items = listScrapeJobItems(jobId);
+        const job = getScrapeJob(jobId);
+        if (items.length && (!job || job.kind === 'metadata-http')) {
+            const keys = [...new Set(items.map((it) => it.workKey).filter(Boolean))];
+            if (keys.length) {
+                await ensureLocationsReady();
+                const locations = listLocationsFor(keys);
+                const mediaMap = await resolveWorkMediaFromCache(keys, locations, new Map<string, string>());
+                sendJson(res, {
+                    code: 200,
+                    data: {
+                        items: items.map((it) => {
+                            const media = it.workKey ? mediaMap.get(it.workKey) : undefined;
+                            return {
+                                ...it,
+                                coverThumb: media?.coverThumb ?? null,
+                                coverPreview: media?.coverPreview ?? null,
+                            };
+                        }),
+                    },
+                });
+                return;
+            }
+        }
+        sendJson(res, { code: 200, data: { items } });
     }
 
     function readScrapeArchive(req: ReqLike, res: http.ServerResponse) {
@@ -1678,6 +1708,48 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         sendJson(res, { code: 200, data });
     }
 
+    function parseJobIds(body: unknown): string[] {
+        const rawIds = (body as { jobIds?: unknown } | undefined)?.jobIds;
+        return Array.isArray(rawIds)
+            ? [...new Set(rawIds.map((x) => (typeof x === 'string' ? x.trim() : '')).filter(Boolean))]
+            : [];
+    }
+
+    async function removeScrapeJobs(req: ReqLike, res: http.ServerResponse) {
+        const jobIds = parseJobIds(req.body);
+        if (!jobIds.length) {
+            sendJson(res, { code: 400, error: '请选择至少一条要删除的任务记录' }, 400);
+            return;
+        }
+
+        for (const id of jobIds) {
+            const isActive = [getJob(id)?.status, getScrapeJob(id)?.status].some(
+                (s) => s === 'running' || s === 'paused',
+            );
+            if (isActive) {
+                sendJson(
+                    res,
+                    { code: 409, error: '进行中或暂停中的任务无法删除，请先终止后再删', kind: 'job-conflict', jobId: id },
+                    409,
+                );
+                return;
+            }
+        }
+
+        const result = await softDeleteScrapeJobs(jobIds);
+        sendJson(res, { code: 200, data: result });
+    }
+
+    async function undoRemoveScrapeJobs(req: ReqLike, res: http.ServerResponse) {
+        const jobIds = parseJobIds(req.body);
+        if (!jobIds.length) {
+            sendJson(res, { code: 400, error: '缺少要恢复的任务 ID' }, 400);
+            return;
+        }
+        const result = await restoreScrapeJobs(jobIds);
+        sendJson(res, { code: 200, data: result });
+    }
+
     return [
         ['GET', '/assistant/rules', listRules],
         ['POST', '/assistant/rules', upsertRule],
@@ -1711,6 +1783,8 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         ['GET', '/assistant/actors/profile/pending', actorProfilePending],
         ['POST', '/assistant/actors/profile/override', actorProfileOverride],
         ['GET', '/assistant/scrape/jobs', readScrapeJobs],
+        ['POST', '/assistant/scrape/jobs/delete', removeScrapeJobs],
+        ['POST', '/assistant/scrape/jobs/restore', undoRemoveScrapeJobs],
         ['GET', '/assistant/scrape/items', readScrapeItems],
         ['GET', '/assistant/scrape/events', readScrapeEvents],
         ['GET', '/assistant/scrape/archive', readScrapeArchive],

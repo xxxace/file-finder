@@ -217,7 +217,8 @@ function applyPragmasAndSchema(conn: DatabaseSync): void {
             message TEXT,
             started_at INTEGER NOT NULL,
             updated_at INTEGER NOT NULL,
-            ended_at INTEGER
+            ended_at INTEGER,
+            deleted_at INTEGER
         );
 
         CREATE TABLE IF NOT EXISTS scrape_job_items (
@@ -306,6 +307,9 @@ function applyPragmasAndSchema(conn: DatabaseSync): void {
     }
     if (!scrapeJobCols.some((c) => c.name === 'consecutive_transient')) {
         conn.exec('ALTER TABLE scrape_jobs ADD COLUMN consecutive_transient INTEGER NOT NULL DEFAULT 0');
+    }
+    if (!scrapeJobCols.some((c) => c.name === 'deleted_at')) {
+        conn.exec('ALTER TABLE scrape_jobs ADD COLUMN deleted_at INTEGER');
     }
 }
 
