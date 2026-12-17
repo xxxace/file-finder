@@ -152,11 +152,19 @@
             object-fit: contain;
             object-position: center;
             opacity: 0;
-            transition: transform .25s ease, opacity 180ms var(--ff-ease-size);
+            /* 封面显形：淡入 240ms，同时把下方那条「略大的取景」收回原位（260ms，落定比淡入稍晚一拍） */
+            transition: transform 260ms var(--ff-ease-move), opacity 240ms var(--ff-ease-size);
 
             &[data-loaded] {
                 opacity: 1;
             }
+        }
+
+        /* 未就绪时先略放大；data-loaded 一落就退出这条规则，由 transition 收回 1。
+           ⚠️ 不写在 `[data-loaded]` 上：`&[data-loaded]` 的权重会压过 hover 的 scale(1.03)，
+           图片加载完后 hover 放大就失效了。 */
+        &:not([data-loaded]) .card-img {
+            transform: scale(1.02);
         }
 
         &.is-folder-stage {
@@ -609,6 +617,11 @@
     .image-box-item .card-cover .card-img {
         opacity: 1;
         transition: transform .25s ease;
+    }
+
+    /* 不要入场缩放（上面那条 `:not([data-loaded])` 的初始 scale 在这里抹掉） */
+    .image-box-item .card-cover:not([data-loaded]) .card-img {
+        transform: none;
     }
 
     .image-box-item .card-badges {

@@ -123,6 +123,13 @@ export function useScreenData(deps: ScreenDataDeps) {
     const THUMB_POLL_MS = 1000;
     let thumbRun = 0;
     let thumbTimer: ReturnType<typeof setTimeout> | null = null;
+    /**
+     * 最近一次「只贴缩略图」写出的数组。轮询每秒都会换 `dataSource`，
+     * 但它**不是换层**：index.vue 靠这个引用区分「真换屏（要溶解入场）」与
+     * 「补图打补丁（不许动整块网格）」—— 否则每秒触发一次 `dissolveGrid` 就是满屏闪。
+     */
+    let lastThumbPatch: WiredFileInfo[] | null = null;
+    const isThumbPatch = (arr: WiredFileInfo[] | null | undefined) => arr != null && arr === lastThumbPatch;
 
     const stopThumbPoll = () => {
         thumbRun += 1;
@@ -158,7 +165,10 @@ export function useScreenData(deps: ScreenDataDeps) {
             else delete out.thumbPending;
             return out;
         });
-        if (changed) commit(next);
+        if (changed) {
+            lastThumbPatch = next;
+            commit(next);
+        }
     };
 
     const startThumbPoll = (target: { path: string; mode: OpenMode; flat: boolean }) => {
@@ -313,5 +323,5 @@ export function useScreenData(deps: ScreenDataDeps) {
 
 
 
-    return { fetchFolder, fetchPlaylistItems, loadScreen, getFetchSeq: () => fetchSeq };
+    return { fetchFolder, fetchPlaylistItems, loadScreen, getFetchSeq: () => fetchSeq, isThumbPatch };
 }

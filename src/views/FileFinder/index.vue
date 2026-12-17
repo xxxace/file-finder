@@ -152,6 +152,7 @@
                         v-memo="[
                             item, lightweight, picking && isPickable(item), isPicked(item),
                             opening === itemKeyOf(item), plMember.has(itemKeyOf(item)),
+                            developingKey === itemKeyOf(item),
                         ]"
                         class="image-box-item"
                         :class="{
@@ -206,6 +207,11 @@
                                     :class="`file-cover fiv-cla fiv-icon-${(item.ext || '').toLowerCase()}`" class="file-face">
                                 </div>
                             </template>
+                            <!-- 正在抽帧/压图的那一张垫一层加载场（同一时刻全局最多一个 canvas） -->
+                            <DotField
+                                v-if="!lightweight && item.thumbPending && developingKey === itemKeyOf(item)"
+                                :active="true"
+                            />
                             <div v-if="!lightweight && ((isDirCard(item) && playableVideoCountOf(item) !== 1) || (item.type === 'folder' && !!item.thumb) || (item.size || 0) > 0)" class="card-badges">
                                 <span v-if="isDirCard(item) && playableVideoCountOf(item) !== 1" class="badge">{{ playableVideoCountOf(item) }} 个文件</span>
                                 <span v-else-if="item.type === 'folder' && !!item.thumb" class="badge badge-dir" aria-hidden="true">
@@ -504,6 +510,7 @@ import type { VirtualGridExpose, VirtualRangePayload } from '@/utils/virtualGrid
 import { clearThumbPrefetch, handleThumbError, handleThumbLoad, mountThumbImg, prefetchPayloadThumbs } from '@/utils/thumbPipeline';
 import { useVirtualGridCursor } from '@/hooks/useVirtualGridCursor';
 import GridDensityMenu from './GridDensityMenu.vue';
+import DotField from '@/components/DotField/DotField.vue';
 import GalaxyLoadingBar from '@/components/GalaxyLoadingBar/index.vue';
 // 右键菜单 / 面包屑过渡的全局样式（DOM 被 teleport 或由 naive 渲染，scoped 够不到）。
 // ⚠️ 预览层的样式**不再**在这里：2026-11-27 起预览是自绘浮层（WorkPreviewOverlay.vue），
@@ -1078,7 +1085,8 @@ const plMember = computed(() => buildMemberMap(playlistIndex().playlists));
 const plMemberSeq = ref(0);
 watch(plMember, () => { plMemberSeq.value += 1; });
 const fileDataSeq = ref(0);
-watch(dataSource, () => { fileDataSeq.value += 1; });
+// 补图轮询每秒都会换 dataSource，但那不是换屏：不许借此重算网格版本（否则游标/滚动每秒被重同步）
+watch(dataSource, (src) => { if (!isThumbPatch(src)) fileDataSeq.value += 1; });
 
 const itemKeyCache = new WeakMap<WiredFileInfo, string>();
 const itemKeyOf = (item: WiredFileInfo): string => {
@@ -1088,6 +1096,18 @@ const itemKeyOf = (item: WiredFileInfo): string => {
     itemKeyCache.set(item, key);
     return key;
 };
+
+/**
+ * 「正在出图」的那一张 = 数据源里第一条还 pending 的卡。
+ * 队列按文档顺序串行补图（见 `server/services/renditionQueue.ts`），所以它基本就是
+ * 此刻在抽帧/压图的那张；只给这一张挂 DotField（与补封面工作台的 pending 同一套加载场），
+ * 不给满屏卡片各挂一个 canvas —— 助手页注释里实测过 40 个场 vs 3 个场的代价差。
+ * 取 `dataSource` 而不是 `fileList`：后者会按筛选/排序换顺序，跟队列处理顺序无关。
+ */
+const developingKey = computed(() => {
+    const it = dataSource.value.find(x => x.thumbPending);
+    return it ? itemKeyOf(it) : '';
+});
 
 const playableVideoCountCache = new WeakMap<WiredFileInfo, number>();
 const playableVideoCountOf = (item: WiredFileInfo): number => {
@@ -1131,7 +1151,7 @@ const banner = computed(() => {
 
 const notify = useNotify();
 /** 取数三个入口（目录 / 清单 / 统一出口）+ 请求序号 —— 见 useScreenData.ts */
-const { fetchFolder, fetchPlaylistItems, loadScreen, getFetchSeq } = useScreenData({
+const { fetchFolder, fetchPlaylistItems, loadScreen, getFetchSeq, isThumbPatch } = useScreenData({
     notify, dataSource, loading, failKind, searchText,
     isFlatView,
 });
@@ -2467,7 +2487,12 @@ watch(density, d => saveDensity(d));
  * `flush: 'post'`：必须在新 DOM 就位、但**还没上屏**的那一帧起跑，
  * 否则先看到一帧硬切再开始淡入，等于没做。
  */
-watch([dataSource, gridCols], () => dissolveGrid(imageBox.value), { flush: 'post' });
+// 补图打补丁（`isThumbPatch`）不是换屏：它每秒换一次 dataSource，若也走溶解
+// 就是整块网格每秒淡入一次 = 满屏闪；只有换屏 / 切密度档才该有这次溶解入场。
+watch([dataSource, gridCols], ([src, cols], [, prevCols]) => {
+    if (cols === prevCols && isThumbPatch(src)) return;
+    dissolveGrid(imageBox.value);
+}, { flush: 'post' });
 
 // ── 网格选择器域接线（方向键 / 回车）───────────────────────────────────────
 // ⚠️ **必须排在 `usePreview` 之前**：下面 `usePreview` 要拿本块的两个回调
@@ -2737,7 +2762,9 @@ const {
 });
 
 const gridSlotVersion = computed(() =>
-    `${picking.value ? 1 : 0}:${pickedCount.value}:${opening.value}:${plMemberSeq.value}`,
+    // developingKey 也得进来：正在出图的那张可能落在**另一行**，只靠 item 级 v-memo
+    // 的话那一行的行级 v-memo 会命中缓存、DotField 不会搬过去
+    `${picking.value ? 1 : 0}:${pickedCount.value}:${opening.value}:${plMemberSeq.value}:${developingKey.value}`,
 );
 
 const onKeyup = (e: KeyboardEvent) => {
