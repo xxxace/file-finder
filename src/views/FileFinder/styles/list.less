@@ -172,11 +172,13 @@
 
         /* 后续补出的封面（`thumbPipeline.handleThumbLoad` 打 `data-reveal`）：径向「显影」——
            从中心向外扩开，同时去模糊、从略大取景落定。
+           ⚠️ 曲线用 `--ff-ease-size`（平缓减速）而不是 `--ff-ease-move`：后者起步冲得极快，
+              圆扩开头一帧就弹出去，观感就是"太急"；560ms 配平缓减速才像显影。
            只跑一次、不挂 fill：结束后交还底层样式，不压住 hover 的 scale(1.03)。
            ⚠️ 挂载时已就绪的图（切回已缓存目录 / 慢滚回来）在 mountThumbImg 同步标 loaded，
            不打 data-reveal ⇒ 不会整屏重放一轮（那才是"花钱买卡顿"）。 */
         .card-img[data-reveal] {
-            animation: ff-thumb-bloom 420ms var(--ff-ease-move);
+            animation: ff-thumb-bloom 560ms var(--ff-ease-size);
         }
 
         &.is-folder-stage {
@@ -623,7 +625,7 @@
         clip-path: circle(10% at 50% 50%);
     }
 
-    55% {
+    50% {
         opacity: 1;
     }
 
