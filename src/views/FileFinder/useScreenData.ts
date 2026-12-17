@@ -12,7 +12,7 @@
  *    ⚠️ `searchText` 为什么也归这里写：它必须与 `dataSource` **同一拍**落地，见 `commit()`。
  */
 import { useLoadingBar } from 'naive-ui';
-import { getCurrentScope, onScopeDispose } from 'vue';
+import { getCurrentScope, onScopeDispose, toRaw } from 'vue';
 import { ApiError } from '@/utils/request';
 import { fetchFolderThumbs, openFolder } from '@/api/browse';
 import type { OverlayKind } from '@/components/Overlay/store';
@@ -129,7 +129,10 @@ export function useScreenData(deps: ScreenDataDeps) {
      * 「补图打补丁（不许动整块网格）」—— 否则每秒触发一次 `dissolveGrid` 就是满屏闪。
      */
     let lastThumbPatch: WiredFileInfo[] | null = null;
-    const isThumbPatch = (arr: WiredFileInfo[] | null | undefined) => arr != null && arr === lastThumbPatch;
+    // ⚠️ 必须 toRaw：ref 存进原始数组、读出来的是 reactive 代理，直接 === 永远不相等
+    //（第一版就栽在这 —— 补丁仍被判成换屏，整屏每秒闪一次）
+    const isThumbPatch = (arr: WiredFileInfo[] | null | undefined) =>
+        arr != null && lastThumbPatch != null && toRaw(arr) === lastThumbPatch;
 
     const stopThumbPoll = () => {
         thumbRun += 1;

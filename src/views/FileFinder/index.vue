@@ -147,12 +147,11 @@
                      同一层的两个文件夹若都叫 cover.jpg，就会生成两个 key="cover"。
                      加上 dir 就唯一了（folder 模式下 dir 是父目录，同样唯一）。 -->
                 <!-- ⚠️ `v-memo`：配合行虚拟化，仅重绘变化字段的卡片，光标走 `[data-cursor]` 命令式打标。 -->
-                <template #item="{ item, lightweight }">
+                <template #item="{ item, lightweight, colIndex, rowIndex }">
                     <div
                         v-memo="[
-                            item, lightweight, picking && isPickable(item), isPicked(item),
+                            item, lightweight, colIndex, rowIndex, picking && isPickable(item), isPicked(item),
                             opening === itemKeyOf(item), plMember.has(itemKeyOf(item)),
-                            developingKey === itemKeyOf(item),
                         ]"
                         class="image-box-item"
                         :class="{
@@ -176,6 +175,14 @@
                                 'is-dir-avatar': !lightweight && item.type === 'folder' && !!item.thumb,
                             }">
                             <div v-if="lightweight" class="card-cover-sk" aria-hidden="true" />
+                            <!-- 待补封面：全可视区的连补卡都垫一层纯 CSS 显影（点阵 + 光带），
+                                 光带相位按行列错开 ⇒ 一道波扫过网格（细节与性能判据见 list.less） -->
+                            <div v-else-if="item.thumbPending"
+                                class="card-cover-sk is-pending"
+                                :style="{ '--ff-dev-delay': `${-((colIndex + rowIndex) * 0.16)}s` }"
+                                aria-hidden="true">
+                                <i class="card-cover-sheen" aria-hidden="true" />
+                            </div>
                             <template v-else>
                                 <template v-if="(item.type === 'work' || item.type === 'image' || item.type === 'video') && !!item.thumb">
                                     <img :key="`bg:${item.thumb}`"
@@ -207,11 +214,6 @@
                                     :class="`file-cover fiv-cla fiv-icon-${(item.ext || '').toLowerCase()}`" class="file-face">
                                 </div>
                             </template>
-                            <!-- 正在抽帧/压图的那一张垫一层加载场（同一时刻全局最多一个 canvas） -->
-                            <DotField
-                                v-if="!lightweight && item.thumbPending && developingKey === itemKeyOf(item)"
-                                :active="true"
-                            />
                             <div v-if="!lightweight && ((isDirCard(item) && playableVideoCountOf(item) !== 1) || (item.type === 'folder' && !!item.thumb) || (item.size || 0) > 0)" class="card-badges">
                                 <span v-if="isDirCard(item) && playableVideoCountOf(item) !== 1" class="badge">{{ playableVideoCountOf(item) }} 个文件</span>
                                 <span v-else-if="item.type === 'folder' && !!item.thumb" class="badge badge-dir" aria-hidden="true">
@@ -510,7 +512,6 @@ import type { VirtualGridExpose, VirtualRangePayload } from '@/utils/virtualGrid
 import { clearThumbPrefetch, handleThumbError, handleThumbLoad, mountThumbImg, prefetchPayloadThumbs } from '@/utils/thumbPipeline';
 import { useVirtualGridCursor } from '@/hooks/useVirtualGridCursor';
 import GridDensityMenu from './GridDensityMenu.vue';
-import DotField from '@/components/DotField/DotField.vue';
 import GalaxyLoadingBar from '@/components/GalaxyLoadingBar/index.vue';
 // 右键菜单 / 面包屑过渡的全局样式（DOM 被 teleport 或由 naive 渲染，scoped 够不到）。
 // ⚠️ 预览层的样式**不再**在这里：2026-11-27 起预览是自绘浮层（WorkPreviewOverlay.vue），
@@ -1096,18 +1097,6 @@ const itemKeyOf = (item: WiredFileInfo): string => {
     itemKeyCache.set(item, key);
     return key;
 };
-
-/**
- * 「正在出图」的那一张 = 数据源里第一条还 pending 的卡。
- * 队列按文档顺序串行补图（见 `server/services/renditionQueue.ts`），所以它基本就是
- * 此刻在抽帧/压图的那张；只给这一张挂 DotField（与补封面工作台的 pending 同一套加载场），
- * 不给满屏卡片各挂一个 canvas —— 助手页注释里实测过 40 个场 vs 3 个场的代价差。
- * 取 `dataSource` 而不是 `fileList`：后者会按筛选/排序换顺序，跟队列处理顺序无关。
- */
-const developingKey = computed(() => {
-    const it = dataSource.value.find(x => x.thumbPending);
-    return it ? itemKeyOf(it) : '';
-});
 
 const playableVideoCountCache = new WeakMap<WiredFileInfo, number>();
 const playableVideoCountOf = (item: WiredFileInfo): number => {
@@ -2762,9 +2751,7 @@ const {
 });
 
 const gridSlotVersion = computed(() =>
-    // developingKey 也得进来：正在出图的那张可能落在**另一行**，只靠 item 级 v-memo
-    // 的话那一行的行级 v-memo 会命中缓存、DotField 不会搬过去
-    `${picking.value ? 1 : 0}:${pickedCount.value}:${opening.value}:${plMemberSeq.value}:${developingKey.value}`,
+    `${picking.value ? 1 : 0}:${pickedCount.value}:${opening.value}:${plMemberSeq.value}`,
 );
 
 const onKeyup = (e: KeyboardEvent) => {
