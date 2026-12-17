@@ -74,6 +74,52 @@
             </div>
         </section>
 
+        <!-- 卡 · 爬取网络代理：统一作用于作品资料与演员资料抓取，保存后热生效 -->
+        <section class="set-card">
+            <div class="set-row">
+                <div class="set-text">
+                    <span class="set-title">爬取网络代理</span>
+                    <span class="set-desc">
+                        用于「作品资料」与「演员资料」抓取 · 当前：{{ proxyStatusText }}
+                    </span>
+                </div>
+                <n-button v-if="proxyDraft.mode !== 'custom'" size="small" secondary :loading="proxyTesting"
+                    :disabled="proxySaving" @click="runProxyTest">
+                    测试
+                </n-button>
+                <n-radio-group :value="proxyDraft.mode" size="small" :disabled="proxySaving"
+                    @update:value="onChangeProxyMode">
+                    <n-radio-button value="system">跟随系统</n-radio-button>
+                    <n-radio-button value="custom">自定义</n-radio-button>
+                    <n-radio-button value="direct">直连</n-radio-button>
+                </n-radio-group>
+            </div>
+            <div v-if="proxyDraft.mode === 'custom'" class="set-row">
+                <div class="set-text">
+                    <span class="set-title">代理服务器</span>
+                    <span class="set-desc">支持 HTTP / SOCKS5；可直接粘贴如 127.0.0.1:7890，保存后立即生效</span>
+                </div>
+                <div class="proxy-fields">
+                    <n-select v-model:value="proxyDraft.protocol" class="proxy-proto-select" size="small"
+                        :options="proxyProtocolOptions" :disabled="proxySaving" />
+                    <n-input :value="proxyDraft.host" class="proxy-host-input" size="small"
+                        placeholder="127.0.0.1" :disabled="proxySaving" @update:value="onProxyHostInput"
+                        @keydown.enter="saveCustomProxy" />
+                    <n-input-number v-model:value="proxyDraft.port" class="proxy-port-input" size="small"
+                        :min="1" :max="65535" :precision="0" :show-button="false" placeholder="端口"
+                        :disabled="proxySaving" @keydown.enter="saveCustomProxy" />
+                    <n-button size="small" secondary :loading="proxyTesting" :disabled="!canTestProxy || proxySaving"
+                        @click="runProxyTest">
+                        测试
+                    </n-button>
+                    <n-button size="small" type="primary" :loading="proxySaving" :disabled="!canSaveCustomProxy"
+                        @click="saveCustomProxy">
+                        保存
+                    </n-button>
+                </div>
+            </div>
+        </section>
+
         <!-- 卡 · 本地服务端口：默认自动分配空闲端口，也允许手动指定（下次启动生效） -->
         <section class="set-card">
             <div class="set-row">
@@ -116,14 +162,23 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onMounted, reactive, ref } from 'vue';
 import { ipcRenderer } from 'electron';
-import { NButton, NInputNumber, NSwitch, NSlider } from 'naive-ui';
+import { NButton, NInput, NInputNumber, NRadioButton, NRadioGroup, NSelect, NSlider, NSwitch } from 'naive-ui';
 import { playSfx, sfxPrefs, setSfxEnabled, setSfxVolume } from '@/utils/sfx';
 import { bloomPrefs, setBloomEnabled } from '@/components/SelectionFlower/pref';
 import BackupPanel from './BackupPanel.vue';
 import FrameCacheBlock from './FrameCacheBlock.vue';
-import { fetchDataDir, fetchServerPort, migrateDataDir, saveServerPort } from '@/api/system';
+import {
+    fetchDataDir,
+    fetchProxyConfig,
+    fetchServerPort,
+    migrateDataDir,
+    saveProxyConfig,
+    saveServerPort,
+    testProxyConfig,
+} from '@/api/system';
+import type { ScrapeProxyConfig, ScrapeProxyMode, ScrapeProxyProtocol } from '../../../shared/contracts';
 import useNotify from '@/hooks/useNotify';
 import useConfirm from '@/hooks/useConfirm';
 import pkg from '../../../package.json';
@@ -265,9 +320,182 @@ function relaunchApp() {
     void ipcRenderer.invoke('ff-relaunch');
 }
 
+const DEFAULT_PROXY: ScrapeProxyConfig = {
+    mode: 'system',
+    protocol: 'http',
+    host: '127.0.0.1',
+    port: null,
+};
+
+const savedProxy = ref<ScrapeProxyConfig>({ ...DEFAULT_PROXY });
+const proxyDraft = reactive<ScrapeProxyConfig>({ ...DEFAULT_PROXY });
+const proxySaving = ref(false);
+const proxyTesting = ref(false);
+
+const proxyProtocolOptions: { label: string; value: ScrapeProxyProtocol }[] = [
+    { label: 'HTTP', value: 'http' },
+    { label: 'SOCKS5', value: 'socks5' },
+];
+
+function isValidProxyHost(raw: string): boolean {
+    const h = raw.trim();
+    if (!h) return false;
+    return !/[\s/\\@?#;,"'`]|:\/\//.test(h);
+}
+
+function isValidProxyPort(port: number | null): port is number {
+    return typeof port === 'number' && Number.isInteger(port) && port >= 1 && port <= 65535;
+}
+
+function isSameProxyConfig(a: ScrapeProxyConfig, b: ScrapeProxyConfig): boolean {
+    return (
+        a.mode === b.mode
+        && a.protocol === b.protocol
+        && a.host.trim() === b.host.trim()
+        && (a.port ?? null) === (b.port ?? null)
+    );
+}
+
+const proxyStatusText = computed(() => {
+    const cur = savedProxy.value;
+    if (cur.mode === 'direct') return '直连（不使用代理）';
+    if (cur.mode === 'custom' && cur.host && cur.port !== null) {
+        return `${cur.protocol.toUpperCase()} ${cur.host}:${cur.port}`;
+    }
+    return '跟随系统代理';
+});
+
+const canTestProxy = computed(() => {
+    if (proxyDraft.mode !== 'custom') return true;
+    return isValidProxyHost(proxyDraft.host) && isValidProxyPort(proxyDraft.port);
+});
+
+const canSaveCustomProxy = computed(() => {
+    if (proxyDraft.mode !== 'custom') return false;
+    if (!isValidProxyHost(proxyDraft.host) || !isValidProxyPort(proxyDraft.port)) return false;
+    return !isSameProxyConfig(proxyDraft, savedProxy.value);
+});
+
+function syncProxyDraft(cfg: ScrapeProxyConfig) {
+    proxyDraft.mode = cfg.mode;
+    proxyDraft.protocol = cfg.protocol;
+    proxyDraft.host = cfg.host || '127.0.0.1';
+    proxyDraft.port = cfg.port ?? null;
+}
+
+async function loadProxyConfig() {
+    try {
+        const res = await fetchProxyConfig();
+        savedProxy.value = { ...res };
+        syncProxyDraft(res);
+    } catch {
+        // 读取失败保留默认展示
+    }
+}
+
+function onProxyHostInput(raw: string) {
+    const trimmed = raw.trim();
+    // 支持直接粘贴如 `http://127.0.0.1:7890` / `socks5://127.0.0.1:10808` / `127.0.0.1:7890`
+    const m = /^(?:(https?|socks5h?):\/\/)?(\[[^\]]+\]|[^:\s/]+):(\d{1,5})\/?$/i.exec(trimmed);
+    if (m) {
+        const protoRaw = (m[1] || '').toLowerCase();
+        if (protoRaw.startsWith('socks')) {
+            proxyDraft.protocol = 'socks5';
+        } else if (protoRaw.startsWith('http')) {
+            proxyDraft.protocol = 'http';
+        }
+        const hostPart = m[2].startsWith('[') && m[2].endsWith(']') ? m[2].slice(1, -1) : m[2];
+        const portNum = Number(m[3]);
+        proxyDraft.host = hostPart;
+        if (Number.isInteger(portNum) && portNum >= 1 && portNum <= 65535) {
+            proxyDraft.port = portNum;
+        }
+        return;
+    }
+    proxyDraft.host = raw;
+}
+
+async function submitProxyConfig(next: ScrapeProxyConfig, tipTitle: string, tipDesc: string) {
+    proxySaving.value = true;
+    try {
+        const saved = await saveProxyConfig({
+            mode: next.mode,
+            protocol: next.protocol,
+            host: next.host.trim() || '127.0.0.1',
+            port: next.port ?? null,
+        });
+        savedProxy.value = { ...saved };
+        syncProxyDraft(saved);
+        notify('success', tipTitle, tipDesc);
+    } catch (e) {
+        syncProxyDraft(savedProxy.value);
+        notify('error', '保存代理设置失败', String(e));
+    } finally {
+        proxySaving.value = false;
+    }
+}
+
+function onChangeProxyMode(nextMode: ScrapeProxyMode) {
+    proxyDraft.mode = nextMode;
+    if (nextMode === 'system') {
+        void submitProxyConfig(
+            { ...proxyDraft, mode: 'system' },
+            '已切换为跟随系统代理',
+            '作品资料与演员资料抓取将使用系统代理设置（立即生效）',
+        );
+        return;
+    }
+    if (nextMode === 'direct') {
+        void submitProxyConfig(
+            { ...proxyDraft, mode: 'direct' },
+            '已切换为直连模式',
+            '作品资料与演员资料抓取将不使用代理（立即生效）',
+        );
+        return;
+    }
+    if (!proxyDraft.host.trim()) {
+        proxyDraft.host = '127.0.0.1';
+    }
+    if (isValidProxyHost(proxyDraft.host) && isValidProxyPort(proxyDraft.port)) {
+        void submitProxyConfig(
+            { ...proxyDraft, mode: 'custom' },
+            '自定义代理已启用',
+            `当前使用 ${proxyDraft.protocol.toUpperCase()} ${proxyDraft.host.trim()}:${proxyDraft.port}（立即生效）`,
+        );
+    }
+}
+
+function saveCustomProxy() {
+    if (!canSaveCustomProxy.value) return;
+    void submitProxyConfig(
+        { ...proxyDraft, mode: 'custom' },
+        '代理设置已保存',
+        `后续爬取将使用 ${proxyDraft.protocol.toUpperCase()} ${proxyDraft.host.trim()}:${proxyDraft.port}（立即生效）`,
+    );
+}
+
+async function runProxyTest() {
+    if (!canTestProxy.value || proxyTesting.value) return;
+    proxyTesting.value = true;
+    try {
+        const res = await testProxyConfig({
+            mode: proxyDraft.mode,
+            protocol: proxyDraft.protocol,
+            host: proxyDraft.host.trim() || '127.0.0.1',
+            port: proxyDraft.port ?? null,
+        });
+        notify(res.ok ? 'success' : 'warning', res.ok ? '代理测试通过' : '代理连接异常', res.message);
+    } catch (e) {
+        notify('error', '代理测试失败', String(e));
+    } finally {
+        proxyTesting.value = false;
+    }
+}
+
 onMounted(() => {
     void loadDataDir();
     void loadPortConfig();
+    void loadProxyConfig();
 });
 </script>
 
@@ -342,6 +570,26 @@ onMounted(() => {
 
 .port-input {
     width: 120px;
+}
+
+.proxy-fields {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+}
+
+.proxy-proto-select {
+    width: 96px;
+}
+
+.proxy-host-input {
+    width: 156px;
+}
+
+.proxy-port-input {
+    width: 92px;
 }
 
 .data-dir-path {

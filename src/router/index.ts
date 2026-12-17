@@ -80,7 +80,7 @@ export const router = createRouter({
                     path: 'general',
                     name: 'settings-general',
                     component: () => import('@/views/Settings/GeneralPanel.vue'),
-                    meta: { settingsPanel: { name: '通用', desc: '音效 · 彩蛋 · 端口 · 备份与迁移', tip: '通用偏好' } },
+                    meta: { settingsPanel: { name: '通用', desc: '音效 · 彩蛋 · 代理 · 端口 · 备份与迁移', tip: '通用偏好' } },
                 },
                 {
                     path: 'rules',

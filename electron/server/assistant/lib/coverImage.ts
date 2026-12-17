@@ -18,6 +18,7 @@ import * as fsasync from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { net, nativeImage, session } from 'electron';
+import { ensureScrapeProxyApplied } from '../../services/proxyConfig';
 import { transcodeImage, COVER_JPEG_QUALITY } from '../../../utils/thumbnail';
 import { CappedPreviewCache } from '../stores/previewCache';
 import { CancelledError, hostOf } from '../browser/queue';
@@ -174,12 +175,13 @@ export async function getVerifiedCover(
  */
 const COVER_DOWNLOAD_TIMEOUT = 20_000;
 
-export function download(
+export async function download(
     url: string,
     signal: AbortSignal,
     timeoutMs = COVER_DOWNLOAD_TIMEOUT,
     referer?: string,
 ): Promise<{ status: number; buf: Buffer; type: string | null }> {
+    await ensureScrapeProxyApplied();
     return new Promise((resolve, reject) => {
         if (signal.aborted) { reject(new CancelledError()); return; }
         const req = net.request({

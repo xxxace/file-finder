@@ -21,9 +21,10 @@
  *     永远不触发（应用退不掉）。
  */
 import { BrowserWindow, session, type Session } from 'electron';
+import { ASSISTANT_PARTITION, ensureScrapeProxyApplied } from '../../services/proxyConfig';
 import { sleep, trackWindow, untrackWindow } from './queue';
 
-export const PARTITION = 'persist:assistant';
+export const PARTITION = ASSISTANT_PARTITION;
 const CHROME_VER = process.versions.chrome || '144.0.0.0';
 export const CHROME_UA =
     `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ` +
@@ -374,6 +375,7 @@ export async function runExtract<T>(
      */
     const deadline = opts.deadline ?? Date.now() + NAV_TIMEOUT + timeoutMs;
 
+    await ensureScrapeProxyApplied();
     const win = new BrowserWindow({
         show: !!opts.show,
         width: 1_000,
@@ -597,6 +599,7 @@ export interface ChallengeResult {
  * 窗口留着只会多一个进程 —— 复用靠 partition，不靠窗口常驻（Phase 1 的结论）。
  */
 export async function passChallenge(url: string, signal?: AbortSignal): Promise<ChallengeResult> {
+    await ensureScrapeProxyApplied();
     const win = new BrowserWindow({
         width: 1_000,
         height: 720,

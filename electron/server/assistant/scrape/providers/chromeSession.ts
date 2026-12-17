@@ -4,6 +4,13 @@ import net from 'node:net';
 import path from 'node:path';
 import { session } from 'electron';
 import config from '../../../../config';
+import {
+    applyScrapeProxyToSession,
+    getProxySignature,
+    onScrapeProxyChange,
+    readScrapeProxyConfig,
+    toChromeProxyFlag,
+} from '../../../services/proxyConfig';
 import { PARTITION } from '../../browser/siteFetch';
 import {
     CloudflareChallengeError,
@@ -72,20 +79,26 @@ async function getFreePort(): Promise<number> {
     });
 }
 
-async function resolveEffectiveProxyArg(): Promise<string | null> {
+async function resolveEffectiveProxyArg(): Promise<{ arg: string | null; signature: string }> {
+    const cfg = await readScrapeProxyConfig();
+    const signature = getProxySignature(cfg);
+    if (cfg.mode !== 'system') {
+        return { arg: toChromeProxyFlag(cfg), signature };
+    }
+    await applyScrapeProxyToSession(cfg);
     try {
         const ses = session?.fromPartition?.(PARTITION);
         if (ses && typeof ses.resolveProxy === 'function') {
             const raw = await ses.resolveProxy(`${MINNANO_BASE}/`);
             const match = /\bPROXY\s+([^;\s]+)/i.exec(raw || '');
-            if (match?.[1]) return `--proxy-server=http://${match[1]}`;
+            if (match?.[1]) return { arg: `--proxy-server=http://${match[1]}`, signature };
             const socks = /\bSOCKS5?\s+([^;\s]+)/i.exec(raw || '');
-            if (socks?.[1]) return `--proxy-server=socks5://${socks[1]}`;
+            if (socks?.[1]) return { arg: `--proxy-server=socks5://${socks[1]}`, signature };
         }
     } catch {
         // ignore in test or non-Electron context
     }
-    return null;
+    return { arg: null, signature };
 }
 
 interface PendingCdp {
@@ -105,6 +118,7 @@ class ChromeCdpSession {
     private msgId = 0;
     private pending = new Map<number, PendingCdp>();
     private launching: Promise<void> | null = null;
+    private activeProxySignature: string | null = null;
 
     private isAlive(): boolean {
         return Boolean(
@@ -179,10 +193,22 @@ class ChromeCdpSession {
             }
         }
         this.proc = null;
+        this.activeProxySignature = null;
+    }
+
+    async syncProxy(nextSignature: string): Promise<void> {
+        if (this.activeProxySignature !== null && this.activeProxySignature !== nextSignature) {
+            await this.close();
+        }
     }
 
     async ensureReady(signal?: AbortSignal): Promise<void> {
-        if (this.isAlive()) return;
+        if (this.isAlive()) {
+            const cfg = await readScrapeProxyConfig();
+            const nextSig = getProxySignature(cfg);
+            if (this.activeProxySignature === nextSig) return;
+            await this.close();
+        }
         if (this.launching) {
             try {
                 await this.launching;
@@ -222,7 +248,8 @@ class ChromeCdpSession {
         const profileDir = path.join(config.userBasePath, 'minnano-chrome-profile');
         fs.mkdirSync(profileDir, { recursive: true });
         this.port = await getFreePort();
-        const proxyArg = await resolveEffectiveProxyArg();
+        const { arg: proxyArg, signature: proxySig } = await resolveEffectiveProxyArg();
+        this.activeProxySignature = proxySig;
 
         const args = [
             `--user-data-dir=${profileDir}`,
@@ -418,6 +445,7 @@ class ChromeCdpSession {
 }
 
 const singleton = new ChromeCdpSession();
+onScrapeProxyChange((_cfg, signature) => singleton.syncProxy(signature));
 
 export async function fetchMinnanoHtmlViaChrome(
     url: string,

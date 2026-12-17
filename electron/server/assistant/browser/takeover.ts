@@ -15,6 +15,7 @@
  * 共用同一个 `persist:assistant` 分区 ⇒ 在这里登过的录，后续抓取直接复用。
  */
 import { BrowserWindow } from 'electron';
+import { ensureScrapeProxyApplied } from '../../services/proxyConfig';
 import { sleep, trackWindow, untrackWindow } from './queue';
 import { adoptSameOriginPopups, attachStealth, NAV_TIMEOUT, PARTITION } from './siteFetch';
 import { buildClearScript, buildReadScript, buildTakeoverScript, TAKE_KEY } from './pageScripts';
@@ -56,6 +57,7 @@ export async function runTakeover(url: string, signal?: AbortSignal, plan?: Prep
         landed = t.url;
     }
 
+    await ensureScrapeProxyApplied();
     const win = new BrowserWindow({
         width: 1_100,
         height: 800,

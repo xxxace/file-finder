@@ -1,4 +1,5 @@
 import { BrowserWindow, session, type Cookie } from 'electron';
+import { ensureScrapeProxyApplied } from '../../services/proxyConfig';
 import { sleep, trackWindow, untrackWindow } from '../browser/queue';
 import { adoptSameOriginPopups, attachStealth, PARTITION } from '../browser/siteFetch';
 import { resumeJob, type Job } from '../stores/jobs';
@@ -130,6 +131,7 @@ async function openRealElectronLoginWindow(
     loginUrl: string,
     signal: AbortSignal,
 ): Promise<LoginWindowAdapter> {
+    await ensureScrapeProxyApplied();
     const win = new BrowserWindow({
         width: 1_000,
         height: 720,

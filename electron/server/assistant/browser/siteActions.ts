@@ -8,6 +8,7 @@
  * 两者共用同一套窗口常量与 `persist:assistant` ⇒ cookie / 过验证状态互通。
  */
 import { BrowserWindow } from 'electron';
+import { ensureScrapeProxyApplied } from '../../services/proxyConfig';
 import { sleep, trackWindow, untrackWindow } from './queue';
 import {
     adoptSameOriginPopups, attachStealth, CF_DETECT, lazyNudge, NAV_TIMEOUT, PARTITION, POLL_INTERVAL,
@@ -91,6 +92,7 @@ export async function runSteps<T = unknown>(
      */
     const deadline = opts.deadline ?? Date.now() + NAV_TIMEOUT + timeoutMs;
 
+    await ensureScrapeProxyApplied();
     const win = new BrowserWindow({
         show: !!opts.show,
         width: 1_000,
@@ -448,6 +450,7 @@ let pageSeq = 0;
 export async function openVisiblePage(url: string): Promise<{ ok: boolean; id?: string; err?: string }> {
     if (!/^https?:/i.test(url)) return { ok: false, err: 'bad-url' };
 
+    await ensureScrapeProxyApplied();
     const win = new BrowserWindow({
         width: 1_000,
         height: 760,

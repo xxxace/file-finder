@@ -9,6 +9,7 @@ import { getServerPort, whenServerReady } from '../server';
 import { LOCAL_TOKEN } from '../server/token';
 import { destroyTrackedWindows } from '../server/assistant/browser/queue';
 import { closeMinnanoChromeSession } from '../server/assistant/scrape/providers/chromeSession';
+import { ensureScrapeProxyApplied } from '../server/services/proxyConfig';
 import { watchDiskChanges } from './diskWatch'
 import config from '../config';
 import dayjs from 'dayjs';
@@ -47,6 +48,9 @@ const indexHtml = join(ROOT_PATH.dist, 'index.html')
 
 async function createWindow() {
   await whenServerReady()
+  await ensureScrapeProxyApplied().catch((err) => {
+    console.warn('[proxy] 初始化抓取代理配置失败:', err)
+  })
   /**
    * 初始尺寸 = 基准值，但**不超出主屏可用区**（扣掉标题栏与任务栏）。
    *

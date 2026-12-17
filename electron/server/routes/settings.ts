@@ -3,6 +3,13 @@ import path from 'node:path';
 import * as fsasync from 'node:fs/promises';
 import config from '../../config';
 import { atomicWrite } from '../../utils/fileAtomic';
+import {
+    applyScrapeProxyToSession,
+    readScrapeProxyConfig,
+    saveScrapeProxyConfig,
+    testScrapeProxyConnection,
+    validateScrapeProxyInput,
+} from '../services/proxyConfig';
 import type { ReqLike, RouteEntry, SendJson } from './types';
 
 const SERVER_PORT_FILE = path.join(config.userBasePath, 'server-port.json');
@@ -69,5 +76,33 @@ export function createSettingsRoutes(deps: SettingsRouteDeps): RouteEntry[] {
         });
     }
 
-    return [[['GET', 'POST'], '/serverPort', serverPortController]];
+    async function proxyConfigController(req: ReqLike, res: http.ServerResponse) {
+        if (req.method?.toUpperCase() === 'POST') {
+            const validated = validateScrapeProxyInput(req.body);
+            if (!validated.ok) {
+                return sendJson(res, { code: 400, error: validated.error }, 400);
+            }
+            const saved = await saveScrapeProxyConfig(validated.config);
+            await applyScrapeProxyToSession(saved, { closeConnections: true });
+            return sendJson(res, { code: 200, data: saved });
+        }
+
+        const current = await readScrapeProxyConfig();
+        return sendJson(res, { code: 200, data: current });
+    }
+
+    async function proxyTestController(req: ReqLike, res: http.ServerResponse) {
+        const validated = validateScrapeProxyInput(req.body);
+        if (!validated.ok) {
+            return sendJson(res, { code: 400, error: validated.error }, 400);
+        }
+        const result = await testScrapeProxyConnection(validated.config);
+        return sendJson(res, { code: 200, data: result });
+    }
+
+    return [
+        [['GET', 'POST'], '/serverPort', serverPortController],
+        [['GET', 'POST'], '/proxyConfig', proxyConfigController],
+        [['POST'], '/proxyConfig/test', proxyTestController],
+    ];
 }

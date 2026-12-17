@@ -1,4 +1,5 @@
 import { apiGet, apiPost } from '@/utils/request';
+import type { ScrapeProxyConfig, ScrapeProxyTestResult } from '../../shared/contracts';
 
 export interface ImportProgressSnapshot {
     active: boolean;
@@ -21,7 +22,7 @@ export interface RestoreFromFileResult {
     hitsAdded?: number;
     hitsUpdated?: number;
     siteRules?: number;
-    library?: { works: number; actors: number };
+    library?: { works: number; actors: number; scrapeArchives?: number };
     libraryError?: string;
 }
 
@@ -32,7 +33,7 @@ export interface MergeCacheResult {
     total: number;
     images: number;
     siteRules?: number;
-    library?: { works: number; actors: number };
+    library?: { works: number; actors: number; scrapeArchives?: number };
     libraryError?: string;
 }
 
@@ -57,8 +58,12 @@ export function fetchImportProgress(): Promise<{ progress?: ImportProgressSnapsh
     return apiGet('/importProgress');
 }
 
-export function backupToFile(path: string, includePreviews: boolean): Promise<BackupToFileResult> {
-    return apiPost('/backupToFile', { path, includePreviews });
+export function backupToFile(
+    path: string,
+    includePreviews: boolean,
+    includeScrapeArchives = true,
+): Promise<BackupToFileResult> {
+    return apiPost('/backupToFile', { path, includePreviews, includeScrapeArchives });
 }
 
 export function restoreFromFile(path: string): Promise<RestoreFromFileResult> {
@@ -121,4 +126,16 @@ export function saveServerPort(port: number | null): Promise<{
     restartRequired?: boolean;
 }> {
     return apiPost('/serverPort', { port });
+}
+
+export function fetchProxyConfig(): Promise<ScrapeProxyConfig> {
+    return apiGet('/proxyConfig');
+}
+
+export function saveProxyConfig(payload: ScrapeProxyConfig): Promise<ScrapeProxyConfig> {
+    return apiPost('/proxyConfig', payload);
+}
+
+export function testProxyConfig(payload: ScrapeProxyConfig): Promise<ScrapeProxyTestResult> {
+    return apiPost('/proxyConfig/test', payload);
 }

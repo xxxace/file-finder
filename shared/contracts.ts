@@ -658,6 +658,9 @@ export interface ScrapeJobItemRow<TTarget = MetadataHttpTarget, TRow = MetadataH
     attempts: number;
     row: TRow | null;
     updatedAt: number;
+    /** 仅查询返回时由缓存索引零读盘补全，供任务列表缩略图与大图预览复用 */
+    coverThumb?: string | null;
+    coverPreview?: string | null;
 }
 
 // ── minnano 演员资料抓取与人工裁定契约 ───────────────────────────────────────
@@ -815,4 +818,20 @@ export interface ActorProfileOverrideRequest {
     note?: string | null;
     deprecated?: boolean;
     clear?: boolean;
+}
+
+export type ScrapeProxyMode = 'system' | 'custom' | 'direct';
+export type ScrapeProxyProtocol = 'http' | 'socks5';
+
+export interface ScrapeProxyConfig {
+    mode: ScrapeProxyMode;
+    protocol: ScrapeProxyProtocol;
+    host: string;
+    port: number | null;
+}
+
+export interface ScrapeProxyTestResult {
+    ok: boolean;
+    latencyMs: number;
+    message: string;
 }

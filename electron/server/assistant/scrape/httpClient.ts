@@ -1,4 +1,5 @@
 import { session, type Cookie, type Session } from 'electron';
+import { ensureScrapeProxyApplied } from '../../services/proxyConfig';
 import { combineSignals } from '../browser/queue';
 import { CHROME_UA, PARTITION } from '../browser/siteFetch';
 import {
@@ -129,6 +130,9 @@ export async function fetchHtml(url: string, opts: FetchHtmlOptions): Promise<Fe
         throw new UserCancelledError();
     }
 
+    if (!opts.session) {
+        await ensureScrapeProxyApplied();
+    }
     const ses = opts.session ?? session.fromPartition(PARTITION);
     const origin = opts.origin ?? new URL(url).origin;
     const timeoutMs = opts.timeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
