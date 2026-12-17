@@ -82,6 +82,7 @@ export async function runBackupToFile(
     dataDir: string,
     target: string,
     includePreviews = true,
+    includeScrapeArchives = true,
 ): Promise<{
     code: number;
     message: string;
@@ -93,6 +94,7 @@ export async function runBackupToFile(
         createdAt: string;
         cacheVersion: number;
         includePreviews: boolean;
+        includeScrapeArchives: boolean;
         dbEntries: number;
         images: number;
         playlists: number;
@@ -100,6 +102,7 @@ export async function runBackupToFile(
         siteRules: number;
         libraryWorks?: number;
         libraryActors?: number;
+        libraryScrapeArchives?: number;
         warnings?: string[];
     };
 }> {
@@ -149,7 +152,7 @@ export async function runBackupToFile(
 
     let librarySnapshot: LibraryBackupSnapshot | undefined;
     try {
-        librarySnapshot = exportLibrarySnapshot();
+        librarySnapshot = exportLibrarySnapshot({ includeScrapeArchives });
     } catch (e) {
         throw new Error(
             `领域库快照失败，拒绝打包：否则会导出一个不含作品/演员/类型的备份。${e instanceof Error ? e.message : String(e)}`,
@@ -185,6 +188,7 @@ export async function runBackupToFile(
         createdAt: dayjs().format('YYYY-MM-DD HH:mm:ss'),
         cacheVersion: CACHE_VERSION,
         includePreviews,
+        includeScrapeArchives,
         dbEntries: cacheEntries.length,
         images: expectedImages,
         playlists: playlists.length,
@@ -192,6 +196,7 @@ export async function runBackupToFile(
         siteRules: siteRules.length,
         libraryWorks: librarySnapshot?.works.length ?? 0,
         libraryActors: librarySnapshot?.actors.length ?? 0,
+        libraryScrapeArchives: librarySnapshot?.scrapeArchives?.length ?? 0,
         ...(warnings.length ? { warnings: [...warnings] } : {}),
     };
 
@@ -299,7 +304,14 @@ export async function mergeAuxiliaryBackupData(
     hitsAdded: number;
     hitsUpdated: number;
     siteRules: number;
-    library?: { works: number; actors: number; exclusions: number; merges: number; avatarCandidates: number };
+    library?: {
+        works: number;
+        actors: number;
+        exclusions: number;
+        merges: number;
+        avatarCandidates: number;
+        scrapeArchives: number;
+    };
     libraryError?: string;
 }> {
     if (opts.disks) {
@@ -333,7 +345,16 @@ export async function mergeAuxiliaryBackupData(
         }
     }
 
-    let libraryResult: { works: number; actors: number; exclusions: number; merges: number; avatarCandidates: number } | undefined;
+    let libraryResult:
+        | {
+              works: number;
+              actors: number;
+              exclusions: number;
+              merges: number;
+              avatarCandidates: number;
+              scrapeArchives: number;
+          }
+        | undefined;
     let libraryError: string | undefined;
     if (opts.library && typeof opts.library === 'object') {
         if (opts.snapshotBeforeLibraryMerge) {
@@ -351,6 +372,7 @@ export async function mergeAuxiliaryBackupData(
                 exclusions: merged.exclusions,
                 merges: merged.merges,
                 avatarCandidates: merged.avatarCandidates,
+                scrapeArchives: merged.scrapeArchives,
             };
         } catch (e) {
             libraryError = e instanceof Error ? e.message : String(e);

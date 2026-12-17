@@ -27,6 +27,7 @@ import {
 } from '../electron/server/repos/libraryRepo';
 import { inventoryRedundantStorage, purgeRedundantStorage } from '../electron/server/services/storageCleanup';
 import { runBackupToFile, runRestoreFromFile, runMergeCache, mergeAuxiliaryBackupData } from '../electron/server/services/backupService';
+import { getScrapeArchive, upsertScrapeArchive } from '../electron/server/repos/scrapeRepo';
 
 process.env.NODE_ENV = 'test';
 
@@ -209,6 +210,7 @@ test('3. mergeAuxiliaryBackupData and mergeLibrarySnapshot safely handle absent 
             exclusions: 0,
             merges: 0,
             avatarCandidates: 0,
+            scrapeArchives: 0,
         });
     } finally {
         await closeLibraryDb();
@@ -369,5 +371,91 @@ test('5. 换机恢复保住 actors 的三列（性别/移出/跳过头像）与�
         await closeLibraryDb();
         await fs.rm(dirA, { recursive: true, force: true }).catch(() => {});
         await fs.rm(dirB, { recursive: true, force: true }).catch(() => {});
+    }
+});
+
+test('6. .ffbak respects includeScrapeArchives on export and always parses scrape_archives on restore/merge', async () => {
+    const dirSrc = await fs.mkdtemp(path.join(os.tmpdir(), 'ff-stage2-arch-src-'));
+    const dirDst = await fs.mkdtemp(path.join(os.tmpdir(), 'ff-stage2-arch-dst-'));
+    const fullBak = path.join(dirSrc, 'with-archives.ffbak');
+    const liteBak = path.join(dirSrc, 'without-archives.ffbak');
+    try {
+        await initCacheDb(dirSrc);
+        await initBinStore(dirSrc);
+        await initLibraryDb(dirSrc);
+
+        await upsertWorkAndActors({
+            workKey: 'ARCH-001',
+            title: 'Archive Work 1',
+            actors: [{ name: '演员甲', link: '/actors/a1' }],
+            metaSource: 'javdb',
+            markMetaComplete: true,
+        });
+        const actorSrc = listActors().find((a) => a.canonicalName === '演员甲');
+        assert.ok(actorSrc);
+
+        await upsertScrapeArchive({
+            workKey: 'ARCH-001',
+            providerId: 'javdb',
+            raw: { id: 'X1', code: 'ARCH-001', title: 'Archive Work 1' },
+            durations: { searchMs: 10, detailMs: 20, totalMs: 30 },
+            updatedAt: 2_000_000,
+        });
+        await upsertScrapeArchive({
+            workKey: actorSrc.actorId,
+            providerId: 'minnano',
+            raw: { minnano_id: '888888', minnano_name: '演员甲' },
+            updatedAt: 2_000_500,
+        });
+
+        const withRes = await runBackupToFile(dirSrc, fullBak, false, true);
+        assert.equal(withRes.manifest.includeScrapeArchives, true);
+        assert.equal(withRes.manifest.libraryScrapeArchives, 2);
+
+        const withoutRes = await runBackupToFile(dirSrc, liteBak, false, false);
+        assert.equal(withoutRes.manifest.includeScrapeArchives, false);
+        assert.equal(withoutRes.manifest.libraryScrapeArchives, 0);
+
+        await closeLibraryDb();
+        await closeBinStoreForTest();
+        await closeCacheDb();
+
+        // 目标库先有一个同名不同 actorId 的演员（测试 minnano archive 跨机 actorId 重映射）
+        await initCacheDb(dirDst);
+        await initBinStore(dirDst);
+        await initLibraryDb(dirDst);
+        await upsertWorkAndActors({
+            workKey: 'OTHER-001',
+            title: 'Other Work',
+            actors: [{ name: '演员甲' }],
+            metaSource: 'javdb',
+            markMetaComplete: true,
+        });
+        const actorDst = listActors().find((a) => a.canonicalName === '演员甲');
+        assert.ok(actorDst);
+        assert.notEqual(actorDst.actorId, actorSrc.actorId);
+
+        // 先用不含归档的包还原：不能凭空有 archive
+        const resWithout = await runRestoreFromFile(dirDst, liteBak);
+        assert.equal(resWithout.library?.scrapeArchives ?? 0, 0);
+        assert.equal(getScrapeArchive('ARCH-001', 'javdb'), null);
+
+        // 再用包含归档的包合并：无视任何开关，一律解析并重映射 minnano actorId
+        const resWith = await runMergeCache(dirDst, fullBak);
+        assert.equal(resWith.library?.scrapeArchives, 2);
+
+        const javdbArch = getScrapeArchive('ARCH-001', 'javdb');
+        assert.ok(javdbArch);
+        assert.equal((javdbArch.raw as { id?: string }).id, 'X1');
+
+        const minnanoArch = getScrapeArchive(actorDst.actorId, 'minnano');
+        assert.ok(minnanoArch, 'minnano archive must remap to destination actorId');
+        assert.equal((minnanoArch.raw as { minnano_id?: string }).minnano_id, '888888');
+    } finally {
+        await closeLibraryDb();
+        await closeBinStoreForTest();
+        await closeCacheDb();
+        await fs.rm(dirSrc, { recursive: true, force: true }).catch(() => {});
+        await fs.rm(dirDst, { recursive: true, force: true }).catch(() => {});
     }
 });

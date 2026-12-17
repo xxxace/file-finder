@@ -21,6 +21,11 @@
             <n-switch v-model:value="includePreviews" size="small" :disabled="backupLoading" />
         </div>
 
+        <div class="mi-opt-row">
+            <span class="mi-opt-label">备份时包含抓取档案（作品 / 演员原始资料）</span>
+            <n-switch v-model:value="includeScrapeArchives" size="small" :disabled="backupLoading" />
+        </div>
+
         <button type="button" class="mi-row mi-row-danger" :disabled="busy" @click="handleRestoreFromFile">
             <span class="mi-icon" aria-hidden="true">
                 <n-spin v-if="busy" :size="14" />
@@ -100,6 +105,7 @@ const dialog = useConfirm();
 const backupLoading = ref(false);
 const bulkLoading = ref(false);
 const includePreviews = ref(true);
+const includeScrapeArchives = ref(true);
 /** 还原/合并期间的本地忙碌位（原来点亮宿主页的整页 spin，抽离后自己管自己） */
 const busy = ref(false);
 
@@ -195,7 +201,7 @@ const handleBackupToFile = async () => {
     // n-button 的 `loading` 自带禁用 ⇒ 不用另写 `:disabled`，也就不会出现「转着圈还能再点一次」
     backupLoading.value = true;
     try {
-        const res = await backupToFile(file, includePreviews.value);
+        const res = await backupToFile(file, includePreviews.value, includeScrapeArchives.value);
         // 附属数据容错时包里会缺东西 ⇒ 必须说出来，不能只报"已备份"（否则用户以为完整）
         const warnings = res?.manifest?.warnings ?? [];
         if (warnings.length) {
@@ -232,7 +238,7 @@ const handleRestoreFromFile = async () => {
     const confirmText = `这份备份会整体替换当前缓存库：${file}`
         + '。替换后，本机独有的目录记录要重新读一遍移动硬盘才能回来。'
         + '还原前会自动留一份快照（数据目录里的 cache-before-restore.sqlite），还原后立即生效、不用重启。'
-        + '备份包里的图片、作品与演员资料（含类型归一、移出演员墙的标记）、收藏夹、刮削命中记录与站点规则会增量并入（只补不删）。';
+        + '备份包里的图片、作品与演员资料（含类型归一、移出演员墙标记、抓取档案）、收藏夹、刮削命中记录与站点规则会增量并入（只补不删）。';
 
     dialog.warning({
         title: '从文件还原',
@@ -259,7 +265,8 @@ const onRestoreFromFile = async (file: string) => {
         const r = await restoreFromFile(file);
         const parts: string[] = [];
         if (r?.library) {
-            parts.push(`并入 ${r.library.works} 部作品 / ${r.library.actors} 个演员`);
+            const archTip = r.library.scrapeArchives ? ` / ${r.library.scrapeArchives} 条抓取档案` : '';
+            parts.push(`并入 ${r.library.works} 部作品 / ${r.library.actors} 个演员${archTip}`);
         }
         if (r?.playlists || r?.playlistItems) {
             parts.push(`并入 ${r.playlists ?? 0} 个收藏夹 / ${r.playlistItems ?? 0} 个条目`);
@@ -306,7 +313,7 @@ const handleMergeCache = async () => {
     bulkLoading.value = true;
     let result: {
         added: number; replaced: number; skipped: number; siteRules?: number;
-        library?: { works: number; actors: number };
+        library?: { works: number; actors: number; scrapeArchives?: number };
         libraryError?: string;
     } | null = null;
     importProgress.value = { active: true, phase: 'reading', done: 0, total: 0 };
@@ -325,7 +332,10 @@ const handleMergeCache = async () => {
     if (!result) return;
     markDataChanged();
     const ruleTip = result.siteRules ? `，并入 ${result.siteRules} 条站点规则` : '';
-    const libTip = result.library ? `，并入 ${result.library.works} 部作品 / ${result.library.actors} 个演员` : '';
+    const archTip = result.library?.scrapeArchives ? ` / ${result.library.scrapeArchives} 条抓取档案` : '';
+    const libTip = result.library
+        ? `，并入 ${result.library.works} 部作品 / ${result.library.actors} 个演员${archTip}`
+        : '';
     if (result.libraryError) {
         notify('warning', '缓存已合并，资料库未并入', result.libraryError)
     } else {

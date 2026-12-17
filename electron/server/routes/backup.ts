@@ -23,8 +23,10 @@ export function createBackupRoutes(deps: RouteDeps): RouteEntry[] {
 
     async function backupToFile(req: ReqLike, res: http.ServerResponse) {
         const target = bodyPath(req);
-        const includePreviews = (req.body as { includePreviews?: unknown } | undefined)?.includePreviews !== false;
-        const result = await runBackupToFile(config.userBasePath, target, includePreviews);
+        const body = req.body as { includePreviews?: unknown; includeScrapeArchives?: unknown } | undefined;
+        const includePreviews = body?.includePreviews !== false;
+        const includeScrapeArchives = body?.includeScrapeArchives !== false;
+        const result = await runBackupToFile(config.userBasePath, target, includePreviews, includeScrapeArchives);
         sendJson(res, { code: 200, data: result });
     }
 

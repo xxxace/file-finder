@@ -2668,6 +2668,14 @@ export interface LibraryScrapeHitRow {
     updated_at: number | null;
 }
 
+export interface LibraryScrapeArchiveRow {
+    work_key: string;
+    provider_id: string;
+    raw_json: string;
+    durations_json: string | null;
+    updated_at: number;
+}
+
 /** 解绑账：手动从一部片移除的演员（主人裁定，不可再生） */
 export interface LibraryWorkActorExclusionRow {
     work_key: string;
@@ -2709,6 +2717,7 @@ export interface LibraryBackupSnapshot {
     actorMerges: LibraryActorMergeRow[];
     actorAvatarCandidates: LibraryActorAvatarCandidateRow[];
     actorProfileOverrides?: LibraryActorProfileOverrideRow[];
+    scrapeArchives?: LibraryScrapeArchiveRow[];
 }
 
 const SIG_HEX_RE = /^[0-9a-f]{40}$/i;
@@ -2763,8 +2772,13 @@ export function collectActorAvatarCandidateSigs(): Set<string> {
  *    新增字段就会被静默丢弃（2026-12-04 实测：actors 加了 gender/avatar_skip/wall_hidden
  *    三列，导入端还写死 7 列，换机后 54 个已移出的演员全部回墙）。
  */
-export function exportLibrarySnapshot(): LibraryBackupSnapshot {
+export interface ExportLibrarySnapshotOptions {
+    includeScrapeArchives?: boolean;
+}
+
+export function exportLibrarySnapshot(opts?: ExportLibrarySnapshotOptions): LibraryBackupSnapshot {
     const conn = getLibraryDb();
+    const includeScrapeArchives = opts?.includeScrapeArchives === true;
     return {
         works: conn.prepare('SELECT * FROM works').all() as unknown as LibraryWorkRow[],
         // 位置**不在快照里**：它从扫描缓存派生，不是"跨机器要同步的资料"（work_locations 表已删）。
@@ -2783,6 +2797,13 @@ export function exportLibrarySnapshot(): LibraryBackupSnapshot {
         actorProfileOverrides: conn
             .prepare('SELECT * FROM actor_profile_overrides')
             .all() as unknown as LibraryActorProfileOverrideRow[],
+        ...(includeScrapeArchives
+            ? {
+                  scrapeArchives: conn
+                      .prepare('SELECT * FROM scrape_archives')
+                      .all() as unknown as LibraryScrapeArchiveRow[],
+              }
+            : {}),
     };
 }
 
@@ -2796,6 +2817,7 @@ export interface LibraryMergeResult {
     exclusions: number;
     merges: number;
     avatarCandidates: number;
+    scrapeArchives: number;
 }
 
 /**
@@ -2814,6 +2836,7 @@ export function mergeLibrarySnapshot(incoming: LibraryBackupSnapshot): Promise<L
             exclusions: 0,
             merges: 0,
             avatarCandidates: 0,
+            scrapeArchives: 0,
         });
     }
 
@@ -2826,6 +2849,7 @@ export function mergeLibrarySnapshot(incoming: LibraryBackupSnapshot): Promise<L
         let exclusionsCount = 0;
         let mergesCount = 0;
         let candidatesCount = 0;
+        let scrapeArchivesCount = 0;
 
         type Stmt = ReturnType<DatabaseSync['prepare']>;
 
@@ -3291,6 +3315,39 @@ export function mergeLibrarySnapshot(incoming: LibraryBackupSnapshot): Promise<L
             if (Number(res.changes) > 0) candidatesCount += 1;
         }
 
+        // 11. 抓取原生归档：只要备份包带了 scrapeArchives 一律解析并按 updated_at 取较新；minnano 维度按 actorIdMap 重映射
+        const findArchiveStmt = conn.prepare(
+            'SELECT updated_at FROM scrape_archives WHERE work_key = ? AND provider_id = ?',
+        );
+        const upsertArchiveStmt = conn.prepare(`
+            INSERT INTO scrape_archives (work_key, provider_id, raw_json, durations_json, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(work_key, provider_id) DO UPDATE SET
+                raw_json = excluded.raw_json,
+                durations_json = excluded.durations_json,
+                updated_at = excluded.updated_at
+        `);
+        for (const a of Array.isArray(incoming.scrapeArchives) ? incoming.scrapeArchives : []) {
+            if (!a?.work_key || !a?.provider_id || typeof a.raw_json !== 'string') continue;
+            let targetKey = a.work_key;
+            if (a.provider_id === 'minnano') {
+                targetKey = actorIdMap.get(a.work_key) ?? a.work_key;
+                if (!findActorByIdStmt.get(targetKey)) continue;
+            }
+            const existing = findArchiveStmt.get(targetKey, a.provider_id) as { updated_at: number | null } | undefined;
+            const incomingUpdatedAt = Number(a.updated_at ?? 0);
+            if (!existing || incomingUpdatedAt > Number(existing.updated_at ?? 0)) {
+                upsertArchiveStmt.run(
+                    targetKey,
+                    a.provider_id,
+                    a.raw_json,
+                    a.durations_json ?? null,
+                    incomingUpdatedAt || Date.now(),
+                );
+                scrapeArchivesCount += 1;
+            }
+        }
+
         return {
             works: worksCount,
             actors: actorsCount,
@@ -3300,6 +3357,7 @@ export function mergeLibrarySnapshot(incoming: LibraryBackupSnapshot): Promise<L
             exclusions: exclusionsCount,
             merges: mergesCount,
             avatarCandidates: candidatesCount,
+            scrapeArchives: scrapeArchivesCount,
         };
     });
 }
