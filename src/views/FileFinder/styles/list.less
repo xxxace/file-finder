@@ -100,6 +100,17 @@
             }
         }
 
+        /* 待补封面（后台抽帧/压图）：容器铺满 + 透明底，内部挂 DotField 加载场
+           （点阵 + 斜向扫光，与补封面工作台 pending 卡同一套视觉）；虚线相框不显示，
+           只留 `--ff-fill` 底 + 点阵场。出图后容器卸载、img 接手。 */
+        .card-cover-sk.is-pending {
+            background: transparent;
+
+            &::after {
+                display: none;
+            }
+        }
+
         /* 同源 24% 降采样模糊衬底（演员目录常驻 + 媒体封面仅在比例不匹配 3:2 时由 [data-gap='1'] 激活） */
         .card-img-bg,
         .card-avatar-bg {
@@ -152,11 +163,29 @@
             object-fit: contain;
             object-position: center;
             opacity: 0;
-            transition: transform .25s ease, opacity 180ms var(--ff-ease-size);
+            transition: transform 260ms var(--ff-ease-move), opacity 240ms var(--ff-ease-size);
 
             &[data-loaded] {
                 opacity: 1;
             }
+        }
+
+        /* 后续补出的封面（`thumbPipeline.handleThumbLoad` 打 `data-reveal`）：径向「显影」。
+           ⚠️ **不用 `clip-path: circle()`**：硬圆边一眼就看出"一个圆在放大"。改用软边 mask 从中心
+              长开（羽化带占半径一半，参考 `theme/transition.ts` 主题圆的 mask-size 手法）；
+              光边从中心化开、没有任何轮廓线，只有"从中间绽开"的感觉。
+           ⚠️ 曲线用 `--ff-ease-size`（平缓减速）而不是 `--ff-ease-move`：后者起步冲得极快，
+              圆扩开头一帧就弹出去，观感就是"太急"；560ms 配平缓减速才像显影。
+           ⚠️ `forwards`：动画结束到 `animationend` 摘属性的那一拍之间保持终帧（mask 全不透明），
+              不会闪回 mask-size:auto 把四角裁掉。动画只在 560ms 内存在，摘属性后不压 hover。
+           ⚠️ 挂载时已就绪的图（切回已缓存目录 / 慢滚回来）在 mountThumbImg 同步标 loaded，
+           不打 data-reveal ⇒ 不会整屏重放一轮（那才是"花钱买卡顿"）。 */
+        .card-img[data-reveal] {
+            animation: ff-thumb-bloom 560ms var(--ff-ease-size) forwards;
+            /* 圆心实 -> 半径 50% 处开始羽化 -> 100% 全透；终帧 520% 时整块元素都落在实心核内 */
+            mask-image: radial-gradient(closest-side, #000 0%, #000 50%, transparent 100%);
+            mask-repeat: no-repeat;
+            mask-position: center;
         }
 
         &.is-folder-stage {
@@ -595,6 +624,28 @@
  * 看一次"从中间胀出来"的运动。主人已经明确"换层时不许有别的东西在动"，
  * 而角标是纯信息 —— 只留透明度。
  */
+@keyframes ff-thumb-bloom {
+    from {
+        opacity: 0;
+        transform: scale(1.06);
+        filter: blur(8px);
+        mask-size: 18% 18%;
+    }
+
+    50% {
+        opacity: 1;
+    }
+
+    to {
+        opacity: 1;
+        transform: scale(1);
+        filter: blur(0);
+        /* 520%：3:2 封面（--ff-cover-ratio）四角距中心 ≈ 0.35 个 mask 半径（< 50% 实心核）
+           ⇒ 终帧整块完全落在实心区，不裁角 */
+        mask-size: 520% 520%;
+    }
+}
+
 @keyframes fx-badge-in {
     from {
         opacity: 0;
@@ -609,6 +660,13 @@
     .image-box-item .card-cover .card-img {
         opacity: 1;
         transition: transform .25s ease;
+    }
+
+    /* 径向显影也不跑：图直接出现（待补卡仍保留 DotField 的静态一帧）；
+       mask 必须一起摘 —— 没有动画摘属性时，默认 mask-size:auto 会把四角羽化掉 */
+    .image-box-item .card-cover .card-img[data-reveal] {
+        animation: none;
+        mask-image: none;
     }
 
     .image-box-item .card-badges {

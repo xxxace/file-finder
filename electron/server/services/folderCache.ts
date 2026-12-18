@@ -34,6 +34,16 @@ import type {
 
 export { evaluateWorkDir };
 
+export interface ReadFolderOptions {
+    /**
+     * true = 图片/视频/作品封面不在扫描里现出，只写 `rendition:'pending'` 交给后台补图队列。
+     * 只给 `/openFolder` 的交互路径用；兼容/异常路径保持默认 false（同步出图）。
+     * ⚠️ 文件夹自己的脸（`makeDirCover`）不受它影响：补封面/补头像扫描靠 folder 条目的 `sig`
+     *    判"有没有脸"，那些必须照旧同步生成，否则会被误报成缺封面。
+     */
+    lazyRenditions?: boolean;
+}
+
 const IMAGE_EXT = ['jpg', 'jpeg', 'png', 'bmp', 'gif', 'svg', 'psd', 'webp'];
 export const excludedFiles = ['System Volume Information', '$RECYCLE.BIN', 'Config.Msi', 'found.000', 'found.001'];
 
@@ -128,6 +138,7 @@ export async function readFolder(
     serial: string,
     storeDir: string,
     prev?: FileInfo[],
+    opts: ReadFolderOptions = {},
 ): Promise<FileInfo[]> {
     const pending: Promise<unknown>[] = [];
 
@@ -156,7 +167,7 @@ export async function readFolder(
             const stat = await fsasync.stat(filepath);
 
             if (mode === 'cover' && stat.isDirectory()) {
-                const converged = await handleCover(filepath, serial, joinRel(storeDir, file), prevAt, pending);
+                const converged = await handleCover(filepath, serial, joinRel(storeDir, file), prevAt, pending, opts);
                 if (converged) {
                     folder.push(...converged);
                     continue;
@@ -193,6 +204,8 @@ export async function readFolder(
                         : null;
                 if (reused) {
                     info.sig = reused.sig;
+                } else if (opts.lazyRenditions) {
+                    info.rendition = 'pending';
                 } else {
                     const sig = await makeRenditions(filepath, ext, pending);
                     if (sig) info.sig = sig;
@@ -219,6 +232,7 @@ export async function handleCover(
     storeDir: string,
     prev: Map<string, FileInfo> | undefined,
     pending: Promise<unknown>[],
+    opts: ReadFolderOptions = {},
 ): Promise<FileInfo[] | null> {
     let filenames: string[];
     try {
@@ -279,6 +293,8 @@ export async function handleCover(
         && hasBin(previewNameOf(hit.sig)) ? hit : null;
     if (reused) {
         info.sig = reused.sig;
+    } else if (opts.lazyRenditions) {
+        info.rendition = 'pending';
     } else {
         const sig = await makeRenditions(filepath, ext, pending);
         if (sig) info.sig = sig;
@@ -347,6 +363,7 @@ export async function wire(items: FileInfo[], serial = '', relPath = '', live = 
             thumb: exists ? name : undefined,
             preview: (hasBin(previewName) || (live && (item.type === 'image' || item.type === 'work'))) ? previewName : undefined,
             previewReady: hasBin(previewName),
+            ...(item.rendition === 'pending' ? { thumbPending: true } : {}),
         };
     });
 }
@@ -434,9 +451,10 @@ export async function readFolderChecked(
     relPath: string,
     mode: OpenMode,
     prevData?: FileInfo[],
+    opts: ReadFolderOptions = {},
 ): Promise<FileInfo[]> {
     try {
-        return await readFolder(toFullPath(drive, relPath), mode, serial, relPath, prevData);
+        return await readFolder(toFullPath(drive, relPath), mode, serial, relPath, prevData, opts);
     } catch (e: any) {
         if (relPath && (e?.code === 'ENOENT' || e?.code === 'ENOTDIR' || String(e?.message).includes('ENOENT'))) {
             const diskNow = await findDriveByLetter(drive);
@@ -452,7 +470,13 @@ export async function readFolderChecked(
 }
 
 /** 唯一写缓存入口：读旧对账 → 读盘扫描 → 队列内先删后插。 */
-export async function scanAndCache(serial: string, drive: string, relPath: string, mode: OpenMode): Promise<SearchCache> {
+export async function scanAndCache(
+    serial: string,
+    drive: string,
+    relPath: string,
+    mode: OpenMode,
+    opts: ReadFolderOptions = {},
+): Promise<SearchCache> {
     const fullPath = toFullPath(drive, relPath);
     let canonicalRelPath = relPath;
     if (relPath) {
@@ -472,7 +496,7 @@ export async function scanAndCache(serial: string, drive: string, relPath: strin
     }
 
     const prevDoc = await findCache(serial, canonicalRelPath, mode);
-    const data = await readFolderChecked(drive, serial, canonicalRelPath, mode, prevDoc?.data);
+    const data = await readFolderChecked(drive, serial, canonicalRelPath, mode, prevDoc?.data, opts);
 
     const doc: SearchCache = {
         v: CACHE_VERSION,

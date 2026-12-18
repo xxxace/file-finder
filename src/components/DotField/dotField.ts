@@ -50,6 +50,9 @@ interface Field {
      * 点自身的闪烁仍带各自的 `seed`（见 `layout`），所以不会呆板成一整块。
      */
     phase: number;
+    /** 两次重绘的最小间隔 ms（0 = 每帧）；小卡片的场传 30fps：慢扫光是匀速的，观感无差、开销减半 */
+    minInterval: number;
+    lastPaint: number;
 }
 
 /** 光带角度：略斜，横向扫过。0 会像进度条，90 会像雨刷 */
@@ -164,7 +167,12 @@ function paint(f: Field, now: number): void {
 
 function frame(now: number): void {
     pumping = 0;
-    for (const f of LIVE) paint(f, now);
+    for (const f of LIVE) {
+        // 降帧的场：按**绝对时钟**判间隔，光带相位仍跟全局对齐（不是各跑各的）
+        if (f.minInterval > 0 && now - f.lastPaint < f.minInterval - 1) continue;
+        f.lastPaint = now;
+        paint(f, now);
+    }
     if (LIVE.size) pumping = requestAnimationFrame(frame);
 }
 
@@ -174,7 +182,8 @@ export interface DotFieldHandle {
     destroy(): void;
 }
 
-export function createDotField(canvas: HTMLCanvasElement): DotFieldHandle {
+export function createDotField(canvas: HTMLCanvasElement, opts?: { fps?: number }): DotFieldHandle {
+    const fps = opts?.fps && opts.fps > 0 ? opts.fps : 0;
     const field: Field = {
         canvas,
         ctx: canvas.getContext('2d')!,
@@ -184,6 +193,8 @@ export function createDotField(canvas: HTMLCanvasElement): DotFieldHandle {
         px: 1,
         span: 1,
         phase: 0,
+        minInterval: fps ? 1000 / fps : 0,
+        lastPaint: 0,
     };
     const observer = new ResizeObserver(() => {
         if (!LIVE.has(field)) return;
@@ -192,7 +203,9 @@ export function createDotField(canvas: HTMLCanvasElement): DotFieldHandle {
     observer.observe(canvas);
 
     let active = false;
-    let isVisible = true;
+    // 有 IntersectionObserver 时先按"不可见"起步，等它第一次回调确认在视口内才加入 LIVE：
+    // 虚拟网格会连 overscan 行一起挂载（可到 60 张卡），屏外那些场不该先画一帧。
+    let isVisible = typeof IntersectionObserver === 'undefined';
 
     const syncLive = () => {
         if (active && isVisible) {
@@ -219,6 +232,7 @@ export function createDotField(canvas: HTMLCanvasElement): DotFieldHandle {
     return {
         start() {
             active = true;
+            field.lastPaint = 0;
             layout(field);
             if (prefersReduced()) {
                 paint(field, 0);

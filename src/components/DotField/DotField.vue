@@ -7,14 +7,14 @@ import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { createDotField } from './dotField';
 import type { DotFieldHandle } from './dotField';
 
-const props = defineProps<{ active: boolean }>();
+const props = withDefaults(defineProps<{ active: boolean; fps?: number }>(), { fps: 0 });
 
 const canvasEl = ref<HTMLCanvasElement | null>(null);
 let handle: DotFieldHandle | null = null;
 
 onMounted(() => {
     if (!canvasEl.value) return;
-    handle = createDotField(canvasEl.value);
+    handle = createDotField(canvasEl.value, { fps: props.fps });
     if (props.active) handle.start();
 });
 

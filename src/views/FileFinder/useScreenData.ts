@@ -12,10 +12,11 @@
  *    ⚠️ `searchText` 为什么也归这里写：它必须与 `dataSource` **同一拍**落地，见 `commit()`。
  */
 import { useLoadingBar } from 'naive-ui';
+import { getCurrentScope, onScopeDispose, toRaw } from 'vue';
 import { ApiError } from '@/utils/request';
-import { openFolder } from '@/api/browse';
+import { fetchFolderThumbs, openFolder } from '@/api/browse';
 import type { OverlayKind } from '@/components/Overlay/store';
-import type { OpenMode, WiredFileInfo } from '../../../shared/contracts';
+import type { FolderThumbState, FolderThumbsResult, OpenMode, WiredFileInfo } from '../../../shared/contracts';
 import { getPlaylistItems } from './playlist';
 import type { PlaylistDetail } from './playlist';
 import { HOME_PATH } from './useNavStack';
@@ -114,11 +115,98 @@ export function useScreenData(deps: ScreenDataDeps) {
         deps.dataSource.value = data;
     };
 
+    /**
+     * 快速扫描后的「逐张补图」轮询（见 server/services/renditionQueue.ts）。
+     * 只在返回条目里有 `thumbPending` 时启动；只贴新出的图，不动滚动/选中/搜索词/loading。
+     * 停止：换屏/刷新（stopThumbPoll）、pending 归 0、服务端 stalled、连续失败 3 次、组件销毁。
+     */
+    const THUMB_POLL_MS = 1000;
+    let thumbRun = 0;
+    let thumbTimer: ReturnType<typeof setTimeout> | null = null;
+    /**
+     * 最近一次「只贴缩略图」写出的数组。轮询每秒都会换 `dataSource`，
+     * 但它**不是换层**：index.vue 靠这个引用区分「真换屏（要溶解入场）」与
+     * 「补图打补丁（不许动整块网格）」—— 否则每秒触发一次 `dissolveGrid` 就是满屏闪。
+     */
+    let lastThumbPatch: WiredFileInfo[] | null = null;
+    // ⚠️ 必须 toRaw：ref 存进原始数组、读出来的是 reactive 代理，直接 === 永远不相等
+    //（第一版就栽在这 —— 补丁仍被判成换屏，整屏每秒闪一次）
+    const isThumbPatch = (arr: WiredFileInfo[] | null | undefined) =>
+        arr != null && lastThumbPatch != null && toRaw(arr) === lastThumbPatch;
+
+    const stopThumbPoll = () => {
+        thumbRun += 1;
+        if (thumbTimer !== null) {
+            clearTimeout(thumbTimer);
+            thumbTimer = null;
+        }
+    };
+
+    /** 只替换状态真变了的条目对象（v-memo 按 item 引用命中，没变的行不重渲染） */
+    const applyThumbStates = (states: FolderThumbState[]) => {
+        if (!states.length) return;
+        const byKey = new Map<string, FolderThumbState>();
+        for (const st of states) byKey.set(`${st.dir}/${st.name}`, st);
+        let changed = false;
+        const next = deps.dataSource.value.map((it) => {
+            const st = byKey.get(`${it.dir}/${it.name}`);
+            if (!st) return it;
+            const pending = st.thumbPending === true;
+            if (it.thumb === st.thumb && it.preview === st.preview
+                && Boolean(it.previewReady) === Boolean(st.previewReady)
+                && Boolean(it.thumbPending) === pending) {
+                return it;
+            }
+            changed = true;
+            const out: WiredFileInfo = {
+                ...it,
+                thumb: st.thumb,
+                preview: st.preview,
+                previewReady: st.previewReady === true,
+            };
+            if (pending) out.thumbPending = true;
+            else delete out.thumbPending;
+            return out;
+        });
+        if (changed) {
+            lastThumbPatch = next;
+            commit(next);
+        }
+    };
+
+    const startThumbPoll = (target: { path: string; mode: OpenMode; flat: boolean }) => {
+        stopThumbPoll();
+        const run = thumbRun;
+        const tick = async (fails: number) => {
+            if (run !== thumbRun) return;
+            let res: FolderThumbsResult;
+            try {
+                res = await fetchFolderThumbs(target);
+            } catch {
+                if (run !== thumbRun) return;
+                if (fails + 1 < 3) {
+                    thumbTimer = setTimeout(() => { thumbTimer = null; void tick(fails + 1); }, THUMB_POLL_MS * 2);
+                }
+                return;
+            }
+            if (run !== thumbRun) return;
+            if (res.items?.length) applyThumbStates(res.items);
+            if ((res.pending ?? 0) > 0 && !res.stalled) {
+                thumbTimer = setTimeout(() => { thumbTimer = null; void tick(0); }, THUMB_POLL_MS);
+            }
+        };
+        thumbTimer = setTimeout(() => { thumbTimer = null; void tick(0); }, THUMB_POLL_MS);
+    };
+
+    if (getCurrentScope()) onScopeDispose(stopThumbPoll);
+
     const fetchFolder = (path: string, mode: OpenMode, opts: FetchOpts = {}) => {
         const seq = ++fetchSeq;
+        stopThumbPoll();
         deps.loading.value = true;
         deps.failKind.value = '';
         loadingBar.start();
+        const flatNow = opts.flat ?? deps.isFlatView.value;
 
         // 必须 return：调用方要等数据真的落地才能做后面的事（恢复滚动位置）
         return openFolder({
@@ -127,13 +215,17 @@ export function useScreenData(deps: ScreenDataDeps) {
             noCache: opts.noCache,
             noSave: opts.noSave,
             saveIfCached: opts.saveIfCached,
-            flat: opts.flat ?? deps.isFlatView.value,
+            flat: flatNow,
         }).then((data) => {
             // 过期响应：已经不是最新那次请求了 —— 什么都不做。
             // `loadingBar` 的收尾也要跳过，否则它会替最新那次提前收尾
             if (seq !== fetchSeq) return;
             commit(data, opts.search);
             loadingBar.finish();
+            // 快速扫描：列表已到、图在后台补 → 起轮询逐张贴回（只读屏：锚点不是盘上路径，不轮询）
+            if (!path.startsWith('#') && data.some(it => it.thumbPending)) {
+                startThumbPoll({ path, mode, flat: flatNow });
+            }
         }).catch(err => {
             if (seq !== fetchSeq) return;
             console.error('[openFolder] 请求失败:', err);
@@ -168,6 +260,7 @@ export function useScreenData(deps: ScreenDataDeps) {
      */
     const fetchPlaylistItems = (id: string, search?: SearchAdopt) => {
         const seq = ++fetchSeq;
+        stopThumbPoll();
         deps.loading.value = true;
         deps.failKind.value = '';
         loadingBar.start();
@@ -201,6 +294,7 @@ export function useScreenData(deps: ScreenDataDeps) {
      */
     const showHome = (search?: SearchAdopt) => {
         ++fetchSeq;
+        stopThumbPoll();
         deps.loading.value = false;
         deps.failKind.value = '';
         commit([], search);
@@ -232,5 +326,5 @@ export function useScreenData(deps: ScreenDataDeps) {
 
 
 
-    return { fetchFolder, fetchPlaylistItems, loadScreen, getFetchSeq: () => fetchSeq };
+    return { fetchFolder, fetchPlaylistItems, loadScreen, getFetchSeq: () => fetchSeq, isThumbPatch };
 }

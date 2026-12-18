@@ -18,6 +18,8 @@ interface SlimFileInfo {
     sb?: number;
     sm?: number;
     r?: 'p' | 'c';
+    /** rendition：p = pending、f = failed（省略时编码为"已处理"） */
+    rd?: 'p' | 'f';
 }
 
 const ZSTD_OPTIONS = {
@@ -56,6 +58,8 @@ export function encodeCacheData(relPath: string, items: FileInfo[]): Buffer {
         if (it.srcMtime !== undefined) entry.sm = it.srcMtime;
         if (it.folderRole === 'person') entry.r = 'p';
         else if (it.folderRole === 'category') entry.r = 'c';
+        if (it.rendition === 'pending') entry.rd = 'p';
+        else if (it.rendition === 'failed') entry.rd = 'f';
         slim[idx] = entry;
     }
     const jsonBuf = Buffer.from(JSON.stringify(slim), 'utf8');
@@ -89,6 +93,8 @@ export function decodeCacheData(relPath: string, blob: Buffer | Uint8Array): Fil
         if (raw.sm !== undefined) item.srcMtime = raw.sm;
         if (raw.r === 'p') item.folderRole = 'person';
         else if (raw.r === 'c') item.folderRole = 'category';
+        if (raw.rd === 'p') item.rendition = 'pending';
+        else if (raw.rd === 'f') item.rendition = 'failed';
         out[idx] = item;
     }
     return out;

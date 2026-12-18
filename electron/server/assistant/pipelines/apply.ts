@@ -260,7 +260,9 @@ export async function runApply(
     job: Job<ApplyRow>,
     dataDir: string,
     picks?: string[],
-    scanAndCache?: (serial: string, drive: string, relPath: string, mode: OpenMode) => Promise<unknown>,
+    scanAndCache?: (
+        serial: string, drive: string, relPath: string, mode: OpenMode, opts?: { lazyRenditions?: boolean },
+    ) => Promise<unknown>,
     policy: OrganizePolicy = DEFAULT_ORGANIZE_POLICY,
 ): Promise<void> {
     // 盘必须在线：写盘的路径从「卷序列号 → 当前盘符」现场反查。
@@ -459,7 +461,8 @@ export async function runApply(
         if (scanAndCache && drive && affectedDirs.size) {
             for (const dir of affectedDirs) {
                 try {
-                    await scanAndCache(serial, drive.drive, dir, 'cover');
+                    // 快速重建：封面已写好，其余未补的图交给后台补图队列（别在 apply 里同步抽整层）
+                    await scanAndCache(serial, drive.drive, dir, 'cover', { lazyRenditions: true });
                 } catch (e) {
                     console.error('[apply] 写入后重建缓存失败:', dir, e);
                 }

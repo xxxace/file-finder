@@ -56,9 +56,36 @@ export interface FileInfo {
     srcBytes?: number;
     /** 封面源图 mtimeMs */
     srcMtime?: number;
+    /**
+     * 缩略图生成状态（只对 image / video / work 条目有意义）：
+     * - 'pending'：等后台补图队列生成（快速扫描留下的占位，下次打开会续补）
+     * - 'failed'：试过但生成不出（坏文件等），不再自动重试；重新扫描会再当 pending 试一次
+     * - 无值：已处理（有 sig 或本就不需要图）
+     */
+    rendition?: 'pending' | 'failed';
 }
 
-export type WiredBase = Omit<FileInfo, 'sig' | 'srcMtime' | 'srcBytes'>;
+export type WiredBase = Omit<FileInfo, 'sig' | 'srcMtime' | 'srcBytes' | 'rendition'>;
+
+/** `/folderThumbs` 增量补图：一张卡对回网格（key = `dir/name`）所需的最小状态 */
+export interface FolderThumbState {
+    dir: string;
+    name: string;
+    ext?: string;
+    type: FileKind;
+    thumb?: string;
+    preview?: string;
+    previewReady?: boolean;
+    thumbPending?: boolean;
+}
+
+export interface FolderThumbsResult {
+    /** 还差几张没出图（0 = 前端停止轮询） */
+    pending: number;
+    items: FolderThumbState[];
+    /** 写回缓存失败等导致补图停摆 ⇒ 前端本轮停止轮询，下次打开再续 */
+    stalled?: boolean;
+}
 
 export type WiredFileInfo = WiredBase & {
     /** 网格图片名（`t-<sig>.enc`）。为空表示无图 */
@@ -68,6 +95,8 @@ export type WiredFileInfo = WiredBase & {
     preview?: string;
     /** 预览大图此刻是否已存在于本地 */
     previewReady?: boolean;
+    /** 缩略图还在后台补（前端据此轮询 `/folderThumbs`，出图后原地替换） */
+    thumbPending?: boolean;
     /** 收藏夹条目专属：所属移动硬盘在线，但缓存与磁盘中已确认不存在 */
     missing?: boolean;
     /** 跨盘全局搜索结果专属：所属盘标签 */

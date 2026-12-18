@@ -175,6 +175,12 @@
                                 'is-dir-avatar': !lightweight && item.type === 'folder' && !!item.thumb,
                             }">
                             <div v-if="lightweight" class="card-cover-sk" aria-hidden="true" />
+                            <!-- 待补封面：全可视区的连补卡都垫一层纯 CSS 显影（点阵 + 光带），
+                                 光带相位按行列错开 ⇒ 一道波扫过网格（细节与性能判据见 list.less） -->
+                            <div v-else-if="item.thumbPending" class="card-cover-sk is-pending" aria-hidden="true">
+                                <!-- 与补封面工作台 pending 卡同一套加载场；30fps 对慢扫光无感，重绘量减半 -->
+                                <DotField :active="true" :fps="30" />
+                            </div>
                             <template v-else>
                                 <template v-if="(item.type === 'work' || item.type === 'image' || item.type === 'video') && !!item.thumb">
                                     <img :key="`bg:${item.thumb}`"
@@ -504,6 +510,7 @@ import type { VirtualGridExpose, VirtualRangePayload } from '@/utils/virtualGrid
 import { clearThumbPrefetch, handleThumbError, handleThumbLoad, mountThumbImg, prefetchPayloadThumbs } from '@/utils/thumbPipeline';
 import { useVirtualGridCursor } from '@/hooks/useVirtualGridCursor';
 import GridDensityMenu from './GridDensityMenu.vue';
+import DotField from '@/components/DotField/DotField.vue';
 import GalaxyLoadingBar from '@/components/GalaxyLoadingBar/index.vue';
 // 右键菜单 / 面包屑过渡的全局样式（DOM 被 teleport 或由 naive 渲染，scoped 够不到）。
 // ⚠️ 预览层的样式**不再**在这里：2026-11-27 起预览是自绘浮层（WorkPreviewOverlay.vue），
@@ -1078,7 +1085,8 @@ const plMember = computed(() => buildMemberMap(playlistIndex().playlists));
 const plMemberSeq = ref(0);
 watch(plMember, () => { plMemberSeq.value += 1; });
 const fileDataSeq = ref(0);
-watch(dataSource, () => { fileDataSeq.value += 1; });
+// 补图轮询每秒都会换 dataSource，但那不是换屏：不许借此重算网格版本（否则游标/滚动每秒被重同步）
+watch(dataSource, (src) => { if (!isThumbPatch(src)) fileDataSeq.value += 1; });
 
 const itemKeyCache = new WeakMap<WiredFileInfo, string>();
 const itemKeyOf = (item: WiredFileInfo): string => {
@@ -1131,7 +1139,7 @@ const banner = computed(() => {
 
 const notify = useNotify();
 /** 取数三个入口（目录 / 清单 / 统一出口）+ 请求序号 —— 见 useScreenData.ts */
-const { fetchFolder, fetchPlaylistItems, loadScreen, getFetchSeq } = useScreenData({
+const { fetchFolder, fetchPlaylistItems, loadScreen, getFetchSeq, isThumbPatch } = useScreenData({
     notify, dataSource, loading, failKind, searchText,
     isFlatView,
 });
@@ -2467,7 +2475,12 @@ watch(density, d => saveDensity(d));
  * `flush: 'post'`：必须在新 DOM 就位、但**还没上屏**的那一帧起跑，
  * 否则先看到一帧硬切再开始淡入，等于没做。
  */
-watch([dataSource, gridCols], () => dissolveGrid(imageBox.value), { flush: 'post' });
+// 补图打补丁（`isThumbPatch`）不是换屏：它每秒换一次 dataSource，若也走溶解
+// 就是整块网格每秒淡入一次 = 满屏闪；只有换屏 / 切密度档才该有这次溶解入场。
+watch([dataSource, gridCols], ([src, cols], [, prevCols]) => {
+    if (cols === prevCols && isThumbPatch(src)) return;
+    dissolveGrid(imageBox.value);
+}, { flush: 'post' });
 
 // ── 网格选择器域接线（方向键 / 回车）───────────────────────────────────────
 // ⚠️ **必须排在 `usePreview` 之前**：下面 `usePreview` 要拿本块的两个回调
