@@ -13,6 +13,21 @@ import { UserCancelledError } from './types';
 export const EVENT_BATCH_SIZE = 50;
 export const EVENT_FLUSH_INTERVAL_MS = 1_000;
 
+/**
+ * 记录非阻断性的任务持久化失败：不中断昂贵的抓取队列，但留下日志并在任务上累计警告计数，
+ * 避免重启/切页后历史状态与内存不一致却无任何提示。
+ */
+export function recordScrapePersistFailure(
+    job: Pick<Job<unknown>, 'id' | 'persistErrors'> | undefined,
+    op: string,
+    err: unknown,
+): void {
+    console.warn(`[scrape] 持久化失败 (${op})${job ? ` [job=${job.id}]` : ''}:`, err);
+    if (job) {
+        job.persistErrors = (job.persistErrors ?? 0) + 1;
+    }
+}
+
 export class EventBatcher<Row = unknown> {
     private readonly job: Job<Row>;
     private readonly appendFn: (events: AppendScrapeEventInput[]) => Promise<number>;
@@ -69,8 +84,9 @@ export class EventBatcher<Row = unknown> {
             .then(async () => {
                 await this.appendFn(batch);
             })
-            .catch(() => {
+            .catch((err) => {
                 // 事件落盘失败不能拖垮主抓取队列
+                recordScrapePersistFailure(this.job, 'appendEvents', err);
             });
         return this.flushChain;
     }
@@ -128,8 +144,9 @@ export function createScrapeController<Row = unknown>(deps: ScrapeControlDeps<Ro
                 consecutiveTransient: paceState.consecutiveTransient,
                 ...extra,
             });
-        } catch {
+        } catch (err) {
             // DB 审计更新失败不阻断队列
+            recordScrapePersistFailure(job, 'updateJob', err);
         }
     };
 

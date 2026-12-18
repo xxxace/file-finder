@@ -15,6 +15,14 @@ import { watchDiskChanges } from './diskWatch'
 import config from '../config';
 import dayjs from 'dayjs';
 
+process.on('unhandledRejection', (reason) => {
+  console.error('[main] 未处理的 Promise 拒绝:', reason)
+})
+
+process.on('uncaughtException', (err) => {
+  console.error('[main] 未捕获异常:', err)
+})
+
 // Disable GPU Acceleration for Windows 7
 if (release().startsWith('6.1')) app.disableHardwareAcceleration()
 
@@ -141,7 +149,18 @@ async function createWindow() {
   watchDiskChanges(win)
 }
 
-app.whenReady().then(createWindow)
+function reportFatalStartupError(err: unknown) {
+  console.error('[main] 应用启动失败:', err)
+  const detail = err instanceof Error ? (err.stack || err.message) : String(err)
+  try {
+    dialog.showErrorBox('File Finder 启动失败', `主窗口或本地服务初始化异常：\n\n${detail}`)
+  } catch {
+    // app 尚未就绪时 dialog 可能不可用，控制台日志已记录
+  }
+  app.quit()
+}
+
+app.whenReady().then(() => createWindow().catch(reportFatalStartupError))
 
 app.on('window-all-closed', () => {
   win = null
@@ -161,7 +180,7 @@ app.on('activate', () => {
   if (allWindows.length) {
     allWindows[0].focus()
   } else {
-    createWindow()
+    void createWindow().catch(reportFatalStartupError)
   }
 })
 

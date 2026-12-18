@@ -1538,7 +1538,11 @@ const submitRename = async () => {
             if (playlistLevel.value || plMember.value.has(oldKey)) {
                 void refreshIndex();
             }
-            notify('success', '重命名成功', res.newName);
+            if (res.warning) {
+                notify('warning', '已重命名，但部分同步未完成', `${res.newName}（${res.warning}）`);
+            } else {
+                notify('success', '重命名成功', res.newName);
+            }
         }
         renameModal.value.visible = false;
     } catch (e) {

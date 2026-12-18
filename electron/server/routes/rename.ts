@@ -218,16 +218,22 @@ export function createRenameRoutes(deps: RouteDeps): RouteEntry[] {
 
         const parentFullPath = toFullPath(disk.drive, parentRelPath);
         const parentStat = await fsasync.stat(parentFullPath).catch(() => null);
+        const postSyncWarnings: string[] = [];
 
-        await renameCacheEntries({
-            serial: disk.serial,
-            parentRelPath,
-            oldDiskName,
-            newDiskName: newName,
-            isDirectory,
-            parentDirMtime: parentStat?.mtimeMs,
-            innerRenames,
-        });
+        try {
+            await renameCacheEntries({
+                serial: disk.serial,
+                parentRelPath,
+                oldDiskName,
+                newDiskName: newName,
+                isDirectory,
+                parentDirMtime: parentStat?.mtimeMs,
+                innerRenames,
+            });
+        } catch (err) {
+            console.error('[rename] 目录缓存同步失败:', err);
+            postSyncWarnings.push('目录缓存同步失败，重扫目录即可恢复');
+        }
 
         const parentLower = parentRelPath.toLowerCase();
         const oldDiskLower = oldDiskName.toLowerCase();
@@ -235,53 +241,58 @@ export function createRenameRoutes(deps: RouteDeps): RouteEntry[] {
         const newExt = getExt(newName);
         const oldChildLower = parts.relPath.toLowerCase();
 
-        await reconcileItemSnapshots(config.userBasePath, (plItem) => {
-            if (plItem.serial.toUpperCase() !== disk.serial.toUpperCase()) {
-                return { changed: false, item: plItem };
-            }
-            const curDiskName = (plItem.ext ? `${plItem.name}.${plItem.ext}` : plItem.name).toLowerCase();
-            if (plItem.relPath.toLowerCase() === parentLower && curDiskName === oldDiskLower) {
-                return {
-                    changed: true,
-                    item: {
-                        ...plItem,
-                        name: newStem,
-                        ...(newExt ? { ext: newExt } : { ext: undefined }),
-                    },
-                };
-            }
-            if (isDirectory) {
-                const relLower = plItem.relPath.toLowerCase();
-                if (relLower === oldChildLower || relLower.startsWith(`${oldChildLower}/`)) {
-                    let nextItem = {
-                        ...plItem,
-                        relPath: `${newRelPath}${plItem.relPath.slice(parts.relPath.length)}`,
-                    };
-                    if (relLower === oldChildLower && innerRenames.size > 0) {
-                        const coverNew = innerRenames.get(curDiskName);
-                        if (coverNew) {
-                            const cExt = getExt(coverNew);
-                            nextItem = {
-                                ...nextItem,
-                                name: getFilename(coverNew),
-                                ...(cExt ? { ext: cExt } : { ext: undefined }),
-                            };
-                        }
-                        if (Array.isArray(nextItem.files)) {
-                            nextItem = {
-                                ...nextItem,
-                                files: nextItem.files.map((f) => {
-                                    const fNew = innerRenames.get(f.name.toLowerCase());
-                                    return fNew ? { ...f, name: fNew } : f;
-                                }),
-                            };
-                        }
-                    }
-                    return { changed: true, item: nextItem };
+        try {
+            await reconcileItemSnapshots(config.userBasePath, (plItem) => {
+                if (plItem.serial.toUpperCase() !== disk.serial.toUpperCase()) {
+                    return { changed: false, item: plItem };
                 }
-            }
-            return { changed: false, item: plItem };
-        });
+                const curDiskName = (plItem.ext ? `${plItem.name}.${plItem.ext}` : plItem.name).toLowerCase();
+                if (plItem.relPath.toLowerCase() === parentLower && curDiskName === oldDiskLower) {
+                    return {
+                        changed: true,
+                        item: {
+                            ...plItem,
+                            name: newStem,
+                            ...(newExt ? { ext: newExt } : { ext: undefined }),
+                        },
+                    };
+                }
+                if (isDirectory) {
+                    const relLower = plItem.relPath.toLowerCase();
+                    if (relLower === oldChildLower || relLower.startsWith(`${oldChildLower}/`)) {
+                        let nextItem = {
+                            ...plItem,
+                            relPath: `${newRelPath}${plItem.relPath.slice(parts.relPath.length)}`,
+                        };
+                        if (relLower === oldChildLower && innerRenames.size > 0) {
+                            const coverNew = innerRenames.get(curDiskName);
+                            if (coverNew) {
+                                const cExt = getExt(coverNew);
+                                nextItem = {
+                                    ...nextItem,
+                                    name: getFilename(coverNew),
+                                    ...(cExt ? { ext: cExt } : { ext: undefined }),
+                                };
+                            }
+                            if (Array.isArray(nextItem.files)) {
+                                nextItem = {
+                                    ...nextItem,
+                                    files: nextItem.files.map((f) => {
+                                        const fNew = innerRenames.get(f.name.toLowerCase());
+                                        return fNew ? { ...f, name: fNew } : f;
+                                    }),
+                                };
+                            }
+                        }
+                        return { changed: true, item: nextItem };
+                    }
+                }
+                return { changed: false, item: plItem };
+            });
+        } catch (err) {
+            console.error('[rename] 收藏夹快照同步失败:', err);
+            postSyncWarnings.push('收藏夹快照同步失败');
+        }
 
         const renamedMapObj: Record<string, string> = {};
         for (const p of doneInner) {
@@ -299,6 +310,7 @@ export function createRenameRoutes(deps: RouteDeps): RouteEntry[] {
                 newName,
                 isDirectory,
                 innerRenames: renamedMapObj,
+                ...(postSyncWarnings.length ? { warning: postSyncWarnings.join('；') } : {}),
             },
         });
     }

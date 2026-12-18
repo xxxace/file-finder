@@ -85,7 +85,7 @@ import type { FrameRow } from './pipelines/frame';
 import { findDriveBySerial, getDrives, parseAnchor } from '../../utils/driveIdentity';
 import { ensureGfriendsIndex } from './pipelines/gfriends';
 import { scanActorFolders } from './pipelines/avatarScan';
-import { relOfPath } from './lib/textNormalize';
+import { isSafeSubRelPath, relOfPath } from './lib/textNormalize';
 import { matchActorAvatar, startAvatarFillJob } from './pipelines/actorMatch';
 import type { AvatarFillRow } from './pipelines/actorMatch';
 import type { ReqLike, RouteEntry, SendJson } from '../routes/types';
@@ -118,6 +118,7 @@ import {
 import { ensureLocationsReady } from '../services/locationIndex';
 import { resolveWorkMediaFromCache } from '../services/workMedia';
 import { focusLoginWindow, isLoginWindowOpen, resetLoginWallTracker } from './scrape/loginWindow';
+import { recordScrapePersistFailure } from './scrape/scrapeControl';
 import {
     launchFreshMetadataHttpJob,
     launchResumedMetadataHttpJob,
@@ -958,6 +959,16 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             return;
         }
 
+        const normalizedItems: Array<{ item: AvatarWriteItem; relDir: string }> = [];
+        for (const item of items) {
+            const relDir = relOfPath(item.relDir);
+            if (!isSafeSubRelPath(relDir)) {
+                sendJson(res, { code: 400, error: `目录路径不合法：${item.relDir}` }, 400);
+                return;
+            }
+            normalizedItems.push({ item, relDir });
+        }
+
         const running = listJobs().find(j =>
             j.kind === 'avatar' && (j.status === 'running' || j.status === 'paused'));
         if (running) {
@@ -973,10 +984,10 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             return;
         }
 
-        const rows: GrabRow[] = items.map(i => ({
+        const rows: GrabRow[] = normalizedItems.map(({ item: i, relDir }) => ({
             kind: 'person',
-            writeRel: `${relOfPath(i.relDir)}/avatar.jpg`,
-            query: i.name || i.relDir.split(/[\\/]/).filter(Boolean).pop() || '',
+            writeRel: `${relDir}/avatar.jpg`,
+            query: i.name || relDir.split('/').filter(Boolean).pop() || '',
             name: i.name,
             coverUrl: i.avatarUrl,
             title: null,
@@ -1370,12 +1381,16 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         const cancelled = cancelJob(id);
         if (cancelled && curJob && SCRAPE_JOB_KINDS.has(curJob.kind)) {
             const now = Date.now();
-            void updateScrapeJob(id, { status: 'cancelled', endedAt: now }).catch(() => undefined);
+            void updateScrapeJob(id, { status: 'cancelled', endedAt: now }).catch((err) => {
+                recordScrapePersistFailure(curJob, 'cancelJob', err);
+            });
             if (!curJob.cancelEventEmitted) {
                 curJob.cancelEventEmitted = true;
                 const ev = { ts: now, level: 'info' as const, scope: 'job' as const, action: 'job_cancelled' };
                 pushJobEvent(curJob, ev);
-                void appendScrapeEventsBatch([{ ...ev, jobId: id }]).catch(() => undefined);
+                void appendScrapeEventsBatch([{ ...ev, jobId: id }]).catch((err) => {
+                    recordScrapePersistFailure(curJob, 'appendCancelEvent', err);
+                });
             }
         }
         sendJson(res, { code: 200, data: { cancelled } });
@@ -1418,7 +1433,9 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             void updateScrapeJob(id, {
                 status: curJob.status,
                 ...(act === 'resume' ? { message: null } : {}),
-            }).catch(() => undefined);
+            }).catch((err) => {
+                recordScrapePersistFailure(curJob, `controlJob:${act}`, err);
+            });
             const ev = {
                 ts: Date.now(),
                 level: 'info' as const,
@@ -1426,7 +1443,9 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
                 action: act === 'pause' ? 'job_paused' : 'job_resumed',
             };
             pushJobEvent(curJob, ev);
-            void appendScrapeEventsBatch([{ ...ev, jobId: id }]).catch(() => undefined);
+            void appendScrapeEventsBatch([{ ...ev, jobId: id }]).catch((err) => {
+                recordScrapePersistFailure(curJob, `appendControlEvent:${act}`, err);
+            });
         }
         // ok=false 表示它在你看这一眼的工夫已经换了状态（跑完了 / 没在跑）——
         // 不是错误，但必须如实回给前端，否则按钮会一直显示"暂停中"。

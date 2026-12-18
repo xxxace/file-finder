@@ -47,6 +47,7 @@ export interface RenameItemResult {
     newName: string;
     unchanged?: boolean;
     innerRenames?: Record<string, string>;
+    warning?: string;
 }
 
 export interface StorageInventoryResult {

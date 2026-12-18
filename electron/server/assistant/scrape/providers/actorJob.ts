@@ -48,6 +48,7 @@ import {
     EVENT_FLUSH_INTERVAL_MS,
     EventBatcher,
     isUserInterrupt,
+    recordScrapePersistFailure,
 } from '../scrapeControl';
 import {
     CloudflareChallengeError,
@@ -363,10 +364,14 @@ export async function runActorProfileQueue(options: {
 
     const emit = (ev: Omit<ScrapeEvent, 'ts'> & { ts?: number }) => eventBatcher.push(ev);
 
+    const onPersistErr = (op: string) => (err: unknown) => {
+        recordScrapePersistFailure(job, op, err);
+    };
+
     const markTargetQueued = async (t: ActorProfileTarget) => {
         await updateItemsFn([
             { jobId: job.id, writeRel: t.writeRel, status: 'queued' },
-        ]).catch(() => undefined);
+        ]).catch(onPersistErr('actorQueued'));
     };
 
     const queue = [...targets];
@@ -394,7 +399,7 @@ export async function runActorProfileQueue(options: {
             try {
                 await updateItemsFn([
                     { jobId: job.id, writeRel: target.writeRel, status: 'running' },
-                ]).catch(() => undefined);
+                ]).catch(onPersistErr('actorRunning'));
 
                 let detail: ReturnType<typeof getActorDetail> = null;
                 try {
@@ -525,7 +530,7 @@ export async function runActorProfileQueue(options: {
                             attemptsDelta: 1,
                             row,
                         },
-                    ]).catch(() => undefined);
+                    ]).catch(onPersistErr('actorParseFail'));
                     await syncJobCounters();
                     emit({
                         level: 'warn',
@@ -585,7 +590,7 @@ export async function runActorProfileQueue(options: {
                                 attemptsDelta: 1,
                                 row,
                             },
-                        ]).catch(() => undefined);
+                        ]).catch(onPersistErr('actorApplyFail'));
                         await syncJobCounters();
                         continue;
                     }
@@ -631,7 +636,7 @@ export async function runActorProfileQueue(options: {
                                 attemptsDelta: 1,
                                 row,
                             },
-                        ]).catch(() => undefined);
+                        ]).catch(onPersistErr('actorConflict'));
                         await syncJobCounters();
                         emit({
                             level: 'warn',
@@ -651,7 +656,7 @@ export async function runActorProfileQueue(options: {
                         providerId: MINNANO_PROVIDER_ID,
                         raw: outcome.profile,
                         durations: outcome.durations,
-                    }).catch(() => undefined);
+                    }).catch(onPersistErr('actorUpsertArchive'));
 
                     await saveHitFn({
                         workKey: target.actorId,
@@ -663,7 +668,7 @@ export async function runActorProfileQueue(options: {
                             filledCount: applyRes.filledCount,
                             matchedBy: outcome.matchedBy,
                         },
-                    }).catch(() => undefined);
+                    }).catch(onPersistErr('actorSaveHit'));
 
                     const persistedAt = nowFn();
                     const row: ActorProfileRow = {
@@ -706,7 +711,7 @@ export async function runActorProfileQueue(options: {
                             attemptsDelta: 1,
                             row,
                         },
-                    ]).catch(() => undefined);
+                    ]).catch(onPersistErr('actorSuccess'));
                     await syncJobCounters();
                     emit({
                         level: 'info',
@@ -733,7 +738,7 @@ export async function runActorProfileQueue(options: {
                         searchWord: outcome.searchWord,
                         candidates: outcome.candidates,
                     },
-                }).catch(() => undefined);
+                }).catch(onPersistErr('actorTombstone'));
 
                 const row: ActorProfileRow = {
                     writeRel: target.writeRel,
@@ -775,7 +780,7 @@ export async function runActorProfileQueue(options: {
                         attemptsDelta: 1,
                         row,
                     },
-                ]).catch(() => undefined);
+                ]).catch(onPersistErr('actorNoMatch'));
                 await syncJobCounters();
                 emit({
                     level: 'info',

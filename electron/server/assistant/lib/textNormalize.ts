@@ -189,6 +189,14 @@ export function relOfPath(dir: string): string {
     return s.replace(/\\/g, '/').replace(/^\/+/, '').replace(/\/+$/, '');
 }
 
+/** 校验盘内相对子路径是否安全：非空、无 NUL/盘符、无 `.` / `..` 逃逸段 */
+export function isSafeSubRelPath(rel: string): boolean {
+    if (!rel || rel.includes('\0') || /^[A-Za-z]:/.test(rel)) return false;
+    const segments = rel.replace(/\\/g, '/').split('/').filter(Boolean);
+    if (!segments.length) return false;
+    return segments.every((seg) => seg !== '.' && seg !== '..');
+}
+
 /**
  * 番号归一化 —— 判断"这两个写法是不是同一部片"的唯一口径。
  *

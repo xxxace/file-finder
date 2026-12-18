@@ -300,7 +300,9 @@ export function createPlaylistRoutes(deps: PlaylistDeps): PlaylistRoute[] {
         }
 
         if (anyChanged) {
-            void persistPlaylists(dataDir, allPlaylists).catch(() => undefined);
+            void persistPlaylists(dataDir, allPlaylists).catch((err) => {
+                console.warn('[playlist] 对账回写收藏夹失败:', err);
+            });
         }
         return missingMap;
     }

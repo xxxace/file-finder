@@ -47,6 +47,7 @@ import type { OpenMode } from '../../repos/cacheRepo';
 import { patchItemByLocation } from '../../repos/playlistStore';
 import { enqueue, CancelledError } from '../browser/queue';
 import { cardKeyOf } from '../lib/cardKey';
+import { isSafeSubRelPath } from '../lib/textNormalize';
 import { getVerifiedCover, toJpeg } from '../lib/coverImage';
 import type { CoverCheck } from '../lib/coverImage';
 import { framePath } from './frame';
@@ -320,6 +321,11 @@ export async function runApply(
 
             bumpProgress(job, { current: g.folderRel || g.layerDir });
             const notes: string[] = [];
+
+            if (!isSafeSubRelPath(g.coverWriteRel)) {
+                fail(g, '目标路径不合法（包含越界或空路径）', notes, false);
+                continue;
+            }
 
             // ── ① 判据先行：拿到能解码成 JPEG 的字节，**此刻盘上一个字节都没动** ──
             let cover: CoverCheck;

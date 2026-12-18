@@ -1,5 +1,6 @@
 import * as fsasync from 'node:fs/promises';
 import config from '../config';
+import { atomicWrite, createKeyedQueue } from './fileAtomic';
 
 /**
  * 卷序列号 —— 硬盘的稳定身份。
@@ -213,6 +214,7 @@ export function toAnchorPath(serial: string, relPath: string): string {
 
 
 const registryPath = () => `${config.userBasePath}/disks.json`;
+const enqueueRegistryOp = createKeyedQueue();
 
 export async function readRegistry(): Promise<DiskRegistry> {
     try {
@@ -227,8 +229,7 @@ export async function readRegistry(): Promise<DiskRegistry> {
 
 export async function writeRegistry(registry: DiskRegistry): Promise<boolean> {
     try {
-        await fsasync.mkdir(config.userBasePath, { recursive: true });
-        await fsasync.writeFile(registryPath(), JSON.stringify(registry, null, 2), 'utf8');
+        await atomicWrite(registryPath(), JSON.stringify(registry, null, 2), { uniqueTmp: true });
         return true;
     } catch (e) {
         console.error('[driveIdentity] 写入盘注册表失败:', e);
@@ -241,20 +242,22 @@ export async function writeRegistry(registry: DiskRegistry): Promise<boolean> {
  * 返回并入后的注册表，顺带把 label 回填到 drives 上。
  */
 export async function syncRegistry(drives: DriveInfo[], now: string): Promise<DiskRegistry> {
-    const registry = await readRegistry();
+    return enqueueRegistryOp(registryPath(), async () => {
+        const registry = await readRegistry();
 
-    for (const d of drives) {
-        const existed = registry[d.serial];
-        if (existed) {
-            existed.lastSeenAt = now;
-        } else {
-            registry[d.serial] = { label: '', firstSeenAt: now, lastSeenAt: now };
+        for (const d of drives) {
+            const existed = registry[d.serial];
+            if (existed) {
+                existed.lastSeenAt = now;
+            } else {
+                registry[d.serial] = { label: '', firstSeenAt: now, lastSeenAt: now };
+            }
+            d.label = registry[d.serial].label;
         }
-        d.label = registry[d.serial].label;
-    }
 
-    await writeRegistry(registry);
-    return registry;
+        await writeRegistry(registry);
+        return registry;
+    });
 }
 
 /**
@@ -267,40 +270,43 @@ export async function setDiskLabel(serial: string, label: string): Promise<{ ser
         throw new Error('参数 serial 不能为空');
     }
     const clean = String(label ?? '').trim();
-    const registry = await readRegistry();
 
-    // 兼容历史可能存在的大小写不一致键：迁移到统一大写键
-    const legacyKey = Object.keys(registry).find(k => k !== key && k.toUpperCase() === key);
-    if (legacyKey) {
-        if (!registry[key]) {
-            registry[key] = registry[legacyKey];
+    return enqueueRegistryOp(registryPath(), async () => {
+        const registry = await readRegistry();
+
+        // 兼容历史可能存在的大小写不一致键：迁移到统一大写键
+        const legacyKey = Object.keys(registry).find(k => k !== key && k.toUpperCase() === key);
+        if (legacyKey) {
+            if (!registry[key]) {
+                registry[key] = registry[legacyKey];
+            }
+            delete registry[legacyKey];
         }
-        delete registry[legacyKey];
-    }
 
-    if (registry[key]) {
-        registry[key].label = clean;
-    } else {
-        const now = new Date();
-        const pad = (n: number) => String(n).padStart(2, '0');
-        const firstSeenAt = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-        registry[key] = { label: clean, firstSeenAt, lastSeenAt: '' };
-    }
+        if (registry[key]) {
+            registry[key].label = clean;
+        } else {
+            const now = new Date();
+            const pad = (n: number) => String(n).padStart(2, '0');
+            const firstSeenAt = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+            registry[key] = { label: clean, firstSeenAt, lastSeenAt: '' };
+        }
 
-    const ok = await writeRegistry(registry);
-    if (!ok) {
-        throw new Error('写入盘注册表失败');
-    }
+        const ok = await writeRegistry(registry);
+        if (!ok) {
+            throw new Error('写入盘注册表失败');
+        }
 
-    if (cached) {
-        for (const d of cached) {
-            if (d.serial.toUpperCase() === key) {
-                d.label = clean;
+        if (cached) {
+            for (const d of cached) {
+                if (d.serial.toUpperCase() === key) {
+                    d.label = clean;
+                }
             }
         }
-    }
 
-    return { serial: key, label: clean };
+        return { serial: key, label: clean };
+    });
 }
 
 /**

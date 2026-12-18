@@ -110,6 +110,8 @@ export interface Job<Row = unknown> {
     nextPaceAt?: number | null;
     paceKind?: ScrapePaceKind | null;
     consecutiveBlocks?: number;
+    /** 抓取过程中非阻断性写库失败次数（不中断队列，但用于提示历史记录可能不完整） */
+    persistErrors?: number;
 }
 
 /** 跑完的 job 最多留这么多条。轮询是秒级的，20 条足够覆盖任何界面停留时间 */
@@ -359,5 +361,6 @@ export function snapshotJob(job: Job): Record<string, unknown> {
         ...(job.nextPaceAt !== undefined ? { nextPaceAt: job.nextPaceAt } : {}),
         ...(job.paceKind !== undefined ? { paceKind: job.paceKind } : {}),
         ...(job.consecutiveBlocks !== undefined ? { consecutiveBlocks: job.consecutiveBlocks } : {}),
+        ...(job.persistErrors ? { persistErrors: job.persistErrors } : {}),
     };
 }

@@ -52,6 +52,7 @@ import {
     EVENT_FLUSH_INTERVAL_MS,
     EventBatcher,
     isUserInterrupt,
+    recordScrapePersistFailure,
 } from './scrapeControl';
 import {
     CloudflareChallengeError,
@@ -252,6 +253,10 @@ export async function runScrapeQueue(options: RunScrapeQueueOptions): Promise<vo
         updateJobFn,
     });
 
+    const onPersistErr = (op: string) => (err: unknown) => {
+        recordScrapePersistFailure(job, op, err);
+    };
+
     const markGroupQueued = async (group: WorkGroup): Promise<void> => {
         await updateItemsFn(
             group.targets.map((t) => ({
@@ -259,7 +264,7 @@ export async function runScrapeQueue(options: RunScrapeQueueOptions): Promise<vo
                 writeRel: t.writeRel,
                 status: 'queued',
             })),
-        ).catch(() => undefined);
+        ).catch(onPersistErr('markGroupQueued'));
     };
 
     const emit = (ev: Omit<ScrapeEvent, 'ts'> & { ts?: number }) => {
@@ -316,7 +321,7 @@ export async function runScrapeQueue(options: RunScrapeQueueOptions): Promise<vo
                 reason: 'not_found',
                 row,
             },
-        ]).catch(() => undefined);
+        ]).catch(onPersistErr('persistNoIdTarget'));
         await syncJobCounters();
     };
 
@@ -362,7 +367,7 @@ export async function runScrapeQueue(options: RunScrapeQueueOptions): Promise<vo
                 message: `写入本地资料失败：${msg}`,
                 errorDetail: msg,
                 durations: { searchMs: 0, detailMs: null, totalMs: 0 },
-            }).catch(() => undefined);
+            }).catch(onPersistErr('cacheUpsertFailure'));
             return true;
         }
 
@@ -394,7 +399,7 @@ export async function runScrapeQueue(options: RunScrapeQueueOptions): Promise<vo
             processed: job.progress.processed + group.targets.length,
             hits: job.progress.hits + group.targets.length,
         });
-        await updateItemsFn(itemUpdates).catch(() => undefined);
+        await updateItemsFn(itemUpdates).catch(onPersistErr('cacheHitItems'));
         await syncJobCounters();
         emit({
             level: 'info',
@@ -438,7 +443,8 @@ export async function runScrapeQueue(options: RunScrapeQueueOptions): Promise<vo
                 payload: merged.fields,
             });
             cacheWrittenAt = nowFn();
-        } catch {
+        } catch (err) {
+            recordScrapePersistFailure(job, 'saveHit', err);
             cacheWrittenAt = null;
         }
 
@@ -473,7 +479,7 @@ export async function runScrapeQueue(options: RunScrapeQueueOptions): Promise<vo
             processed: job.progress.processed + group.targets.length,
             hits: job.progress.hits + group.targets.length,
         });
-        await updateItemsFn(itemUpdates).catch(() => undefined);
+        await updateItemsFn(itemUpdates).catch(onPersistErr('workSuccessItems'));
         await syncJobCounters();
         emit({
             level: 'info',
@@ -492,7 +498,7 @@ export async function runScrapeQueue(options: RunScrapeQueueOptions): Promise<vo
         if (failure.reason === 'not_found') {
             paceState.onNetworkSuccess();
             loginTracker.reset();
-            await markTombstoneFn(group.workKey, 'metadata').catch(() => undefined);
+            await markTombstoneFn(group.workKey, 'metadata').catch(onPersistErr('markTombstone'));
         } else if (failure.reason === 'ambiguous') {
             paceState.onNetworkSuccess();
             loginTracker.reset();
@@ -534,7 +540,7 @@ export async function runScrapeQueue(options: RunScrapeQueueOptions): Promise<vo
                 ? { blocked: job.progress.blocked + group.targets.length }
                 : { misses: job.progress.misses + group.targets.length }),
         });
-        await updateItemsFn(itemUpdates).catch(() => undefined);
+        await updateItemsFn(itemUpdates).catch(onPersistErr('workFailureItems'));
         await syncJobCounters();
         emit({
             level: failure.status === 'error' || isBlocked ? 'warn' : 'info',
@@ -616,7 +622,7 @@ export async function runScrapeQueue(options: RunScrapeQueueOptions): Promise<vo
                         providerId: provider.id,
                         raw: outcome.draft.rawArchive,
                         durations: outcome.durations,
-                    }).catch(() => undefined);
+                    }).catch(onPersistErr('upsertArchive'));
                 }
                 drafts.push(outcome.draft);
                 const mergedNow = mergeDrafts(drafts, {
@@ -715,7 +721,7 @@ export async function runScrapeQueue(options: RunScrapeQueueOptions): Promise<vo
                         writeRel: t.writeRel,
                         status: 'running',
                     })),
-                ).catch(() => undefined);
+                ).catch(onPersistErr('markRunning'));
 
                 let groupCompleted = false;
 
@@ -759,7 +765,7 @@ export async function runScrapeQueue(options: RunScrapeQueueOptions): Promise<vo
 
                         if (attempt === 0) {
                             if (err instanceof ParseError || err instanceof QualityError) {
-                                await persistWorkFailure(group, classifyFinalFailure(err)).catch(() => undefined);
+                                await persistWorkFailure(group, classifyFinalFailure(err)).catch(onPersistErr('parseOrQualityFailure'));
                                 groupCompleted = true;
                                 break;
                             }
@@ -796,7 +802,7 @@ export async function runScrapeQueue(options: RunScrapeQueueOptions): Promise<vo
                             continue;
                         }
 
-                        await persistWorkFailure(group, classifyFinalFailure(err)).catch(() => undefined);
+                        await persistWorkFailure(group, classifyFinalFailure(err)).catch(onPersistErr('finalErrorFailure'));
                         groupCompleted = true;
                         break;
                     }
@@ -818,7 +824,7 @@ export async function runScrapeQueue(options: RunScrapeQueueOptions): Promise<vo
                                     durations: res.durations,
                                 },
                                 res.durations,
-                            ).catch(() => undefined);
+                            ).catch(onPersistErr('persistSuccessFallbackFailure'));
                         }
                         groupCompleted = true;
                         break;
@@ -830,7 +836,7 @@ export async function runScrapeQueue(options: RunScrapeQueueOptions): Promise<vo
                             blockedKind: null,
                             message: '站点无此番号记录',
                             durations: res.durations,
-                        }).catch(() => undefined);
+                        }).catch(onPersistErr('notFoundFailure'));
                         groupCompleted = true;
                         break;
                     }
@@ -841,7 +847,7 @@ export async function runScrapeQueue(options: RunScrapeQueueOptions): Promise<vo
                             blockedKind: null,
                             message: '存在多个匹配候选，已跳过',
                             durations: res.durations,
-                        }).catch(() => undefined);
+                        }).catch(onPersistErr('ambiguousFailure'));
                         groupCompleted = true;
                         break;
                     }
