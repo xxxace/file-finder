@@ -420,9 +420,11 @@ const onShowChange = (v: boolean) => {
     emit('update:show', v);
 };
 
+let openSeq = 0;
 watch(
     () => props.show,
     async (open) => {
+        const my = ++openSeq;
         if (!open) {
             matcher.reset();
             detachApply();
@@ -437,6 +439,8 @@ watch(
             isOnline: props.isOnline,
             currentPath: props.currentPath,
         });
+        // await 期间关了 / 又重开过：旧这次不得再写上下文
+        if (my !== openSeq || !props.show) return;
         activeSerial.value = ctx.serial;
         activeRelPath.value = ctx.relPath;
         activeIsOnline.value = ctx.online;

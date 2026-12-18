@@ -1255,6 +1255,7 @@ const activeJob = ref<AvatarFillJobSnapshot | null>(null);
 const taskPanelShow = ref(false);
 const resultSeen = ref(true);
 let jobTimer: number | undefined;
+let jobPollRun = 0;
 let lastObservedHits = 0;
 let pollFails = 0;
 
@@ -1277,14 +1278,18 @@ function onJobPillClick() {
 }
 
 function stopJobPoll() {
+    // 作废在飞轮询：停止后旧响应不得再写 activeJob / 排下一拍
+    jobPollRun += 1;
     window.clearTimeout(jobTimer);
     jobTimer = undefined;
 }
 
 async function pollJob(jobId: string) {
     stopJobPoll();
+    const run = jobPollRun;
     try {
         const snap = await fetchAvatarFillJob(jobId);
+        if (run !== jobPollRun) return;
         pollFails = 0;
         activeJob.value = snap;
         if (snap && snap.progress.hits > lastObservedHits) {
@@ -1302,9 +1307,11 @@ async function pollJob(jobId: string) {
             state.invalidateAllCaches();
             void loadFacets();
             await refreshCurrentTab({ force: true });
+            if (run !== jobPollRun) return;
             profileRefreshTick.value += 1;
         }
     } catch {
+        if (run !== jobPollRun) return;
         if (pollFails >= 5) return;
         pollFails += 1;
         jobTimer = window.setTimeout(() => { void pollJob(jobId); }, 800);
@@ -2142,7 +2149,11 @@ function openFromQuery() {
     if (id) activeId.value = id;
 }
 
+/** KeepAlive 首挂时 onMounted 与 onActivated 同拍都触发：首次激活跳过（那一轮由 onMounted 负责） */
+let skipFirstActivation = false;
+
 onMounted(async () => {
+    skipFirstActivation = true;
     pageActive.value = true;
     void loadFacets();
     void reloadGovernance();
@@ -2163,6 +2174,10 @@ onBeforeRouteLeave(() => {
 });
 
 onActivated(async () => {
+    if (skipFirstActivation) {
+        skipFirstActivation = false;
+        return;
+    }
     pageActive.value = true;
     void loadFacets();
     void reloadGovernance();

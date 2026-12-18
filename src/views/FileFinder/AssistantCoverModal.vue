@@ -1365,7 +1365,10 @@ const onModalShowChange = (v: boolean) => {
  *   能推出序列号、且那块盘**在线** ⇒ 直接预选并扫它；推不出 / 离线 ⇒ 保持空白
  *   （主人 2026-11-10：「离线盘不带，还是和现在一样空白即可」）。
  */
+let openRun = 0;
 const setShowModal = async (v: boolean, picks?: FacePick[], presetPath?: string) => {
+    // 代次：关面板 / 再次打开都会自增，旧这次的一串 await 续体不得再写状态或起扫描/轮询
+    const my = ++openRun;
     visible.value = v;
     if (!v) {
         filterMode.value = 'all';
@@ -1393,6 +1396,7 @@ const setShowModal = async (v: boolean, picks?: FacePick[], presetPath?: string)
     filterQuery.value = '';
     previewKey.value = '';
     await Promise.all([loadDisks(), loadSites()]);
+    if (my !== openRun || !visible.value) return;
 
     // 自动带盘：**只看有没有 presetPath**，与有没有 picks 无关。
     // ⚠️ 旧实现把 `!picks?.length` 也写成条件（当时认为"换封面"不需要预选盘）——
@@ -1404,6 +1408,7 @@ const setShowModal = async (v: boolean, picks?: FacePick[], presetPath?: string)
     //    「预选哪块盘」和「允不允许写盘」是两件事 —— 后者由 `canOperate` 在动作按钮上拦。
     if (presetPath) {
         const ctx = await resolveDriveContext({ currentPath: presetPath });
+        if (my !== openRun || !visible.value) return;
         if (ctx.serial) {
             selectedSerial.value = ctx.serial;
             /** 范围只在盘在线时跟随：盘离线时保持整盘 */
@@ -1416,6 +1421,7 @@ const setShowModal = async (v: boolean, picks?: FacePick[], presetPath?: string)
     let attached = false;
     try {
         const res = await fetchAssistantJobs<JobSnapshot>();
+        if (my !== openRun || !visible.value) return;
         const live = (res.jobs ?? []).find(j =>
             (j.kind === 'grab' || j.kind === 'apply' || j.kind === 'frame') &&
             isLiveJob(j));
@@ -1431,6 +1437,7 @@ const setShowModal = async (v: boolean, picks?: FacePick[], presetPath?: string)
 
     // 没有在跑的任务就必须重算清单：否则第二次打开会显示上一次的清单
     //（跨模式、换盘重开都要重算）
+    if (my !== openRun || !visible.value) return;
     if (!attached) {
         await runScan(openScope.value);
     }

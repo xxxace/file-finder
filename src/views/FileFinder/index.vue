@@ -3166,6 +3166,8 @@ const onDisksChanged = async (disks: { serial: string; drive: string }[]) => {
     const topPl = nav.current.value?.pl;
     if (topPl) {
         try { await refreshIndex(); } catch { /* 索引刷新失败不挡着重取清单 */ }
+        // await 期间可能已切走 / 换了清单：旧闭包不得把新屏顶回这张清单
+        if (nav.current.value?.pl?.id !== topPl.id) return;
         await fetchPlaylistItems(topPl.id);
         return;
     }
@@ -3190,6 +3192,8 @@ const onDisksChanged = async (disks: { serial: string; drive: string }[]) => {
         if (disks.some((d) => d.drive === letter)) return;     // 这块盘还在，不关我们的事
         const anchor = await getAnchor(top.path);
         if (!anchor) return;                                  // 从没扫到过这个盘符 ⇒ 没缓存可用，保持原样
+        // await 期间已切屏/后退：别拿旧锚点改写当前节点（swapTopPath 会改写"当前屏"条目）
+        if (nav.current.value !== top || currentPath.value !== top.path) return;
         await swapTopPath(anchor, top);
         notify('warning', '这块盘已拔出', '已切换到缓存内容，缩略图仍可用', { silent: true });
         return;
