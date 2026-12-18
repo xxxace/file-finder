@@ -23,6 +23,14 @@ import { transcodeImage, COVER_JPEG_QUALITY } from '../../../utils/thumbnail';
 import { CappedPreviewCache } from '../stores/previewCache';
 import { CancelledError, hostOf } from '../browser/queue';
 import { CHROME_UA } from '../browser/siteFetch';
+import {
+    BoundedBody,
+    MAX_COVER_BYTES,
+    contentLengthOf,
+    headerString,
+    isAcceptableImageContentType,
+    isPublicHttpUrl,
+} from './httpSafety';
 
 /** 写入 JPEG 的质量。封面本来就是有损的再分发，90 是体积与观感的稳态点。定义在 `thumbnail.ts`（唯一定义处，抽帧与下载共用一档） */
 
@@ -30,16 +38,16 @@ import { CHROME_UA } from '../browser/siteFetch';
 const verifiedBytes = new CappedPreviewCache(32 * 1024 * 1024, 200);
 
 /**
- * URL 形态闸门。`data:` / `blob:` / 相对地址 / 带空白的 CSS 碎片一律拒绝 ——
- * 它们过不了本项目的下载通道（`net.request`），留着只会变成"命中了却显示不出来"。
- * ⚠️ 抽取脚本（rules.ts）里那个 `looksUrl` 只管"不像一整串 CSS"，管不了能不能下载，
+ * URL 形态与可达范围闸门：只收**公网 http/https 绝对地址**。
+ * `data:` / `blob:` / 相对地址 / 带空白的 CSS 碎片过不了 `net.request`，留着只会变成
+ * "命中了却显示不出来"；而回环 / 私网 / 链路本地 / 保留地址（含 IP 字面量的整数、十六进制、
+ * IPv4 映射 IPv6 等写法）会被带 `persist:assistant` Cookie 的 `net.request` 打到本机或内网
+ * ⇒ 必须拒绝（判据全在 `httpSafety.ts`，这里是唯一出口）。
+ * ⚠️ 抽取脚本（rules.ts）里那个 `looksUrl` 只管"不像一整串 CSS"，管不了能不能下载/访问，
  *    两处判据不同、不要互删。
  */
 export function isUsableCoverUrl(url: unknown): url is string {
-    if (typeof url !== 'string' || !url.trim()) return false;
-    let u: URL;
-    try { u = new URL(url); } catch { return false; }
-    return (u.protocol === 'http:' || u.protocol === 'https:') && !!u.host;
+    return isPublicHttpUrl(url);
 }
 
 export interface CoverCheck {
@@ -109,7 +117,7 @@ export async function getVerifiedCover(
     referer?: string,
 ): Promise<CoverCheck> {
     if (!isUsableCoverUrl(url)) {
-        return { ok: false, jpg: null, urlBad: true, why: '封面链接不合法（不是 http/https 绝对地址）' };
+        return { ok: false, jpg: null, urlBad: true, why: '封面链接不合法（不是公网 http/https 绝对地址）' };
     }
     const cached = verifiedBytes.get(url);
     if (cached?.buf?.length) return { ok: true, jpg: cached.buf, urlBad: false, why: '' };
@@ -136,6 +144,8 @@ export async function getVerifiedCover(
     } catch (e) {
         // 取消是控制流，不能被记成"这条抓失败了"
         if (signal.aborted || e instanceof CancelledError) throw new CancelledError();
+        // 载荷/落点不合法（非图片、超上限、重定向出公网）⇒ URL 本身坏，可立墓碑
+        if (e instanceof CoverRejectedError) return { ok: false, jpg: null, urlBad: true, why: e.message };
         // 网络错误不算 URL 坏（可能只是暂时断网）⇒ 不立墓碑
         return { ok: false, jpg: null, urlBad: false, why: e instanceof Error ? e.message : String(e) };
     }
@@ -175,12 +185,28 @@ export async function getVerifiedCover(
  */
 const COVER_DOWNLOAD_TIMEOUT = 20_000;
 
+/** 单次封面下载最多跟随的重定向跳数（防重定向环/无限跳）；每跳目标都要过公网闸门 */
+const MAX_COVER_REDIRECTS = 5;
+
+/**
+ * 下载阶段判定"这条 URL 的载荷/落点不可用"（非图片 Content-Type、超大小上限、
+ * 重定向到非公网地址）：与超时/断网等网络错误不同，属于 URL 坏、可立墓碑。
+ */
+class CoverRejectedError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = 'CoverRejectedError';
+    }
+}
+
 export async function download(
     url: string,
     signal: AbortSignal,
     timeoutMs = COVER_DOWNLOAD_TIMEOUT,
     referer?: string,
 ): Promise<{ status: number; buf: Buffer; type: string | null }> {
+    // 纵深防御：即使调用方绕过 getVerifiedCover 也必须过公网闸门
+    if (!isPublicHttpUrl(url)) throw new CoverRejectedError('封面链接不是公网 http/https 地址');
     await ensureScrapeProxyApplied();
     return new Promise((resolve, reject) => {
         if (signal.aborted) { reject(new CancelledError()); return; }
@@ -188,6 +214,9 @@ export async function download(
             url,
             session: session.fromPartition('persist:assistant'),
             useSessionCookies: true,
+            // 不能默认 'follow'：302/301 可把带 Cookie 的请求送回回环/内网，入口 URL 闸门拦不到。
+            // 'manual' 下每跳先触发 'redirect'，通过公网校验才同步 followRedirect()。
+            redirect: 'manual',
         });
         if (referer && /^https?:/i.test(referer)) {
             req.setHeader('Referer', referer);
@@ -195,35 +224,93 @@ export async function download(
             req.setHeader('Referer', 'https://www.javbus.com/');
         }
         req.setHeader('User-Agent', CHROME_UA);
+
         let settled = false;
         let timer: ReturnType<typeof setTimeout> | undefined;
+        let onAbort: (() => void) | undefined;
+        const abortReq = () => {
+            try { req.abort(); } catch { /* 已结束 */ }
+        };
+        const cleanup = () => {
+            if (timer) { clearTimeout(timer); timer = undefined; }
+            if (onAbort) {
+                // 正常完成/超时/出错也要摘：批量抓取共用长命 controller，每请求挂一个
+                // 监听器会累积到 MaxListenersExceededWarning 并泄漏闭包（once 只在触发时摘）。
+                // 摘掉后 signal.abort() 不再影响本请求 —— 此时 settled 已为 true。
+                signal.removeEventListener('abort', onAbort);
+                onAbort = undefined;
+            }
+        };
         const done = (fn: () => void) => {
             if (settled) return;
             settled = true;
-            if (timer) clearTimeout(timer);
+            cleanup();
             fn();
         };
 
         timer = setTimeout(() => {
             done(() => reject(new Error(`下载超时（${Math.round(timeoutMs / 1000)} 秒）`)));
-            try { req.abort(); } catch { /* 已结束 */ }
+            abortReq();
         }, timeoutMs);
 
-        signal.addEventListener('abort', () => {
+        onAbort = () => {
             done(() => reject(new CancelledError()));
-            try { req.abort(); } catch { /* 已结束 */ }
-        }, { once: true });
+            abortReq();
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+
+        let redirects = 0;
+        req.on('redirect', (_status, _method, redirectUrl) => {
+            if (settled) return;
+            redirects++;
+            if (redirects > MAX_COVER_REDIRECTS || !isPublicHttpUrl(redirectUrl)) {
+                done(() => reject(new CoverRejectedError(
+                    redirects > MAX_COVER_REDIRECTS ? '封面重定向次数过多' : '封面重定向目标不是公网 http/https 地址',
+                )));
+                abortReq();
+                return;
+            }
+            try {
+                req.followRedirect();
+            } catch (e) {
+                done(() => reject(e instanceof Error ? e : new Error(String(e))));
+            }
+        });
 
         req.on('response', res => {
-            const chunks: Buffer[] = [];
-            res.on('data', (chunk: Buffer) => chunks.push(chunk));
-            res.on('end', () => done(() => resolve({
-                status: res.statusCode ?? 0,
-                buf: Buffer.concat(chunks),
-                type: (res.headers['content-type'] as string | undefined) ?? null,
-            })));
+            // 先挂错误监听：下面提前 abort 的路径（非 200 / 非图片 / 超限）后续仍可能
+            // 收到 aborted/error，没有监听器会变成未捕获异常。
             res.on('aborted', () => done(() => reject(new Error('图片连接被重置'))));
             res.on('error', (e: Error) => done(() => reject(e)));
+
+            const status = res.statusCode ?? 0;
+            const type = headerString(res.headers['content-type']);
+            if (status !== 200) {
+                // 非 200 的响应体（错误页/登录页）不读，直接按 HTTP 失败上报
+                done(() => resolve({ status, buf: Buffer.alloc(0), type }));
+                abortReq();
+                return;
+            }
+            if (!isAcceptableImageContentType(type)) {
+                done(() => reject(new CoverRejectedError(`响应不是图片（${type ?? '未知类型'}）`)));
+                abortReq();
+                return;
+            }
+            const declared = contentLengthOf(res.headers['content-length']);
+            if (declared !== null && declared > MAX_COVER_BYTES) {
+                done(() => reject(new CoverRejectedError(`图片超过大小上限（${MAX_COVER_BYTES} 字节）`)));
+                abortReq();
+                return;
+            }
+            const body = new BoundedBody(MAX_COVER_BYTES);
+            res.on('data', (chunk: Buffer) => {
+                if (settled) return;
+                if (!body.push(chunk)) {
+                    done(() => reject(new CoverRejectedError(`图片超过大小上限（${MAX_COVER_BYTES} 字节）`)));
+                    abortReq();
+                }
+            });
+            res.on('end', () => done(() => resolve({ status, buf: body.toBuffer(), type })));
         });
         req.on('error', (e: Error) => done(() => reject(e)));
         req.end();

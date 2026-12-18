@@ -1470,7 +1470,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
     async function preview(req: ReqLike, res: http.ServerResponse) {
         const raw = req.params?.get('url') || '';
         if (!isUsableCoverUrl(raw)) {
-            sendJson(res, { code: 400, error: 'url 不合法（只收 http/https 绝对地址）' }, 400);
+            sendJson(res, { code: 400, error: 'url 不合法（只收公网 http/https 绝对地址）' }, 400);
             return;
         }
 
