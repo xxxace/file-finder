@@ -776,3 +776,5 @@
 
 **剩余未修（全部列 §三十六 不修清单，含理由）**：C 类 3 处内联箭头、各类 500ms~7s 观察 timer、`useScrapeWorkbench` 空 key 分支、sfx 缓存 rejected Promise、引擎每帧 sort 等（低风险/低收益，留档不追）。
 **未进阶段的未跟踪文件**：`.impeccable/config.json`（其他工作流工具配置，不代管）；本文件与 `docs/INDEX.md`、`.workbuddy/memory/2026-12-18.md` 随本次收尾提交。
+
+**主人目视（2026-12-18 20:52）**：重启后实测通过——Lucky 拆封中切页再回来正常、切页后声音无残留。本次 Vue 前端审查（阶段 1→6）全部闭环，无遗留项。
