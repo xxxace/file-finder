@@ -2,6 +2,7 @@ import { app, BrowserWindow, shell, ipcMain, dialog, clipboard, screen, Menu } f
 import { existsSync } from 'fs'
 import { release } from 'os'
 import { join, win32 } from 'path'
+import { pathToFileURL } from 'url'
 import '../server';
 // ⚠️ fluent-ffmpeg 的全局路径只能由 server → utils/thumbnail 的 realBin() 设置：
 // @ffmpeg-installer 给的路径在 app.asar 内，spawn 不走 asar 补丁 ⇒ 打包版 ENOENT。
@@ -70,7 +71,7 @@ async function createWindow() {
     title: 'File Finder',
     // 窗口出现 → 页面首个 paint 之间的**原生底色**。取应用默认主题画布（dark #0e0e0e）：
     // 不设的话这段是 OS 白色，深色用户开局白闪。亮色用户这里会先暗一拍，
-    // 页面 paint 后由 index.html 的内联脚本按 `ff-theme` 纠正（那里读得到 localStorage）。
+    // 页面 paint 后由 public/theme-init.js（index.html 引入的首帧脚本）按 `ff-theme` 纠正（那里读得到 localStorage）。
     backgroundColor: '#0e0e0e',
     icon: join(ROOT_PATH.public, 'favicon.ico'),
     width: Math.min(1280, wa.width - 40),
@@ -165,24 +166,88 @@ app.on('activate', () => {
 })
 
 /**
+ * 只有主窗口顶层文档发来的 IPC 才放行。
+ *
+ * 三条同时成立，缺一不可：
+ * - `sender` 必须是主窗口的 webContents（其它窗、以后新开的窗都没有这套特权）；
+ * - `senderFrame` 必须是它的 mainFrame（页面里的子 iframe 拿不到）；
+ * - 文档地址必须仍是应用自己加载的那一份：dev 是 `VITE_DEV_SERVER_URL` 的 origin，
+ *   打包版是 `dist/index.html` 的 file:// 路径。主窗被导航到外站后 webContents 没变、
+ *   地址变了 —— nodeIntegration 开着时外站脚本一样能 require('electron')，所以必须比地址。
+ */
+function isTrustedMainDocument(frameUrl: string): boolean {
+  if (app.isPackaged) {
+    try {
+      const actual = new URL(frameUrl)
+      if (actual.protocol !== 'file:') return false
+      const actualPath = decodeURIComponent(actual.pathname)
+      const expectedPath = decodeURIComponent(pathToFileURL(indexHtml).pathname)
+      // Windows 盘符/目录大小写不敏感，URL.pathname 不保证与 join 拼接的大小写一致
+      return process.platform === 'win32'
+        ? actualPath.toLowerCase() === expectedPath.toLowerCase()
+        : actualPath === expectedPath
+    } catch {
+      return false
+    }
+  }
+  try {
+    return new URL(frameUrl).origin === new URL(url).origin
+  } catch {
+    return false
+  }
+}
+
+function isMainFrameSender(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
+  if (!win || event.sender !== win.webContents) return false
+  const frame = event.senderFrame
+  if (!frame || frame !== win.webContents.mainFrame) return false
+  return isTrustedMainDocument(frame.url)
+}
+
+/**
+ * 特权 IPC 统一入口：非主窗口顶层文档的调用直接丢弃。
+ * 丢弃而不是抛异常 —— sendSync 的调用方拿回 undefined，与「通道不存在」表现一致，
+ * 不给不可信文档探测特权通道是否存在的信号。
+ */
+function onMainIpc<A extends unknown[]>(
+  channel: string,
+  listener: (event: Electron.IpcMainEvent, ...args: A) => void,
+) {
+  ipcMain.on(channel, (event, ...args) => {
+    if (isMainFrameSender(event)) listener(event, ...(args as A))
+  })
+}
+
+function handleMainIpc<A extends unknown[], R>(
+  channel: string,
+  listener: (event: Electron.IpcMainInvokeEvent, ...args: A) => R,
+) {
+  ipcMain.handle(channel, (event, ...args) => {
+    if (!isMainFrameSender(event)) return undefined
+    return listener(event, ...(args as A))
+  })
+}
+
+/**
  * 把本地服务的访问口令交给渲染层（渲染层见 `src/utils/request.ts`）。
  *
  * 这条通道本身就是凭证的一部分：**网页拿不到 `ipcRenderer`**，
- * 所以"能通过 IPC 问出口令"这件事，只有我们自己窗口里的代码做得到。
+ * 所以"能通过 IPC 问出口令"这件事，只有我们自己窗口里的代码做得到；
+ * 入口再经 `isMainFrameSender` 收紧到主窗口顶层文档（见上）。
  * 这也正是口令能挡住"任意网页 fetch 127.0.0.1"的原因 —— 它能发请求，但拿不到口令。
  *
  * 用 `sendSync` 而不是 `invoke`：请求层在**模块加载时**就要用到口令，
  * 异步会逼着每一个请求都先 `await` 一个初始化 Promise。同步只发生这一次。
  */
-ipcMain.on('ff-token', function (e) {
+onMainIpc('ff-token', function (e) {
   e.returnValue = LOCAL_TOKEN;
 });
 
-ipcMain.on('ff-server-port', function (e) {
+onMainIpc('ff-server-port', function (e) {
   e.returnValue = getServerPort();
 });
 
-ipcMain.handle('ff-relaunch', function () {
+handleMainIpc('ff-relaunch', function () {
   app.relaunch();
   app.exit(0);
 });
@@ -192,7 +257,7 @@ ipcMain.handle('ff-relaunch', function () {
  * 必须用异步版 `showOpenDialog`：同步版会按住事件循环，卡死渲染层的 /openFolder、/thumb。
  * 取消时仍发 `undefined`，但渲染层收到空值什么都不做（清空只由 chip 上的 × 负责）。
  */
-ipcMain.on('openDirectory', async function () {
+onMainIpc('openDirectory', async function () {
   const target = win;
   if (!target) return;
 
@@ -215,7 +280,7 @@ ipcMain.on('openDirectory', async function () {
  * 界面上一点动静都没有 —— 那些"双击没反应"其实就是静默失败。
  * openPath 用返回值表示结果：成功是空串，失败是错误描述。
  */
-ipcMain.handle('openFile', async function (_e, target: string) {
+handleMainIpc('openFile', async function (_e, target: string) {
   if (!target) return '';
   // 渲染层拼路径用的是 `/`，这里归一化成 Windows 形式再交给 ShellExecute
   return shell.openPath(win32.normalize(target));
@@ -228,7 +293,7 @@ ipcMain.handle('openFile', async function (_e, target: string) {
  * 渲染层只负责把"要复制什么"通过 IPC 传过来 —— 不新增机制，也不在渲染层直接碰剪贴板 API。
  * 失败返回错误描述（成功是空串），和 openFile 的契约一致。
  */
-ipcMain.handle('copyText', async function (_e, text: string) {
+handleMainIpc('copyText', async function (_e, text: string) {
   if (!text) return '';
   clipboard.writeText(text);
   return '';
@@ -243,7 +308,7 @@ ipcMain.handle('copyText', async function (_e, text: string) {
  * 调用方必须在动效层挂载**之前**调用，这样拍到的画面是干净的网格。
  * 失败/空图返回 null，渲染层自行降级（无透镜的纯彩浪）。
  */
-ipcMain.handle('ff-capture-page', async function (_e, rect: {
+handleMainIpc('ff-capture-page', async function (_e, rect: {
   x: number; y: number; width: number; height: number;
 }) {
   const win = BrowserWindow.fromWebContents(_e.sender);
@@ -261,7 +326,7 @@ ipcMain.handle('ff-capture-page', async function (_e, rect: {
  * ⇒ 界面上就是"点了没反应"。所以先自己判一次存在性，把「文件被删 / 盘没插」变成一句话，
  * 与 `openFile` 的契约（成功空串、失败是描述）保持一致。
  */
-ipcMain.handle('ff-reveal-item', async function (_e, target: string) {
+handleMainIpc('ff-reveal-item', async function (_e, target: string) {
   if (!target) return '没有可定位的路径';
   const normalized = win32.normalize(target);
   if (!existsSync(normalized)) return '文件不在了（可能已被删除，或这块盘没插）';
@@ -280,7 +345,7 @@ ipcMain.handle('ff-reveal-item', async function (_e, target: string) {
  * 复用 `shell.openPath`：它对目录会开资源管理器、对文件才用默认程序 ——
  * 和上面的 openFile 是同一条路，不新增机制。失败同样返回错误描述（成功是空串）。
  */
-ipcMain.handle('openDataDir', async function () {
+handleMainIpc('openDataDir', async function () {
   return shell.openPath(config.userBasePath);
 });
 
@@ -298,7 +363,7 @@ ipcMain.handle('openDataDir', async function () {
  * `handle` 而不是 `send`：结果要**回传给点按钮的那一次调用**，
  * 否则渲染层只能靠一个全局事件去猜"这次对话框是给谁的"。
  */
-ipcMain.handle('pickCacheSavePath', async function () {
+handleMainIpc('pickCacheSavePath', async function () {
   const target = win;
   if (!target) return { canceled: true, filePath: '' };
 
@@ -318,7 +383,7 @@ ipcMain.handle('pickCacheSavePath', async function () {
  * 两者的差别只在**读进来之后怎么办**，选文件这一步逐字相同，分成两个 handler
  * 只会多一份要同步维护的对话框配置。
  */
-ipcMain.handle('pickCacheOpenPath', async function () {
+handleMainIpc('pickCacheOpenPath', async function () {
   const target = win;
   if (!target) return { canceled: true, filePath: '' };
 
@@ -332,7 +397,7 @@ ipcMain.handle('pickCacheOpenPath', async function () {
   return { canceled, filePath: canceled ? '' : (filePaths[0] || '') };
 });
 
-ipcMain.handle('pickDataDir', async function () {
+handleMainIpc('pickDataDir', async function () {
   const target = win;
   if (!target) return { canceled: true, filePath: '' };
 

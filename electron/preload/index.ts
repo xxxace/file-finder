@@ -36,7 +36,7 @@ const safeDOM = {
  * ⚠️ 手柄画在环下层是 logo 自己的裁决（icon.svg 内注释），结构保持原样。
  * 配色判据：背景 = 主题画布（dark #0e0e0e / light #f1f2f3），主题读 localStorage
  * `ff-theme`（useTheme.ts 的键，默认 dark）—— ⚠️ 画布色/主题键共 **5 个落点**，改要一起改：
- * useTheme.ts · tokens.css · 这里 · index.html 内联脚本+内联 style · main/index.ts 的 backgroundColor。
+ * useTheme.ts · tokens.css · 这里 · index.html（内联 style）+ public/theme-init.js · main/index.ts 的 backgroundColor。
  */
 function useLoading() {
   let theme: string | null = null

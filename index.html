@@ -4,19 +4,16 @@
     <meta charset="UTF-8" />
     <link rel="icon" href="/favicon.ico" />
     <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no">
-    <meta http-equiv="Content-Security-Policy" content="script-src 'self' 'unsafe-inline';" />
+    <meta http-equiv="Content-Security-Policy" content="script-src 'self';" />
     <!-- 首帧兜底：tokens.css 打进 bundle 的 CSS 到位之前，html 先按主题染画布色，
          避免深色用户在覆盖层/首帧之间看到白底。主题键 = useTheme.ts 的 `ff-theme`。
+         ⚠️ 必须是外置 classic 脚本且同步阻塞：内联脚本会逼 CSP 的 script-src 带 'unsafe-inline'，
+         type="module"/defer 会延后到首帧之后、白闪回来。实现在 public/theme-init.js。
+         ⚠️ CSP 只声明 script-src，不声明 style-src：naive-ui 与 preload 覆盖层都注入动态样式，
+         加 style-src 会一刀切破样式。
          ⚠️ 画布色/主题键共 5 个落点，改要一起改：useTheme.ts · tokens.css ·
-         preload/index.ts · 这里（脚本+style） · main/index.ts 的 backgroundColor。 -->
-    <script>
-      try {
-        var t = localStorage.getItem('ff-theme')
-        document.documentElement.dataset.theme = t === 'light' ? 'light' : 'dark'
-      } catch (e) {
-        document.documentElement.dataset.theme = 'dark'
-      }
-    </script>
+         preload/index.ts · 这里（style）+ public/theme-init.js · main/index.ts 的 backgroundColor。 -->
+    <script src="/theme-init.js"></script>
     <style>
       html { background: #0e0e0e; }
       html[data-theme='light'] { background: #f1f2f3; }
