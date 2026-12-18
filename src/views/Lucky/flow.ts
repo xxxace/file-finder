@@ -92,6 +92,31 @@ function rand(a: number, b: number): number {
     return a + Math.random() * (b - a);
 }
 
+/**
+ * 白光 / 蒙版 token（两主题同值，缓一次即可）：Canvas 只认已解析颜色串。
+ * 蒙版色只参与 destination-in 的 alpha，`maskSolid` 与 `maskClear` 各给一档。
+ */
+let lightCache: {
+    core: string; fade: string; moteMid: string; edge: string; maskClear: string; maskSolid: string;
+} | null = null;
+function lightTokens() {
+    if (lightCache) return lightCache;
+    if (typeof document === 'undefined') {
+        return { core: 'white', fade: 'transparent', moteMid: 'white', edge: 'white', maskClear: 'transparent', maskSolid: 'black' };
+    }
+    const cs = getComputedStyle(document.documentElement);
+    const read = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback;
+    lightCache = {
+        core: read('--ff-light-core', 'white'),
+        fade: read('--ff-light-fade', 'transparent'),
+        moteMid: read('--ff-mote-mid', 'white'),
+        edge: read('--ff-flow-edge', 'white'),
+        maskClear: read('--ff-flow-mask-clear', 'transparent'),
+        maskSolid: read('--ff-flow-mask-solid', 'black'),
+    };
+    return lightCache;
+}
+
 /** 往白里混 70% —— 撕口处的"白热" */
 function tint(hex: string, k: number): string {
     return '#' + [1, 3, 5]
@@ -225,7 +250,8 @@ export class RainbowFlow {
         this.motes = Array.from({ length: 10 }, () => ({
             j: -1, u: Math.random(), v: rand(0.2, 0.8), sp: rand(0.3, 0.5), r: rand(1.6, 3),
         }));
-        this.moteSprite = makeMoteSprite();
+        const light = lightTokens();
+        this.moteSprite = makeMoteSprite(light.core, light.moteMid, light.fade);
     }
 
     /**
@@ -353,7 +379,7 @@ export class RainbowFlow {
         // 亮边（0.4 单位的白线）隔帧更新：纯装饰，30fps 看不出来
         this.frames += 1;
         if (this.frames % 2 === 0) {
-            ctx.strokeStyle = 'rgba(255,255,255,.7)';
+            ctx.strokeStyle = lightTokens().edge;
             ctx.lineWidth = 0.4;
             ctx.beginPath();
             for (const e of edges) {
@@ -389,9 +415,10 @@ export class RainbowFlow {
         // 径向淡出（原来那层 `mask`）：近撕口透明、远端透明，一次 destination-in 合成
         const fade = ctx.createRadialGradient(50, this.Y0 + this.R0, 0, 50, this.Y0 + this.R0, SPAN);
         const stops = [tail - 16, tail, far - TIP, far];
-        fade.addColorStop(0, 'rgba(0,0,0,0)');
+        const mask = lightTokens();
+        fade.addColorStop(0, mask.maskClear);
         for (let i = 0; i < 4; i += 1) {
-            fade.addColorStop(clamp(Math.min(stops[i], far) / SPAN, 0, 1), i === 3 ? 'rgba(0,0,0,0)' : 'rgba(0,0,0,1)');
+            fade.addColorStop(clamp(Math.min(stops[i], far) / SPAN, 0, 1), i === 3 ? mask.maskClear : mask.maskSolid);
         }
         ctx.globalCompositeOperation = 'destination-in';
         ctx.fillStyle = fade;
@@ -403,7 +430,7 @@ export class RainbowFlow {
 }
 
 /** 一个中心白、边缘透明的小圆点（光点贴图，画一次反复用） */
-function makeMoteSprite(): HTMLCanvasElement | null {
+function makeMoteSprite(core: string, mid: string, edge: string): HTMLCanvasElement | null {
     const s = 32;
     const c = document.createElement('canvas');
     c.width = s;
@@ -411,9 +438,9 @@ function makeMoteSprite(): HTMLCanvasElement | null {
     const g = c.getContext('2d');
     if (!g) return null;
     const grad = g.createRadialGradient(s / 2, s / 2, 0, s / 2, s / 2, s / 2);
-    grad.addColorStop(0.2, 'rgba(255,255,255,1)');
-    grad.addColorStop(0.45, 'rgba(255,255,255,.55)');
-    grad.addColorStop(1, 'rgba(255,255,255,0)');
+    grad.addColorStop(0.2, core);
+    grad.addColorStop(0.45, mid);
+    grad.addColorStop(1, edge);
     g.fillStyle = grad;
     g.fillRect(0, 0, s, s);
     return c;

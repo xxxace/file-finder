@@ -122,13 +122,16 @@
                                 <span>{{ zodiac.name }}</span>
                             </span>
                             <!-- 已标记「抓不到」：常驻可点，恢复入口就在她原来的位置 -->
-                            <span v-if="actor.avatarSkip" class="pill pill-muted pill-click" role="button" tabindex="0"
+                            <!-- 原生 button 自带 Enter/Space 激活；.stop 只为不让 window 上的网格选择器把回车/空格当成开作品 -->
+                            <button v-if="actor.avatarSkip" type="button" class="pill pill-muted pill-click"
                                 v-tip="'恢复后她重新进入自动补头像队列'"
-                                @click="unskipAutoFill">已跳过自动补 · 点击恢复</span>
+                                @click="unskipAutoFill"
+                                @keydown.enter.stop @keydown.space.stop>已跳过自动补 · 点击恢复</button>
                             <span v-else-if="!actor.avatarThumb" class="pill pill-muted">暂无头像</span>
-                            <span v-if="actor.override?.deprecated" class="pill pill-muted pill-click" role="button" tabindex="0"
+                            <button v-if="actor.override?.deprecated" type="button" class="pill pill-muted pill-click"
                                 v-tip="'恢复后她重新进入自动补资料队列'"
-                                @click="toggleProfileDeprecated(false)">已不再自动补资料 · 点击恢复</span>
+                                @click="toggleProfileDeprecated(false)"
+                                @keydown.enter.stop @keydown.space.stop>已不再自动补资料 · 点击恢复</button>
                         </div>
 
                         <!-- 读音行：站点给的「かな / Romaji」，同一个人的另外两种写法 -->
@@ -1770,7 +1773,7 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     &.is-paused { color: var(--ff-status-warn); }
 
     &:focus-visible {
-        outline: 2px solid var(--ff-highlight);
+        outline: 2px solid var(--ff-focus-ring);
         outline-offset: 1px;
     }
 }
@@ -1795,7 +1798,7 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     }
 
     &:focus-visible {
-        outline: 2px solid var(--ff-highlight);
+        outline: 2px solid var(--ff-focus-ring);
         outline-offset: 1px;
     }
 }
@@ -1985,13 +1988,17 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
 
 .pill-muted { color: var(--ff-text-2); }
 
-/* 「已跳过自动补」pill 是可点的恢复入口：hover 提示可交互 */
+/* 「已跳过自动补」pill 是可点的恢复入口：原生 button 保留键盘语义，这里只把 UA 外观剥平 */
 .pill-click {
+    appearance: none;
+    border: 0;
+    font-family: inherit;
+    line-height: inherit;
     cursor: pointer;
     transition: color 140ms var(--ff-ease-move);
 
     &:hover { color: var(--ff-text-1); }
-    &:focus-visible { outline: 2px solid var(--ff-highlight); outline-offset: 2px; }
+    &:focus-visible { outline: 2px solid var(--ff-focus-ring); outline-offset: 2px; }
 }
 
 /* 星座：符号本身就是"点睛"，所以不再给 12 种颜色（一屏 12 色 = 没有主次）。
@@ -2394,7 +2401,7 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
         will-change: transform;
         transform: scale(1.012);
         z-index: 1;
-        outline: 2px solid var(--ff-highlight);
+        outline: 2px solid var(--ff-focus-ring);
         outline-offset: 2px;
         box-shadow: var(--ff-shadow-lift);
 
@@ -2489,7 +2496,7 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     }
 
     &:focus-visible {
-        outline: 2px solid var(--ff-highlight);
+        outline: 2px solid var(--ff-focus-ring);
         outline-offset: 2px;
     }
 

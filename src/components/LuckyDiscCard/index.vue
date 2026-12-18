@@ -137,7 +137,7 @@ watch(() => props.card.sig, () => {
     --edge: var(--ff-card-edge);
 
     &:focus-visible .face {
-        outline: 2px solid var(--ff-highlight);
+        outline: 2px solid var(--ff-focus-ring);
         outline-offset: 3px;
     }
 }

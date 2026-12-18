@@ -172,7 +172,7 @@ const onWheel = (e: WheelEvent) => {
 }
 
 .chip:focus-visible {
-    outline: 2px solid var(--ff-highlight);
+    outline: 2px solid var(--ff-focus-ring);
     outline-offset: 1px;
 }
 
@@ -204,7 +204,7 @@ const onWheel = (e: WheelEvent) => {
 }
 
 .chipbar-clear:focus-visible {
-    outline: 2px solid var(--ff-highlight);
+    outline: 2px solid var(--ff-focus-ring);
     outline-offset: 1px;
 }
 </style>

@@ -1262,7 +1262,7 @@ const locateItemDir = (item: WiredFileInfo) => {
 
 const {
     ctxMenu, plPicker,
-    onContextMenu, onBlankContextMenu, closeCtxMenu,
+    onContextMenu, openCardMenuAt, onBlankContextMenu, openBlankMenuAt, closeCtxMenu,
     copyNameStem, copyPath, revealInFolder, locateDir,
     addToFavorite, openPlPicker, onPickerAdded, onPickerFailed,
     removeFromCurrentPlaylist,
@@ -1308,6 +1308,30 @@ const onCtxMenuKeydown = ctxCursor.onKeydown;
 const onBlankCtx = (e: MouseEvent) => {
     if (showHome.value) return;
     onBlankContextMenu(e);
+};
+
+/**
+ * Shift+F10 / 菜单键：复用右键菜单唯一入口，目标取网格当前光标。
+ * 菜单坐标必须是 clientX/clientY（PointMenu 是 fixed 定位）：有卡片 DOM 就落卡片中心；
+ * 光标不在当前 DOM（虚拟化在屏外）/无光标时退回空白菜单，用网格可视区中心兜底。
+ */
+const onGridContextMenuKey = (item: WiredFileInfo | undefined) => {
+    if (showHome.value) return;
+    if (item) {
+        const el = imageBox.value?.querySelector<HTMLElement>(
+            `.image-box-item[data-key="${CSS.escape(itemKeyOf(item))}"]`,
+        );
+        if (el) {
+            const r = el.getBoundingClientRect();
+            openCardMenuAt(item, r.left + r.width / 2, r.top + r.height / 2);
+            return;
+        }
+    }
+    const host = imageBox.value?.getBoundingClientRect();
+    openBlankMenuAt(
+        host ? host.left + host.width / 2 : window.innerWidth / 2,
+        host ? host.top + host.height / 2 : window.innerHeight / 2,
+    );
 };
 
 /** 离线锚点、只读层或已失效条目一律禁止重命名 */
@@ -2509,6 +2533,7 @@ const {
     isActive: () => pageActive.value && !glow.value,
     onConfirm: onCursorConfirm,
     onPreview: (item) => void onPreviewClick(item),
+    onContextMenu: onGridContextMenuKey,
     dataVersion: gridDataVersion,
 });
 

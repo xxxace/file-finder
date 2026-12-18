@@ -703,7 +703,7 @@ defineExpose({
         will-change: transform;
         transform: scale(1.012);
         z-index: 1;
-        outline: 2px solid var(--ff-highlight);
+        outline: 2px solid var(--ff-focus-ring);
         outline-offset: 2px;
         box-shadow: var(--ff-shadow-lift);
 
@@ -775,7 +775,7 @@ defineExpose({
     }
 
     &:focus-visible {
-        outline: 2px solid var(--ff-highlight);
+        outline: 2px solid var(--ff-focus-ring);
         outline-offset: 2px;
     }
 
@@ -954,7 +954,7 @@ defineExpose({
     }
 
     &:focus-visible {
-        outline: 2px solid var(--ff-highlight);
+        outline: 2px solid var(--ff-focus-ring);
         outline-offset: 1px;
     }
 }
@@ -999,7 +999,7 @@ defineExpose({
     }
 
     &:focus-visible {
-        outline: 2px solid var(--ff-highlight);
+        outline: 2px solid var(--ff-focus-ring);
         outline-offset: 1px;
     }
 }

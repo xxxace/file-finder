@@ -403,7 +403,7 @@ onBeforeUnmount(() => {
     }
 
     &:focus-visible {
-        outline: 2px solid var(--ff-highlight);
+        outline: 2px solid var(--ff-focus-ring);
         outline-offset: 2px;
     }
 }

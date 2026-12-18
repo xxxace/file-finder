@@ -105,7 +105,7 @@ async function copy() {
     opacity: 1;
     color: var(--ff-text-1);
     background: var(--ff-ctl-hover);
-    outline: 2px solid var(--ff-highlight);
+    outline: 2px solid var(--ff-focus-ring);
     outline-offset: 1px;
 }
 

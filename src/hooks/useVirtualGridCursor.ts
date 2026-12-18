@@ -65,6 +65,8 @@ export function useVirtualGridCursor<T>(deps: {
     onConfirm: (item: T, index: number) => void;
     /** 空格预览 */
     onPreview: (item: T, index: number) => void;
+    /** 上下文菜单键（Shift+F10 / ContextMenu）：由页面决定定位与回退；未传时该键不接管 */
+    onContextMenu?: (item: T | undefined, index: number, e: KeyboardEvent) => void;
     /** 首行滚到容器顶 / 末行滚到容器底（默认 `true`；顶部有 Hero 区块时设 `false`） */
     edgeAlign?: boolean;
     /** 若步进落到未加载索引时的可选预加载回调 */
@@ -83,6 +85,7 @@ export function useVirtualGridCursor<T>(deps: {
         isActive,
         onConfirm,
         onPreview,
+        onContextMenu,
         edgeAlign = true,
         ensureIndexLoaded,
         dataVersion,
@@ -413,6 +416,15 @@ export function useVirtualGridCursor<T>(deps: {
             if (!item) return;
             e.preventDefault();
             onPreview(item, idx);
+            return;
+        }
+        // Shift+F10 / 菜单键与鼠标右键同一入口：屏幕键盘用户没有右键可点
+        if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10' && !e.altKey && !e.ctrlKey && !e.metaKey)) {
+            if (!onContextMenu || isPreviewOpen() || isGridKeyBlocked(e) || e.repeat) return;
+            const idx = resolveCursorIndex();
+            const item = idx >= 0 ? readItem(idx) : undefined;
+            e.preventDefault();
+            onContextMenu(item, idx, e);
             return;
         }
         const dir = DIR_KEYS[e.key];

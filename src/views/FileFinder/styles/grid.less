@@ -181,7 +181,7 @@
                ⚠️ 环仍画在格子外面，由容器的 `--ff-grid-ring-room`（6px）承接，
                   `3 + 2 = 5px < 6px` ⇒ 最左/最右两列不会被 `overflow:hidden` 裁掉。
                ⚠️ 3px 是主人定的（2026-11-08）：留缝之后环可以放心加粗，因为它已经不跟照片抢对比度了。 */
-            outline: 3px solid var(--ff-highlight);
+            outline: 3px solid var(--ff-focus-ring);
             outline-offset: 2px;
             /* 抬升阴影走 token：深色下大而虚（只为"这张在最前"），浅色下小而淡
                —— 浅底上那圈 4px 扩散的深阴影会变成一圈脏灰，主人 2026-11-07 的原话是"好丑"。 */

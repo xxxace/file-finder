@@ -26,7 +26,35 @@ const EXEMPT = new Set([
 const BASELINE = 0;
 
 const HEX = /#[0-9a-fA-F]{3,8}\b/g;
-const FUNC = /\brgba?\s*\(/g;
+const FUNC = /\brgb(a?)\s*\(/g;
+
+/**
+ * 精确放行模板插值拼出的动态 `rgb(...)`（如 `rgb(${r}, ${g}, ${b})`）：
+ * 括号内除空白 / 逗号 / 斜杠外必须全是 `${…}` 插值，不能夹任何字面数字。
+ * `rgba(...)` 与 `rgb(255, 0, 0)` 这类字面量仍命中。
+ */
+function isDynamicRgb(code, match) {
+    if (match[1] === 'a') return false;
+    let i = match.index + match[0].length;
+    let sawInterp = false;
+    while (i < code.length) {
+        if (code[i] === '$' && code[i + 1] === '{') {
+            sawInterp = true;
+            i += 2;
+            let depth = 1;
+            while (i < code.length && depth > 0) {
+                if (code[i] === '{') depth += 1;
+                else if (code[i] === '}') depth -= 1;
+                i += 1;
+            }
+            continue;
+        }
+        if (code[i] === ')') return sawInterp;
+        if (!/[\s,/]/.test(code[i])) return false;
+        i += 1;
+    }
+    return false;
+}
 
 function walk(dir, out = []) {
     for (const name of readdirSync(dir)) {
@@ -69,7 +97,13 @@ for (const file of walk(SRC)) {
         }
         const trimmed = code.trim();
         if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('*')) return;
-        const found = [...(code.match(HEX) || []), ...(code.match(FUNC) || [])];
+        const funcs = [];
+        FUNC.lastIndex = 0;
+        let m;
+        while ((m = FUNC.exec(code))) {
+            if (!isDynamicRgb(code, m)) funcs.push(m[0]);
+        }
+        const found = [...(code.match(HEX) || []), ...funcs];
         if (found.length) hits.push({ file: rel, line: i + 1, found, text: trimmed.slice(0, 90) });
     });
 }

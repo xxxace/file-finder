@@ -80,12 +80,12 @@ export function useContextMenu(deps: ContextMenuDeps) {
         if (active instanceof HTMLElement && active.closest('.ff-point-menu')) active.blur();
     };
 
-    /** 卡片右键：全部组 */
-    const onContextMenu = (e: MouseEvent, item: WiredFileInfo) => {
+    /** 卡片菜单：鼠标右键与键盘（Shift+F10 / 菜单键）共用这一份状态装载 */
+    const openCardMenuAt = (item: WiredFileInfo, x: number, y: number) => {
         plPicker.value.visible = false;
         ctxMenu.value.visible = true;
-        ctxMenu.value.x = e.clientX;
-        ctxMenu.value.y = e.clientY;
+        ctxMenu.value.x = x;
+        ctxMenu.value.y = y;
         ctxMenu.value.name = deps.fileNameOf(item);
         ctxMenu.value.stem = item.name;
         ctxMenu.value.mode = 'card';
@@ -93,16 +93,26 @@ export function useContextMenu(deps: ContextMenuDeps) {
         ctxMenu.value.crumbPath = '';
     };
 
-    /** 空白右键：只有目录工具组。卡片自己的右键已 stopPropagation，这里仍保留 closest 兜底。 */
-    const onBlankContextMenu = (e: MouseEvent) => {
-        if ((e.target as HTMLElement | null)?.closest?.('.image-box-item, .home-disks, .scan-bar-slot')) return;
+    /** 卡片右键：全部组 */
+    const onContextMenu = (e: MouseEvent, item: WiredFileInfo) => {
+        openCardMenuAt(item, e.clientX, e.clientY);
+    };
+
+    /** 空白菜单：键盘无卡片可落点时的回退位置也走这里 */
+    const openBlankMenuAt = (x: number, y: number) => {
         plPicker.value.visible = false;
         ctxMenu.value.visible = true;
-        ctxMenu.value.x = e.clientX;
-        ctxMenu.value.y = e.clientY;
+        ctxMenu.value.x = x;
+        ctxMenu.value.y = y;
         ctxMenu.value.mode = 'blank';
         ctxMenu.value.item = null;
         ctxMenu.value.crumbPath = '';
+    };
+
+    /** 空白右键：只有目录工具组。卡片自己的右键已 stopPropagation，这里仍保留 closest 兜底。 */
+    const onBlankContextMenu = (e: MouseEvent) => {
+        if ((e.target as HTMLElement | null)?.closest?.('.image-box-item, .home-disks, .scan-bar-slot')) return;
+        openBlankMenuAt(e.clientX, e.clientY);
     };
 
     /** 「复制文件名」= **去后缀**版（贴到搜索框找片用；带 `.mp4` 搜不到）。主人 2026-11-09 裁定只留这一种。 */
@@ -206,7 +216,7 @@ export function useContextMenu(deps: ContextMenuDeps) {
 
     return {
         ctxMenu, plPicker,
-        onContextMenu, onBlankContextMenu, closeCtxMenu,
+        onContextMenu, openCardMenuAt, onBlankContextMenu, openBlankMenuAt, closeCtxMenu,
         copyNameStem, copyPath, revealInFolder, locateDir,
         addToFavorite, openPlPicker, onPickerAdded, onPickerFailed,
         removeFromCurrentPlaylist,

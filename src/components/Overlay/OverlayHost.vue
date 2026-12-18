@@ -8,8 +8,10 @@
                     v-for="t in overlayState.toasts"
                     :key="t.id"
                     class="ffo-toast"
-                    @mouseenter="hold(t.id)"
-                    @mouseleave="release(t.id)"
+                    @mouseenter="hold(t.id, 'pointer')"
+                    @mouseleave="release(t.id, 'pointer')"
+                    @focusin="onToastFocusIn(t.id)"
+                    @focusout="onToastFocusOut(t.id, $event)"
                 >
                     <span class="ffo-toast__icon" :class="`is-${t.kind}`">
                         <component :is="iconOf(t.kind)" />
@@ -27,7 +29,7 @@
                                     cx="9"
                                     cy="9"
                                     r="4.5"
-                                    :style="{ animationDuration: `${t.duration ?? TOAST_MS}ms` }"
+                                    :style="{ animationDuration: `${durationOf(t)}ms` }"
                                 />
                             </svg>
                             <span class="ffo-toast__sec">{{ secondsLeft(t) }}s</span>
@@ -102,7 +104,10 @@ import { overlayState, popConfirm, removeToast } from './store';
 import type { OverlayKind, ToastItem } from './store';
 import './overlay.css';
 
-const TOAST_MS = 2500;
+const TOAST_MS = 4000;
+/** 带 action 的 toast 默认给足 7s：撤销入口不能和普通回声同寿（调用方显式 duration 仍优先） */
+const TOAST_ACTION_MS = 7000;
+const durationOf = (t: Pick<ToastItem, 'duration' | 'action'>) => t.duration ?? (t.action ? TOAST_ACTION_MS : TOAST_MS);
 
 const current = computed(() => overlayState.confirms[0] ?? null);
 const pending = ref(false);
@@ -121,12 +126,16 @@ function iconOf(kind: OverlayKind) {
     return ICONS[kind] ?? InformationCircleOutline;
 }
 
-/* ════ toast 计时：悬停暂停，移开后按剩余时间继续 ════ */
+/* ════ toast 计时：悬停 / 键盘焦点暂停，移开后按剩余时间继续 ════
+   暂停原因按来源分开记：鼠标悬停与焦点可以同时成立，只有全部撤掉才续跑 */
+
+type HoldReason = 'pointer' | 'focus';
 
 interface TimerRec {
     handle: ReturnType<typeof setTimeout> | null;
     left: number;
     at: number;
+    holds: Set<HoldReason>;
 }
 
 const timers = new Map<number, TimerRec>();
@@ -154,7 +163,7 @@ function syncTick() {
 }
 
 function secondsLeft(t: ToastItem): number {
-    return leftSec[t.id] ?? Math.max(1, Math.ceil((t.duration ?? TOAST_MS) / 1000));
+    return leftSec[t.id] ?? Math.max(1, Math.ceil(durationOf(t) / 1000));
 }
 
 async function runAction(t: ToastItem) {
@@ -174,22 +183,38 @@ function arm(id: number, ms: number) {
         delete leftSec[id];
         removeToast(id);
     }, ms);
-    timers.set(id, { handle, left: ms, at: Date.now() });
+    timers.set(id, { handle, left: ms, at: Date.now(), holds: new Set() });
     leftSec[id] = Math.max(1, Math.ceil(ms / 1000));
 }
 
-function hold(id: number) {
+function hold(id: number, reason: HoldReason) {
     const rec = timers.get(id);
-    if (!rec || !rec.handle) return;
+    if (!rec || rec.holds.has(reason)) return;
+    rec.holds.add(reason);
+    if (rec.holds.size > 1 || !rec.handle) return;
     clearTimeout(rec.handle);
     rec.left = Math.max(0, rec.left - (Date.now() - rec.at));
     rec.handle = null;
+    leftSec[id] = Math.max(1, Math.ceil(rec.left / 1000));
 }
 
-function release(id: number) {
+function release(id: number, reason: HoldReason) {
     const rec = timers.get(id);
-    if (!rec || rec.handle) return;
+    if (!rec || !rec.holds.delete(reason)) return;
+    if (rec.holds.size > 0 || rec.handle) return;
     arm(id, rec.left);
+}
+
+function onToastFocusIn(id: number) {
+    hold(id, 'focus');
+}
+
+function onToastFocusOut(id: number, e: FocusEvent) {
+    const box = e.currentTarget as HTMLElement | null;
+    const next = e.relatedTarget as Node | null;
+    // 焦点还在整条 toast 内部（例如其他按钮）不算离开，否则会在 tab 途中误恢复计时
+    if (box && next && box.contains(next)) return;
+    release(id, 'focus');
 }
 
 watch(
@@ -203,7 +228,7 @@ watch(
             delete leftSec[id];
         }
         for (const t of overlayState.toasts) {
-            if (!timers.has(t.id)) arm(t.id, t.duration ?? TOAST_MS);
+            if (!timers.has(t.id)) arm(t.id, durationOf(t));
         }
         syncTick();
     },

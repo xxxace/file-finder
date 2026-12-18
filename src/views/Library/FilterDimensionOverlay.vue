@@ -471,7 +471,7 @@ onBeforeUnmount(() => {
 .fdo-btn-ghost:focus-visible,
 .fdo-btn-cancel:focus-visible,
 .fdo-btn-ok:focus-visible {
-    outline: 2px solid var(--ff-highlight);
+    outline: 2px solid var(--ff-focus-ring);
     outline-offset: 1px;
 }
 
@@ -685,7 +685,7 @@ onBeforeUnmount(() => {
 }
 
 .fdo-opt:focus-visible {
-    outline: 2px solid var(--ff-highlight);
+    outline: 2px solid var(--ff-focus-ring);
     outline-offset: -2px;
 }
 

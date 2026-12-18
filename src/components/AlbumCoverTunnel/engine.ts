@@ -33,6 +33,12 @@ interface PlaceholderPalette {
     ink: string;
 }
 
+interface DustPalette {
+    core: string;
+    mid: string;
+    edge: string;
+}
+
 function createPlaceholderCanvas(index: number, text: string, pal: PlaceholderPalette): HTMLCanvasElement {
     const cv = document.createElement('canvas');
     cv.width = cv.height = TS;
@@ -116,6 +122,17 @@ export function createAlbumCoverTunnel(
         return pal;
     })();
 
+    /** 尘点白光两主题同值（见 tokens 的 Canvas 白光组），从容器继承即可读到 */
+    const dustPalette: DustPalette = (() => {
+        const cs = win.getComputedStyle(container);
+        const read = (name: string, fallback: string) => cs.getPropertyValue(name).trim() || fallback;
+        return {
+            core: read('--ff-light-core', 'white'),
+            mid: read('--ff-dust-mid', 'white'),
+            edge: read('--ff-light-fade', 'transparent'),
+        };
+    })();
+
     let PR = Math.min(dpr, 2.0);
 
     let renderer: THREE.WebGLRenderer;
@@ -177,9 +194,9 @@ export function createAlbumCoverTunnel(
         c.width = c.height = 32;
         const g = c.getContext('2d')!;
         const gr = g.createRadialGradient(16, 16, 0, 16, 16, 16);
-        gr.addColorStop(0, 'white');
-        gr.addColorStop(0.35, 'rgba(255,255,255,.5)');
-        gr.addColorStop(1, 'rgba(255,255,255,0)');
+        gr.addColorStop(0, dustPalette.core);
+        gr.addColorStop(0.35, dustPalette.mid);
+        gr.addColorStop(1, dustPalette.edge);
         g.fillStyle = gr;
         g.fillRect(0, 0, 32, 32);
 

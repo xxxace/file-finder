@@ -171,7 +171,8 @@
     animation-fill-mode: forwards;
 }
 
-.ffo-toast:hover .ffo-toast__pie-fill {
+.ffo-toast:hover .ffo-toast__pie-fill,
+.ffo-toast:focus-within .ffo-toast__pie-fill {
     animation-play-state: paused;
 }
 
