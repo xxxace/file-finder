@@ -864,3 +864,9 @@ export interface ScrapeProxyTestResult {
     latencyMs: number;
     message: string;
 }
+
+/** 备份还原/合并时某一块附属数据并入失败（不静默吞成 0 计数，由界面如实提示） */
+export interface AuxiliaryMergeError {
+    part: 'disks' | 'playlists' | 'hits' | 'siteRules';
+    message: string;
+}

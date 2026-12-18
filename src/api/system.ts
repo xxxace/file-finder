@@ -1,5 +1,6 @@
 import { apiGet, apiPost } from '@/utils/request';
-import type { ScrapeProxyConfig, ScrapeProxyTestResult } from '../../shared/contracts';
+import type { AuxiliaryMergeError, ScrapeProxyConfig, ScrapeProxyTestResult } from '../../shared/contracts';
+export type { AuxiliaryMergeError };
 
 export interface ImportProgressSnapshot {
     active: boolean;
@@ -24,6 +25,7 @@ export interface RestoreFromFileResult {
     siteRules?: number;
     library?: { works: number; actors: number; scrapeArchives?: number };
     libraryError?: string;
+    auxiliaryErrors?: AuxiliaryMergeError[];
 }
 
 export interface MergeCacheResult {
@@ -35,6 +37,7 @@ export interface MergeCacheResult {
     siteRules?: number;
     library?: { works: number; actors: number; scrapeArchives?: number };
     libraryError?: string;
+    auxiliaryErrors?: AuxiliaryMergeError[];
 }
 
 export interface RenameItemResult {

@@ -95,7 +95,21 @@ import useNotify from '@/hooks/useNotify';
 import useConfirm from '@/hooks/useConfirm';
 import { refreshIndex } from '@/views/FileFinder/playlist';
 import { backupToFile, fetchImportProgress, mergeCacheFromFile, restoreFromFile } from '@/api/system';
+import type { AuxiliaryMergeError } from '@/api/system';
 import { markDataChanged } from '@/utils/dataFresh';
+
+const AUX_PART_LABEL: Record<AuxiliaryMergeError['part'], string> = {
+    disks: '盘注册表',
+    playlists: '收藏夹',
+    hits: '命中记录',
+    siteRules: '站点规则',
+};
+/** 附属数据部分并入失败时的提示正文：逐块列出真实失败原因，不把失败装成 0 计数 */
+function auxWarningText(errors: AuxiliaryMergeError[] | undefined, libraryError?: string): string {
+    const lines = (errors ?? []).map(e => `${AUX_PART_LABEL[e.part] ?? e.part}：${e.message}`);
+    if (libraryError) lines.push(`领域库：${libraryError}`);
+    return lines.join('；');
+}
 
 const emit = defineEmits<{ migrated: [] }>();
 
@@ -258,6 +272,7 @@ const onRestoreFromFile = async (file: string) => {
     let ok = false;
     let merged = '';
     let libraryError = '';
+    let auxErrors: AuxiliaryMergeError[] = [];
     // 立刻把遮罩立起来：等第一个轮询回来（约 300ms）才显示，用户会以为"点了没反应"
     importProgress.value = { active: true, phase: 'reading', done: 0, total: 0 };
     startPolling();
@@ -276,6 +291,7 @@ const onRestoreFromFile = async (file: string) => {
         }
         merged = parts.length ? `；${parts.join('，')}` : '';
         libraryError = r?.libraryError ?? '';
+        auxErrors = r?.auxiliaryErrors ?? [];
         ok = true;
     } catch (err) {
         // 服务端在还原失败时已经尽力回滚过了，错误文案里会写明"已回滚"还是"回滚也失败"
@@ -289,9 +305,13 @@ const onRestoreFromFile = async (file: string) => {
     if (!ok) return;
     // 缓存与资料都换了 ⇒ 所有在内存里存着快照的页面（3D 漫游 / 拆卡包 / …）必须作废旧数据
     markDataChanged();
-    if (libraryError) {
-        // 缓存换成功了但资料库没进来 —— 这必须说，否则"已还原"是假话
-        notify('warning', '缓存已还原，资料库未并入', libraryError)
+    if (libraryError || auxErrors.length) {
+        // 缓存已还原是事实，但附属数据有失败块就不能报"已还原"全成功
+        notify(
+            'warning',
+            libraryError && !auxErrors.length ? '缓存已还原，资料库未并入' : '缓存已还原，部分附属数据未并入',
+            auxWarningText(auxErrors, libraryError),
+        )
     } else {
         notify('success', '已还原', `缓存已整份替换${merged}`)
     }
@@ -315,6 +335,7 @@ const handleMergeCache = async () => {
         added: number; replaced: number; skipped: number; siteRules?: number;
         library?: { works: number; actors: number; scrapeArchives?: number };
         libraryError?: string;
+        auxiliaryErrors?: AuxiliaryMergeError[];
     } | null = null;
     importProgress.value = { active: true, phase: 'reading', done: 0, total: 0 };
     startPolling();
@@ -336,8 +357,13 @@ const handleMergeCache = async () => {
     const libTip = result.library
         ? `，并入 ${result.library.works} 部作品 / ${result.library.actors} 个演员${archTip}`
         : '';
-    if (result.libraryError) {
-        notify('warning', '缓存已合并，资料库未并入', result.libraryError)
+    const auxErrors = result.auxiliaryErrors ?? [];
+    if (result.libraryError || auxErrors.length) {
+        notify(
+            'warning',
+            result.libraryError && !auxErrors.length ? '缓存已合并，资料库未并入' : '缓存已合并，部分附属数据未并入',
+            auxWarningText(auxErrors, result.libraryError),
+        )
     } else {
         notify('success', '合并完成',
             `新增 ${result.added} 条、覆盖 ${result.replaced} 条、跳过 ${result.skipped} 条${ruleTip}${libTip}`)

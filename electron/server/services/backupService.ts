@@ -31,7 +31,7 @@ import type { HitRecord } from '../assistant/stores/hits';
 import { loadRules, mergeRules } from '../assistant/stores/rules';
 import type { SiteRule } from '../assistant/stores/rules';
 import { queueCacheWrite } from './folderCache';
-import type { SearchCache } from '../../../shared/contracts';
+import type { AuxiliaryMergeError, SearchCache } from '../../../shared/contracts';
 import {
     currentDataExclusiveOp,
     dataExclusiveLabel,
@@ -306,31 +306,28 @@ async function importFfbakBins(
     return { added: committedKeys.length, keys: committedKeys };
 }
 
-/** 把包里的盘注册表只补缺地并进本地 `disks.json`。 */
+/** 把包里的盘注册表只补缺地并进本地 `disks.json`。失败向上抛，由调用方记入 auxiliaryErrors。 */
 async function mergeRegistryMissing(fromPkg: DiskRegistry): Promise<void> {
-    try {
-        const local = await readRegistry();
-        let changed = false;
-        for (const [serial, rec] of Object.entries(fromPkg)) {
-            if (local[serial]) {
-                if (!local[serial].label && rec?.label) {
-                    local[serial].label = rec.label;
-                    changed = true;
-                }
-                continue;
+    const local = await readRegistry();
+    let changed = false;
+    for (const [serial, rec] of Object.entries(fromPkg)) {
+        if (local[serial]) {
+            if (!local[serial].label && rec?.label) {
+                local[serial].label = rec.label;
+                changed = true;
             }
-            local[serial] = rec;
-            changed = true;
+            continue;
         }
-        if (changed) await writeRegistry(local);
-    } catch (e) {
-        console.error('[restore] 盘注册表并入失败（不影响库）:', e);
+        local[serial] = rec;
+        changed = true;
     }
+    if (changed) await writeRegistry(local);
 }
 
 /**
  * 并入附属元数据：盘注册表、收藏夹、命中记录、站点规则（只增不删）与领域库（增量合并）。
- * 领域库失败不抛，把 libraryError 回传给界面。
+ * 各附属块失败不静默吞掉计数：逐块记入 `auxiliaryErrors` 回传（界面据此警告）；
+ * 领域库失败保持既有契约，单独走 `libraryError`。
  */
 export async function mergeAuxiliaryBackupData(
     dataDir: string,
@@ -357,9 +354,22 @@ export async function mergeAuxiliaryBackupData(
         scrapeArchives: number;
     };
     libraryError?: string;
+    /** 某块附属数据并入失败（成功块照常写入；失败块原封不动） */
+    auxiliaryErrors?: AuxiliaryMergeError[];
 }> {
+    const auxiliaryErrors: AuxiliaryMergeError[] = [];
+    const recordFailure = (part: AuxiliaryMergeError['part'], label: string, e: unknown) => {
+        const message = e instanceof Error ? e.message : String(e);
+        console.error(`[backup] ${label}并入失败:`, e);
+        auxiliaryErrors.push({ part, message });
+    };
+
     if (opts.disks) {
-        await mergeRegistryMissing(opts.disks);
+        try {
+            await mergeRegistryMissing(opts.disks);
+        } catch (e) {
+            recordFailure('disks', '盘注册表', e);
+        }
     }
 
     let playlistMerge = { playlists: 0, items: 0 };
@@ -367,7 +377,7 @@ export async function mergeAuxiliaryBackupData(
         try {
             playlistMerge = await mergePlaylists(dataDir, opts.playlists as Playlist[]);
         } catch (e) {
-            console.error('[backup] 收藏夹并入失败（缓存库已处理）:', e);
+            recordFailure('playlists', '收藏夹', e);
         }
     }
 
@@ -376,7 +386,7 @@ export async function mergeAuxiliaryBackupData(
         try {
             hitMerge = await mergeHits(dataDir, opts.hits as HitRecord[]);
         } catch (e) {
-            console.error('[backup] 命中记录并入失败（缓存库已处理）:', e);
+            recordFailure('hits', '命中记录', e);
         }
     }
 
@@ -385,7 +395,7 @@ export async function mergeAuxiliaryBackupData(
         try {
             siteRulesAdded = await mergeRules(dataDir, opts.siteRules);
         } catch (e) {
-            console.error('[backup] 站点规则并入失败（缓存库已处理）:', e);
+            recordFailure('siteRules', '站点规则', e);
         }
     }
 
@@ -432,6 +442,7 @@ export async function mergeAuxiliaryBackupData(
         siteRules: siteRulesAdded,
         ...(libraryResult ? { library: libraryResult } : {}),
         ...(libraryError ? { libraryError } : {}),
+        ...(auxiliaryErrors.length ? { auxiliaryErrors } : {}),
     };
 }
 
@@ -576,6 +587,7 @@ async function runRestoreFromFileInner(dataDir: string, source: string) {
                 siteRules: aux.siteRules,
                 library: aux.library,
                 libraryError: aux.libraryError,
+                ...(aux.auxiliaryErrors ? { auxiliaryErrors: aux.auxiliaryErrors } : {}),
             };
         } catch (e) {
             return rollbackFailedRestore(stage, e, importedKeys);
@@ -656,6 +668,7 @@ async function runMergeCacheInner(dataDir: string, source: string) {
             siteRules: aux.siteRules,
             library: aux.library,
             libraryError: aux.libraryError,
+            ...(aux.auxiliaryErrors ? { auxiliaryErrors: aux.auxiliaryErrors } : {}),
         };
     });
 }
