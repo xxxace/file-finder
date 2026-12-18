@@ -1,60 +1,36 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import path from 'node:path';
 import os from 'node:os';
+import path from 'node:path';
 import crypto from 'node:crypto';
-import esbuild from 'esbuild';
-import { pathToFileURL } from 'node:url';
-
-process.env.NODE_ENV = 'test';
-
-const tmpBuildDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ff-cleanup-test-build-'));
-const entryTs = path.join(tmpBuildDir, 'entry.ts');
-const bundleOut = path.join(tmpBuildDir, 'bundle.mjs');
-
-await fs.writeFile(
-    entryTs,
-    `
-export * from ${JSON.stringify(path.resolve('electron/server/services/storageCleanup.ts'))};
-export { initCacheDb, insertCache, closeCacheDbForTest } from ${JSON.stringify(path.resolve('electron/server/repos/cacheRepo.ts'))};
-export { initBinStore, putBin, hasBin, closeBinStoreForTest } from ${JSON.stringify(path.resolve('electron/utils/binStore.ts'))};
-`,
-    'utf8',
-);
-
-esbuild.buildSync({
-    entryPoints: [entryTs],
-    bundle: true,
-    platform: 'node',
-    format: 'esm',
-    external: ['node:*', 'electron', 'sharp'],
-    outfile: bundleOut,
-});
-
-const mod = await import(pathToFileURL(bundleOut).href);
-
-const {
-    inventoryRedundantStorage,
-    readCleanupAsset,
-    purgeRedundantStorage,
+import {
     initCacheDb,
     insertCache,
     closeCacheDbForTest,
+} from '../electron/server/repos/cacheRepo';
+import {
     initBinStore,
     putBin,
     hasBin,
     closeBinStoreForTest,
-} = mod;
+} from '../electron/utils/binStore';
+import {
+    inventoryRedundantStorage,
+    readCleanupAsset,
+    purgeRedundantStorage,
+} from '../electron/server/services/storageCleanup';
 
-function makeSig(label) {
+process.env.NODE_ENV = 'test';
+
+function makeSig(label: string): string {
     return crypto.createHash('sha1').update(label).digest('hex');
 }
 
 const FAKE_WEBP = Buffer.concat([Buffer.from('RIFF\x10\x00\x00\x00WEBPVP8 '), crypto.randomBytes(2048)]);
 const FAKE_JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), crypto.randomBytes(2048)]);
 
-test('1. 安全闸门：cache.sqlite 为空时拒绝将 bin.sqlite 判为孤儿', async () => {
+test('1. storageCleanup safety gate: empty cache.sqlite refuses to treat bin.sqlite images as orphans', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ff-cleanup-empty-'));
     try {
         await initCacheDb(dir);
@@ -73,7 +49,7 @@ test('1. 安全闸门：cache.sqlite 为空时拒绝将 bin.sqlite 判为孤儿'
     }
 });
 
-test('2. 孤儿盘点与 1 小时写入保护窗：仅清理超过保护窗且无引用的图片', async () => {
+test('2. orphan inventory and 1h grace window: only unreferenced images older than the window are purgeable', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ff-cleanup-orphan-'));
     try {
         await initCacheDb(dir);
@@ -95,7 +71,21 @@ test('2. 孤儿盘点与 1 小时写入保护窗：仅清理超过保护窗且�
         });
         await fs.writeFile(
             path.join(dir, 'playlists.json'),
-            JSON.stringify([{ id: 'pl_1', name: 'fav', createdAt: 1, items: [{ id: 'i1', serial: 'AABB1122', relPath: 'x', name: 'B', type: 'image', size: 100, sig: plSig, addedAt: 1 }] }]),
+            JSON.stringify([{
+                id: 'pl_1',
+                name: 'fav',
+                createdAt: 1,
+                items: [{
+                    id: 'i1',
+                    serial: 'AABB1122',
+                    relPath: 'x',
+                    name: 'B',
+                    type: 'image',
+                    size: 100,
+                    sig: plSig,
+                    addedAt: 1,
+                }],
+            }]),
             'utf8',
         );
 
@@ -104,25 +94,25 @@ test('2. 孤儿盘点与 1 小时写入保护窗：仅清理超过保护窗且�
         await putBin(`t-${oldOrphanSig}.enc`, FAKE_WEBP);
         await putBin(`p-${oldOrphanSig}.enc`, FAKE_JPEG);
 
-        // 模拟 2 小时后写入 freshOrphan，在 nowMs = +2h+10m 时 freshOrphan 仍在 1h 保护窗内，而 oldOrphan 已超 1h
+        // At nowMs = +2h+10m, oldOrphan is beyond the 1h grace window
         const tAfter2h = Date.now() + 2 * 3600_000;
         const invBeforeFresh = await inventoryRedundantStorage(dir, { nowMs: tAfter2h });
         assert.equal(invBeforeFresh.blockedReason, undefined);
         const orphanNames = invBeforeFresh.orphanBins.map((b) => b.name).sort();
         assert.deepEqual(orphanNames, [`p-${oldOrphanSig}.enc`, `t-${oldOrphanSig}.enc`]);
 
-        // 新写入一张图并立即用当前时间检查：应受 1h 保护窗保护
+        // Newly written image is protected by the 1h grace window under current time
         await putBin(`t-${freshOrphanSig}.enc`, FAKE_WEBP);
         const invNow = await inventoryRedundantStorage(dir);
         assert.equal(invNow.orphanBins.length, 0);
 
-        // 读取孤儿资源预览
+        // Preview orphan asset
         const asset = await readCleanupAsset(dir, 'bin', `t-${oldOrphanSig}.enc`);
         assert.ok(asset);
         assert.equal(asset.contentType, 'image/webp');
         assert.deepEqual(asset.buf, FAKE_WEBP);
 
-        // 清理孤儿（同时传入 liveSig 试图越权删除，服务端必须忽略 liveSig 只删确认孤儿）
+        // Purge ignores liveSig even if the request tries to include it
         const purgeRes = await purgeRedundantStorage(
             dir,
             { orphanBins: [`t-${oldOrphanSig}.enc`, `p-${oldOrphanSig}.enc`, `t-${liveSig}.enc`] },
@@ -140,7 +130,7 @@ test('2. 孤儿盘点与 1 小时写入保护窗：仅清理超过保护窗且�
     }
 });
 
-test('3. 旧封面备份、残留文件盘点与路径穿越防护', async () => {
+test('3. legacy cover backups, leftover inventory, and path traversal protection', async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ff-cleanup-backups-'));
     try {
         await initCacheDb(dir);
@@ -165,17 +155,17 @@ test('3. 旧封面备份、残留文件盘点与路径穿越防护', async () =>
         assert.equal(inv.coverBackups.length, 2);
         assert.equal(inv.leftovers.length, 2);
 
-        // 路径穿越攻击必须被拒绝
+        // Path traversal attempts must be rejected
         const evilAsset = await readCleanupAsset(dir, 'backup', '../../package.json');
         assert.equal(evilAsset, null);
 
-        // 合法备份图预览
+        // Legit backup image preview
         const validBackup = inv.coverBackups[0];
         const loaded = await readCleanupAsset(dir, 'backup', validBackup.key);
         assert.ok(loaded);
         assert.equal(loaded.contentType, 'image/jpeg');
 
-        // 清理备份与残留（夹带非法路径必须被忽略）
+        // Purge backups and leftovers, ignoring injected illegal paths
         const res = await purgeRedundantStorage(dir, {
             coverBackups: [validBackup.key, '../evil.jpg'],
             leftovers: ['searchCache.db.migrated.bak', '../package.json'],
