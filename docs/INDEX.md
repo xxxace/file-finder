@@ -12,9 +12,9 @@
 | 档 | 篇数 |
 |---|---|
 | 在用 | 27 |
-| 历史 | 98 |
+| 历史 | 99 |
 | 已失效 | 13 |
-| **合计** | **138** |
+| **合计** | **139** |
 
 ## 在用（27）
 
@@ -48,7 +48,7 @@
 | [UX-DESIGN-INPUT-2026-09-24.md](UX-DESIGN-INPUT-2026-09-24.md) | 交互设计输入（2026-09-24） |
 | [VERDICT-2026-10-03.md](VERDICT-2026-10-03.md) | 终版：值得做的 / 该删的 · 2026-10-03（三神技核查后） |
 
-## 历史（98）
+## 历史（99）
 
 | 文件 | 一句话 |
 |---|---|
@@ -142,6 +142,7 @@
 | [REVIEW-handover-2026-10-03.md](REVIEW-handover-2026-10-03.md) | 独立审查 · `HANDOVER-2026-10-03.md` |
 | [REVIEW-JAVDB-OFFLINE-2026-11-30.md](REVIEW-JAVDB-OFFLINE-2026-11-30.md) | javdb-offline 工具链审查（2026-11-30） |
 | [REVIEW-MINNANO-SCRAPER-2026-11-30.md](REVIEW-MINNANO-SCRAPER-2026-11-30.md) | 采集中间层评审：minnano 演员资料脚本（2026-11-30） |
+| [REVIEW-PLAN-VUE-2026-12-18.md](REVIEW-PLAN-VUE-2026-12-18.md) | 前端审查方案 · Vue Skills 驱动（2026-12-18） |
 | [REVIEW-PREVIEW-UIUX-2026-12-02.md](REVIEW-PREVIEW-UIUX-2026-12-02.md) | 作品预览（详情 + 放大）× 资料卡 · 设计与体验评审 |
 | [RISK-FLAT-PERF-2026-11-10.md](RISK-FLAT-PERF-2026-11-10.md) | 平铺（任意层级）性能与隐患体检 —— 2026-11-10 |
 | [SPEC-SCRAPE-HTTP-JAVDB.md](SPEC-SCRAPE-HTTP-JAVDB.md) | SPEC · 抓取支线：DB-First 可扩展 HTTP 引擎与 JavDB 实现（v2.0） |
