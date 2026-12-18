@@ -1,8 +1,9 @@
 import dayjs from 'dayjs';
 import {
-    hasBin, putBinsBatch, binStoreFailed,
+    hasBin, putBinsBatch, binStoreFailed, deleteBinsBatch,
     thumbNameOf, previewNameOf, readBinEntryForBackup,
 } from '../../utils/binStore';
+import type { BinKey } from '../../utils/binStore';
 import {
     FFBAK_VERSION, detectBackupFormat, writeFfbak, readFfbakMetaAndVerify, streamFfbakImages,
 } from '../../utils/ffbak';
@@ -10,9 +11,10 @@ import type { FfbakImageInput } from '../../utils/ffbak';
 import { readRegistry, writeRegistry } from '../../utils/driveIdentity';
 import type { DiskRegistry } from '../../utils/driveIdentity';
 import {
-    BEFORE_RESTORE_PATH, CACHE_DB_PATH, CACHE_VERSION, beginRestore, endRestore,
+    BEFORE_RESTORE_PATH, CACHE_DB_PATH, CACHE_VERSION,
     collectReferencedSigsFromCache, exportAllCacheDocs, findCache,
     insertCache, removeCache, replaceAllCacheDocs, restoreCacheFromSnapshot, snapshotCacheTo,
+    withCacheRestoreGate,
 } from '../repos/cacheRepo';
 import { BEFORE_RESTORE_LIBRARY_PATH, snapshotLibraryTo } from '../repos/libraryDb';
 import {
@@ -263,33 +265,45 @@ export async function runBackupToFile(
     return { code: 200, message: 'ok', bytes, images: imageCount, manifest };
 }
 
-/** 从 `.ffbak` 流式导入缺失图片到 `bin.sqlite`（批量事务写入，已有的跳过） */
+/**
+ * 从 `.ffbak` 流式导入缺失图片到 `bin.sqlite`（批量事务写入，已有的跳过）。
+ * `keys` 只记**已提交批次**新写入的图片；写失败直接抛出（由还原/合并按各自语义后处理）。
+ */
 async function importFfbakBins(
     filePath: string,
     imagesOffset: number,
     binCount: number,
     onProgress?: (seen: number) => void,
-): Promise<number> {
-    let added = 0;
+): Promise<{ added: number; keys: BinKey[] }> {
     let seen = 0;
     let batch: { name: string; buf: Buffer }[] = [];
+    let batchKeys: BinKey[] = [];
+    const committedKeys: BinKey[] = [];
+
+    const flushBatch = async () => {
+        if (batch.length === 0) return;
+        const payload = batch;
+        const keys = batchKeys;
+        batch = [];
+        batchKeys = [];
+        await putBinsBatch(payload);
+        committedKeys.push(...keys);
+        onProgress?.(seen);
+    };
+
     await streamFfbakImages(filePath, imagesOffset, binCount, async (entry) => {
         seen += 1;
         const name = entry.kind === 't' ? thumbNameOf(entry.sigHex) : previewNameOf(entry.sigHex);
         if (!name || hasBin(name)) return;
         batch.push({ name, buf: entry.data });
-        added += 1;
+        batchKeys.push({ kind: entry.kind, sig: entry.sigHex });
         if (batch.length >= BIN_IMPORT_BATCH_SIZE) {
-            await putBinsBatch(batch);
-            batch = [];
-            onProgress?.(seen);
+            await flushBatch();
         }
     });
-    if (batch.length > 0) {
-        await putBinsBatch(batch);
-    }
+    await flushBatch();
     onProgress?.(seen);
-    return added;
+    return { added: committedKeys.length, keys: committedKeys };
 }
 
 /** 把包里的盘注册表只补缺地并进本地 `disks.json`。 */
@@ -458,6 +472,47 @@ export async function runRestoreFromFile(dataDir: string, source: string) {
     return withImportProgress('restore', () => runRestoreFromFileInner(dataDir, source));
 }
 
+/**
+ * 还原失败的后处理：把缓存库回滚到 `BEFORE_RESTORE_PATH`，并如实描述已发生的副作用。
+ * 仅在图片阶段失败时清理本次新写入的 bin（此时附属数据尚未并入，没人引用它们）；
+ * 附属阶段失败时保留 bin，因为已并入的只增附属可能引用它们。
+ */
+async function rollbackFailedRestore(
+    stage: 'cache' | 'images' | 'library',
+    error: unknown,
+    importedKeys: BinKey[],
+): Promise<never> {
+    const errMsg = error instanceof Error ? error.message : String(error);
+    let rollbackNote: string;
+    try {
+        await restoreCacheFromSnapshot(BEFORE_RESTORE_PATH);
+        rollbackNote = '已回滚缓存到还原前的状态。';
+    } catch (e2) {
+        rollbackNote = `回滚也失败了（${e2 instanceof Error ? e2.message : String(e2)}）。请手动把 ${BEFORE_RESTORE_PATH} 复制成 ${CACHE_DB_PATH}`;
+    }
+
+    let binNote = '';
+    if (importedKeys.length > 0) {
+        if (stage === 'images') {
+            try {
+                await deleteBinsBatch(importedKeys);
+                binNote = `本次已写入的 ${importedKeys.length} 张图片已清理。`;
+            } catch (e3) {
+                binNote = `本次已写入的 ${importedKeys.length} 张图片清理失败（${e3 instanceof Error ? e3.message : String(e3)}），它们是无引用的孤儿图片，可在存储清理中回收。`;
+            }
+        } else {
+            binNote = `已导入的 ${importedKeys.length} 张图片保留（内容寻址缓存，不影响回滚后的缓存库；未被引用的可在存储清理中回收）。`;
+        }
+    }
+
+    const auxNote = stage === 'library'
+        ? '已并入的收藏夹/命中记录/站点规则是只增合并且各自原子落盘，不会回滚（重复还原可补齐）；领域库合并在其自身事务内，失败则保持合并前状态。'
+        : '';
+    const stageLabel = stage === 'cache' ? '替换缓存库' : stage === 'images' ? '导入图片' : '并入附属数据';
+    const detail = stage === 'cache' ? `选中的文件不是一份可用的缓存库（${errMsg}）` : errMsg;
+    throw new Error(`还原失败（${stageLabel}阶段：${detail}）。${rollbackNote}${binNote}${auxNote}`);
+}
+
 async function runRestoreFromFileInner(dataDir: string, source: string) {
     const format = await detectBackupFormat(source);
     if (format !== 'ffbak') {
@@ -476,60 +531,56 @@ async function runRestoreFromFileInner(dataDir: string, source: string) {
     const hitsInPkg = ffbakVerified.meta.hits;
     const siteRulesInPkg = ffbakVerified.meta.siteRules;
 
-    try {
-        await snapshotCacheTo(BEFORE_RESTORE_PATH);
-    } catch (e) {
-        throw new Error(`还原未开始：快照失败（${e}）。主库未被改动。`);
-    }
-
-    setImportProgress({ phase: 'cache', done: 0, total: cacheEntries.length });
-    try {
-        await replaceAllCacheDocs(cacheEntries);
-    } catch (e) {
-        beginRestore();
-        let note: string;
+    return withCacheRestoreGate(async () => {
         try {
-            await restoreCacheFromSnapshot(BEFORE_RESTORE_PATH);
-            note = '已回滚到还原前的状态。';
-        } catch (e2) {
-            note = `回滚也失败了（${e2}）。请手动把 ${BEFORE_RESTORE_PATH} 复制成 ${CACHE_DB_PATH}`;
-        } finally {
-            endRestore();
+            await snapshotCacheTo(BEFORE_RESTORE_PATH);
+        } catch (e) {
+            throw new Error(`还原未开始：快照失败（${e}）。主库未被改动。`);
         }
-        throw new Error(`还原失败，选中的文件不是一份可用的缓存库。${note}`);
-    }
 
-    setImportProgress({ phase: 'images', done: 0, total: ffbakVerified.binCount });
-    const addedImages = await importFfbakBins(
-        source,
-        ffbakVerified.imagesOffset,
-        ffbakVerified.binCount,
-        (seen) => setImportProgress({ done: seen }),
-    );
+        let stage: 'cache' | 'images' | 'library' = 'cache';
+        let importedKeys: BinKey[] = [];
+        try {
+            setImportProgress({ phase: 'cache', done: 0, total: cacheEntries.length });
+            await replaceAllCacheDocs(cacheEntries);
 
-    setImportProgress({ phase: 'library' });
+            stage = 'images';
+            setImportProgress({ phase: 'images', done: 0, total: ffbakVerified.binCount });
+            const imported = await importFfbakBins(
+                source,
+                ffbakVerified.imagesOffset,
+                ffbakVerified.binCount,
+                (seen) => setImportProgress({ done: seen }),
+            );
+            importedKeys = imported.keys;
 
-    const aux = await mergeAuxiliaryBackupData(dataDir, {
-        disks,
-        playlists: playlistsInPkg,
-        hits: hitsInPkg,
-        siteRules: siteRulesInPkg,
-        library: ffbakVerified.meta.library,
-        snapshotBeforeLibraryMerge: true,
+            stage = 'library';
+            setImportProgress({ phase: 'library' });
+            const aux = await mergeAuxiliaryBackupData(dataDir, {
+                disks,
+                playlists: playlistsInPkg,
+                hits: hitsInPkg,
+                siteRules: siteRulesInPkg,
+                library: ffbakVerified.meta.library,
+                snapshotBeforeLibraryMerge: true,
+            });
+
+            return {
+                code: 200,
+                message: 'ok',
+                images: imported.added,
+                playlists: aux.playlists,
+                playlistItems: aux.playlistItems,
+                hitsAdded: aux.hitsAdded,
+                hitsUpdated: aux.hitsUpdated,
+                siteRules: aux.siteRules,
+                library: aux.library,
+                libraryError: aux.libraryError,
+            };
+        } catch (e) {
+            return rollbackFailedRestore(stage, e, importedKeys);
+        }
     });
-
-    return {
-        code: 200,
-        message: 'ok',
-        images: addedImages,
-        playlists: aux.playlists,
-        playlistItems: aux.playlistItems,
-        hitsAdded: aux.hitsAdded,
-        hitsUpdated: aux.hitsUpdated,
-        siteRules: aux.siteRules,
-        library: aux.library,
-        libraryError: aux.libraryError,
-    };
 }
 
 /** 「合并缓存…」核心逻辑（仅支持 `.ffbak`）。 */
@@ -555,39 +606,56 @@ async function runMergeCacheInner(dataDir: string, source: string) {
     const hitsInPkg = ffbakVerified.meta.hits;
     const siteRulesInPkg = ffbakVerified.meta.siteRules;
 
-    setImportProgress({ phase: 'cache', done: 0, total: incoming.length });
-    const { added, replaced, skipped } = await mergeCacheDocList(incoming);
+    return withCacheRestoreGate(async () => {
+        setImportProgress({ phase: 'cache', done: 0, total: incoming.length });
+        const { added, replaced, skipped } = await mergeCacheDocList(incoming);
 
-    setImportProgress({ phase: 'images', done: 0, total: ffbakVerified.binCount });
-    const images = await importFfbakBins(
-        source,
-        ffbakVerified.imagesOffset,
-        ffbakVerified.binCount,
-        (seen) => setImportProgress({ done: seen }),
-    );
+        setImportProgress({ phase: 'images', done: 0, total: ffbakVerified.binCount });
+        let imported;
+        try {
+            imported = await importFfbakBins(
+                source,
+                ffbakVerified.imagesOffset,
+                ffbakVerified.binCount,
+                (seen) => setImportProgress({ done: seen }),
+            );
+        } catch (e) {
+            throw new Error(
+                `合并中断（导入图片阶段：${e instanceof Error ? e.message : String(e)}）。已合并的缓存条目与已导入的图片保留（均为增量，无破坏）；重新执行同一份合并可继续补齐。`,
+            );
+        }
+        const images = imported.added;
 
-    setImportProgress({ phase: 'library' });
-    const aux = await mergeAuxiliaryBackupData(dataDir, {
-        disks,
-        playlists: playlistsInPkg,
-        hits: hitsInPkg,
-        siteRules: siteRulesInPkg,
-        library: ffbakVerified.meta.library,
+        setImportProgress({ phase: 'library' });
+        let aux;
+        try {
+            aux = await mergeAuxiliaryBackupData(dataDir, {
+                disks,
+                playlists: playlistsInPkg,
+                hits: hitsInPkg,
+                siteRules: siteRulesInPkg,
+                library: ffbakVerified.meta.library,
+            });
+        } catch (e) {
+            throw new Error(
+                `合并中断（并入附属数据阶段：${e instanceof Error ? e.message : String(e)}）。缓存条目与图片已合并；收藏夹/命中/规则为只增合并、领域库在自身事务内，重新执行同一份合并可补齐。`,
+            );
+        }
+
+        return {
+            code: 200,
+            added,
+            replaced,
+            skipped,
+            total: incoming.length,
+            images,
+            playlists: aux.playlists,
+            playlistItems: aux.playlistItems,
+            hitsAdded: aux.hitsAdded,
+            hitsUpdated: aux.hitsUpdated,
+            siteRules: aux.siteRules,
+            library: aux.library,
+            libraryError: aux.libraryError,
+        };
     });
-
-    return {
-        code: 200,
-        added,
-        replaced,
-        skipped,
-        total: incoming.length,
-        images,
-        playlists: aux.playlists,
-        playlistItems: aux.playlistItems,
-        hitsAdded: aux.hitsAdded,
-        hitsUpdated: aux.hitsUpdated,
-        siteRules: aux.siteRules,
-        library: aux.library,
-        libraryError: aux.libraryError,
-    };
 }

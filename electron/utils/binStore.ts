@@ -56,6 +56,7 @@ interface PendingWrite {
     name: string;
     plain: Buffer;
     resolve: () => void;
+    reject: (err: unknown) => void;
 }
 let writeQueue: PendingWrite[] = [];
 let flushScheduled = false;
@@ -131,8 +132,19 @@ function openBinSqlite(dbPath: string): DatabaseSync {
     return database;
 }
 
+function writeUnavailableError(): Error {
+    if (loadError instanceof Error) return new Error(`图片仓不可用：${loadError.message}`);
+    if (loadError) return new Error(`图片仓不可用：${String(loadError)}`);
+    return new Error('图片仓未就绪（bin.sqlite 未打开）');
+}
+
+/**
+ * 写入失败必须抛给调用方（缓存 sig / 还原流程依赖"落盘成功才算数"）。
+ * 本函数在事务外只接受可解析的规范图片名；非法项会导致整批拒绝，不静默丢弃。
+ */
 function putBinsBatchSync(items: { name: string; buf: Buffer }[]): void {
-    if (!db || !stmtPut || loadError || items.length === 0) return;
+    if (loadError || !db || !stmtPut) throw writeUnavailableError();
+    if (items.length === 0) return;
 
     const valid: {
         canonical: string;
@@ -145,7 +157,7 @@ function putBinsBatchSync(items: { name: string; buf: Buffer }[]): void {
 
     for (const item of items) {
         const parsed = parseBinName(item.name);
-        if (!parsed) continue;
+        if (!parsed) throw new Error(`图片仓写入失败：非法图片名 ${item.name}`);
         valid.push({
             canonical: parsed.canonical,
             kind: parsed.kind,
@@ -184,11 +196,16 @@ function flushWriteQueue(): void {
     writeQueue = [];
     if (batch.length === 0) return;
 
+    let error: unknown = null;
     try {
         putBinsBatchSync(batch.map((w) => ({ name: w.name, buf: w.plain })));
     } catch (e) {
+        error = e;
         console.error('[bin] 批量写入失败:', e);
-    } finally {
+    }
+    if (error !== null) {
+        for (const w of batch) w.reject(error);
+    } else {
         for (const w of batch) w.resolve();
     }
 }
@@ -309,11 +326,12 @@ export function initBinStore(dataDir?: string): Promise<void> {
     generation++;
     const gen = generation;
 
-    // 清理上一轮未冲刷的写队列
+    // 清理上一轮未冲刷的写队列：这些写入没有落盘，必须拒绝等待方
     if (writeQueue.length > 0) {
         const stale = writeQueue;
         writeQueue = [];
-        for (const w of stale) w.resolve();
+        const err = new Error('图片仓已切换数据目录，未落盘的图片写入被取消');
+        for (const w of stale) w.reject(err);
     }
     flushScheduled = false;
 
@@ -435,11 +453,13 @@ export function getBin(name: string): BinEntry | null {
 
 /**
  * 写一张图。同 tick 并发调用经由微任务合并入单事务写入 `bin.sqlite`。
+ * 写入失败 / 仓库不可用时 reject —— 调用方不得把指纹记为可用。
  */
 export function putBin(name: string, plain: Buffer): Promise<void> {
-    if (loadError || !name) return Promise.resolve();
-    return new Promise<void>((resolve) => {
-        writeQueue.push({ name, plain, resolve });
+    if (loadError) return Promise.reject(writeUnavailableError());
+    if (!parseBinName(name)) return Promise.reject(new Error(`图片仓写入失败：非法图片名 ${name}`));
+    return new Promise<void>((resolve, reject) => {
+        writeQueue.push({ name, plain, resolve, reject });
         if (!flushScheduled) {
             flushScheduled = true;
             queueMicrotask(flushWriteQueue);
@@ -447,27 +467,21 @@ export function putBin(name: string, plain: Buffer): Promise<void> {
     });
 }
 
-/** 批量写入多张图（单事务落盘） */
+/** 批量写入多张图（单事务落盘）；失败时抛出，绝不静默当成功 */
 export async function putBinsBatch(items: { name: string; buf: Buffer }[]): Promise<void> {
-    if (loadError || items.length === 0) return;
-    try {
-        putBinsBatchSync(items);
-    } catch (e) {
-        console.error('[bin] putBinsBatch 写入失败:', e);
-    }
+    if (items.length === 0) return;
+    if (loadError) throw writeUnavailableError();
+    putBinsBatchSync(items);
 }
 
 /**
  * 解密旧版 `.enc` 密文并写入 `bin.sqlite`（供兼容还原路径使用）。
  */
 export async function putBinEncrypted(name: string, encrypted: Buffer): Promise<void> {
-    if (loadError || !name) return;
-    try {
-        const plain = decryptBlob(encrypted);
-        await putBin(name, plain);
-    } catch (e) {
-        console.error('[bin] 解密并落盘失败（来自包）:', name, e);
-    }
+    if (loadError) throw writeUnavailableError();
+    if (!parseBinName(name)) throw new Error(`图片仓写入失败：非法图片名 ${name}`);
+    const plain = decryptBlob(encrypted);
+    await putBin(name, plain);
 }
 
 /** 全部图片名（内存索引） */

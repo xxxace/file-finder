@@ -197,12 +197,10 @@ async function processOne(job: RenditionJob, item: FileInfo): Promise<void> {
     job.attempted.add(attemptKeyOf(item));
     const ext = item.ext !== undefined ? item.ext : getExt(diskNameOf(item));
     const filepath = `${toFullPath(job.ctx.drive, item.dir)}/${diskNameOf(item)}`;
-    const writes: Promise<unknown>[] = [];
     let sig = '';
     try {
-        sig = await makeRenditions(filepath, ext, writes);
-        // 图仓落盘成功才算拿到指纹；putBin 失败按"这次没成"处理
-        if (sig) await Promise.all(writes);
+        // 图仓落盘成功才算拿到指纹；makeRenditions 等待 putBin，失败返回空串按"这次没成"处理
+        sig = await makeRenditions(filepath, ext);
     } catch {
         sig = '';
     }

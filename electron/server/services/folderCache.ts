@@ -75,9 +75,10 @@ export function joinRel(parent: string, name: string): string {
 
 /**
  * 统一封面出口：图片/视频同一次解码出缩略图与预览大图两张。
- * 写盘 promise 交给调用方 pending 列表，由扫描循环结束后 flushRenditions 统一 await。
+ * 让出一次事件循环让同 tick 的 putBin 合批落盘，再等本条的落盘结果：
+ * 任一写入失败都返回空串 —— 调用方与缓存文档不得记下没有图片的签名。
  */
-export async function makeRenditions(filepath: string, ext: string, pending: Promise<unknown>[]): Promise<string> {
+export async function makeRenditions(filepath: string, ext: string): Promise<string> {
     let r: { thumb: Buffer | null; preview: Buffer | null } = { thumb: null, preview: null };
 
     if (isVideo(ext)) {
@@ -91,11 +92,23 @@ export async function makeRenditions(filepath: string, ext: string, pending: Pro
     if (!anchor) return '';
 
     const sig = crypto.createHash('sha1').update(anchor).digest('hex');
-    if (r.thumb) pending.push(putBin(thumbNameOf(sig)!, r.thumb));
-    if (r.preview) pending.push(putBin(previewNameOf(sig)!, r.preview));
+    const writes: Promise<void>[] = [];
+    if (r.thumb) writes.push(putBin(thumbNameOf(sig)!, r.thumb));
+    if (r.preview) writes.push(putBin(previewNameOf(sig)!, r.preview));
+    // 立即挂上结果处理，避免微任务里先拒绝、到 await 前被判 unhandled rejection
+    const settled = writes.length > 0 ? Promise.allSettled(writes) : null;
 
     // nativeImage 解码是同步的，每张让出一次防窗口卡顿并让 libuv 线程池并行跑 IO
     await new Promise(resolve => setImmediate(resolve));
+
+    if (settled) {
+        const results = await settled;
+        const failed = results.find((res): res is PromiseRejectedResult => res.status === 'rejected');
+        if (failed) {
+            console.error('[folderCache] 缩略图/预览图落盘失败（本条不记 sig）:', sig, failed.reason);
+            return '';
+        }
+    }
 
     return sig;
 }
@@ -106,7 +119,6 @@ export async function makeDirCover(
     _serial: string,
     dirRel: string,
     prev: Map<string, FileInfo> | undefined,
-    pending: Promise<unknown>[],
 ): Promise<{ sig: string; mtime: number; bytes: number; role: FolderRole } | null> {
     for (const name of DIR_COVER_FILES) {
         const filepath = `${dirPath}/${name}`;
@@ -122,7 +134,7 @@ export async function makeDirCover(
             && hasBin(previewNameOf(hit.sig))) {
             return { sig: hit.sig, mtime: stat.mtimeMs, bytes: stat.size, role };
         }
-        const sig = await makeRenditions(filepath, getExt(name), pending);
+        const sig = await makeRenditions(filepath, getExt(name));
         if (sig) return { sig, mtime: stat.mtimeMs, bytes: stat.size, role };
     }
     return null;
@@ -140,8 +152,6 @@ export async function readFolder(
     prev?: FileInfo[],
     opts: ReadFolderOptions = {},
 ): Promise<FileInfo[]> {
-    const pending: Promise<unknown>[] = [];
-
     let files: string[];
     try {
         files = await fsasync.readdir(diskDir);
@@ -167,7 +177,7 @@ export async function readFolder(
             const stat = await fsasync.stat(filepath);
 
             if (mode === 'cover' && stat.isDirectory()) {
-                const converged = await handleCover(filepath, serial, joinRel(storeDir, file), prevAt, pending, opts);
+                const converged = await handleCover(filepath, serial, joinRel(storeDir, file), prevAt, opts);
                 if (converged) {
                     folder.push(...converged);
                     continue;
@@ -188,7 +198,7 @@ export async function readFolder(
             };
 
             if (info.type === 'folder') {
-                const avatar = await makeDirCover(filepath, serial, joinRel(storeDir, file), prevAt, pending);
+                const avatar = await makeDirCover(filepath, serial, joinRel(storeDir, file), prevAt);
                 if (avatar) {
                     info.sig = avatar.sig;
                     info.srcMtime = avatar.mtime;
@@ -207,7 +217,7 @@ export async function readFolder(
                 } else if (opts.lazyRenditions) {
                     info.rendition = 'pending';
                 } else {
-                    const sig = await makeRenditions(filepath, ext, pending);
+                    const sig = await makeRenditions(filepath, ext);
                     if (sig) info.sig = sig;
                 }
                 info.srcMtime = stat.mtimeMs;
@@ -220,8 +230,6 @@ export async function readFolder(
         }
     }
 
-    await flushRenditions(pending);
-
     return folder;
 }
 
@@ -231,7 +239,6 @@ export async function handleCover(
     _serial: string,
     storeDir: string,
     prev: Map<string, FileInfo> | undefined,
-    pending: Promise<unknown>[],
     opts: ReadFolderOptions = {},
 ): Promise<FileInfo[] | null> {
     let filenames: string[];
@@ -296,7 +303,7 @@ export async function handleCover(
     } else if (opts.lazyRenditions) {
         info.rendition = 'pending';
     } else {
-        const sig = await makeRenditions(filepath, ext, pending);
+        const sig = await makeRenditions(filepath, ext);
         if (sig) info.sig = sig;
     }
     info.srcMtime = stat.mtimeMs;
@@ -331,12 +338,6 @@ export async function safeSubtreeBytes(serial: string, relPath: string): Promise
         console.log('[wire] 目录大小聚合跳过（缓存库不可用，size 保持原值）:', e);
         return new Map();
     }
-}
-
-async function flushRenditions(pending: Promise<unknown>[]): Promise<void> {
-    if (!pending.length) return;
-    const all = pending.splice(0, pending.length);
-    await Promise.all(all);
 }
 
 /**

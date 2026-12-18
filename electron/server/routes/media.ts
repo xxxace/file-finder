@@ -91,8 +91,14 @@ export function createMediaRoutes(): RouteEntry[] {
             return res.end('cannot build preview');
         }
 
-        // 按请求的槽位名 `p-<sig>` 写盘，保证懒生成幂等
-        if (!tooBig) await putBin(name, buf);
+        // 按请求的槽位名 `p-<sig>` 写盘，保证懒生成幂等；缓存写入失败不拦本次响应（只是下次再生成）
+        if (!tooBig) {
+            try {
+                await putBin(name, buf);
+            } catch (e) {
+                console.error('[media] 预览图写入图片仓失败（本次仍返回图片）:', name, e);
+            }
+        }
 
         imageCors(res);
         res.writeHead(200, {

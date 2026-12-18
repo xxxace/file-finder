@@ -1,4 +1,5 @@
 import { DatabaseSync, backup } from 'node:sqlite';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import * as fs from 'node:fs';
 import * as fsasync from 'node:fs/promises';
 import readline from 'node:readline';
@@ -50,6 +51,8 @@ export let BEFORE_RESTORE_PATH = path.join(activeDataDir, 'cache-before-restore.
 let db: DatabaseSync | null = null;
 let loadError: Error | null = null;
 let restoring = false;
+/** 还原/合并首领持闸时的授权作用域：只有闸内调用链能穿过 assertUsable（并发外部读写被拒） */
+const restoreScope = new AsyncLocalStorage<true>();
 let initPromise: Promise<void> | null = null;
 let decodeSpy: (() => void) | null = null;
 
@@ -261,7 +264,7 @@ function repairBackslashEntries(conn: DatabaseSync): void {
 }
 
 function assertUsable(): DatabaseSync {
-    if (restoring) {
+    if (restoring && !restoreScope.getStore()) {
         throw new Error('缓存库正在还原，请稍后再试');
     }
     if (loadError) {
@@ -307,18 +310,21 @@ async function upgradeLegacyDocThumbs(
             || 'avatarThumbData' in item || 'avatarSrc' in item;
         if (!legacy && !hadLegacy) continue;
 
-        try {
-            if (typeof legacy === 'string' && legacy.includes(',')) {
-                const bytes = Buffer.from(legacy.slice(legacy.indexOf(',') + 1), 'base64');
-                if (bytes.length) {
-                    const sig = crypto.createHash('sha1').update(bytes).digest('hex');
+        if (typeof legacy === 'string' && legacy.includes(',')) {
+            const bytes = Buffer.from(legacy.slice(legacy.indexOf(',') + 1), 'base64');
+            if (bytes.length) {
+                const sig = crypto.createHash('sha1').update(bytes).digest('hex');
+                try {
                     await putBinFn(`t-${sig}.enc`, bytes);
-                    item.sig = sig;
-                    movedImgs++;
+                } catch (e) {
+                    // 图片没落盘就不能删内联副本/升级版本并标 sig（否则图永久丢失）
+                    throw new Error(
+                        `旧缩略图落盘失败（${e instanceof Error ? e.message : String(e)}）`,
+                    );
                 }
+                item.sig = sig;
+                movedImgs++;
             }
-        } catch (e) {
-            console.error('[cacheDb] 迁移单张图片失败（跳过这一条）:', e);
         }
 
         delete item.thumb;
@@ -602,6 +608,27 @@ export function beginRestore(): void {
 
 export function endRestore(): void {
     restoring = false;
+}
+
+/**
+ * 整库写窗口闸门：还原/合并期间外部（并发扫描、补图写回等）经由 assertUsable 的读写一律被拒；
+ * 闸内异步调用链带授权作用域，可正常使用 replaceAllCacheDocs / findCache 等受保护入口。
+ * 用 finally 保证异常/回滚后闸门必然解除（避免永久"正在还原"）。
+ */
+export function withCacheRestoreGate<T>(fn: () => Promise<T>): Promise<T> {
+    if (restoreScope.getStore()) return fn();
+    const prev = restoring;
+    restoring = true;
+    let run: Promise<T>;
+    try {
+        run = restoreScope.run(true, fn);
+    } catch (err) {
+        restoring = prev;
+        return Promise.reject(err);
+    }
+    return run.finally(() => {
+        restoring = prev;
+    });
 }
 
 export async function getCacheDbBytes(): Promise<number | undefined> {
