@@ -14,6 +14,8 @@
 import { useLoadingBar } from 'naive-ui';
 import { getCurrentScope, onScopeDispose, toRaw } from 'vue';
 import { ApiError } from '@/utils/request';
+import { clearThumbReveal, expectThumbReveal } from '@/utils/thumbPipeline';
+import { thumbUrl } from '@/utils/thumb';
 import { fetchFolderThumbs, openFolder } from '@/api/browse';
 import type { OverlayKind } from '@/components/Overlay/store';
 import type { FolderThumbState, FolderThumbsResult, OpenMode, WiredFileInfo } from '../../../shared/contracts';
@@ -140,6 +142,7 @@ export function useScreenData(deps: ScreenDataDeps) {
             clearTimeout(thumbTimer);
             thumbTimer = null;
         }
+        clearThumbReveal();
     };
 
     /** 只替换状态真变了的条目对象（v-memo 按 item 引用命中，没变的行不重渲染） */
@@ -158,6 +161,11 @@ export function useScreenData(deps: ScreenDataDeps) {
                 return it;
             }
             changed = true;
+            // 只有「之前在补图队列里、这次刚补出封面」的条目才需要显影过渡；
+            // 缓存目录打开时本来就带 thumb 的条目不会走这里。
+            if (it.thumbPending === true && !pending && st.thumb) {
+                expectThumbReveal(thumbUrl(st.thumb));
+            }
             const out: WiredFileInfo = {
                 ...it,
                 thumb: st.thumb,

@@ -513,7 +513,7 @@ import { fetchWorkByPath } from '@/api/library';
 import type { WorkDetailRow } from '@/api/library';
 import VirtualGrid from '@/components/VirtualGrid.vue';
 import type { VirtualGridExpose, VirtualRangePayload } from '@/utils/virtualGrid';
-import { clearThumbPrefetch, handleThumbError, handleThumbLoad, mountThumbImg, prefetchPayloadThumbs } from '@/utils/thumbPipeline';
+import { clearThumbPrefetch, clearThumbReveal, handleThumbError, handleThumbLoad, mountThumbImg, prefetchPayloadThumbs } from '@/utils/thumbPipeline';
 import { useVirtualGridCursor } from '@/hooks/useVirtualGridCursor';
 import GridDensityMenu from './GridDensityMenu.vue';
 import DotField from '@/components/DotField/DotField.vue';
@@ -3081,6 +3081,7 @@ onActivated(async () => {
 onDeactivated(() => {
     pageActive.value = false;
     clearThumbPrefetch('file-finder');
+    clearThumbReveal();
     nav.freeze({
         scrollY: lastScrollY,
         searchText: searchText.value,

@@ -16,6 +16,12 @@ const MAX_PREFETCH_CONCURRENCY = 2;
 const MAX_PENDING_PER_SCOPE = 32;
 
 const decodedUrls = new Map<string, true>();
+/**
+ * 「补图队列里新生成、即将挂载的封面」URL 集合。
+ * 只有这些图加载完成后才打 `data-reveal` 播放显影；打开已缓存目录时图虽异步到达，
+ * 但不在集合里 ⇒ 直接显示，不重放显影。
+ */
+const revealUrls = new Set<string>();
 const prefetchKeepAlive = new Map<string, HTMLImageElement>();
 const inFlightUrls = new Set<string>();
 const scopeQueues = new Map<string, string[]>();
@@ -56,7 +62,7 @@ function updateCoverGapFlag(img: HTMLImageElement, cover: HTMLElement | null): v
 
 function markElementLoaded(img: HTMLImageElement, reveal = false): void {
     img.dataset.loaded = '1';
-    // 只有在「先上屏、后到图」这条路上才打 reveal：触发封面径向显影动画（见 list.less）
+    // 只有「补图队列里生成出来的封面」才打 reveal：触发封面径向显影动画（见 list.less）
     if (reveal && img.classList.contains('card-img')) {
         img.dataset.reveal = '1';
         // 动画结束即摘属性：mask / 动画只在这 560ms 内存在，之后交还底层样式（不压 hover）
@@ -69,6 +75,22 @@ function markElementLoaded(img: HTMLImageElement, reveal = false): void {
         cover.dataset.loaded = '1';
         updateCoverGapFlag(img, cover);
     }
+}
+
+/** 标记某张封面是补图队列新生成的：它首次加载完成时播放显影（一次性，消费即删） */
+export function expectThumbReveal(url?: string | null): void {
+    if (url) revealUrls.add(url);
+}
+
+/** 换屏/离开时清掉尚未消费的显影意图，避免下次打开已缓存目录时误重放 */
+export function clearThumbReveal(): void {
+    revealUrls.clear();
+}
+
+function takeReveal(img: HTMLImageElement, src: string): boolean {
+    if (!revealUrls.has(src)) return false;
+    revealUrls.delete(src);
+    return img.classList.contains('card-img');
 }
 
 export function markThumbReady(url?: string | null): void {
@@ -84,7 +106,11 @@ export function mountThumbImg(el: unknown): void {
     if (typeof HTMLImageElement === 'undefined' || !(el instanceof HTMLImageElement)) return;
     if (el.complete && el.naturalWidth > 0) {
         const src = el.currentSrc || el.src;
-        if (src) touchLru(decodedUrls, src, true, MAX_DECODED_URLS);
+        if (src) {
+            touchLru(decodedUrls, src, true, MAX_DECODED_URLS);
+            // 挂载即就绪 = 已经拿得到的图，直接显示；顺手消费掉显影意图避免残留
+            revealUrls.delete(src);
+        }
         markElementLoaded(el);
     } else if (el.classList.contains('card-img')) {
         // 复用节点切换新图期间先清掉旧卡的留白标记，避免加载完成前闪出上一张的氛围底
@@ -106,7 +132,7 @@ export function handleThumbLoad(e: Event): void {
     const src = img.currentSrc || img.src;
     if (src && prefetchKeepAlive.has(src) && img.complete && img.naturalWidth > 0) {
         touchLru(decodedUrls, src, true, MAX_DECODED_URLS);
-        markElementLoaded(img, true);
+        markElementLoaded(img, takeReveal(img, src));
         return;
     }
 
@@ -114,8 +140,12 @@ export function handleThumbLoad(e: Event): void {
         if (!img.isConnected) return;
         const activeSrc = img.currentSrc || img.src;
         if (src && activeSrc && activeSrc !== src) return;
-        if (activeSrc) touchLru(decodedUrls, activeSrc, true, MAX_DECODED_URLS);
-        markElementLoaded(img, true);
+        if (activeSrc) {
+            touchLru(decodedUrls, activeSrc, true, MAX_DECODED_URLS);
+            markElementLoaded(img, takeReveal(img, activeSrc));
+            return;
+        }
+        markElementLoaded(img);
     };
     if (typeof img.decode === 'function') {
         void img.decode().then(finish, finish);
@@ -126,7 +156,10 @@ export function handleThumbLoad(e: Event): void {
 
 export function handleThumbError(e: Event): void {
     const img = (e.currentTarget ?? e.target) as HTMLImageElement | null;
-    if (img) markElementLoaded(img);
+    if (!img) return;
+    const src = img.currentSrc || img.src;
+    if (src) revealUrls.delete(src);
+    markElementLoaded(img);
 }
 
 function nextQueuedUrl(): string | undefined {

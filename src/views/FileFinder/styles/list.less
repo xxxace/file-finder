@@ -178,8 +178,8 @@
               圆扩开头一帧就弹出去，观感就是"太急"；560ms 配平缓减速才像显影。
            ⚠️ `forwards`：动画结束到 `animationend` 摘属性的那一拍之间保持终帧（mask 全不透明），
               不会闪回 mask-size:auto 把四角裁掉。动画只在 560ms 内存在，摘属性后不压 hover。
-           ⚠️ 挂载时已就绪的图（切回已缓存目录 / 慢滚回来）在 mountThumbImg 同步标 loaded，
-           不打 data-reveal ⇒ 不会整屏重放一轮（那才是"花钱买卡顿"）。 */
+           ⚠️ 只有补图队列里刚生成出来的封面（`expectThumbReveal` 登记过）才打 data-reveal；
+              打开已缓存目录 / 慢滚回来时图本来就在，直接显示，不重放显影。 */
         .card-img[data-reveal] {
             animation: ff-thumb-bloom 560ms var(--ff-ease-size) forwards;
             /* 圆心实 -> 半径 50% 处开始羽化 -> 100% 全透；终帧 520% 时整块元素都落在实心核内 */
