@@ -87,7 +87,7 @@
  * 宿主的整页 spin 不再被这些动作点亮：按钮自己的 loading 转圈已经足够表达"在做"，
  * 且防止了「转着圈还能再点一次」。
  */
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import { ipcRenderer } from 'electron';
 import { NIcon, NCard, NModal, NProgress, NSpin, NSwitch } from 'naive-ui';
 import { ArchiveOutline, CloudDownloadOutline, FolderOpenOutline, GitMergeOutline } from '@vicons/ionicons5';
@@ -191,6 +191,9 @@ const startPolling = () => {
     void pollProgress();
     pollTimer = window.setInterval(() => void pollProgress(), 300);
 };
+
+// 面板被 KeepAlive 缓存：卸载也停掉 300ms 轮询（导入本身在主进程继续跑）
+onBeforeUnmount(stopPolling);
 
 /** 主进程两个「选路径」通道的返回约定（见 electron/main/index.ts） */
 type PickResult = { canceled: boolean; filePath: string };

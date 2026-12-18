@@ -990,6 +990,13 @@ onDeactivated(() => {
     stage.stop();
     stopConfetti();
     clearTimers();
+    // 拆封中途离开：opening→open 的计时器已被 clearTimers 清掉 ⇒ 直接落终态，
+    // 否则回来会卡在 opening（卡包重现、按键与底栏全失效）。
+    if (phase.value === 'opening') {
+        phase.value = 'open';
+        activeIndex.value = 0;
+    }
+    sleepVoices();
     idleTimer = window.setTimeout(disposeIdle, IDLE_DISPOSE_MS);
 });
 

@@ -596,8 +596,15 @@ const onSearch = () => {
 let searchTimer: number | undefined;
 let composing = false;
 
+const clearSearchTimer = () => {
+    if (searchTimer !== undefined) {
+        window.clearTimeout(searchTimer);
+        searchTimer = undefined;
+    }
+};
+
 const scheduleSearch = () => {
-    if (searchTimer) clearTimeout(searchTimer);
+    clearSearchTimer();
     searchTimer = window.setTimeout(() => onSearch(), 300);
 };
 
@@ -847,6 +854,8 @@ usePanelHeader({
  * 与数据/分页相反：那些是"你刚才看到哪儿"，由 KeepAlive 留着。
  */
 onDeactivated(() => {
+    // 防抖计时器不跨面板/跨页存活：否则离开后仍会为一次看不见的输入发请求
+    clearSearchTimer();
     checkedRowKeysRef.value = [];
 });
 
@@ -884,7 +893,10 @@ const onDisksChangedIpc = () => {
     if (panelActive.value) refreshList();
 };
 onMounted(() => ipcRenderer.on('ff-disks-changed', onDisksChangedIpc));
-onUnmounted(() => ipcRenderer.off('ff-disks-changed', onDisksChangedIpc));
+onUnmounted(() => {
+    clearSearchTimer();
+    ipcRenderer.off('ff-disks-changed', onDisksChangedIpc);
+});
 
 </script>
 
