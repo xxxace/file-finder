@@ -55,24 +55,31 @@
     font-size: var(--ff-fs-body);
 }
 
-.ffw-bar {
+.ffw-top {
     position: absolute;
     inset: 0 0 auto 0;
     /* 浮层压在卡片与内容之上；助手面板里没有别的 z 契约，2 够用 */
     z-index: 2;
+    /**
+     * 磨砂顶栏：复用 tokens.css 遮罩玻璃材质（渐变 + 1px 发丝内描边 + 顶缘高光 + 模糊），
+     * 与片库/详情浮层的玻璃语言统一；有 `#subbar` 时上下两排合为一块完整玻璃，不留缝漏卡片。
+     */
+    background: var(--ff-glass-cover-bg);
+    backdrop-filter: var(--ff-glass-cover-backdrop);
+    box-shadow: var(--ff-glass-cover-shadow);
+}
+
+.ffw-bar {
     height: var(--ff-header-h);
     display: flex;
     align-items: center;
     gap: var(--ff-sp-2);
-    padding: 0 12px;
-    /**
-     * 毛玻璃**复用浮层的材质令牌**（不新造色值）：
-     * 82% 面板色 + `blur(14px) saturate(160%)`，深浅两套值都由 `--ff-tip-*` 给
-     * （浅色 2026-11-14 起也是玻璃，见 tokens.css 那组的历史注记）。
-     */
-    background: var(--ff-tip-bg);
-    backdrop-filter: var(--ff-tip-backdrop);
-    border-bottom: 1px solid var(--ff-line);
+    padding: 0 14px;
+}
+
+.ffw-subbar {
+    border-top: 1px solid var(--ff-line);
+    padding: 7px 14px;
 }
 
 .ffw-stage {
@@ -80,7 +87,7 @@
     min-height: 0;
     overflow: hidden auto;
     /* 上下各让出浮层高度：内容能滚到它们底下，首尾又不会被永久遮住 */
-    padding: calc(var(--ff-header-h) + 20px) 24px calc(var(--ff-dock-h) + 24px);
+    padding: calc(var(--ff-top-h, var(--ff-header-h)) + 16px) 24px calc(var(--ff-dock-h) + 24px);
     scrollbar-gutter: stable;
 }
 
@@ -93,10 +100,10 @@
     align-items: center;
     gap: var(--ff-sp-3);
     padding: 0 16px;
-    /* 与顶栏同一块材质：它们是同一层"浮在内容上的东西" */
-    background: var(--ff-tip-bg);
-    backdrop-filter: var(--ff-tip-backdrop);
-    border-top: 1px solid var(--ff-line);
+    /* 与顶栏同一块遮罩玻璃材质 */
+    background: var(--ff-glass-cover-bg);
+    backdrop-filter: var(--ff-glass-cover-backdrop);
+    box-shadow: var(--ff-glass-cover-shadow);
 }
 
 .ffw-title {
@@ -254,6 +261,39 @@
    压在常驻底色上等于没反应。 */
 .ffw-select .n-base-selection:hover .n-base-selection-label {
     background-color: var(--ff-ctl-on);
+}
+
+/**
+ * 工具条下拉弹层（n-select teleport 到 body 的 .n-base-select-menu）：
+ * 与右键菜单 / .n-dropdown 统一采用全站遮罩玻璃（--ff-media-bar-* + --ff-tip-backdrop）；
+ * 行高 26、胶囊圆角 6、当前光标行（--pending）用实色 --ff-highlight + 反色字并取消过渡动画避免拖影。
+ */
+.n-base-select-menu.ffw-select-menu {
+    --n-color: var(--ff-media-bar-bg) !important;
+    --n-menu-box-shadow: var(--ff-media-bar-shadow) !important;
+    --n-border-radius: var(--ff-r-ctl) !important;
+    background-color: var(--ff-media-bar-bg);
+    box-shadow: var(--ff-media-bar-shadow);
+    backdrop-filter: var(--ff-tip-backdrop);
+}
+
+.n-base-select-menu.ffw-select-menu .n-base-select-option,
+.n-base-select-menu.ffw-select-menu .n-base-select-option::before,
+.n-base-select-menu.ffw-select-menu .n-base-select-option__check {
+    transition: none;
+}
+
+.n-base-select-menu.ffw-select-menu .n-base-select-option::before {
+    left: 5px;
+    right: 5px;
+    border-radius: var(--ff-r-pill);
+}
+
+/* naive 的 select-menu cssr 不消费 --n-option-text-color-pending，且 --selected 会覆盖基础文字色，
+   因此显式将当前光标行（--pending）的文字与勾选图标统一翻为 --ff-on-highlight。 */
+.n-base-select-menu.ffw-select-menu .n-base-select-option.n-base-select-option--pending,
+.n-base-select-menu.ffw-select-menu .n-base-select-option.n-base-select-option--pending .n-base-select-option__check {
+    color: var(--ff-on-highlight);
 }
 
 /* ⚠️ 入场只做一次（元素插入时）。Vue 就地打补丁不会重插，所以状态更新不会让整表重播 —— 
@@ -434,14 +474,18 @@
     position: relative;
     padding: 6px 6px 8px;
     border-radius: var(--ff-r-card);
-    background: var(--ff-panel);
+    background: var(--ff-glass-bg);
+    box-shadow: var(--ff-glass-shadow);
     outline: 2px solid transparent;
-    transition: background-color var(--ff-dur-hover) ease, outline-color var(--ff-dur-hover) ease;
+    transition:
+        background var(--ff-dur-hover) ease,
+        box-shadow var(--ff-dur-hover) ease,
+        outline-color var(--ff-dur-hover) ease;
     animation: ffw-enter-up var(--ff-dur-move) var(--ff-ease-move) both;
 }
 
 .ffw-card:hover {
-    background: var(--ff-raised);
+    background: var(--ff-glass-hover-bg);
 }
 
 .ffw-card.is-sel {
@@ -460,6 +504,16 @@
     background: var(--ff-field);
     display: grid;
     place-items: center;
+    cursor: pointer;
+}
+
+.ffw-card[data-state='written'] .ffw-card__media {
+    opacity: 0.84;
+    transition: opacity var(--ff-dur-hover) ease;
+}
+
+.ffw-card[data-state='written']:hover .ffw-card__media {
+    opacity: 1;
 }
 
 .ffw-card__ph,
@@ -473,6 +527,8 @@
 }
 
 .ffw-card__ph {
+    padding: 0 12px;
+    text-align: center;
     color: var(--ff-text-2);
     background: linear-gradient(135deg, var(--ff-raised), var(--ff-panel));
     transition: opacity var(--ff-dur-move) var(--ff-ease-exit);
@@ -492,109 +548,94 @@
 }
 
 .ffw-card[data-state='ok'] .ffw-card__art,
-.ffw-card[data-state='written'] .ffw-card__art {
+.ffw-card[data-state='written'] .ffw-card__art,
+.ffw-card[data-has-art='1'] .ffw-card__art {
     opacity: 1;
     filter: none;
     transform: none;
 }
 
+.ffw-card:hover .ffw-card__art {
+    transform: scale(1.02);
+}
+
 .ffw-card[data-state='ok'] .ffw-card__ph,
-.ffw-card[data-state='written'] .ffw-card__ph {
+.ffw-card[data-state='written'] .ffw-card__ph,
+.ffw-card[data-has-art='1'] .ffw-card__ph {
     opacity: 0;
 }
 
-/* 抓取中：占位**整块让位**给像素点阵。
-   以前留 0.3 透明度的标题，字从点阵里透出来 = 两层图案打架，正是"看着难受"的一半原因；
-   标题在卡下方的 `.ffw-card__cap` 已经有一份，这里不需要再挂一个更淡的。 */
+/* 抓取中：占位整块让位给像素点阵 */
 .ffw-card[data-state='pending'] .ffw-card__ph {
     opacity: 0;
 }
 
-.ffw-card[data-state='blocked'],
-.ffw-card[data-state='miss'],
-.ffw-card[data-state='noid'] {
-    outline-color: var(--ff-warn);
-}
-
-.ffw-card[data-state='error'],
-.ffw-card[data-state='writefail'] {
-    outline-color: var(--ff-danger);
-}
-
+/* 角标统一采用文件网格同一套渐变切角胶囊（零模糊保证百卡滚动性能），状态只染小圆点 */
 .ffw-card__badge {
     position: absolute;
     left: 6px;
     bottom: 6px;
-    height: 20px;
-    padding: 0 6px;
+    height: 19px;
+    padding: 0 7px;
     border-radius: var(--ff-r-pill);
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
     font-size: var(--ff-fs-eyebrow);
     font-weight: 500;
-    color: var(--ff-text-1);
-    background: var(--ff-popover);
-    box-shadow: var(--ff-shadow-lift);
+    color: var(--ff-on-highlight);
+    background: var(--ff-badge-bg);
+    box-shadow: var(--ff-badge-shadow);
+    pointer-events: none;
 }
 
-/**
- * 角标的语义色 —— **只染字，材质不动**。
- *
- * 底仍是那块实心面板色胶囊：一排卡扫过去材质是齐的，颜色只回答
- * "成功 / 要注意 / 失败 / 还没轮到"。这也符合「无彩」的裁决 ——
- * 状态色只用于语义，不拿来装饰卡片。
- */
-.ffw-card__badge[data-tone='ok'] {
-    color: var(--ff-status-ok);
+.ffw-card__dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex: none;
+    background: var(--ff-text-2);
 }
 
-.ffw-card__badge[data-tone='warn'] {
-    color: var(--ff-status-warn);
+.ffw-card__badge[data-tone='ok'] .ffw-card__dot {
+    background: var(--ff-status-ok);
 }
 
-.ffw-card__badge[data-tone='err'] {
-    color: var(--ff-status-err);
+.ffw-card__badge[data-tone='warn'] .ffw-card__dot {
+    background: var(--ff-status-warn);
 }
 
-/**
- * 来源胶囊（右下角）。
- *
- * 与左下那颗状态角标**同一套材质**（实心面板底 + 小胶囊），但字色弱一档：
- * 状态是"这张走到哪一步"（要看），来源是"这张图哪来的"（要能查到）。
- * 放右下而不是并进左下：一颗胶囊只承载一个维度，挤在一起又会回到
- * "抽帧 · 30% 看起来像已完成"那个坑。
- */
+.ffw-card__badge[data-tone='err'] .ffw-card__dot {
+    background: var(--ff-status-err);
+}
+
+.ffw-card__badge[data-tone='mute'] {
+    color: var(--ff-text-2);
+}
+
 .ffw-card__src {
     position: absolute;
     right: 6px;
     bottom: 6px;
-    max-width: 48%;
-    height: 20px;
-    padding: 0 6px;
+    max-width: 46%;
+    height: 19px;
+    padding: 0 7px;
     border-radius: var(--ff-r-pill);
     display: inline-flex;
     align-items: center;
     font-size: var(--ff-fs-eyebrow);
     font-weight: 500;
-    /* 与状态角标同亮：两颗胶囊一灰一白会被读成"一颗禁用、一颗可用" */
-    color: var(--ff-text-1);
-    background: var(--ff-popover);
-    box-shadow: var(--ff-shadow-lift);
+    color: var(--ff-on-highlight);
+    background: var(--ff-badge-bg);
+    box-shadow: var(--ff-badge-shadow);
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
+    pointer-events: none;
 }
 
-/**
- * 「排队」是最弱的一档：它说的是"这件事还没发生"，不该和结果一样亮。
- *
- * ⚠️ 不要改成小圆点/任何非文字标记 —— 2026-11-14 试过一次，主人原话
- * 「读完还是看不出有什么区别，不知道的还以为在等待呢」。
- * 状态必须是**字**，一个位置只放一个词：排队 / 待写入 / 已写入 / 失败。
- */
-.ffw-card__badge[data-tone='mute'] {
-    color: var(--ff-text-2);
+.ffw-card__src.is-old {
+    color: var(--ff-status-warn);
 }
 
 /**
@@ -673,82 +714,77 @@
     position: absolute;
     left: 6px;
     top: 6px;
-    width: 20px;
-    height: 20px;
+    width: 22px;
+    height: 22px;
     /* UA 默认 `padding: 1px 6px` 会把勾推偏（同 .ffw-icon-btn 那条注释） */
     padding: 0;
     border-radius: var(--ff-r-pill);
-    border: 1px solid var(--ff-line-strong);
-    background: var(--ff-popover);
+    border: 0;
+    background: var(--ff-media-bar-bg);
+    box-shadow: var(--ff-media-bar-shadow);
     color: transparent;
     display: grid;
     place-items: center;
     cursor: pointer;
     transition:
         background-color var(--ff-dur-hover) ease,
-        border-color var(--ff-dur-hover) ease,
+        box-shadow var(--ff-dur-hover) ease,
         color var(--ff-dur-hover) ease;
 }
 
 .ffw-card__check:hover:not(:disabled) {
-    border-color: var(--ff-text-2);
+    background: var(--ff-popover);
 }
 
-/**
- * 卡片右上动作位（抽帧 / 换一帧）。
- * 与左上勾选对称：**常驻**不靠悬停 —— 悬停才出现的东西他找不到。
- * 用 `--ff-ctl-on` 那一档：深色主题下 `--ff-ctl-hover` 与卡片底色几乎同明度。
- */
-.ffw-card__act {
+.ffw-card__tools {
     position: absolute;
     right: 6px;
     top: 6px;
-    width: 22px;
-    height: 22px;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.ffw-card__tool {
+    width: 24px;
+    height: 24px;
     padding: 0;
+    border: 0;
     border-radius: var(--ff-r-pill);
-    border: 1px solid var(--ff-line-strong);
-    background: var(--ff-popover);
-    color: var(--ff-text-2);
+    background: var(--ff-media-bar-bg);
+    box-shadow: var(--ff-media-bar-shadow);
+    color: var(--ff-media-icon);
     display: grid;
     place-items: center;
     cursor: pointer;
-    opacity: 0.92;
     transition:
         background-color var(--ff-dur-hover) ease,
         color var(--ff-dur-hover) ease,
         opacity var(--ff-dur-hover) ease;
 }
 
-.ffw-card__grab {
-    position: absolute;
-    right: 32px;
-    top: 6px;
-    width: 22px;
-    height: 22px;
-    padding: 0;
-    border-radius: var(--ff-r-pill);
-    border: 1px solid var(--ff-line-strong);
+.ffw-card__tool:hover:not(:disabled) {
     background: var(--ff-popover);
-    color: var(--ff-text-2);
-    display: grid;
-    place-items: center;
-    cursor: pointer;
-    opacity: 0.92;
-    transition:
-        background-color var(--ff-dur-hover) ease,
-        color var(--ff-dur-hover) ease,
-        opacity var(--ff-dur-hover) ease;
-}
-
-.ffw-card__grab.is-solo {
-    right: 6px;
-}
-
-.ffw-card__grab:hover {
-    background: var(--ff-ctl-on);
     color: var(--ff-text-1);
+}
+
+.ffw-card__tool.is-on {
+    background: var(--ff-highlight);
+    color: var(--ff-on-highlight);
+}
+
+.ffw-card__tool.is-hover-only {
+    opacity: 0;
+}
+
+.ffw-card:hover .ffw-card__tool.is-hover-only,
+.ffw-card:focus-within .ffw-card__tool.is-hover-only {
     opacity: 1;
+}
+
+.ffw-card__tool:disabled {
+    opacity: 0.35;
+    cursor: default;
 }
 
 .ffw-filter-bar {
@@ -783,91 +819,6 @@
     background: var(--ff-ctl-on);
     color: var(--ff-text-1);
     border-color: var(--ff-text-2);
-}
-
-.ffw-site-trigger {
-    flex: none;
-    height: var(--ff-h-ctl);
-    padding: 0 9px 0 10px;
-    border: 1px solid transparent;
-    border-radius: var(--ff-r-ctl);
-    background: var(--ff-field);
-    color: var(--ff-text-1);
-    font: inherit;
-    font-size: var(--ff-fs-meta);
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    cursor: pointer;
-    transition: background-color var(--ff-dur-hover) ease, border-color var(--ff-dur-hover) ease, opacity var(--ff-dur-hover) ease;
-}
-
-.ffw-site-trigger:hover:not(:disabled) {
-    background: var(--ff-ctl-on);
-}
-
-.ffw-site-trigger:focus-visible {
-    outline: none;
-    border-color: var(--ff-highlight);
-}
-
-.ffw-site-trigger:disabled {
-    opacity: 0.45;
-    cursor: default;
-}
-
-.ffw-site-trigger__arr {
-    color: var(--ff-text-2);
-    display: inline-flex;
-}
-
-.ffw-site-check {
-    flex: none;
-    width: 14px;
-    height: 14px;
-    border-radius: 4px;
-    border: 1px solid var(--ff-line-strong);
-    background: transparent;
-    color: transparent;
-    display: grid;
-    place-items: center;
-    transition: background-color var(--ff-dur-hover) ease, border-color var(--ff-dur-hover) ease, color var(--ff-dur-hover) ease;
-}
-
-.ffw-site-check.is-on {
-    background: var(--ff-highlight);
-    border-color: var(--ff-highlight);
-    color: var(--ff-on-highlight);
-}
-
-.ffw-site-foot {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 2px 4px;
-    gap: 8px;
-}
-
-.ffw-site-foot .ctx-item {
-    height: 22px;
-    padding: 0 6px;
-    font-size: var(--ff-fs-eyebrow);
-    color: var(--ff-text-2);
-}
-
-.ffw-site-foot .ctx-item:hover {
-    color: var(--ff-text-1);
-}
-
-.ffw-card__act:hover {
-    background: var(--ff-ctl-on);
-    color: var(--ff-text-1);
-    opacity: 1;
-}
-
-.ffw-card__act:disabled {
-    opacity: 0.35;
-    cursor: default;
 }
 
 /**
@@ -909,7 +860,7 @@
 
 .ffw-card.is-sel .ffw-card__check {
     background: var(--ff-highlight);
-    border-color: var(--ff-highlight);
+    box-shadow: none;
     color: var(--ff-on-highlight);
 }
 
@@ -1160,7 +1111,7 @@
     position: absolute;
     left: 0;
     right: 0;
-    top: -1px;
+    top: 0;
     height: 2px;
     overflow: hidden;
     pointer-events: none;

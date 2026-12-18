@@ -13,6 +13,7 @@ import { evaluateWorkDir } from '../../services/folderClassify';
 import { findDriveBySerial } from '../../../utils/driveIdentity';
 import { parseTitle } from '../lib/match';
 import { relOfPath } from '../lib/textNormalize';
+import { hasBin, previewNameOf, thumbNameOf } from '../../../utils/binStore';
 import {
     listMetadataTombstones,
     listWorkMetaStates,
@@ -51,7 +52,7 @@ export interface ScanTarget {
     /**
      * 这部片在盘上的**位置**（作品目录，或未建夹裸文件的完整相对路径）。
      *
-     * 只有「补全影片资料」会用到：那条路**不写盘**，只抓站落库（位置从缓存派生，与这里无关）。
+     * 只有「片库抓取」会用到：那条路**不写盘**，只抓站落库（位置从缓存派生，与这里无关）。
      * 补封面/换封面不设它（位置由 `apply.ts` 在**写成功后**记 —— 写失败时盘上什么都没变，
      * 提前记一条位置就是谎报）。
      */
@@ -79,6 +80,9 @@ export interface ScanTarget {
      * 那条既有路径的行为**一个字没变**。
      */
     query?: string;
+    /** 换封面模式专属：缓存中已有的原封面缩略图/大图 key（零读盘，用于新旧对比） */
+    oldThumb?: string;
+    oldPreview?: string;
 }
 
 export interface ScanResult {
@@ -559,6 +563,8 @@ export async function collectFaces(serial: string, picks: FacePick[]): Promise<S
                 // 封面卡：脸 = 它自己那个图片文件 → 覆盖它（apply 会先备份）
                 if (seen.has(selfRel)) continue;
                 seen.add(selfRel);
+                const tName = thumbNameOf(e.sig);
+                const pName = previewNameOf(e.sig);
                 out.push({
                     kind: 'cover', dir: atDir, name: e.name, writeRel: selfRel,
                     // ⚠️ 兜底用 **`atDir`**（卡片代表的那个影片目录），不是 `docDir`（父层）：
@@ -567,6 +573,8 @@ export async function collectFaces(serial: string, picks: FacePick[]): Promise<S
                     // 偏偏 `query` 漏了；而探针恰好在真库挑到一条"名字本身就是番号"的卡片，
                     // 兜底分支从来没被执行过 ⇒ 测不出来。
                     query: queryOf(e.name, atDir),
+                    ...(tName && hasBin(tName) ? { oldThumb: tName } : {}),
+                    ...(pName && hasBin(pName) ? { oldPreview: pName } : {}),
                 });
                 continue;
             }
@@ -584,9 +592,13 @@ export async function collectFaces(serial: string, picks: FacePick[]): Promise<S
                 const writeRel = joinRel(selfRel, `${e.name}.jpg`);
                 if (seen.has(writeRel)) continue;
                 seen.add(writeRel);
+                const tName = thumbNameOf(e.sig);
+                const pName = previewNameOf(e.sig);
                 out.push({
                     kind: 'dir', dir: atDir, name: e.name, writeRel,
                     query: queryOf(e.name, atDir),
+                    ...(tName && hasBin(tName) ? { oldThumb: tName } : {}),
+                    ...(pName && hasBin(pName) ? { oldPreview: pName } : {}),
                 });
             }
         }
@@ -596,7 +608,7 @@ export async function collectFaces(serial: string, picks: FacePick[]): Promise<S
 }
 
 // ---------------------------------------------------------------------------
-// 「补全影片资料」：找**已识别出番号、但库里还没有完整资料**的作品（零读盘）
+// 「片库抓取」：找**已识别出番号、但库里还没有完整资料**的作品（零读盘）
 // ---------------------------------------------------------------------------
 
 export interface MetadataScanResult extends Omit<ScanResult, 'targets'> {

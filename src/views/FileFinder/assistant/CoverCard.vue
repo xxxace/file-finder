@@ -4,46 +4,72 @@
         class="ffw-card"
         :class="{ 'is-sel': selected }"
         :data-state="item.state"
+        :data-has-art="displayedSrc ? '1' : '0'"
         :style="{ animationDelay: `${Math.min(index, 14) * 24}ms` }"
     >
         <div class="ffw-card__media" @click="emit('toggle')">
             <div class="ffw-card__ph">{{ item.title }}</div>
             <img
-                v-if="coverSrc"
+                v-if="displayedSrc"
                 class="ffw-card__art"
-                :src="coverSrc"
+                :src="displayedSrc"
                 referrerpolicy="no-referrer"
                 alt=""
                 loading="lazy"
-                @error="emit('broken')"
+                @error="onImgError"
             />
             <DotField v-if="item.state === 'pending' || extracting" :active="true" />
-            <!-- 左下 = 状态（待写入 / 已写入 / 排队 / 失败），右下 = 来源（javbus / 抽帧 1%）。
-                 两个维度都常驻：来源只在悬停里看太不方便（2026-11-14 主人）-->
-            <span v-if="item.badge" class="ffw-card__badge" :data-tone="tone">{{ item.badge }}</span>
-            <span v-if="item.site" class="ffw-card__src">{{ item.site }}</span>
-            <button
-                v-if="canGrab && !locked && item.state !== 'written' && item.state !== 'pending'"
-                type="button"
-                class="ffw-card__grab"
-                :class="{ 'is-solo': action === 'none' }"
-                v-tip="'仅重抓这一张的站点封面'"
-                @click.stop="emit('grab')"
-            >
-                <n-icon :component="CloudDownloadOutline" :size="13" />
-            </button>
-            <button
-                v-if="action !== 'none'"
-                type="button"
-                class="ffw-card__act"
-                :disabled="actionDisabled"
-                v-tip="actionDisabled
-                    ? '已经到中段了，再往后信息量不比这里高'
-                    : (action === 'reframe' ? '换一帧（往后走一档）' : '抽一帧当封面')"
-                @click.stop="emit('frame')"
-            >
-                <n-icon :component="action === 'reframe' ? RepeatOutline : CameraOutline" :size="13" />
-            </button>
+            <!-- 左下 = 状态（带语义点），右下 = 来源（javbus / 抽帧 1% / 对比原图） -->
+            <span v-if="badgeText" class="ffw-card__badge" :data-tone="badgeTone">
+                <i v-if="showDot" class="ffw-card__dot" aria-hidden="true" />
+                <span>{{ badgeText }}</span>
+            </span>
+            <span v-if="srcText" class="ffw-card__src" :class="{ 'is-old': peekingOld }">{{ srcText }}</span>
+
+            <div class="ffw-card__tools">
+                <button
+                    v-if="canCompare"
+                    type="button"
+                    class="ffw-card__tool"
+                    :class="{ 'is-on': peekingOld }"
+                    v-tip="peekingOld ? '切回新封面' : '切换查看原封面'"
+                    @click.stop="peekingOld = !peekingOld"
+                >
+                    <n-icon :component="SwapHorizontalOutline" :size="13" />
+                </button>
+                <button
+                    v-if="displayedSrc"
+                    type="button"
+                    class="ffw-card__tool is-hover-only"
+                    v-tip="canCompare ? '放大对比新旧封面' : '查看大图'"
+                    @click.stop="emit('preview')"
+                >
+                    <n-icon :component="EyeOutline" :size="13" />
+                </button>
+                <button
+                    v-if="canGrab && !locked && item.state !== 'written' && item.state !== 'pending'"
+                    type="button"
+                    class="ffw-card__tool"
+                    :class="{ 'is-hover-only': item.state === 'ok' || item.state === 'idle' }"
+                    v-tip="'仅重抓这一张的站点封面'"
+                    @click.stop="emit('grab')"
+                >
+                    <n-icon :component="CloudDownloadOutline" :size="13" />
+                </button>
+                <button
+                    v-if="action !== 'none'"
+                    type="button"
+                    class="ffw-card__tool"
+                    :disabled="actionDisabled"
+                    v-tip="actionDisabled
+                        ? '已经到中段了，再往后信息量不比这里高'
+                        : (action === 'reframe' ? '换一帧（往后走一档）' : '抽一帧当封面')"
+                    @click.stop="emit('frame')"
+                >
+                    <n-icon :component="action === 'reframe' ? RepeatOutline : CameraOutline" :size="13" />
+                </button>
+            </div>
+
             <button
                 type="button"
                 class="ffw-card__check"
@@ -64,9 +90,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, h } from 'vue';
+import { computed, h, ref, watch } from 'vue';
 import { NIcon } from 'naive-ui';
-import { CameraOutline, CheckmarkOutline, CloudDownloadOutline, RepeatOutline } from '@vicons/ionicons5';
+import {
+    CameraOutline,
+    CheckmarkOutline,
+    CloudDownloadOutline,
+    EyeOutline,
+    RepeatOutline,
+    SwapHorizontalOutline,
+} from '@vicons/ionicons5';
 import DotField from '@/components/DotField/DotField.vue';
 import type { TipPayload } from '@/components/FluidTip/fluidTip';
 import type { CoverAction, CoverItem } from './coverModel';
@@ -87,6 +120,7 @@ import type { CoverAction, CoverItem } from './coverModel';
 const props = defineProps<{
     item: CoverItem;
     coverSrc: string;
+    oldThumbSrc?: string;
     selected: boolean;
     locked: boolean;
     index: number;
@@ -99,7 +133,22 @@ const props = defineProps<{
     /** 允许单卡重抓站点封面 */
     canGrab?: boolean;
 }>();
-const emit = defineEmits<{ toggle: []; broken: []; frame: []; grab: [] }>();
+const emit = defineEmits<{ toggle: []; broken: []; frame: []; grab: []; preview: [] }>();
+
+const peekingOld = ref(false);
+watch(() => props.coverSrc, () => {
+    peekingOld.value = false;
+});
+
+const canCompare = computed(() => Boolean(props.oldThumbSrc && props.coverSrc));
+const displayedSrc = computed(() =>
+    (peekingOld.value && props.oldThumbSrc) ? props.oldThumbSrc : (props.coverSrc || props.oldThumbSrc || ''));
+const showingOldFallback = computed(() => !props.coverSrc && Boolean(props.oldThumbSrc));
+
+const onImgError = () => {
+    if (peekingOld.value || showingOldFallback.value) return;
+    emit('broken');
+};
 
 /**
  * 角标的语义色 —— **只染字，不换材质**。
@@ -120,6 +169,28 @@ const tone = computed<'ok' | 'warn' | 'err' | 'mute' | ''>(() => {
         case 'idle': return props.item.badge ? 'mute' : '';
         default: return '';
     }
+});
+
+const badgeText = computed(() => {
+    if (peekingOld.value) return '原封面';
+    if (props.item.badge) return props.item.badge;
+    if (showingOldFallback.value) return '当前封面';
+    return '';
+});
+
+const badgeTone = computed(() => {
+    if (peekingOld.value || showingOldFallback.value) return 'mute';
+    return tone.value;
+});
+
+const showDot = computed(() => {
+    if (peekingOld.value || showingOldFallback.value) return false;
+    return badgeTone.value === 'ok' || badgeTone.value === 'warn' || badgeTone.value === 'err';
+});
+
+const srcText = computed(() => {
+    if (peekingOld.value) return '对比中';
+    return props.item.site || '';
 });
 
 /**

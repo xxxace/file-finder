@@ -16,7 +16,7 @@ export const EIGHT_METADATA_FIELDS = [
     'actors',
 ] as const;
 
-/** 八字段全齐判据（与前端 metadataModel.completeness === 'full' 保持同一口径） */
+/** 八字段全齐判据 */
 export function isFullWork(fields?: ExtractedFields | null): boolean {
     if (!fields) return false;
     return Boolean(

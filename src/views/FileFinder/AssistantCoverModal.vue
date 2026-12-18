@@ -3,20 +3,23 @@
         :show="visible"
         preset="card"
         :closable="false"
+        :close-on-esc="!previewItem"
         style="width: 100vw; height: 100vh"
         content-style="padding: 0; height: 100%"
         @update:show="onModalShowChange"
     >
-        <AssistantShell :title="metaOpen ? '补全影片资料' : '补封面'" @close="setShowModal(false)">
+        <AssistantShell :title="faceMode ? '换封面' : '补封面'" @close="setShowModal(false)">
             <template #meta>
                 <template v-if="faceMode">
                     待换 <b>{{ items.length }}</b> 部
+                    <template v-if="counts.written">
+                        <i />
+                        已写入 <b>{{ counts.written }}</b>
+                    </template>
                 </template>
                 <template v-else>
                     <!-- 范围是「条件」，不是「统计」：用项目里**可点选胶囊**的规格
-                         （`Cache/index.vue` 的 `.disk-chip` —— 26 高 / 12px / 全圆 / 1px 描边）。
-                         顶栏这一行是 2026-11-08 骨架定的「待补 · 认不出 · 跳过」，
-                         别再往里塞靠下划线区分的链接 —— 那会把它变成一排找不着重点的字。 -->
+                         （`Cache/index.vue` 的 `.disk-chip` —— 26 高 / 12px / 全圆 / 1px 描边）。 -->
                     <button
                         type="button"
                         class="ffw-scope"
@@ -24,21 +27,12 @@
                         v-tip="scopeTip"
                         @click="toggleScope"
                     >
-                        <!-- 文字必须包一层：直接当 flex 的匿名文本节点时 `text-overflow` 不生效，
-                             超长会把右边那颗图标挤扁（2026-11-14 踩到：图标被压成 0 宽） -->
                         <span class="ffw-scope__t">{{ scopeText }}</span>
-                        <!-- 图标与卡片右上那颗「换一帧」同源同档（RepeatOutline / 13px）：
-                             同一个语义在界面上只该有一种图形、一种大小 -->
                         <span v-if="openScope" class="ffw-scope__x" aria-hidden="true">
                             <n-icon :component="RepeatOutline" :size="13" />
                         </span>
                     </button>
-                    <!-- ⚠️ 这里**不要**再放一个 `<i />` 分隔点：
-                         胶囊自己带边框，已经足够把它和后面的统计分开；
-                         加上那个 2px 圆点会紧贴胶囊右边框，看着就像"胶囊里多了一个点"
-                         （2026-11-14 主人定位到的就是它）。 -->
                     待补 <b>{{ items.length }}</b>
-                    <!-- 0 不占位：一行里塞满「跳过 0」只是噪音 -->
                     <template v-if="scan?.unmatched.length">
                         <i />
                         <button type="button" class="ffw-meta-link" @click="jumpToUnmatched">
@@ -48,33 +42,6 @@
                     <template v-if="scan?.skippedCategory">
                         <i />
                         分类目录跳过 {{ scan.skippedCategory }}
-                    </template>
-                    <template v-if="metaOpen">
-                        <i />
-                        <button type="button" class="ffw-meta-link" v-tip="'回到补封面'" @click="metaOpen = false">
-                            ← 补封面
-                        </button>
-                        补资料 <b>{{ metaStatusText }}</b>
-                        · 数据源 javdb
-                        <button
-                            type="button"
-                            class="ffw-meta-link"
-                            :disabled="busy"
-                            v-tip="'切换补资料抓取引擎（HTTP 引擎默认更快更省内存，浏览器引擎兼容旧方式）'"
-                            @click="toggleMetaEngine"
-                        >
-                            （{{ metaTask.engineKind.value === 'metadata-http' ? 'HTTP 引擎' : '浏览器引擎' }}）
-                        </button>
-                    </template>
-                    <!-- 补全影片资料（2026-11-29 重构）：点进去先看**清单**，勾了才跑。
-                         它是"补封面"的兄弟动作而不是其中一步 —— 所以放在元信息行里当入口。 -->
-                    <template v-else-if="!faceMode">
-                        <i />
-                        <button type="button" class="ffw-meta-link" :disabled="busy"
-                            v-tip="'扫描已识别番号但资料不全的作品，抓站写入资料库（不改动盘上任何文件）'"
-                            @click="metaOpen = true">
-                            {{ metaTask.interruptedJobs.value.length ? '补全影片资料（可续跑）' : '补全影片资料' }}
-                        </button>
                     </template>
                     <!-- 系统盘上没人引用的抽帧帧：只给一条去设置清理的入口，不在工作流里插动作 -->
                     <template v-if="orphanCount">
@@ -87,67 +54,147 @@
             </template>
 
             <template #tools>
-                <n-popover
-                    v-if="siteOptions.length && !metaOpen"
-                    trigger="click"
-                    placement="bottom-end"
-                    :show-arrow="false"
-                    :disabled="busy"
-                >
-                    <template #trigger>
-                        <button type="button" class="ffw-site-trigger" :disabled="busy">
-                            <span>{{ siteSummaryText }}</span>
-                            <span class="ffw-site-trigger__arr">
-                                <n-icon :component="ChevronDownOutline" :size="12" />
-                            </span>
-                        </button>
-                    </template>
-                    <div class="ctx-menu ctx-menu--flat">
-                        <button
-                            v-for="s in siteOptions"
-                            :key="s.value"
-                            type="button"
-                            class="ctx-item"
-                            @click="toggleSiteId(s.value)"
-                        >
-                            <span class="ffw-site-check" :class="{ 'is-on': selectedSiteIds.includes(s.value) }">
-                                <n-icon :component="CheckmarkOutline" :size="10" />
-                            </span>
-                            <span class="ctx-label">{{ s.label }}</span>
-                            <span v-if="s.enabled" class="ctx-count">默认</span>
-                        </button>
-                        <div class="ctx-sep" />
-                        <div class="ffw-site-foot">
-                            <button type="button" class="ctx-item" @click="selectAllSites">全选</button>
-                            <button type="button" class="ctx-item" @click="resetDefaultSites">恢复默认</button>
-                        </div>
-                    </div>
-                </n-popover>
                 <n-select
-                    v-if="diskSelectOptions.length"
+                    v-if="siteOptions.length"
+                    class="ffw-select"
+                    :value="selectedSiteId || null"
+                    :options="siteOptions"
+                    :theme-overrides="TOOLBAR_SELECT"
+                    :menu-props="TOOLBAR_SELECT_MENU"
+                    size="small"
+                    :disabled="busy"
+                    style="width: 132px"
+                    @update:value="onSiteChange"
+                />
+                <n-select
+                    v-if="diskSelectOptions.length && !faceMode"
                     class="ffw-select"
                     :value="selectedSerial"
                     :options="diskSelectOptions"
                     :theme-overrides="TOOLBAR_SELECT"
+                    :menu-props="TOOLBAR_SELECT_MENU"
                     size="small"
-                    :disabled="busy || faceMode"
+                    :disabled="busy"
                     style="width: 216px"
                     @update:value="onDiskChange"
                 />
                 <button type="button" class="ffw-btn ffw-btn--ghost" :disabled="busy || !selectedSerial" @click="runScan()">
                     <n-icon :component="RefreshOutline" :size="13" />
-                    扫描
+                    {{ faceMode ? '刷新' : '扫描' }}
                 </button>
-                <button type="button" class="ffw-btn ffw-btn--ghost" :disabled="busy || !selectedSerial || faceMode" @click="confirmDeepRescan">
+                <button v-if="!faceMode" type="button" class="ffw-btn ffw-btn--ghost" :disabled="busy || !selectedSerial" @click="confirmDeepRescan">
                     深度重扫
                 </button>
             </template>
 
-            <!-- 补资料视图：清单 / 明细 / 报告（状态在 useMetadataTask，不在这里持有） -->
-            <MetadataStage v-if="metaOpen" :task="metaTask" />
+            <template v-if="!scanLoading && items.length" #subbar>
+                <!-- 第二排合体磨砂筛选与搜索条：紧贴顶栏共享同一块 .ffw-top 玻璃，不留缝漏卡片 -->
+                <div class="ffc-toolbar">
+                    <div class="ffc-pills" role="group" aria-label="状态筛选">
+                        <button
+                            type="button"
+                            class="ffc-pill"
+                            :class="{ 'is-on': filterMode === 'all' }"
+                            @click="filterMode = 'all'"
+                        >
+                            <span>全部</span>
+                            <span class="ffc-pill__num">{{ items.length }}</span>
+                        </button>
+                        <button
+                            v-if="filterCounts.pending > 0 && filterCounts.pending < items.length"
+                            type="button"
+                            class="ffc-pill"
+                            :class="{ 'is-on': filterMode === 'pending' }"
+                            @click="filterMode = 'pending'"
+                        >
+                            <span>待处理</span>
+                            <span class="ffc-pill__num">{{ filterCounts.pending }}</span>
+                        </button>
+                        <button
+                            v-if="filterCounts.ready > 0"
+                            type="button"
+                            class="ffc-pill"
+                            :class="{ 'is-on': filterMode === 'ready' }"
+                            @click="filterMode = 'ready'"
+                        >
+                            <span>待写入</span>
+                            <span class="ffc-pill__num">{{ filterCounts.ready }}</span>
+                        </button>
+                        <button
+                            v-if="filterCounts.blocked > 0"
+                            type="button"
+                            class="ffc-pill"
+                            :class="{ 'is-on': filterMode === 'blocked' }"
+                            @click="filterMode = 'blocked'"
+                        >
+                            <i class="ffc-pill__dot is-warn" aria-hidden="true" />
+                            <span>被拦</span>
+                            <span class="ffc-pill__num">{{ filterCounts.blocked }}</span>
+                        </button>
+                        <button
+                            v-if="filterCounts.fail > 0"
+                            type="button"
+                            class="ffc-pill"
+                            :class="{ 'is-on': filterMode === 'fail' }"
+                            @click="filterMode = 'fail'"
+                        >
+                            <i class="ffc-pill__dot is-err" aria-hidden="true" />
+                            <span>失败/未找到</span>
+                            <span class="ffc-pill__num">{{ filterCounts.fail }}</span>
+                        </button>
+                        <button
+                            v-if="filterCounts.written > 0"
+                            type="button"
+                            class="ffc-pill"
+                            :class="{ 'is-on': filterMode === 'written' }"
+                            @click="filterMode = 'written'"
+                        >
+                            <i class="ffc-pill__dot is-ok" aria-hidden="true" />
+                            <span>已写入</span>
+                            <span class="ffc-pill__num">{{ filterCounts.written }}</span>
+                        </button>
+                    </div>
 
-            <!-- 补封面视图（下面这一整块保持原样，一行没改） -->
-            <template v-if="!metaOpen">
+                    <div class="ffc-toolbar__right">
+                        <button
+                            v-if="blockedSites.length && !busy"
+                            type="button"
+                            class="ffw-btn ffc-verify-btn"
+                            :disabled="challengeRunning"
+                            v-tip="'打开站点完成人机/登录验证后自动重抓被拦项'"
+                            @click="passChallenge"
+                        >
+                            <n-icon :component="ShieldCheckmarkOutline" :size="13" />
+                            <span>{{ challengeRunning ? '验证中…' : '去过验证' }}</span>
+                        </button>
+                        <div class="ffc-search-wrap">
+                            <n-icon :component="SearchOutline" :size="13" class="ffc-search-ico" />
+                            <input
+                                v-model="filterQuery"
+                                type="text"
+                                class="ffw-field ffc-search"
+                                placeholder="过滤番号 / 标题 / 路径…"
+                                aria-label="过滤封面清单"
+                            />
+                            <button
+                                v-if="filterQuery"
+                                type="button"
+                                class="ffc-search-clear"
+                                aria-label="清空搜索"
+                                @click="filterQuery = ''"
+                            >
+                                <n-icon :component="CloseCircleOutline" :size="13" />
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </template>
+
+            <div v-if="selectedSerial && !canOperate" class="ffw-notice">
+                <n-icon :component="CloudOfflineOutline" :size="14" />
+                磁盘当前离线，只能查看缓存；插上移动硬盘后才可抓取、抽帧或写入
+            </div>
+
             <SkeletonList v-if="scanLoading" variant="card" :count="8" />
 
             <div v-else-if="!items.length" class="ffw-empty">
@@ -167,18 +214,12 @@
             </div>
 
             <template v-else>
-                <div v-if="filterCounts.need > 0 && filterCounts.need < items.length" class="ffw-filter-bar">
-                    <button type="button" class="ffw-filter-chip" :class="{ 'is-on': filterMode === 'all' }"
-                        @click="filterMode = 'all'">全部 {{ items.length }}</button>
-                    <button type="button" class="ffw-filter-chip" :class="{ 'is-on': filterMode === 'need' }"
-                        @click="filterMode = 'need'">缺图/失败 {{ filterCounts.need }}</button>
-                    <button v-if="filterCounts.ready" type="button" class="ffw-filter-chip"
-                        :class="{ 'is-on': filterMode === 'ready' }" @click="filterMode = 'ready'">
-                        待写入 {{ filterCounts.ready }}
-                    </button>
+                <div v-if="!visibleItems.length" class="ffc-filter-empty">
+                    <span>没有符合当前筛选条件的作品</span>
+                    <button type="button" class="ffw-btn ffw-btn--ghost" @click="clearFilters">清空筛选</button>
                 </div>
 
-                <div class="ffw-grid">
+                <div v-else class="ffw-grid">
                     <CoverCard
                         v-for="(item, i) in visibleItems"
                         :key="item.key"
@@ -191,9 +232,11 @@
                         :extracting="frameBusy.has(item.writeRels[0])"
                         :can-grab="!busy"
                         :cover-src="srcOf(item)"
+                        :old-thumb-src="oldThumbSrcOf(item)"
                         @toggle="toggleCard(item)"
                         @frame="startFrame(targetsOf(item))"
                         @grab="startGrab(targetsOf(item), grabJob && !isLiveJob(grabJob) ? grabJob.id : undefined)"
+                        @preview="openPreview(item)"
                         @broken="onCoverBroken(item.key)"
                     />
                 </div>
@@ -205,40 +248,9 @@
                     </div>
                 </details>
             </template>
-            </template>
 
             <template #dock>
-                <!-- 补资料任务条：复用同一个 TaskDock（纯展示，只认 phase/ratio/status/detail） -->
                 <TaskDock
-                    v-if="metaOpen"
-                    :phase="metaDock.phase"
-                    :ratio="metaDock.ratio"
-                    :status="metaDock.status"
-                    :detail="metaDock.detail"
-                >
-                    <template #actions>
-                        <button
-                            v-if="metaTask.phase.value === 'pick'"
-                            type="button"
-                            class="ffw-btn ffw-btn--primary"
-                            :disabled="!!metaStartBlocked"
-                            v-tip="metaStartBlocked || '抓站写入资料库，不动盘上任何文件'"
-                            @click="metaTask.start()"
-                        >
-                            开始补资料 {{ metaTask.selected.value.size }} 部
-                            <n-icon :component="ArrowForwardOutline" :size="13" />
-                        </button>
-                        <template v-else-if="metaTask.live.value">
-                            <button v-if="metaTask.job.value?.status === 'running'" type="button"
-                                class="ffw-btn" @click="metaTask.pause()">暂停</button>
-                            <button v-else type="button" class="ffw-btn" @click="metaTask.resume()">继续</button>
-                            <button type="button" class="ffw-btn ffw-btn--danger" @click="askStopMeta">终止</button>
-                        </template>
-                    </template>
-                </TaskDock>
-
-                <TaskDock
-                    v-else
                     :phase="task.phase"
                     :ratio="task.ratio"
                     :status="task.status"
@@ -387,6 +399,7 @@
                                 v-if="blockedSites.length"
                                 type="button"
                                 class="ffw-btn"
+                                :class="{ 'ffw-btn--primary': !counts.ready }"
                                 :disabled="challengeRunning"
                                 @click="passChallenge"
                             >
@@ -397,31 +410,68 @@
                                 v-if="retryTargets.length"
                                 type="button"
                                 class="ffw-btn"
+                                :class="{ 'ffw-btn--primary': !counts.ready && !blockedSites.length }"
                                 :disabled="!canOperate"
                                 v-tip="canOperate ? '' : '这块盘现在不在线，插上盘再操作'"
                                 @click="startGrab(retryTargets, grabJob?.id)"
                             >
                                 补抓 {{ retryTargets.length }} 条
                             </button>
-                            <button type="button" class="ffw-btn ffw-btn--ghost" @click="runScan()">重扫</button>
+                            <button type="button" class="ffw-btn ffw-btn--ghost" @click="runScan()">{{ faceMode ? '刷新' : '重扫' }}</button>
                             <button
+                                v-if="counts.ready"
                                 type="button"
                                 class="ffw-btn ffw-btn--primary"
-                                :disabled="!counts.ready"
+                                :disabled="!canOperate"
+                                v-tip="canOperate ? '' : '这块盘现在不在线，插上盘再操作'"
                                 @click="startApply"
                             >
                                 确认写入 {{ counts.ready }} 部
                                 <n-icon :component="ArrowForwardOutline" :size="13" />
                             </button>
+                            <button
+                                v-else-if="!blockedSites.length && !retryTargets.length"
+                                type="button"
+                                class="ffw-btn ffw-btn--primary"
+                                @click="setShowModal(false)"
+                            >
+                                完成
+                            </button>
                         </template>
 
                         <template v-else>
-                            <button type="button" class="ffw-btn ffw-btn--ghost" @click="runScan()">重扫</button>
+                            <button
+                                v-if="counts.written < items.length"
+                                type="button"
+                                class="ffw-btn ffw-btn--ghost"
+                                @click="runScan()"
+                            >
+                                {{ faceMode ? '刷新' : '重扫' }}
+                            </button>
                             <button type="button" class="ffw-btn ffw-btn--primary" @click="setShowModal(false)">完成</button>
                         </template>
                     </template>
                 </TaskDock>
             </template>
+
+            <CoverPreviewModal
+                :item="previewItem"
+                :new-src="previewItem ? srcOf(previewItem) : ''"
+                :old-src="previewItem ? oldPreviewSrcOf(previewItem) : ''"
+                :index="previewIdx"
+                :total="visibleItems.length"
+                :selected="previewItem ? isSelected(previewItem) : false"
+                :locked="selLocked"
+                :action="previewItem ? actionOf(previewItem, frameBusy) : 'none'"
+                :action-disabled="previewItem ? (busy || (!!previewItem.frame && previewItem.frame.pct >= FRAME_STOP_PCT)) : true"
+                :can-grab="!busy"
+                @close="previewKey = ''"
+                @prev="stepPreview(-1)"
+                @next="stepPreview(1)"
+                @toggle="previewItem && toggleCard(previewItem)"
+                @grab="previewItem && startGrab(targetsOf(previewItem), grabJob && !isLiveJob(grabJob) ? grabJob.id : undefined)"
+                @frame="previewItem && startFrame(targetsOf(previewItem))"
+            />
         </AssistantShell>
     </n-modal>
 </template>
@@ -429,21 +479,23 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
-import { NModal, NPopover, NSelect, NIcon } from 'naive-ui';
+import { NModal, NSelect, NIcon } from 'naive-ui';
 import useConfirm from '@/hooks/useConfirm';
 import {
     ArrowForwardOutline,
     CheckmarkOutline,
-    ChevronDownOutline,
+    CloseCircleOutline,
+    CloudOfflineOutline,
     PauseOutline,
     PlayOutline,
     RefreshOutline,
+    SearchOutline,
     ShieldCheckmarkOutline,
     StopOutline,
     RepeatOutline,
 } from '@vicons/ionicons5';
-import './ctx-menu.css';
 import { API_BASE, apiUrl } from '@/utils/request';
+import { previewUrl, thumbUrl } from '@/utils/thumb';
 import {
     applyAssistantTargets,
     fetchAssistantFrameIndex,
@@ -459,6 +511,7 @@ import useNotify from '@/hooks/useNotify';
 import AssistantShell from './assistant/AssistantShell.vue';
 import TaskDock from './assistant/TaskDock.vue';
 import CoverCard from './assistant/CoverCard.vue';
+import CoverPreviewModal from './assistant/CoverPreviewModal.vue';
 import SkeletonList from './assistant/SkeletonList.vue';
 import { buildCoverItems, buildCoverTask, actionOf, summarize, FRAME_STOP_PCT } from './assistant/coverModel';
 import type { ApplyRowLike, CoverItem, GrabRowLike, ScanTargetLike } from './assistant/coverModel';
@@ -466,9 +519,7 @@ import { resolveDriveContext } from './assistant/driveContext';
 import { isLiveJob } from './assistant/jobTypes';
 import type { JobSnapshot } from './assistant/jobTypes';
 import { useAssistantJob } from './assistant/useAssistantJob';
-import { useMetadataTask } from './assistant/useMetadataTask';
-import MetadataStage from './assistant/MetadataStage.vue';
-import { TOOLBAR_SELECT } from './assistant/toolbarSelect';
+import { TOOLBAR_SELECT, TOOLBAR_SELECT_MENU } from './assistant/toolbarSelect';
 import { fetchDisks, type DiskRow } from '@/api/disks';
 import { holdScanBeat } from './assistant/scanBeat';
 
@@ -518,13 +569,6 @@ const selectedSerial = ref<string | null>(null);
  */
 const scope = ref('');
 
-/*
- * 「补全影片资料」原来的独立小状态机（`enrich` ref + 手写 `pollEnrich`）已在 2026-11-29 删除。
- *
- * 它只报一个进度数字：读不到逐项原因、没有暂停/终止、关掉面板就找不回来。
- * 现在整条流程由 `useMetadataTask`（状态，住在 composable）+ `MetadataStage`（主区）
- * + 本文件的 dock 分支（任务条）承担 —— 底栏和主区分属两个插槽，状态只能住在它们共同的上一层。
- */
 /** 打开面板时站的那一层。范围 chip 靠它在「当前文件夹 ⇄ 整个盘」之间来回切 */
 const openScope = ref('');
 const scan = ref<ScanResult | null>(null);
@@ -574,112 +618,10 @@ const canOperate = computed(() => {
     return !d || d.online !== false;
 });
 
-// ── 补资料：清单 → 执行 → 报告（状态住在 composable，视图分属 stage / dock 两个插槽） ──
-/** 打开后整个面板切到「补资料」形态；关回去时任务不停，底栏 pill 能把人带回来 */
-const metaOpen = ref(false);
-const metaTask = useMetadataTask({
-    getSerial: () => selectedSerial.value || '',
-    getScope: () => scope.value || '',
-    kind: 'metadata-http',
-    onDone: () => emit('refresh'),
-    onNotice: (msg) => notify('info', '补资料提示', msg),
-});
-const toggleMetaEngine = () => {
-    if (busy.value) return;
-    metaTask.engineKind.value =
-        metaTask.engineKind.value === 'metadata-http' ? 'metadata' : 'metadata-http';
-    if (metaOpen.value && metaTask.phase.value === 'pick' && selectedSerial.value) {
-        void metaTask.scan();
-    }
-};
-watch(metaOpen, (on) => {
-    if (!on) return;
-    // 已经有任务（跑着 / 暂停 / 刚跑完）或已切入执行态（刚回挂尚未拉回快照）时不再重扫覆盖 phase
-    if (metaTask.job.value || metaTask.phase.value !== 'pick') return;
-    void metaTask.scan();
-});
-
-/** 顶栏摘要：没跑报待补数，跑着报进度，暂停要明说暂停 */
-const metaStatusText = computed(() => {
-    const j = metaTask.job.value;
-    if (!j) return `${metaTask.selected.value.size} 部`;
-    const p = j.progress;
-    if (j.status === 'paused') return `已暂停 ${p.processed}/${p.total}`;
-    return `${p.processed}/${p.total}`;
-});
-
-/**
- * 底栏四字段的映射。
- * `TaskDock` 是纯展示组件（它不认识 job、也不知道暂停该调哪个接口），
- * 所以"状态 → 视觉"的翻译只写在这一处：两个任务条共用同一份皮，不共享任何 if。
- */
-const metaDock = computed(() => {
-    const j = metaTask.job.value;
-    if (metaTask.phase.value === 'pick') {
-        const n = metaTask.selected.value.size;
-        return {
-            phase: 'idle' as const, ratio: 0,
-            status: `待补 ${metaTask.candidates.value.length} 部`,
-            // 补资料的数据源是**固定**的（javdb），所以这里只报数量，不再提"选几个"
-            detail: n ? `已选 ${n} 部 · 数据源 javdb` : '勾了才会跑',
-        };
-    }
-    if (metaTask.phase.value === 'report' || !j) {
-        return {
-            phase: 'done' as const,
-            ratio: 1,
-            status: metaTask.report.value.headline,
-            detail: j?.status === 'error' ? (j.message || '') : '',
-        };
-    }
-    const p = j.progress;
-    const paused = j.status === 'paused';
-    const countsText = `命中 ${p.hits} · 未命中 ${p.misses}${p.blocked ? ` · 被拦 ${p.blocked}` : ''}`;
-    return {
-        phase: (paused ? 'pause' : 'run') as 'pause' | 'run',
-        ratio: p.total ? Math.min(1, p.processed / p.total) : 0,
-        status: `${paused ? '已暂停' : '补资料'} ${p.processed}/${p.total}`,
-        detail: paused && j.message ? j.message : countsText,
-    };
-});
-
-/**
- * 「开始补资料」为什么点不动 —— **空串才可点**，否则这句话就是按钮上的说明。
- *
- * ⚠️ 不要用一串 `:disabled="a || b || c"`：写成串的下场是"按钮灰着，
- *    用户不知道卡在哪一条"（2026-11-29 主人报「选了内容仍然点不动」）。
- * ⚠️ **不查 `canOperate`（盘在线）**：补资料只写 `library.sqlite`，移动盘一个字节都不写。
- *    拿"动盘"的判据卡它，等于让"移动盘没插"变成"资料永远补不了" ——
- *    而移动盘本来就常年不插着。
- * ⚠️ 数据源也不列入阻断：空选择在后端就是"按规则顺序跑（javbus 优先）"。
- */
-const metaStartBlocked = computed(() => {
-    if (!selectedSerial.value) return '先在上面选一块盘（离线盘也可以，补资料不动盘）';
-    if (!metaTask.selected.value.size) return '先在清单里勾至少一部';
-    return '';
-});
-
-/** 终止必须二次确认：取消了以后"已抓到的留着、没跑到的丢了"，这句话要提前说（不能让按钮制造"全撤销"的错觉） */
-async function askStopMeta() {
-    const ok = await dialog.ask({
-        title: '终止补资料？',
-        content: '已经抓到的会保留并写入资料库；还没轮到的就丢弃了，下次要重新跑。',
-        positiveText: '终止',
-        negativeText: '继续跑',
-        maskClosable: false,
-    });
-    if (ok) await metaTask.stop();
-}
-
-/**
- * 任何任务在飞都算忙。
- * ⚠️ 补资料**必须**算进来：它是唯一"只写库、不动盘"的任务，漏了它就会出现
- *    「补资料还在跑，却能再点开始抓取」—— 两条链路同时打站点、抢着写库（2026-11-29）。
- */
+/** 任何任务在飞都算忙。 */
 const busy = computed(() =>
     scanLoading.value || isLiveJob(grabJob.value) || isLiveJob(applyJob.value)
-    || isLiveJob(frameJob.value) || challengeRunning.value
-    || metaTask.live.value);
+    || isLiveJob(frameJob.value) || challengeRunning.value);
 
 // ── 范围：扫哪儿 ─────────────────────────────────────────────
 /** 范围尾名。整盘 → 「整个盘」；否则只显示最后一段（全路径在 title 里） */
@@ -895,29 +837,52 @@ const items = computed<CoverItem[]>(() => {
 
 const counts = computed(() => summarize(items.value, sel.value));
 
-type FilterMode = 'all' | 'need' | 'ready';
+type FilterMode = 'all' | 'pending' | 'ready' | 'blocked' | 'fail' | 'written';
 const filterMode = ref<FilterMode>('all');
-const isNeedItem = (i: CoverItem) =>
-    i.state === 'idle' || i.state === 'pending' || i.state === 'blocked'
-    || i.state === 'miss' || i.state === 'error' || i.state === 'writefail';
+const filterQuery = ref('');
+
+const isPendingItem = (i: CoverItem) => i.state === 'idle' || i.state === 'pending';
+const isFailItem = (i: CoverItem) =>
+    i.state === 'miss' || i.state === 'noid' || i.state === 'error' || i.state === 'writefail';
 
 const filterCounts = computed(() => ({
-    need: items.value.filter(isNeedItem).length,
+    pending: items.value.filter(isPendingItem).length,
     ready: items.value.filter(i => i.state === 'ok').length,
+    blocked: items.value.filter(i => i.state === 'blocked').length,
+    fail: items.value.filter(isFailItem).length,
+    written: items.value.filter(i => i.state === 'written').length,
 }));
 
-watch([filterCounts, () => items.value.length], ([counts, total]) => {
-    const barVisible = counts.need > 0 && counts.need < total;
-    if (!barVisible || (filterMode.value === 'need' && counts.need === 0) || (filterMode.value === 'ready' && counts.ready === 0)) {
+watch([filterCounts, () => items.value.length], ([fc, total]) => {
+    if (
+        (filterMode.value === 'pending' && (fc.pending === 0 || fc.pending >= total)) ||
+        (filterMode.value === 'ready' && fc.ready === 0) ||
+        (filterMode.value === 'blocked' && fc.blocked === 0) ||
+        (filterMode.value === 'fail' && fc.fail === 0) ||
+        (filterMode.value === 'written' && fc.written === 0)
+    ) {
         filterMode.value = 'all';
     }
 });
 
 const visibleItems = computed(() => {
-    if (filterMode.value === 'need') return items.value.filter(isNeedItem);
-    if (filterMode.value === 'ready') return items.value.filter(i => i.state === 'ok');
-    return items.value;
+    let list = items.value;
+    if (filterMode.value === 'pending') list = list.filter(isPendingItem);
+    else if (filterMode.value === 'ready') list = list.filter(i => i.state === 'ok');
+    else if (filterMode.value === 'blocked') list = list.filter(i => i.state === 'blocked');
+    else if (filterMode.value === 'fail') list = list.filter(isFailItem);
+    else if (filterMode.value === 'written') list = list.filter(i => i.state === 'written');
+
+    const q = filterQuery.value.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(i =>
+        `${i.title} ${i.path} ${i.site ?? ''}`.toLowerCase().includes(q));
 });
+
+const clearFilters = () => {
+    filterMode.value = 'all';
+    filterQuery.value = '';
+};
 
 const unmatchedRef = ref<HTMLDetailsElement | null>(null);
 const jumpToUnmatched = () => {
@@ -979,6 +944,33 @@ const frameSrc = (file: string) =>
 const srcOf = (item: CoverItem) =>
     item.frame ? frameSrc(item.frame.file) : (item.coverUrl ? previewSrc(item.coverUrl) : '');
 
+const oldThumbSrcOf = (item: CoverItem) => (item.oldThumb ? thumbUrl(item.oldThumb) : '');
+
+const oldPreviewSrcOf = (item: CoverItem) =>
+    (item.oldPreview ? previewUrl(item.oldPreview) : oldThumbSrcOf(item));
+
+// ── 大图灯箱与新旧对比 ────────────────────────────────────────
+const previewKey = ref('');
+const previewIdx = computed(() =>
+    previewKey.value ? visibleItems.value.findIndex(i => i.key === previewKey.value) : -1);
+const previewItem = computed<CoverItem | null>(() => {
+    if (!previewKey.value) return null;
+    if (previewIdx.value >= 0) return visibleItems.value[previewIdx.value]!;
+    return items.value.find(i => i.key === previewKey.value) ?? null;
+});
+
+const openPreview = (item: CoverItem) => {
+    if (!srcOf(item) && !oldThumbSrcOf(item)) return;
+    previewKey.value = item.key;
+};
+
+const stepPreview = (delta: number) => {
+    const idx = previewIdx.value;
+    if (idx < 0) return;
+    const next = visibleItems.value[idx + delta];
+    if (next) previewKey.value = next.key;
+};
+
 /** 这张卡对应的扫描目标（一张卡可能对应多个 writeRel = 分卷） */
 const targetsOf = (item: CoverItem) => targets.value.filter(t => item.writeRels.includes(t.writeRel));
 
@@ -991,55 +983,39 @@ const markBusy = (rels: string[], on: boolean) => {
     frameBusy.value = next;
 };
 
-interface RuleOptionRow { id: string; name?: string; enabled: boolean }
-const siteOptions = ref<{ label: string; value: string; enabled: boolean }[]>([]);
-const selectedSiteIds = ref<string[]>([]);
+interface RuleOptionRow {
+    id: string;
+    name?: string;
+    enabled: boolean;
+    capabilities?: string[];
+}
+const DEFAULT_COVER_SITE_ID = 'javbus';
+const siteOptions = ref<{ label: string; value: string }[]>([]);
+const selectedSiteId = ref('');
 
-const siteSummaryText = computed(() => {
-    // 补资料时这个下拉的含义是"数据源"，补封面时是"站点" —— 同一个控件，两种叫法
-    const prefix = metaOpen.value ? '数据源' : '站点';
-    const n = selectedSiteIds.value.length;
-    if (!n) return `${prefix}：未选`;
-    if (n === 1) {
-        const hit = siteOptions.value.find(s => s.value === selectedSiteIds.value[0]);
-        return `${prefix}：${hit?.label || selectedSiteIds.value[0]}`;
-    }
-    return `${prefix}：${n} / ${siteOptions.value.length}`;
-});
-
-const toggleSiteId = (id: string) => {
-    const cur = selectedSiteIds.value;
-    if (cur.includes(id)) {
-        selectedSiteIds.value = cur.filter(x => x !== id);
-    } else {
-        // 保持与规则列表一致的优先级顺序
-        const nextSet = new Set([...cur, id]);
-        selectedSiteIds.value = siteOptions.value.filter(s => nextSet.has(s.value)).map(s => s.value);
-    }
-};
-
-const selectAllSites = () => {
-    selectedSiteIds.value = siteOptions.value.map(s => s.value);
-};
-
-const resetDefaultSites = () => {
-    selectedSiteIds.value = siteOptions.value.filter(s => s.enabled).map(s => s.value);
+const onSiteChange = (id: string) => {
+    selectedSiteId.value = id;
 };
 
 const loadSites = async () => {
     try {
         const res = await fetchAssistantRules();
-        const list = (res?.rules ?? []) as RuleOptionRow[];
+        // 只收具备 cover 能力的站点规则，避免把 actor-avatar 专属规则（如 javbus-star）混进封面站点清单
+        const list = ((res?.rules ?? []) as RuleOptionRow[])
+            .filter(r => !r.capabilities?.length || r.capabilities.includes('cover'));
         siteOptions.value = list.map(r => ({
             value: r.id,
             label: r.name || r.id,
-            enabled: !!r.enabled,
         }));
-        if (!selectedSiteIds.value.length) {
-            selectedSiteIds.value = list.filter(r => r.enabled).map(r => r.id);
+        if (!selectedSiteId.value || !list.some(r => r.id === selectedSiteId.value)) {
+            selectedSiteId.value =
+                list.find(r => r.id === DEFAULT_COVER_SITE_ID)?.id
+                ?? list.find(r => r.enabled)?.id
+                ?? list[0]?.id
+                ?? '';
         }
     } catch {
-        /* 加载失败时后端仍按 rules.json 启用状态跑 */
+        /* 加载失败时后端仍按默认单站规则（javbus 优先）跑 */
     }
 };
 
@@ -1114,6 +1090,8 @@ const applyScanResult = (result: ScanResult) => {
     frameIndex.value = [];          // 先清空：回填是异步的，旧盘的帧绝不能挂在新清单上
     frameBusy.value = new Set();    // 在途标记也是"上一批"的：重扫后不清会永久转圈
     filterMode.value = 'all';
+    filterQuery.value = '';
+    previewKey.value = '';
     detachGrab();
     detachApply();
     detachFrame();
@@ -1133,8 +1111,7 @@ const runScan = async (nextScope?: string) => {
     if (
         isLiveJob(grabJob.value) ||
         isLiveJob(applyJob.value) ||
-        isLiveJob(frameJob.value) ||
-        metaTask.live.value
+        isLiveJob(frameJob.value)
     ) {
         notify('info', '先处理当前任务', '任务还在（暂停中），继续或终止它之后再重扫');
         return;
@@ -1184,10 +1161,6 @@ const onDiskChange = (serial: string) => {
     scope.value = '';
     openScope.value = '';
     void runScan();
-    void metaTask.checkInterrupted();
-    if (metaOpen.value && !metaTask.live.value) {
-        void metaTask.scan();
-    }
 };
 
 /** 深度重扫：把写入过的目录用实时清单（readdir+stat，不抽帧）复核后重出清单 */
@@ -1219,14 +1192,14 @@ const deepRescan = async () => {
 
 // ── 任务 ────────────────────────────────────────────────────
 const startGrab = async (list?: ScanTargetLike[], appendTo?: string) => {
-    if (isLiveJob(frameJob.value) || isLiveJob(applyJob.value) || metaTask.live.value) {
-        notify('info', '任务进行中', '请等待抽帧、写入或补资料结束后再开始抓取');
+    if (isLiveJob(frameJob.value) || isLiveJob(applyJob.value)) {
+        notify('info', '任务进行中', '请等待抽帧或写入结束后再开始抓取');
         return;
     }
     const picked = list ?? targets.value.filter(t => sel.value.has(t.writeRel));
     if (!picked.length) return;
-    if (siteOptions.value.length && !selectedSiteIds.value.length) {
-        notify('warning', '请先选择站点', '请在顶栏至少勾选一个抓取站点');
+    if (siteOptions.value.length && !selectedSiteId.value) {
+        notify('warning', '请先选择站点', '请在顶栏选择一个抓取站点');
         return;
     }
 
@@ -1240,7 +1213,7 @@ const startGrab = async (list?: ScanTargetLike[], appendTo?: string) => {
             kind: 'grab',
             serial: selectedSerial.value,
             targets: picked,
-            ...(selectedSiteIds.value.length ? { siteIds: selectedSiteIds.value } : {}),
+            ...(selectedSiteId.value ? { siteId: selectedSiteId.value } : {}),
             // 「换封面」或单卡显式重抓绕开命中缓存
             ...(faceMode.value || !!list ? { force: true } : {}),
             ...(appendTo ? { jobId: appendTo } : {}),
@@ -1302,8 +1275,8 @@ const startFrame = async (list?: ScanTargetLike[]) => {
         return;
     }
     // 写盘或抓取正在进行：避免争用与读写冲突
-    if (isLiveJob(applyJob.value) || isLiveJob(grabJob.value) || metaTask.live.value) {
-        notify('info', '任务进行中', '请等待抓取、写入或补资料结束后再抽帧');
+    if (isLiveJob(applyJob.value) || isLiveJob(grabJob.value)) {
+        notify('info', '任务进行中', '请等待抓取或写入结束后再抽帧');
         return;
     }
     const picked = list ?? targets.value.filter(t =>
@@ -1341,7 +1314,7 @@ const startFrame = async (list?: ScanTargetLike[]) => {
 
 const startApply = async () => {
     if (isLiveJob(applyJob.value)) return;
-    if (isLiveJob(grabJob.value) || isLiveJob(frameJob.value) || metaTask.live.value) return;
+    if (isLiveJob(grabJob.value) || isLiveJob(frameJob.value)) return;
     const picks = items.value
         .filter(i => i.state === 'ok' && i.writeRels.some(r => sel.value.has(r)))
         .flatMap(i => i.writeRels);
@@ -1396,18 +1369,18 @@ const setShowModal = async (v: boolean, picks?: FacePick[], presetPath?: string)
     visible.value = v;
     if (!v) {
         filterMode.value = 'all';
+        filterQuery.value = '';
+        previewKey.value = '';
         detachGrab();
         detachApply();
         detachFrame();
-        metaTask.detach();
-        metaOpen.value = false;
         // 关面板时任务可能还在跑（job 在主进程）。在途标记必须一起清：
         // 重开时它已经不是 live job，`onFrameSettled` 再也不会触发 ⇒ 那张卡会永久转圈。
         frameBusy.value = new Set();
         facePicks.value = []; // 关面板就清掉挑选，否则下次从「补封面」进来会沿用
         scope.value = '';     // 范围跟着"从哪打开"走，绝不留上一次的
         openScope.value = '';
-        selectedSiteIds.value = [];
+        selectedSiteId.value = '';
         return;
     }
     // 只有显式传了才覆盖（防"回声调用"把选择清掉）
@@ -1417,6 +1390,8 @@ const setShowModal = async (v: boolean, picks?: FacePick[], presetPath?: string)
     openScope.value = '';
 
     filterMode.value = 'all';
+    filterQuery.value = '';
+    previewKey.value = '';
     await Promise.all([loadDisks(), loadSites()]);
 
     // 自动带盘：**只看有没有 presetPath**，与有没有 picks 无关。
@@ -1431,12 +1406,7 @@ const setShowModal = async (v: boolean, picks?: FacePick[], presetPath?: string)
         const ctx = await resolveDriveContext({ currentPath: presetPath });
         if (ctx.serial) {
             selectedSerial.value = ctx.serial;
-            /**
-             * 范围**只在盘在线时**跟随：盘离线时保持整盘。
-             * ⚠️ 曾经连着盘一起带 ⇒ 离线盘也算出 `relPath`，于是"补资料"被悄悄
-             *    收窄到某个子目录：整盘 25 部待补，界面只看到 1 部（2026-11-29 实测对不上账）。
-             *    盘离线时用户是要"把这盘的资料补齐"，不是"只补我正站着的这一格"。
-             */
+            /** 范围只在盘在线时跟随：盘离线时保持整盘 */
             if (ctx.online) openScope.value = ctx.relPath;
         }
     }
@@ -1447,20 +1417,12 @@ const setShowModal = async (v: boolean, picks?: FacePick[], presetPath?: string)
     try {
         const res = await fetchAssistantJobs<JobSnapshot>();
         const live = (res.jobs ?? []).find(j =>
-            (j.kind === 'grab' ||
-                j.kind === 'apply' ||
-                j.kind === 'frame' ||
-                j.kind === 'metadata' ||
-                j.kind === 'metadata-http') &&
+            (j.kind === 'grab' || j.kind === 'apply' || j.kind === 'frame') &&
             isLiveJob(j));
         if (live) {
             if (live.kind === 'grab') trackGrab(live.id);
             else if (live.kind === 'frame') trackFrame(live.id);
-            else if (live.kind === 'metadata' || live.kind === 'metadata-http') {
-                metaTask.engineKind.value = live.kind;
-                metaTask.attachJob(live.id);
-                metaOpen.value = true;
-            } else trackApply(live.id);
+            else trackApply(live.id);
             attached = true;
         }
     } catch {
@@ -1470,10 +1432,134 @@ const setShowModal = async (v: boolean, picks?: FacePick[], presetPath?: string)
     // 没有在跑的任务就必须重算清单：否则第二次打开会显示上一次的清单
     //（跨模式、换盘重开都要重算）
     if (!attached) {
-        void metaTask.checkInterrupted();
         await runScan(openScope.value);
     }
 };
 
 defineExpose({ setShowModal });
 </script>
+
+<style lang="less" scoped>
+.ffc-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: var(--ff-sp-2);
+}
+
+.ffc-pills {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+}
+
+.ffc-pill {
+    height: 26px;
+    padding: 0 9px;
+    border: 0;
+    border-radius: var(--ff-r-pill);
+    background: transparent;
+    color: var(--ff-text-2);
+    font-family: inherit;
+    font-size: var(--ff-fs-meta);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    transition: background-color var(--ff-dur-hover) ease, color var(--ff-dur-hover) ease;
+
+    &:hover {
+        background: var(--ff-ctl-hover);
+        color: var(--ff-text-1);
+    }
+
+    &.is-on {
+        background: var(--ff-glass-hi-bg);
+        box-shadow: var(--ff-glass-hi-shadow);
+        color: var(--ff-text-1);
+        font-weight: 500;
+    }
+}
+
+.ffc-pill__dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex: none;
+
+    &.is-ok { background: var(--ff-status-ok); }
+    &.is-warn { background: var(--ff-status-warn); }
+    &.is-err { background: var(--ff-status-err); }
+}
+
+.ffc-pill__num {
+    font-size: var(--ff-fs-eyebrow);
+    font-variant-numeric: tabular-nums;
+    opacity: 0.78;
+}
+
+.ffc-toolbar__right {
+    display: flex;
+    align-items: center;
+    gap: var(--ff-sp-2);
+    margin-left: auto;
+}
+
+.ffc-verify-btn {
+    height: 26px;
+    padding: 0 9px;
+    color: var(--ff-status-warn);
+}
+
+.ffc-search-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.ffc-search-ico {
+    position: absolute;
+    left: 8px;
+    color: var(--ff-text-2);
+    pointer-events: none;
+}
+
+.ffc-search {
+    width: 196px;
+    height: 26px;
+    padding: 0 24px 0 26px;
+    font-size: var(--ff-fs-meta);
+}
+
+.ffc-search-clear {
+    position: absolute;
+    right: 4px;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    background: transparent;
+    color: var(--ff-text-2);
+    cursor: pointer;
+
+    &:hover {
+        color: var(--ff-text-1);
+    }
+}
+
+.ffc-filter-empty {
+    min-height: 220px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--ff-sp-2);
+    color: var(--ff-text-2);
+    font-size: var(--ff-fs-meta);
+}
+</style>

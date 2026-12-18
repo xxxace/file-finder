@@ -31,7 +31,7 @@
 import type http from 'node:http';
 import * as fsp from 'node:fs/promises';
 import path from 'node:path';
-import { deleteRule, loadRules, reorderRules, saveRule } from './stores/rules';
+import { deleteRule, hasCapability, loadRules, reorderRules, saveRule } from './stores/rules';
 import type { ExtractedFields, SiteRule } from './stores/rules';
 import { clearSiteSession, passChallenge, runExtract } from './browser/siteFetch';
 import type { PageSnapshot } from './browser/siteFetch';
@@ -43,32 +43,6 @@ import { deriveTemplate, expandUrl } from './lib/urlTemplate';
 import type { StepOutcome } from './browser/siteActions';
 import { combineSignals } from './browser/queue';
 import { runGrab } from './pipelines/grab';
-import { javdbRule } from './browser/sources/javdb';
-
-/**
- * 补资料用哪些站 —— **用户启用的站排前面，javdb 压尾**。
- *
- * 顺序的判据是**耗时**而不是字段多少：javbus 一步直达（约 2 秒），javdb 要
- * 「搜索 → 详情」两步、首访还要过 Cloudflare（5~40 秒）。两个站现在都能给全
- * 八字段（前提是 javbus 的规则是 10 字段那版 —— 老版本只有 4 个字段，已升级）。
- *
- * ⚠️ 不要把 javdb 排前面：它慢，且 `fetchOnce` 命中即停，排前面等于让每部片都付两份成本。
- * ⚠️ 之前"只留 javdb"的做法是权宜 —— 真正的病根是 javbus 的规则文件停在 4 字段老版本。
- */
-/**
- * 补资料的**唯一数据源**：javdb。
- *
- * 2026-11-29 裁决：封面与资料彻底分家 —— 补封面继续走 javbus（封面快、出图稳），
- * 资料只认 javdb。理由是 javbus 的登记有明显小毛病（系列抽成标题、发行日偶有 0000-00-00、
- * 时长格式不统一），而 javdb 一次给齐十项、演员还带性别。
- *
- * ⚠️ **不要再把别的站拼进来**：调用方的 `siteIds` 一律忽略（前端那个下拉在补资料模式下也已隐藏）。
- *    以前是 `[...非javdb的, javdbRule()]`，"javbus 优先、javdb 兜底"—— 那让 javbus 的小毛病
- *    一直能盖住 javdb 的正确值（命中即停）。
- */
-function metadataSources(): SiteRule[] {
-    return [javdbRule()];
-}
 import type { GrabRow } from './pipelines/grab';
 import { bumpProgress, cancelJob, createJob, finishJob, getJob, listJobs, pauseJob, pushJobEvent, reopenJob, resumeJob, snapshotJob } from './stores/jobs';
 import type { Job } from './stores/jobs';
@@ -587,7 +561,6 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         if (body.kind === 'avatar') return startAvatarApply(body, res);
         if (body.kind === 'avatar-fill') return startAvatarFill(body, res);
         if (body.kind === 'frame') return startFrame(body, res);
-        if (body.kind === 'metadata') return startMetadata(body, res);
         if (body.kind === 'metadata-http') return startMetadataHttp(body, res);
         if (body.kind === 'actor-profile-http') return startActorProfileHttp(body as ActorProfileOptions, res);
         if (body.kind !== 'grab') {
@@ -626,7 +599,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
 
     async function startGrab(
         body: {
-            serial?: string; relPath?: string; siteIds?: string[]; targets?: ScanTarget[];
+            serial?: string; relPath?: string; siteId?: string; siteIds?: string[]; targets?: ScanTarget[];
             force?: boolean;
             /** 把这一批**追加到已有 job**（重抓失败项 / 过验证后重抓） */
             jobId?: string;
@@ -647,10 +620,24 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
               : [];
 
         const rules = await loadRules(dataDir);
-        // 前端点名了站点就按点名的来（并强制启用）；没点名就用规则里已启用的
-        const picked = body.siteIds?.length
-            ? rules.filter(r => body.siteIds!.includes(r.id)).map(r => ({ ...r, enabled: true }))
-            : rules;
+        const coverRules = rules.filter(r => hasCapability(r, 'cover'));
+        const requestedSiteId = body.siteId?.trim() || body.siteIds?.[0]?.trim() || '';
+        let picked: SiteRule[] = [];
+        if (requestedSiteId) {
+            const matched = coverRules.find(r => r.id === requestedSiteId);
+            if (!matched) {
+                sendJson(res, { code: 400, error: `站点规则「${requestedSiteId}」不存在或不支持封面抓取` }, 400);
+                return;
+            }
+            picked = [{ ...matched, enabled: true }];
+        } else {
+            // 默认单站执行，优先 javbus，不做多站轮询传递
+            const fallback =
+                coverRules.find(r => r.id === 'javbus')
+                ?? coverRules.find(r => r.enabled)
+                ?? coverRules[0];
+            picked = fallback ? [{ ...fallback, enabled: true }] : [];
+        }
 
         // ── 追加：结果必须并进同一个 job ───────────────────────────────────
         // 起新 job 会把原来命中/失败的行整批丢掉（前端的结果表、确认弹窗都是
@@ -661,7 +648,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
                 res,
                 {
                     code: 409,
-                    error: 'HTTP 补资料任务正在运行或暂停中，请先处理后再启动抓取',
+                    error: '片库抓取任务正在运行或暂停中，请先处理后再启动抓取',
                     kind: 'job-conflict',
                     jobId: httpMetaConflict.id,
                 },
@@ -1003,66 +990,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
     }
 
     /**
-     * 「补全影片资料」：扫已识别番号、但库里资料不全的作品，抓站落库。
-     *
-     * ⚠️ 这条任务**不写盘**（`/assistant/apply` 也不收 metadata job）——
-     * 用户要的是"把资料补上"，不是"把我的封面和文件名改一遍"。
-     */
-    async function startMetadata(
-        body: { serial?: string; relPath?: string; targets?: ScanTarget[]; siteIds?: string[] },
-        res: http.ServerResponse,
-    ) {
-        if (!body.serial) {
-            sendJson(res, { code: 400, error: '缺少 serial' });
-            return;
-        }
-        const targets = body.targets?.length
-            ? body.targets
-            : (await scanMissingMetadata(body.serial, body.relPath || '')).targets;
-        if (!targets.length) {
-            sendJson(res, { code: 200, data: { jobId: null, total: 0, message: '没有需要补资料的作品（都已齐或认不出番号）' } });
-            return;
-        }
-        // 补资料只有一个数据源（javdb，见 metadataSources 的注释）。
-        // `body.siteIds` 从此是历史参数 —— 留着是为了旧调用不报错，值一律忽略。
-        const httpConflict = findLiveJobByKinds(['metadata-http']);
-        if (httpConflict) {
-            sendJson(
-                res,
-                {
-                    code: 409,
-                    error: 'HTTP 补资料任务正在运行或暂停中，请先处理后再启动',
-                    kind: 'job-conflict',
-                    jobId: httpConflict.id,
-                },
-                409,
-            );
-            return;
-        }
-        const running = listJobs().find(j =>
-            j.kind === 'metadata' && (j.status === 'running' || j.status === 'paused'));
-        if (running) {
-            sendJson(res, {
-                code: 200,
-                data: {
-                    jobId: running.id,
-                    total: running.progress.total,
-                    reused: true,
-                    message: running.status === 'paused' ? '这个任务正暂停着，先继续或终止它' : '已接上正在跑的那个补资料任务',
-                },
-            });
-            return;
-        }
-
-        const job = createJob<GrabRow>('metadata', targets.length);
-        void runGrab(targets, metadataSources(), job, dataDir, {
-            mode: 'metadata',
-        });
-        sendJson(res, { code: 200, data: { jobId: job.id, total: targets.length } });
-    }
-
-    /**
-     * HTTP-First 补全影片资料（DB-First + 可中断断点恢复 + 墓碑过滤）。
+     * HTTP-First 片库抓取（DB-First + 可中断断点恢复 + 墓碑过滤）。
      * 全局单飞互斥在所有 await 之后、同步 createJob 之前原子执行。
      */
     async function startMetadataHttp(
@@ -1102,13 +1030,13 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
                 sendJson(res, { code: 404, error: '找不到可恢复的中断任务' }, 404);
                 return;
             }
-            const conflict = findLiveJobByKinds(['metadata', 'metadata-http', 'grab', 'challenge']);
+            const conflict = findLiveJobByKinds(['metadata-http', 'grab', 'challenge']);
             if (conflict) {
                 sendJson(
                     res,
                     {
                         code: 409,
-                        error: '已有补资料、抓取或验证任务正在运行或暂停中，请先处理后再恢复',
+                        error: '已有片库抓取、封面抓取或验证任务正在运行或暂停中，请先处理后再恢复',
                         kind: 'job-conflict',
                         jobId: conflict.id,
                     },
@@ -1164,13 +1092,13 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
         }
 
         // 所有 await 之后、同步 createJob 之前执行原子单飞互斥校验
-        const conflict = findLiveJobByKinds(['metadata', 'metadata-http', 'grab', 'challenge']);
+        const conflict = findLiveJobByKinds(['metadata-http', 'grab', 'challenge']);
         if (conflict) {
             sendJson(
                 res,
                 {
                     code: 409,
-                    error: '已有补资料、抓取或验证任务正在运行或暂停中，请先处理后再启动',
+                    error: '已有片库抓取、封面抓取或验证任务正在运行或暂停中，请先处理后再启动',
                     kind: 'job-conflict',
                     jobId: conflict.id,
                 },
@@ -1324,7 +1252,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
                 res,
                 {
                     code: 409,
-                    error: 'HTTP 补资料任务正在运行或暂停中，请先处理后再发起验证',
+                    error: '片库抓取任务正在运行或暂停中，请先处理后再发起验证',
                     kind: 'job-conflict',
                     jobId: httpConflict.id,
                 },

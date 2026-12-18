@@ -111,9 +111,8 @@
             }
         }
 
-        /* 同源 24% 降采样模糊衬底（演员目录常驻 + 媒体封面仅在比例不匹配 3:2 时由 [data-gap='1'] 激活） */
-        .card-img-bg,
-        .card-avatar-bg {
+        /* 同源 24% 降采样模糊衬底（媒体封面仅在比例不匹配 3:2 时由 [data-gap='1'] 激活） */
+        .card-img-bg {
             position: absolute;
             left: 50%;
             top: 50%;
@@ -125,8 +124,7 @@
             pointer-events: none;
         }
 
-        .card-img-scrim,
-        .card-avatar-scrim {
+        .card-img-scrim {
             position: absolute;
             inset: -2px;
             z-index: var(--z-cover-img);
@@ -188,10 +186,13 @@
             mask-position: center;
         }
 
-        &.is-folder-stage {
+        &.is-folder-stage,
+        &.is-dir-avatar {
             background: var(--ff-folder-stage-bg);
             box-shadow: var(--ff-folder-stage-shadow);
+        }
 
+        &.is-folder-stage {
             /* 零滤镜纯 CSS 落地柔影，浅色下 --ff-folder-shadow-grad 为 none */
             &::before {
                 content: '';
@@ -206,25 +207,6 @@
                 background: var(--ff-folder-shadow-grad);
                 pointer-events: none;
             }
-        }
-
-        &.is-dir-avatar {
-            background: var(--ff-avatar-stage-bg);
-        }
-
-        .card-avatar-bg {
-            object-position: center 20%;
-            filter: blur(4px) saturate(1.15) brightness(0.52);
-            opacity: 0;
-            transition: opacity 180ms var(--ff-ease-size);
-
-            &[data-loaded] {
-                opacity: 1;
-            }
-        }
-
-        .card-avatar-scrim {
-            background: var(--ff-avatar-scrim);
         }
 
         .card-avatar-ring {
@@ -350,6 +332,20 @@
         }
     }
 
+    /* 目录卡（普通文件夹 / 演员目录）角标压在实心卡台上，不吃封面图那套黑底白字；
+       材质走 `--ff-dir-badge-*`，浅色为中性浅灰片 + 深字，深色维持深色胶囊。 */
+    .card-cover.is-folder-stage .card-badges .badge,
+    .card-cover.is-dir-avatar .card-badges .badge {
+        background: var(--ff-dir-badge-bg);
+        box-shadow: var(--ff-dir-badge-shadow);
+        color: var(--ff-dir-badge-text);
+    }
+
+    .card-cover.is-folder-stage .card-badges .badge-dir,
+    .card-cover.is-dir-avatar .card-badges .badge-dir {
+        color: var(--ff-dir-badge-icon);
+    }
+
     /* 标题：永远两行高度（单行也留白）—— 见块头那条"同行等高"的约束。
        ⚠️ 三个值（高/字号/行高）由密度档位给，成组变化；14px 是"宽松档 310px 卡片里
        放得下 8 个汉字"的那一档，紧凑档另有一套（见 `.image-box[data-density='tight']`）。 */
@@ -432,8 +428,7 @@
     }
 
     @media (prefers-reduced-motion: reduce) {
-        .card-avatar,
-        .card-avatar-bg {
+        .card-avatar {
             opacity: 1;
             transition: none;
         }

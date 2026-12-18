@@ -14,11 +14,9 @@ export interface ScanTargetLike {
     writeRel: string;
     /** 番号（`kind:'file'` 才有）。用来把分卷收拢成一张卡 */
     query?: string;
-    /**
-     * 作品在盘上的位置（`ScanTarget.workRel`）。
-     * 只有「补资料」会用它 —— 那条路不写盘，`work_locations` 只能靠它记。
-     */
-    workRel?: string;
+    /** 换封面模式专属：原封面缩略图/大图 key */
+    oldThumb?: string;
+    oldPreview?: string;
 }
 
 /** 抓取行的最小集（服务端字段更多，这里只认用得上的） */
@@ -43,27 +41,6 @@ export interface GrabRowLike {
     pct?: number;
     attempt?: number;
     skipped?: number;
-    /**
-     * 下面三个是**补资料**才读的字段（服务端 `GrabRow` 本来就有）：
-     * 番号给「重试失败的 N 部」反选用，标题与字段快照给报告里的八字段统计用。
-     */
-    query?: string;
-    title?: string | null;
-    metadata?: MetadataFieldsLike;
-}
-
-/** 抓取层字段快照的界面视图（八字段 + 封面 + 简介） */
-export interface MetadataFieldsLike {
-    cover?: string;
-    title?: string;
-    actors?: { name: string }[];
-    releaseDate?: string;
-    duration?: string;
-    director?: string;
-    studio?: string;
-    series?: string;
-    tags?: string[];
-    summary?: string;
 }
 
 export interface ApplyRowLike {
@@ -108,6 +85,9 @@ export interface CoverItem {
     blockedUrl?: string;
     /** 本次站点抓取曾尝试但失败（即使兜底仍保留了旧抽帧，也允许用户重抓） */
     siteFailed?: boolean;
+    /** 换封面模式专属：盘上现有封面图 key（用于抓取前展示与抓取后对比） */
+    oldThumb?: string;
+    oldPreview?: string;
 }
 
 /**
@@ -201,6 +181,8 @@ export function buildCoverItems(
             state: 'idle',
             badge: '',
             coverUrl: null,
+            ...(t.oldThumb ? { oldThumb: t.oldThumb } : {}),
+            ...(t.oldPreview ? { oldPreview: t.oldPreview } : {}),
         });
     }
 

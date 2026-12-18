@@ -261,10 +261,9 @@ test('routes 双向单飞互斥：metadata-http 与 metadata / grab / challenge 
         const jobId = startRes.body.data.jobId as string;
         assert.ok(jobId);
 
-        // 已有 metadata-http 运行中 -> 再起 metadata / grab / challenge / metadata-http 全部 409
+        // 已有 metadata-http 运行中 -> 再起 grab / challenge / metadata-http 全部 409
         for (const payload of [
             { kind: 'metadata-http', serial: 'VOL1', targets: [targetOf('LOCK-2')] },
-            { kind: 'metadata', serial: 'VOL1', targets: [targetOf('LOCK-2')] },
             { kind: 'grab', targets: [targetOf('LOCK-2')] },
             { kind: 'challenge', url: 'https://javdb.com/' },
         ]) {

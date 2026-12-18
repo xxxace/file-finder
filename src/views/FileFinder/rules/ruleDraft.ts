@@ -207,7 +207,7 @@ export const KIND_OPTIONS = [
 /** 能力开关的说明文案（UI 直接用） */
 export const CAPABILITY_OPTIONS: Array<{ value: RuleCapability; label: string; hint: string }> = [
     { value: 'cover', label: '抓封面', hint: '补封面 / 换封面只问这个能力' },
-    { value: 'metadata', label: '抓资料', hint: '补全影片资料只问这个能力（title + 至少一项详情）' },
+    { value: 'metadata', label: '抓资料', hint: '抓取影片资料时要求的能力（title + 至少一项详情）' },
     { value: 'actor-avatar', label: '演员头像', hint: '「演员」页补头像时用来搜索列表或抓主页' },
 ];
 

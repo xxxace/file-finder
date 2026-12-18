@@ -310,15 +310,20 @@
   --ff-badge-fs: 12px;
 
   /* ════════ L2 语义 · 文件视图目录卡（普通文件夹 / 演员目录） ════════
-     浅色画布上白卡片靠 1px 发丝外框与画布分开，文件夹下严禁再叠深阴影与灰雾渐变（会晕出脏灰）。 */
+     浅色画布上白卡片靠 1px 发丝外框与画布分开，文件夹下严禁再叠深阴影与灰雾渐变（会晕出脏灰）。
+     ⚠️ 头像的环与落影在浅色下必须换语言：白卡上沿用深色主题的白色内环 + 高浓度黑影，
+        会变成一圈脏灰晕；浅色改用黑色发丝内环定形 + 轻短落影托起，保持干净。
+     ⚠️ 目录卡角标压在**实心卡台**上（不是封面照片），浅色用中性浅灰片 + 深字，
+        与深色主题"角标安静贴底"的层次一致；黑底白字胶囊在浅色卡上会读成脏黑块。 */
   --ff-folder-stage-bg: var(--ff-panel);
   --ff-folder-stage-shadow: none;
   --ff-folder-shadow-grad: none;
-  --ff-avatar-stage-bg: #181a1f;
-  --ff-avatar-scrim: radial-gradient(ellipse 72% 78% at 50% 45%, rgba(16, 18, 22, 0.14) 0%, rgba(16, 18, 22, 0.52) 60%, rgba(18, 20, 24, 0.88) 92%, #14161a 100%);
-  --ff-avatar-ring: rgba(255, 255, 255, 0.88);
-  --ff-avatar-shadow: 0 8px 22px rgba(0, 0, 0, 0.45), 0 2px 6px rgba(0, 0, 0, 0.35), 0 0 0 1px rgba(0, 0, 0, 0.20);
-  --ff-dir-badge-icon: rgba(255, 255, 255, 0.90);
+  --ff-avatar-ring: rgba(0, 0, 0, 0.10);
+  --ff-avatar-shadow: 0 4px 12px rgba(0, 0, 0, 0.10), 0 1px 3px rgba(0, 0, 0, 0.07);
+  --ff-dir-badge-bg: var(--ff-raised);
+  --ff-dir-badge-text: var(--ff-text-1);
+  --ff-dir-badge-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06);
+  --ff-dir-badge-icon: var(--ff-text-1);
   /* 封面图（比例不匹配 3:2 时按需激活）：24% 缩微图 + blur(4px) 放大铺底，兼顾柔和延展与极低 GPU 开销 */
   --ff-media-ambient-bg: #e4e6ea;
   --ff-media-ambient-filter: blur(4px) saturate(1.12) brightness(0.90);
@@ -883,14 +888,15 @@
      渐变与内高光的说明在浅色块那边，`--ff-badge-shadow` 两主题同值，故意不重写。 */
   --ff-badge-bg: linear-gradient(180deg, rgba(0, 0, 0, 0.46), rgba(0, 0, 0, 0.88));
 
-  /* 文件视图目录卡（深色：暗炭微渐变底台 + 柔和落地影；演员目录用同源氛围暗角衬托正圆肖像） */
+  /* 文件视图目录卡（深色：暗炭微渐变底台 + 柔和落地影；普通文件夹与演员目录共用同一套底台与边框） */
   --ff-folder-stage-bg: linear-gradient(180deg, #26272b 0%, #1d1e21 100%);
   --ff-folder-stage-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), inset 0 0 0 1px rgba(255, 255, 255, 0.07);
   --ff-folder-shadow-grad: radial-gradient(ellipse 50% 50% at 50% 50%, rgba(0, 0, 0, 0.44) 0%, rgba(0, 0, 0, 0.16) 55%, transparent 100%);
-  --ff-avatar-stage-bg: #111215;
-  --ff-avatar-scrim: radial-gradient(ellipse 72% 78% at 50% 45%, rgba(12, 13, 16, 0.16) 0%, rgba(12, 13, 16, 0.58) 58%, rgba(15, 16, 19, 0.94) 90%, #111215 100%);
   --ff-avatar-ring: rgba(255, 255, 255, 0.32);
   --ff-avatar-shadow: 0 8px 22px rgba(0, 0, 0, 0.58), 0 2px 6px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(0, 0, 0, 0.45);
+  --ff-dir-badge-bg: var(--ff-badge-bg);
+  --ff-dir-badge-text: var(--ff-on-highlight);
+  --ff-dir-badge-shadow: var(--ff-badge-shadow);
   --ff-dir-badge-icon: rgba(255, 255, 255, 0.90);
   --ff-media-ambient-bg: #16171a;
   --ff-media-ambient-filter: blur(4px) saturate(1.15) brightness(0.52);

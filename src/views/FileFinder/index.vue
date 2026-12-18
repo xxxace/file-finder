@@ -198,12 +198,6 @@
                                         decoding="async" @load="handleThumbLoad" @error="handleThumbError" @click="onPreviewClick(item)" />
                                 </template>
                                 <template v-else-if="item.type === 'folder' && !!item.thumb">
-                                    <img :key="`dir-bg:${item.thumb}`"
-                                        :ref="mountThumbImg"
-                                        class="card-avatar-bg" :src="thumbUrl(item.thumb)"
-                                        alt="" aria-hidden="true"
-                                        decoding="async" @load="handleThumbLoad" @error="handleThumbError" />
-                                    <div class="card-avatar-scrim" aria-hidden="true" />
                                     <div class="card-avatar-ring">
                                         <img :key="`dir:${item.thumb}`"
                                             :ref="mountThumbImg"
@@ -2642,6 +2636,12 @@ const resolveFocusKey = (target: string): string => {
 const onPreviewClick = async (item: WiredFileInfo) => {
     if (performance.now() < navClickLockedUntil) return;
     if (picking.value) return;
+    // 目录不是作品（服务端位置索引只从 work / 裸视频派生）⇒ 不发 work 查询、不进详情，
+    // 手上要看的仍然是它的脸（大图预览）。见 `pathOf` 的空串口径。
+    if (item.type === 'folder') {
+        openPreview(item);
+        return;
+    }
     // 点卡时手上就有路径，直接查；查的这段时间若又来了别的查询（连翻停稳补查），以最新的为准
     const target = pathOf(item);
     if (await preloadPreviewWork(target || null)) {
@@ -2689,13 +2689,12 @@ const onPreviewZoom = (dir: number) => {
  *
  * 路径口径只此一份：
  *   · `work`（折叠卡）⇒ `dir` **就是**作品文件夹（`handleCover` 的 storeDir）
- *   · `folder` ⇒ `dir` 是**父目录**，真身要拼上自己的名字
  *   · 裸视频 / 图片 ⇒ 含文件名的完整路径
+ *   · `folder` ⇒ **不是作品**，返回空串（不查资料、不发 `/library/work` 请求）
  */
 function pathOf(f: WiredFileInfo | undefined): string {
-    if (!f) return '';
+    if (!f || f.type === 'folder') return '';
     if (f.type === 'work') return f.dir || '';
-    if (f.type === 'folder') return f.dir ? `${f.dir}/${f.name}` : f.name;
     return `${f.dir ? `${f.dir}/` : ''}${f.name}${f.ext ? `.${f.ext}` : ''}`;
 }
 

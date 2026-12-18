@@ -52,7 +52,7 @@ async function withTempDb(fn: () => Promise<void>): Promise<void> {
 
 /** 用一份固定的"页面字段"跑一次抓取 */
 async function runOnce(
-    mode: 'cover' | 'metadata' | 'face-replace',
+    mode: 'cover' | 'face-replace',
     fields: ExtractedFields,
     targets: ScanTarget[],
     opts: { coverOk?: boolean; serial?: string; force?: boolean } = {},
@@ -107,41 +107,11 @@ test('cover 模式：命中封面即 ok，并顺带把 10 字段与演员关系�
     });
 });
 
-test('cover 模式：封面验不过就继续下一个站点，绝不记命中（沿用 bad-cover 语义）', async () => {
+test('cover 模式：封面验不过直接记为 bad-cover，绝不记命中也不继续传递下一站', async () => {
     await withTempDb(async () => {
         const rows = await runOnce('cover', FULL_FIELDS, [target('TST-902')], { coverOk: false });
         assert.equal(rows[0].status, 'bad-cover');
         assert.equal(getWorkDetail('TST-902'), null, '没命中就不该入库');
-    });
-});
-
-test('metadata 模式：没有封面也算命中，更新 meta_updated_at（位置由缓存派生，不再由抓取写入）', async () => {
-    await withTempDb(async () => {
-        // 只有字段、没有封面：素人片/FC2 的真实形态
-        const noCover: ExtractedFields = { ...FULL_FIELDS, cover: undefined };
-        const rows = await runOnce('metadata', noCover, [target('FC2-PPV-999999', '素人/FC2-PPV-999999')], {
-            serial: 'DISKX',
-        });
-        assert.equal(rows[0].status, 'ok');
-        assert.equal(rows[0].source, undefined, '没有封面就没有字节来源');
-        assert.equal(rows[0].coverUrl, null);
-
-        const work = getWorkDetail('FC2-PPV-999999');
-        assert.ok(work);
-        assert.equal(work.director, '监督');
-        assert.ok(work.metaUpdatedAt);
-        // 位置不再由抓取写入（2026-12-02）：它从扫描缓存派生。
-        // 这里没有缓存文档 ⇒ 就是空的，说明"抓资料"和"知道它在哪"已经彻底解耦。
-        assert.deepEqual(work.locations, []);
-    });
-});
-
-test('metadata 模式：只有标题（0 项详情）不算命中，不会浪费备用站点写一条空资料', async () => {
-    await withTempDb(async () => {
-        const onlyTitle: ExtractedFields = { title: '只有标题', imgCount: 0, sampleSrcs: [] };
-        const rows = await runOnce('metadata', onlyTitle, [target('TST-801')]);
-        assert.equal(rows[0].status, 'no-match');
-        assert.equal(getWorkDetail('TST-801'), null);
     });
 });
 
@@ -204,16 +174,16 @@ test('scanMissingMetadata：meta_updated_at IS NULL 的老片也算"要补"', ()
     assert.equal(evaluateMetadataDocs(docs, known).length, 1);
 });
 
-test('重复补资料不会删掉 manual 演员（Review Focus #3）', async () => {
+test('重复抓封面入库不会删掉 manual 演员（Review Focus #3）', async () => {
     await withTempDb(async () => {
         const db = getLibraryDb();
         // 先抓一次（scraped 演员）
-        await runOnce('metadata', FULL_FIELDS, [target('TST-912')]);
+        await runOnce('cover', FULL_FIELDS, [target('TST-912')]);
         // 手工绑一位
         const { assignManualActors } = await import('../electron/server/repos/libraryRepo');
         const [manualId] = await assignManualActors('TST-912', [], ['手工补的演员']);
         // 再抓一次（`force` 绕开命中缓存 —— 否则第二次会直接复用第一次的 payload）
-        await runOnce('metadata', { ...FULL_FIELDS, title: '第二次标题' }, [target('TST-912')], { force: true });
+        await runOnce('cover', { ...FULL_FIELDS, title: '第二次标题' }, [target('TST-912')], { force: true });
 
         const work = getWorkDetail('TST-912');
         assert.ok(work);
@@ -226,5 +196,60 @@ test('重复补资料不会删掉 manual 演员（Review Focus #3）', async () 
         );
         const cnt = (db.prepare('SELECT COUNT(*) AS c FROM work_actors WHERE work_key = ?').get('TST-912') as { c: number }).c;
         assert.equal(cnt, 2);
+    });
+});
+
+test('单站执行：多个已启用站点时只打单个站点（优先 javbus），失败不传递下一站', async () => {
+    await withTempDb(async () => {
+        const tried: string[] = [];
+        const otherSite: SiteRule = { ...RULE, id: 'other-site', name: 'other-site' };
+        const javbusSite: SiteRule = { ...RULE, id: 'javbus', name: 'javbus' };
+        const thirdSite: SiteRule = { ...RULE, id: 'third-site', name: 'third-site' };
+        const deps: GrabDeps = {
+            extract: async (rule) => {
+                tried.push(rule.id);
+                return { ok: false, err: 'http', httpStatus: 404 };
+            },
+        };
+
+        const job = createJob<GrabRow>('grab', 1);
+        await runGrab([target('TST-951')], [otherSite, javbusSite, thirdSite], job, os.tmpdir(), {
+            mode: 'cover',
+            deps,
+            force: true,
+        });
+
+        assert.deepEqual(tried, ['javbus']);
+        assert.equal(job.rows.length, 1);
+        assert.equal(job.rows[0].status, 'no-match');
+        assert.equal(job.rows[0].hitSite, null);
+    });
+});
+
+test('单站执行：非 javbus 的多个启用站点也只试第一个，失败直接结束', async () => {
+    await withTempDb(async () => {
+        const tried: string[] = [];
+        const siteA: SiteRule = { ...RULE, id: 'site-a', name: 'site-a' };
+        const siteB: SiteRule = { ...RULE, id: 'site-b', name: 'site-b' };
+        const deps: GrabDeps = {
+            extract: async (rule) => {
+                tried.push(rule.id);
+                if (rule.id === 'site-b') {
+                    return { ok: true, data: FULL_FIELDS, finalUrl: 'https://ex.test/b' };
+                }
+                return { ok: false, err: 'http', httpStatus: 404 };
+            },
+        };
+
+        const job = createJob<GrabRow>('grab', 1);
+        await runGrab([target('TST-952')], [siteA, siteB], job, os.tmpdir(), {
+            mode: 'cover',
+            deps,
+            force: true,
+        });
+
+        assert.deepEqual(tried, ['site-a']);
+        assert.equal(job.rows.length, 1);
+        assert.equal(job.rows[0].status, 'no-match');
     });
 });

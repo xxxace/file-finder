@@ -106,6 +106,7 @@ import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMoun
 import { NButton, NIcon, NInput, NModal } from 'naive-ui';
 import { ChevronDownOutline, CloseCircleOutline, CreateOutline, FolderOpenOutline, FolderOutline } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
+import useConfirm from '@/hooks/useConfirm';
 import { isGridKeyBlocked } from '@/utils';
 import useMenuCursor from '@/hooks/useMenuCursor';
 import PointMenu from '@/components/PointMenu/index.vue';
@@ -121,6 +122,7 @@ const emit = defineEmits<{
     (e: 'renamed'): void;
 }>();
 const notify = useNotify();
+const dialog = useConfirm();
 
 const ariaOf = (d: HomeDisk) =>
     `${d.name}：${d.folders} 个缓存目录、${d.entries} 个条目${d.online ? '' : '（这块盘未插入）'}`;
@@ -320,16 +322,38 @@ const submitDiskLabel = async (d: HomeDisk, nextLabel: string) => {
     }
 };
 
+/**
+ * 保存 / 清空别名的**唯一入口**（弹窗「保存」「清空别名」与右键「清空别名」三处都走这里）。
+ *
+ * 清掉的是主人手录的别名，清空后只能重新输入 ⇒ 结果为空且原有别名时先确认再发请求
+ * （照 `confirmClearNav` 同一套确认口径；输入框留空再点保存也走这条，不只拦那颗按钮）。
+ */
+const requestDiskLabel = (d: HomeDisk, nextLabel: string) => {
+    const clean = nextLabel.trim();
+    if (!clean && d.label) {
+        dialog.warning({
+            title: '清空硬盘别名？',
+            content: `将清除「${d.label}」这条硬盘别名（序列号 ${d.serial}），盘名恢复为默认显示；不会动盘上的任何文件。`,
+            positiveText: '清空',
+            negativeText: '取消',
+            maskClosable: false,
+            onPositiveClick: () => submitDiskLabel(d, ''),
+        });
+        return;
+    }
+    void submitDiskLabel(d, clean);
+};
+
 const saveAlias = () => {
     const d = aliasModal.value.disk;
     if (!d) return;
-    void submitDiskLabel(d, aliasModal.value.draft);
+    requestDiskLabel(d, aliasModal.value.draft);
 };
 
 const clearAlias = () => {
     const d = aliasModal.value.disk;
     if (!d) return;
-    void submitDiskLabel(d, '');
+    requestDiskLabel(d, '');
 };
 
 const onCtxAction = (action: MenuAction) => {
@@ -367,7 +391,7 @@ const onCtxAction = (action: MenuAction) => {
     }
     if (action === 'clear') {
         closeMenu();
-        void submitDiskLabel(d, '');
+        requestDiskLabel(d, '');
     }
 };
 

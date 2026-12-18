@@ -26,6 +26,7 @@
                     :value="activeSource"
                     :options="sourceOptions"
                     :theme-overrides="TOOLBAR_SELECT"
+                    :menu-props="TOOLBAR_SELECT_MENU"
                     size="small"
                     style="width: 168px"
                     :disabled="busy"
@@ -173,7 +174,7 @@ import AvatarRowItem from './assistant/AvatarRow.vue';
 import SkeletonList from './assistant/SkeletonList.vue';
 import { buildAvatarTask, countRows, selectedWithImage } from './assistant/avatarModel';
 import type { AvatarRow } from './assistant/avatarModel';
-import { TOOLBAR_SELECT } from './assistant/toolbarSelect';
+import { TOOLBAR_SELECT, TOOLBAR_SELECT_MENU } from './assistant/toolbarSelect';
 import { holdScanBeat } from './assistant/scanBeat';
 import { resolveDriveContext } from './assistant/driveContext';
 import type { JobSnapshot } from './assistant/jobTypes';

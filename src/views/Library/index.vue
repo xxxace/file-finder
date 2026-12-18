@@ -332,7 +332,7 @@
                                     v-else
                                     class="empty-center"
                                     :title="hasFilter ? '没有匹配的演员' : '还没有入库演员'"
-                                    :desc="hasFilter ? '试试调整搜索词或左侧筛选条件。' : '在文件页运行「补封面」或「补全影片资料」后，演员会自动聚合到这里。'"
+                                    :desc="hasFilter ? '试试调整搜索词或左侧筛选条件。' : '在文件页运行「补封面」或使用「片库抓取」后，演员会自动聚合到这里。'"
                                 >
                                     <template #icon><n-icon :component="PeopleOutline" :size="24" /></template>
                                     <template v-if="hasFilter" #actions>

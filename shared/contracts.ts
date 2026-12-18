@@ -514,7 +514,6 @@ export type AssistantJobKind =
     | 'avatar'
     | 'avatar-fill'
     | 'frame'
-    | 'metadata'
     | 'metadata-http'
     | 'actor-profile-http';
 
