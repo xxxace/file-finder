@@ -208,14 +208,16 @@
 
                             <!-- 合并单行工具：按链接 / 换词重搜切换共用输入框 -->
                             <div class="ap-triage-bar">
-                                <div class="ap-mode-seg" role="tablist" aria-label="人工补全方式">
+                                <div class="ap-mode-seg" role="group" aria-label="人工补全方式">
                                     <button type="button" class="ap-mode-seg__btn"
                                         :class="{ 'is-on': getFixMode(item.actorId) === 'word' }"
+                                        :aria-pressed="getFixMode(item.actorId) === 'word'"
                                         @click="fixModes[item.actorId] = 'word'">
                                         换词
                                     </button>
                                     <button type="button" class="ap-mode-seg__btn"
                                         :class="{ 'is-on': getFixMode(item.actorId) === 'url' }"
+                                        :aria-pressed="getFixMode(item.actorId) === 'url'"
                                         @click="fixModes[item.actorId] = 'url'">
                                         链接
                                     </button>
@@ -223,10 +225,12 @@
                                 <input v-if="getFixMode(item.actorId) === 'url'"
                                     v-model="urlDrafts[item.actorId]" type="text" class="ffw-field ap-fix-input"
                                     placeholder="粘贴 minnano actress123.html"
+                                    aria-label="粘贴 minnano 演员链接"
                                     @keydown.enter="onSaveUrl(item.actorId)" />
                                 <input v-else
                                     v-model="wordDrafts[item.actorId]" type="text" class="ffw-field ap-fix-input"
                                     :placeholder="`输入新关键词（原：${item.canonicalName}）`"
+                                    :aria-label="`输入新关键词（原：${item.canonicalName}）`"
                                     @keydown.enter="onResearchWord(item.actorId)" />
                                 <button v-if="getFixMode(item.actorId) === 'url'" type="button"
                                     class="ffw-btn ap-compact-btn"

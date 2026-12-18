@@ -55,6 +55,7 @@
                         type="text"
                         class="scrape-scope-input"
                         placeholder="子目录过滤（留空扫全盘）"
+                        aria-label="子目录过滤"
                         @keydown.enter="emit('scan')"
                     />
                 </template>
@@ -72,6 +73,7 @@
                         v-model="manualModel"
                         class="scrape-manual-input"
                         rows="3"
+                        aria-label="输入或粘贴番号 / 文件名"
                         placeholder="输入或粘贴番号 / 文件名（支持换行、逗号、空格分隔），例如：SSIS-001, ABP-420&#10;H:/片库/MIDV-102.mp4"
                     />
                 </div>

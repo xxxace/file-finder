@@ -2,7 +2,7 @@
  * 网格 / 空白的右键菜单 —— 状态、定位、全部菜单动作都在这里。
  *
  * 从 `index.vue` 抽出来的原因很简单：它有 6 个模板入口（复制名称/复制地址/打开文件夹/
- * 加入收藏/加入收藏夹…/从收藏夹移除）和 4 个状态字段，散在 4000 行里没人能一次看完。
+ * 加入收藏/加入其他收藏夹…/从收藏或收藏夹移除）和 4 个状态字段，散在 4000 行里没人能一次看完。
  *
  * 与页面只通过 `deps` 交换数据（同 `usePreview` 的形状）：**这里不 import 页面**，
  * 页面决定怎么取名字、怎么重取当前屏。
@@ -51,7 +51,7 @@ export function useContextMenu(deps: ContextMenuDeps) {
          * 点下去还可能真的去扫另一层的盘。所以模板里那组要显式排除 crumb。
          */
         mode: 'card' | 'blank' | 'crumb';
-        /** 右击的那张卡。「加入收藏 / 加入收藏夹…」的快照来源 */
+        /** 右击的那张卡。「加入收藏 / 加入其他收藏夹…」的快照来源 */
         item: WiredFileInfo | null;
         /** crumb 模式：被右击那一段的路径（可能是 `D:/a/b`，也可能是只读锚点 `#序列号/a/b`） */
         crumbPath: string;
@@ -66,7 +66,7 @@ export function useContextMenu(deps: ContextMenuDeps) {
         crumbPath: '',
     });
 
-    /** 「加入收藏夹…」选单（二级菜单，原地展开在同一坐标） */
+    /** 「加入其他收藏夹…」选单（二级菜单，原地展开在同一坐标）：只列自建收藏夹 */
     const plPicker = ref<{ visible: boolean; x: number; y: number; card: CardSnapshot | null; key: string }>(
         { visible: false, x: 0, y: 0, card: null, key: '' },
     );
@@ -160,7 +160,7 @@ export function useContextMenu(deps: ContextMenuDeps) {
         if (!item) return;
         const pl = defaultPlaylist(playlistIndex().playlists);
         if (!pl) {
-            deps.notify('warning', '默认收藏夹还没就绪', '稍等一下再试');
+            deps.notify('warning', '默认「收藏」还没就绪', '稍等一下再试');
             return;
         }
         // 已在里面就别再发请求（服务端也去重，这里只是省一次往返 + 给准确的话）
@@ -176,7 +176,7 @@ export function useContextMenu(deps: ContextMenuDeps) {
         }
     };
 
-    /** 「加入收藏夹…」：把二级选单摊在与一级菜单同一坐标（同 submenu 手势），然后收掉一级。 */
+    /** 「加入其他收藏夹…」：把二级选单摊在与一级菜单同一坐标（同 submenu 手势），然后收掉一级。 */
     const openPlPicker = () => {
         const item = ctxMenu.value.item;
         if (!item) return;
@@ -200,7 +200,7 @@ export function useContextMenu(deps: ContextMenuDeps) {
         deps.notify('error', '加入失败', msg);
     };
 
-    /** 清单屏右键「从收藏夹移除」。只动清单（系统盘 JSON），不碰盘、不碰文件。 */
+    /** 清单屏右键「从收藏 / 从收藏夹移除」（文案按当前清单身份在页面里给）。只动清单（系统盘 JSON），不碰盘、不碰文件。 */
     const removeFromCurrentPlaylist = async () => {
         const item = ctxMenu.value.item;
         const plId = deps.currentPlaylistId();

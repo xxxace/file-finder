@@ -1,7 +1,9 @@
 <template>
     <div class="file-finder">
         <Teleport v-if="isHeaderOwner" :to="SHELL_HEADER_SLOTS.left">
-            <FolderSelector ref="folderSelector" v-model="dir" label="请选择文件夹" keys="D" @change="setRoot" />
+            <!-- ⚠️ `:model-value` + `@change`，不能改回 `v-model`：清空要先过确认，
+                 `update:modelValue` 会抢在确认前把 dir 清掉（取消后 × 与视图状态回不来）。 -->
+            <FolderSelector ref="folderSelector" :model-value="dir" label="请选择文件夹" keys="D" @change="setRoot" />
         </Teleport>
 
         <Teleport v-if="isHeaderOwner" :to="SHELL_HEADER_SLOTS.center">
@@ -140,6 +142,9 @@
                         <template v-if="emptyView.pickIcon" #title>还没选文件夹 —— 点顶栏左侧<img class="icon-inline" :src="FolderPng" alt="选文件夹" />图标选一个</template>
                         <template v-if="emptyView.folder" #icon>
                             <img class="empty-folder" :src="FolderPng" alt="空文件夹" />
+                        </template>
+                        <template v-if="emptyView.clearSearch" #actions>
+                            <button type="button" class="ffo-btn ffo-btn--outline" @click="clearSearch">清空搜索</button>
                         </template>
                     </EmptyState>
                 </template>
@@ -374,7 +379,7 @@
                          模式判据读 playlistLevel（NavEntry.pl 派生），不读 path 前缀。 -->
                     <button v-if="playlistLevel" type="button" class="ctx-item" @click="removeFromCurrentPlaylist">
                         <n-icon :size="16" :component="StarOutline" />
-                        <span class="ctx-label">从收藏夹移除</span>
+                        <span class="ctx-label">{{ removeFromPlaylistLabel }}</span>
                     </button>
                     <template v-else>
                         <button type="button" class="ctx-item" @click="addToFavorite">
@@ -383,7 +388,7 @@
                         </button>
                         <button type="button" class="ctx-item" @click="openPlPicker">
                             <n-icon :size="16" :component="StarOutline" />
-                            <span class="ctx-label">加入收藏夹…</span>
+                            <span class="ctx-label">加入其他收藏夹…</span>
                             <n-icon :size="14" :component="ChevronForwardOutline" class="ctx-arrow" />
                         </button>
                     </template>
@@ -398,9 +403,10 @@
                         <n-icon :size="16" :component="a.icon" />
                         <span class="ctx-label">{{ a.label }}</span>
                     </button>
-                    <!-- 导航组：只此一条，单独一组压在末尾（2026-11-10 业主裁决：清空导航住右键菜单）。
-                         为什么不并进上面的目录工具组：那一组是"这一层的工具"（可反复做）；
-                         清空重置的是**视图状态**、不删任何数据 ⇒ 不加确认（业主同日裁决）。
+                    <!-- 导航组：只此一条，单独一组压在末尾。
+                         为什么并进上面的目录工具组：那一组是"这一层的工具"（可反复做）；
+                         清空重置的是**视图状态**、不删任何数据，但它会丢掉整个导航历史与搜索词、
+                         不可撤销 ⇒ 与图标 × 共用同一份清空前确认（`confirmClearNav`）。
                          判据 `atHome` = 有没有走过路；扫描 / 挑封面期间也禁掉 ——
                          那两种状态下清空会把正在进行的活儿的舞台抽走（选中的格子还在、但看不见了）。 -->
                     <div class="ctx-sep" aria-hidden="true"></div>
@@ -412,7 +418,7 @@
                 </template>
             </div>
         </PointMenu>
-        <!-- 「加入收藏夹…」选单：右键菜单的第二级，原地展开在同一坐标（同 submenu 手势） -->
+        <!-- 「加入其他收藏夹…」选单：右键菜单的第二级，原地展开在同一坐标（同 submenu 手势） -->
         <PointMenu :show="plPicker.visible" :x="plPicker.x" :y="plPicker.y" variant="picker"
             @close="plPicker.visible = false">
             <PlaylistPicker v-if="plPicker.card" :card="plPicker.card" :item-key="plPicker.key" @added="onPickerAdded"
@@ -596,6 +602,11 @@ const { popover, rows, fileCursor, fileListBox, openFileList, closeFileList, onF
  */
 const { searchText, searchOpen, searchSlot, searchInput, openSearch, onSearchFocus, onSearchBlur, blurSearch } =
     useSearchSlot();
+
+/** 与输入框 clearable 走同一条状态改动（v-model 写 `searchText`）；全局搜索与本地过滤由现有 watch 收尾 */
+const clearSearch = () => {
+    searchText.value = '';
+};
 
 const fileGridRef = ref<VirtualGridExpose | null>(null);
 const imageBox = computed<HTMLElement | null>(() => fileGridRef.value?.getHostEl() ?? null);
@@ -914,10 +925,11 @@ const showHome = computed(() => atHome.value && !searchText.value && homeHasCard
  * `pickIcon` ⇒ 文案里"点左上角**那个**图标"的那个位置换成同一张图 ——
  * 让用户把句子里的指代和左上角按钮对上，比写"那个"清楚。
  * ⚠️ 其余几种**必须留纯文字**：搜索没命中、收藏夹空、平铺未扫到，光给个图标谁也猜不出是哪种空。
+ * 搜索没命中额外给「清空搜索」动作（`clearSearch`），文案带真实范围（全盘 / 当前目录 / 当前清单）。
  */
-const emptyView = computed<{ text?: string; folder?: boolean; pickIcon?: boolean } | null>(() => {
+const emptyView = computed<{ text?: string; folder?: boolean; pickIcon?: boolean; clearSearch?: boolean } | null>(() => {
     if (loading.value || loadFailed.value || fileList.value.length) return null;
-    if (searchText.value) return { text: '没找到匹配的内容' };
+    if (searchText.value) return { text: searchEmptyText.value, clearSearch: true };
     /**
      * "有没有进入浏览"要用**当下事实**（现在这一屏是不是首页），不能用 `dir`（那只是"曾经选过根"的快照）。
      * ⚠️ 这一条是自查 S-1 的回归防护：从缓存跳转**不再写 `dir`**，
@@ -935,8 +947,18 @@ const emptyView = computed<{ text?: string; folder?: boolean; pickIcon?: boolean
         return { text: '还没选文件夹 —— 点顶栏左侧那个图标选一个', pickIcon: true };
     }
     // 清单屏的空态说的是另一件事：不是"目录里没东西"，是"还没收录过"，
-    // 且要告诉用户下一步做什么（照 emptyView 的既有原则：空态给动作，不给空白）
-    if (playlistLevel.value) return { text: '这个收藏夹还是空的 —— 在网格里右键卡片「加入收藏」即可收录' };
+    // 且要告诉用户下一步做什么（照 emptyView 的既有原则：空态给动作，不给空白）。
+    // 默认收藏与自建收藏夹的收录路径不同（一键「加入收藏」vs「加入其他收藏夹…」），按当前清单身份给对应词；
+    // 索引尚未拿到 system 标记时走两边都不误导的中性说法。
+    if (playlistLevel.value) {
+        if (currentPlaylistIsSystem.value === true) {
+            return { text: '收藏还是空的 —— 在网格里右键卡片「加入收藏」即可收录' };
+        }
+        if (currentPlaylistIsSystem.value === false) {
+            return { text: '这个收藏夹还是空的 —— 在网格里右键卡片「加入其他收藏夹…」即可收录' };
+        }
+        return { text: '这里还是空的 —— 在网格里右键卡片「加入收藏」或「加入其他收藏夹…」即可收录' };
+    }
     // 平铺摊的是**缓存里已有的**子树（纯内存、零读盘）⇒ 深层没扫过时"空"是缓存态，
     // 不是"这个目录空"。不说清就成了"程序把东西弄丢了"，所以要给下一步动作。
     if (isFlatView.value) return { text: '这一层下面还没扫到作品（平铺只摊缓存里已有的）' };
@@ -966,6 +988,24 @@ const readOnlyLevel = computed(() => isReadOnlyPath(currentPath.value));
 const playlistLevel = computed(() => !!nav.current.value?.pl);
 
 /**
+ * 当前清单屏是默认「收藏」(`true`)、自建收藏夹(`false`)，还是索引里还查不到(`null`)。
+ * 文案只按这个事实分支；查不到就退回中性措辞，不猜。
+ */
+const currentPlaylistIsSystem = computed<boolean | null>(() => {
+    const id = nav.current.value?.pl?.id;
+    if (!id) return null;
+    const found = playlistIndex().playlists.find(p => p.id === id);
+    return found ? !!found.system : null;
+});
+
+/** 清单屏右键的移除项：随当前清单是默认收藏还是自建收藏夹显示对应词 */
+const removeFromPlaylistLabel = computed(() => {
+    if (currentPlaylistIsSystem.value === true) return '从收藏移除';
+    if (currentPlaylistIsSystem.value === false) return '从收藏夹移除';
+    return '从当前列表移除';
+});
+
+/**
  * 是否处于跨盘全局搜索模式：
  * - 首页（此电脑）输入任意非空词即进入；
  * - 普通目录内需同时开启「全盘」范围开关且输入非空词。
@@ -974,6 +1014,17 @@ const inGlobalSearch = computed(() => {
     if (!searchText.value.trim()) return false;
     if (atHome.value) return true;
     return !playlistLevel.value && globalSearchScope.value;
+});
+
+/** 搜索没命中时的范围文案：跟 `inGlobalSearch` 与当前清单身份走，不写错范围 */
+const searchEmptyText = computed(() => {
+    if (inGlobalSearch.value) return '全盘搜索没找到匹配的内容';
+    if (playlistLevel.value) {
+        if (currentPlaylistIsSystem.value === true) return '收藏里没找到匹配的内容';
+        if (currentPlaylistIsSystem.value === false) return '这个收藏夹里没找到匹配的内容';
+        return '当前列表里没找到匹配的内容';
+    }
+    return '当前目录里没找到匹配的内容';
 });
 
 const runGlobalSearch = async (q: string, silent = false) => {
@@ -1226,7 +1277,7 @@ const snapshotOf = (item: WiredFileInfo): CardSnapshot => ({
 
 /**
  * 重取当前屏 —— 走 `loadScreen` 唯一出口（清单屏原样重取，幂等）。
- * 右键菜单的「从收藏夹移除」和扫描收尾都用它：**一份实现**，别各写一遍。
+ * 右键菜单的「从收藏 / 从收藏夹移除」和扫描收尾都用它：**一份实现**，别各写一遍。
  */
 const reloadCurrentScreen = () => {
     const cur = nav.current.value;
@@ -2139,35 +2190,19 @@ const onRefresh = () => {
  * 换根 / 清空根。**这是唯一"重新开始"的入口**，与「跳转」严格分开：
  * 这里清空历史（你真的换了个地方）；跳转保留历史（你只是去看看，返回随时能回来）。
  * 这两件事原来混在同一个 `handleDirChange` 里，是"返回体验怪"的根因之一。
+ * 传空串 = 清空起点：会先过 `confirmClearNav`，取消时 dir / 历史 / 搜索词一律不动。
  */
 const setRoot = (value: string) => {
+    if (!value) {
+        confirmClearNav();
+        return;
+    }
     isFlatView.value = false;
     globalSearchScope.value = false;
     resetGlobalSearchState(false);
-    if (!value) {
-        dir.value = '';
-        nav.reset();
-        /**
-         * ⚠️ 首页必须立刻补回栈里（2026-11-11）：
-         * `reset()` 之后栈是空的，而"清空导航历史"的落点**就是首页**。
-         * 不补的话首页会以 `index = -1` 这个瞬态被渲染出来 —— 看起来一样，
-         * 但「前进」失去目标、`atHome` 为假 ⇒ 刷新/扫描/面包屑全都不认为自己在首页上。
-         */
-        ensureHome();
-        /**
-         * 清列表 / 清词 / 清 failKind / 停转圈 / **作废在飞请求**，全部交给 `loadScreen`
-         * 的首页分支（`useScreenData.showHome`）—— 2026-11-11 code review 抓到：
-         * 这里原来是**手工**清那几个 ref，没有递增 `fetchSeq` ⇒ 上一屏还在飞的请求回来后
-         * 仍算"最新"，会把它的数据写进 `dataSource`，于是首页盘卡片下面冒出一片旧网格。
-         * ⇒ 收口到唯一那处（与"进首页"走同一条路，两处行为不可能再漂）。
-         * ⚠️ 手工那几行**不许加回来**：加了就是第二个写入点。
-         */
-        void loadScreen(homeEntry(), { adoptSearch: true });
-        return;
-    }
     dir.value = value;
     nav.reset();
-    // 同上：换根 = 重新开始，栈底仍然是首页（于是「上一屏」能从新根回到盘列表）
+    // 换根 = 重新开始，栈底仍然是首页（于是「上一屏」能从新根回到盘列表）
     ensureHome();
     // 首层也用 cover。cover 模式才会对子目录调 handleCover（收敛成封面条目）；
     // 原来首层写的是 folder，而 folder 模式**根本不会调用 handleCover** ——
@@ -2176,25 +2211,60 @@ const setRoot = (value: string) => {
     enterScreen(value, 'cover');
 }
 
+/** 真正的清空动作：只有过了 `confirmClearNav` 才会走到这里 */
+const clearNavNow = () => {
+    isFlatView.value = false;
+    globalSearchScope.value = false;
+    resetGlobalSearchState(false);
+    dir.value = '';
+    nav.reset();
+    /**
+     * ⚠️ 首页必须立刻补回栈里（2026-11-11）：
+     * `reset()` 之后栈是空的，而"清空导航历史"的落点**就是首页**。
+     * 不补的话首页会以 `index = -1` 这个瞬态被渲染出来 —— 看起来一样，
+     * 但「前进」失去目标、`atHome` 为假 ⇒ 刷新/扫描/面包屑全都不认为自己在首页上。
+     */
+    ensureHome();
+    /**
+     * 清列表 / 清词 / 清 failKind / 停转圈 / **作废在飞请求**，全部交给 `loadScreen`
+     * 的首页分支（`useScreenData.showHome`）—— 2026-11-11 code review 抓到：
+     * 这里原来是**手工**清那几个 ref，没有递增 `fetchSeq` ⇒ 上一屏还在飞的请求回来后
+     * 仍算"最新"，会把它的数据写进 `dataSource`，于是首页盘卡片下面冒出一片旧网格。
+     * ⇒ 收口到唯一那处（与"进首页"走同一条路，两处行为不可能再漂）。
+     * ⚠️ 手工那几行**不许加回来**：加了就是第二个写入点。
+     */
+    void loadScreen(homeEntry(), { adoptSearch: true });
+}
+
+/**
+ * 清空起点的**唯一清空前确认**：FolderSelector 的 × 与右键「清空导航历史」都经这里。
+ * 取消时什么都不改（视图 / 历史 / 搜索词 / 输入框显示原样）；只有点「清空」才调 `clearNavNow`。
+ * 丢掉的是当前视图 + 整个导航历史 + 搜索词，不删任何文件、缓存或收藏。
+ */
+const confirmClearNav = () => {
+    dialog.warning({
+        title: '清空起点与导航历史？',
+        content: '会清掉当前这一屏、整个前进/后退历史和搜索词，回到还没选文件夹的界面；不会删除任何文件、缓存或收藏。',
+        positiveText: '清空',
+        negativeText: '取消',
+        maskClosable: false,
+        onPositiveClick: clearNavNow,
+    });
+};
+
 /**
  * 清空导航历史，回到"还没选文件夹"的界面。
- * ⚠️ 走既有出口 `setRoot('')`，别自己发明清栈逻辑；代价是当前视图 + 整个历史 + 搜索词一起重置、不可撤销。
- * ⚠️ 入口是**右键菜单末尾**那一条（2026-11-10 双向导航之后搬的家，见模板 `.ctx-menu` 的导航组）。
- *    2026-10-05「栈底也得有出口」那条**没有撤销**：出口还在，只是不再占顶栏那一格 ——
- *    加了「前进」以后，"后退不可用"与"该清空了"是两件事，一颗按钮表达不了。
- * ⚠️ 只挂显式入口，绝不绑 Backspace（门槛 ∝ 不可逆 × 波及面）；只重置导航态，不删缓存 / 缩略图 / 扫描结果。
+ * ⚠️ 走 `confirmClearNav`（与图标 × 同一份守卫）；不自己发明清栈逻辑，也不绕开确认。
+ * ⚠️ 入口只有图标 × 与右键菜单末尾那一条（不绑 Backspace）；只重置导航态，不删缓存 / 缩略图 / 扫描结果。
  */
-const clearNav = () => setRoot('');
+const clearNav = () => confirmClearNav();
 
 /**
  * 右键菜单里的「清空导航历史」。
  *
- * ⚠️ **不弹确认**（业主 2026-11-10：又不是删除数据）。
- * 它重置的只是**视图状态**（当前视图 + 前进/后退历史 + 搜索词），缓存、缩略图、
- * 收藏、扫描结果一样都不动；"丢掉的东西"重新点几下就回来了 ⇒ 门槛不配吃一次对话框。
- * （原来那颗 ⨯ 之所以值得谨慎，是怕误触把整屏清掉；现在它在菜单里、要点两次才到，误触概率已经很低。）
- * ⚠️ 必须先关菜单：清空会把菜单背后的整屏一起重置，留着菜单就是"对着一张空页面"。
- *    `closeCtxMenu` 顺带把焦点收回 body（否则方向键还停在已被隐藏的按钮上）。
+ * ⚠️ 必须先关菜单再弹确认：`PointMenu` 在 document 捕获期监听外部 pointerdown，
+ *    确认框里点任何按钮都会把菜单关掉；主动先关掉，避免取消后焦点落回已被隐藏的菜单项。
+ *    取消时只失去这一次菜单（视图 / 历史 / 搜索词原样），确认后才清空。
  */
 const onCtxClearNav = () => {
     closeCtxMenu();

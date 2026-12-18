@@ -11,13 +11,16 @@
          全路径仍在 tooltip 里 ⇒ 一个信息都没丢。
 
          ⚠️ 「清除起点」仍然是**这颗图标上的 ×**：悬停才出现、绝对定位（不占宽度、
-         不推面包屑）。`directory-changed` 里那条"取消 ≠ 清空"的历史坑没变。 -->
+         不推面包屑）；命中区 24×24 是透明外扩，视觉仍是 16px 小圆点。
+         ⚠️ 清空不能先改 `modelValue`：`onClear` 只 emit `change('')`，父级过完
+         清空前确认才改根 —— 父级用 `:model-value` + `@change`，**别改回 `v-model`**
+         （否则 × 的 `update:modelValue` 会抢在确认前把值清掉，取消后复不了原）。 -->
     <div class="fs-root" v-tip="{ text: String(modelValue || label), keys: keys || undefined }">
         <button type="button" class="fs-icon-btn" :aria-label="String(label)" @click="handleClick">
             <img class="fs-pick-icon" :src="folderPng" alt="" />
         </button>
         <button v-if="modelValue" type="button" class="fs-clear" aria-label="清除起点"
-            @click.stop="onClear">×</button>
+            @click.stop="onClear"><span class="fs-clear-dot" aria-hidden="true">×</span></button>
     </div>
 </template>
 
@@ -46,7 +49,9 @@ export default defineComponent({
         };
 
         const onClear = () => {
-            setValue('');
+            isFocus.value = false;
+            // 只发 change：清空要先过父级的清空前确认（与右键「清空导航历史」同一守卫）
+            emit('change', '');
         }
 
         const setValue = (value: string) => {
@@ -64,7 +69,8 @@ export default defineComponent({
             // 代价大、**不可逆**（要回去得重新选根、重新逐层下钻），而且没有确认、没有撤销 ——
             // 正好撞上项目自己的原则「门槛 ∝ 不可逆 × 波及面」：一个"取消"造成最大范围的
             // 不可逆后果，是这个原则是反的。
-            // 「清空」只归这颗图标上的 × —— 用户**主动点它**才是清空。
+            // 「清空」只归用户主动触发的入口（图标上的 × / 右键「清空导航历史」），
+            // 两处都经主页面同一份清空前确认。
             if (!value || !value.length) {
                 isFocus.value = false;   // 对话框已经关了，别让后面的事件误命中
                 return;
@@ -128,32 +134,50 @@ export default defineComponent({
 /* 清除起点：悬停才出现。
    ⚠️ `position: absolute` 是硬要求 —— 若排进文档流，它一出现就把右边的
    返回 / 刷新 / 面包屑整体推 18px（hover 引起布局位移，是本项目最忌讳的一类）。
+   ⚠️ 命中区要 ≥24×24（它触发不可逆的清空：清导航历史 + 视图 + 搜索词），
+   但不能让图标视觉变大 ⇒ 按钮透明外扩到 24×24，圆点画在内部的 16px `.fs-clear-dot` 上。
    ⚠️ 底色必须是实心 `--ff-panel`：它压在彩色图标上，透明底会读不清。 */
 .fs-clear {
     position: absolute;
-    top: -5px;
-    right: -5px;
-    /* 16 而不是 14：它触发的是**不可逆**的清空起点（清导航历史 + 视图 + 搜索词），
-       命中区不能比一颗图标按钮的角还小 —— 门槛 ∝ 不可逆 × 波及面。 */
-    width: 16px;
-    height: 16px;
+    top: -8px;
+    right: -8px;
+    width: 24px;
+    height: 24px;
     display: grid;
     place-items: center;
     padding: 0;
-    border: 1px solid var(--ff-line-strong);
+    border: 0;
     border-radius: 50%;
-    background: var(--ff-panel);
+    background: transparent;
     color: var(--ff-text-2);
     font-size: 10px;
     line-height: 1;
     cursor: pointer;
     opacity: 0;
+    pointer-events: none;
     transition: opacity var(--ff-dur-hover) linear;
+}
+
+.fs-clear-dot {
+    width: 16px;
+    height: 16px;
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    border: 1px solid var(--ff-line-strong);
+    border-radius: 50%;
+    background: var(--ff-panel);
 }
 
 .fs-root:hover .fs-clear,
 .fs-clear:focus-visible {
     opacity: 1;
+    pointer-events: auto;
+}
+
+.fs-clear:focus-visible {
+    outline: 2px solid var(--ff-focus-ring);
+    outline-offset: -1px;
 }
 
 /* 全路径可能很长：让 tooltip 自己换行，别把它撑成一条横线 */

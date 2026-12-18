@@ -11,7 +11,8 @@
                 </span>
             </div>
             <div class="mq-search">
-                <input v-model="query" type="text" class="mq-search-input" placeholder="搜番号或标题" />
+                <input v-model="query" type="text" class="mq-search-input" placeholder="搜番号或标题"
+                    aria-label="搜索番号或标题" />
                 <button v-if="filtered.length" type="button" class="mq-link"
                     @click="selected.size === filtered.length ? clearSel() : selectAll(filteredKeys)">
                     {{ selected.size === filtered.length ? '清空' : '全选' }}
@@ -373,7 +374,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     outline: 0;
     transition: border-color 140ms var(--ff-ease-move);
 
-    &::placeholder { color: var(--ff-text-2); }
+    &::placeholder { color: var(--ff-placeholder); }
     &:focus { border-color: var(--ff-highlight-line); }
 }
 

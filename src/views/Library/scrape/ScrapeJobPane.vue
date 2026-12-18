@@ -131,13 +131,14 @@
         <!-- 明细过滤与工具条 -->
         <section class="scrape-card scrape-table-card">
             <div class="scrape-toolbar">
-                <div class="scrape-filter-pills" role="tablist" aria-label="结果状态筛选">
+                <div class="scrape-filter-pills" role="group" aria-label="结果状态筛选">
                     <button
                         v-for="pill in filterPills"
                         :key="pill.key"
                         type="button"
                         class="scrape-filter-pill"
                         :class="{ 'is-on': rowFilter === pill.key }"
+                        :aria-pressed="rowFilter === pill.key"
                         @click="emit('update:rowFilter', pill.key)"
                     >
                         <span>{{ pill.label }}</span>
@@ -151,6 +152,7 @@
                         type="text"
                         class="scrape-query-input"
                         placeholder="过滤番号 / 片名…"
+                        aria-label="过滤番号或片名"
                         @input="emit('update:rowQuery', ($event.target as HTMLInputElement).value)"
                     />
                     <button

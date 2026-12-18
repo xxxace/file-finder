@@ -13,6 +13,7 @@
             type="text"
             class="search-input"
             :placeholder="placeholder"
+            :aria-label="ariaLabel || placeholder || '搜索'"
             @input="onInput"
             @keydown.esc.stop="onBlurKey"
             @keydown.enter="onBlurKey"
@@ -37,9 +38,11 @@ import { CloseOutline, SearchOutline } from '@vicons/ionicons5';
 withDefaults(defineProps<{
     modelValue: string;
     placeholder?: string;
+    /** 输入框给读屏的名字；不给就用 placeholder（占位符不是可靠的可访问名） */
+    ariaLabel?: string;
     /** 清除钮给读屏的名字；默认「清空搜索」 */
     clearAria?: string;
-}>(), { placeholder: '', clearAria: '' });
+}>(), { placeholder: '', clearAria: '', ariaLabel: '' });
 
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>();
 
@@ -90,8 +93,9 @@ function onBlurKey(e: KeyboardEvent) {
     font-size: var(--ff-fs-meta);
 }
 
+/* 占位符走专用令牌：`--ff-text-2` 压 `--ff-field` 在浅色下只有 4.46:1（< AA 4.5） */
 .search-input::placeholder {
-    color: var(--ff-text-2);
+    color: var(--ff-placeholder);
 }
 
 .search-clear {

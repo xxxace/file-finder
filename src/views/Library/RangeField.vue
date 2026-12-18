@@ -150,7 +150,7 @@ const syncDrafts = () => {
 }
 
 .rng-in::placeholder {
-    color: var(--ff-text-2);
+    color: var(--ff-placeholder);
 }
 
 .rng-in:focus {

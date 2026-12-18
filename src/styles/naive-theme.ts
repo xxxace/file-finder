@@ -64,7 +64,7 @@ export function useNaiveOverrides(): ComputedRef<GlobalThemeOverrides> {
                 textColor1: v('--ff-text-1'),
                 textColor2: v('--ff-text-2'),
                 textColor3: v('--ff-text-2'),
-                placeholderColor: v('--ff-text-2'),
+                placeholderColor: v('--ff-placeholder'),
                 iconColor: v('--ff-text-2'),
                 /* 线：日常分区用 8%，控件描边要 14% 才看得出 */
                 borderColor: v('--ff-line-strong'),
@@ -139,7 +139,7 @@ export function useNaiveOverrides(): ComputedRef<GlobalThemeOverrides> {
                 borderRadius: v('--ff-r-ctl'),
                 caretColor: v('--ff-highlight'),
                 textColor: v('--ff-text-1'),
-                placeholderColor: v('--ff-text-2'),
+                placeholderColor: v('--ff-placeholder'),
                 heightSmall: '28px',
             },
 

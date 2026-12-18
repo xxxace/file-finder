@@ -312,7 +312,8 @@
     border-radius: 999px;
     background: var(--ff-highlight-weak);
     color: var(--ff-text-1);
-    font-size: var(--ff-fs-eyebrow);
+    /* 整句任务状态是要读的读数，不是眉标；12px 在 28px 胶囊里单行居中，窄窗靠 .job-text 省略 */
+    font-size: var(--ff-fs-meta);
     cursor: pointer;
     transition: background-color 140ms var(--ff-ease-move);
 

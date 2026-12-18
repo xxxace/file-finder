@@ -14,7 +14,7 @@
 
         <div class="pl-shelf">
             <div v-for="pl in index.playlists" :key="pl.id" class="pl-card"
-                role="button" tabindex="0" :aria-label="`打开收藏夹：${pl.name}`"
+                role="button" tabindex="0" :aria-label="`${pl.system ? '打开收藏' : '打开收藏夹'}：${pl.name}`"
                 @click="open(pl)" @keydown.enter.self="open(pl)" @keydown.space.self.prevent="open(pl)"
                 @contextmenu.prevent="openMenu($event, pl)">
                 <!-- 封面拼格：前 4 个有条目的缩略图（bin 仓取，零读盘）。
@@ -101,8 +101,12 @@ const { isOwner, registerHeader } = useShellHeader();
 const globalHistory = useGlobalHistory();
 const isHeaderOwner = isOwner('playlists');
 registerHeader('playlists', {
-    title: '我的收藏',
-    subtitle: computed(() => `${index.playlists.length} 个 · 点卡片进入`),
+    title: '收藏',
+    // 统计里含默认「收藏」那张卡，别把总数说成"N 个收藏夹"
+    subtitle: computed(() => {
+        const custom = index.playlists.filter(pl => !pl.system).length;
+        return `${custom ? `收藏与 ${custom} 个收藏夹` : '收藏'} · 点卡片进入`;
+    }),
 });
 
 /** 行内编辑：id = 'new' 表示新建，否则是清单 id */

@@ -274,17 +274,19 @@
                     >
                         <template #header>
                             <div class="lib-scope-bar">
-                                <div class="lib-scope-pills" role="tablist" aria-label="演员视角名单">
+                                <div class="lib-scope-pills" role="group" aria-label="演员视角名单">
                                     <button
                                         type="button"
                                         class="lib-scope-pill"
                                         :class="{ 'is-on': actorScope === 'wall' }"
+                                        :aria-pressed="actorScope === 'wall'"
                                         @click="switchActorScope('wall')"
                                     >全部演员</button>
                                     <button
                                         type="button"
                                         class="lib-scope-pill"
                                         :class="{ 'is-on': actorScope === 'hidden' }"
+                                        :aria-pressed="actorScope === 'hidden'"
                                         @click="switchActorScope('hidden')"
                                     >
                                         <n-icon :component="EyeOffOutline" :size="12" />

@@ -774,7 +774,7 @@ const handleRemove = async () => {
 
     dialog.warning({
         title: `删除 ${n} 条记录？`,
-        content: `只删掉这 ${n} 条**记录**，硬盘上的文件一个都不动。`
+        content: `只删掉这 ${n} 条记录，硬盘上的文件一个都不动。`
             + `删掉后，下次打开这些目录会重新读一遍硬盘（要碰移动硬盘）。`
             + offlineClause
             + (off ? `（另有 ${off} 条选中的记录不在当前页。）` : ''),

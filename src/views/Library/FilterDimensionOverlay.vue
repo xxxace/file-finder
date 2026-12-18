@@ -56,6 +56,7 @@
                             class="fdo-search-input"
                             :value="query"
                             :placeholder="placeholder || `搜索${title}…`"
+                            :aria-label="placeholder || `搜索${title}`"
                             @input="onQueryInput"
                         />
                         <button
@@ -519,7 +520,7 @@ onBeforeUnmount(() => {
 }
 
 .fdo-search-input::placeholder {
-    color: var(--ff-text-2);
+    color: var(--ff-placeholder);
 }
 
 .fdo-search-clear {

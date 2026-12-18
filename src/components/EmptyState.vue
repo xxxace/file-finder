@@ -5,7 +5,7 @@
   - `card`（默认）**集合级**：整个列表/墙/池是空的 —— 用户刚进入一个还不知道能做什么的区域，
     所以值得占空间，用底板 + 图标 + 引导动作回答"去哪做什么"。
   - `inline` **原位级**：这个位置本来就没内容（空目录 / 空表 / 空夹子）—— 用户正在看内容，
-    所以只给一行字，不抢戏、不加框、不给动作。
+    所以只给一行字，不抢戏、不加框；仅当空是搜索/筛选造成时才用 `#actions` 给下一步（如「清空搜索」）。
 
   统一项（改空态外观只动这一个文件）：
   - 标题 500 / `--ff-fs-title`；说明 `--ff-fs-meta`；
@@ -37,6 +37,10 @@
             <span v-if="desc || $slots.desc" class="es-inline-sub">
                 <slot name="desc">{{ desc }}</slot>
             </span>
+            <!-- 原位级默认不给动作；搜索/筛选无结果时用它补下一步（如「清空搜索」），仍复用同一套按钮 -->
+            <div v-if="$slots.actions" class="empty-actions">
+                <slot name="actions" />
+            </div>
         </template>
         <template v-else>
             <div v-if="$slots.icon" class="empty-ico">

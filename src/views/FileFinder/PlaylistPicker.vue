@@ -1,15 +1,16 @@
 <template>
-    <!-- 「加入清单…」选单（右键卡片 → 第二级浮层）。YouTube「Save to playlist」同款：
-         现有清单置顶（默认清单带 ★、已收录打 ✓），底部直接建新单并加入。
+    <!-- 「加入其他收藏夹…」选单（右键卡片 → 第二级浮层）。YouTube「Save to playlist」同款：
+         **只列自建收藏夹**（默认「收藏」已由右键菜单上一项一键加入，这里再出现会混淆）；
+         已收录的行打 ✓ 并禁用，底部可直接新建收藏夹并加入。
          ⚠️ 行用 `.ctx-item` 而不是 `n-button`：这是"纵向菜单行"在本项目的**唯一**形态
             （26 高、6 圆角、7px 内衬、`--ff-highlight` 蓝底光标）。换成按钮组件就又是
             第二份实现 —— 拿不到 `.is-cursor`，也不接 `useMenuCursor` 的移动音效。 -->
     <div ref="boxRef" class="pl-picker" tabindex="-1" @mouseover="onHover" @keydown.stop="onKeydown">
         <!-- 已收录的行**禁用**（打 ✓）：允许再点一次就是给"重复条目"开口子 -->
-        <button v-for="pl in index.playlists" :key="pl.id" type="button" class="ctx-item"
+        <button v-for="pl in customPlaylists" :key="pl.id" type="button" class="ctx-item"
             :disabled="pl.keys.includes(itemKey)"
             v-tip="pl.keys.includes(itemKey) ? '已在这个收藏夹里' : ''" @click="pick(pl)">
-            <span class="ctx-label">{{ pl.system ? '★ ' : '' }}{{ pl.name }}</span>
+            <span class="ctx-label">{{ pl.name }}</span>
             <span class="ctx-count">{{ pl.count }}</span>
             <span v-if="pl.keys.includes(itemKey)" class="pl-row-check" aria-hidden="true">✓</span>
         </button>
@@ -42,6 +43,8 @@ const emit = defineEmits<{
 }>();
 
 const index = playlistIndex();
+/** 默认「收藏」(system) 不在此列出：右键菜单第一项「加入收藏」已是一键入默认集合 */
+const customPlaylists = computed(() => index.playlists.filter(pl => !pl.system));
 const newName = ref('');
 const card = computed(() => props.card);
 

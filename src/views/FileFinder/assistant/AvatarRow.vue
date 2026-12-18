@@ -72,6 +72,7 @@
                         class="ffw-field"
                         :value="row.manualUrl"
                         placeholder="https://…"
+                        aria-label="图片直链"
                         @input="onManualInput"
                     />
                     <div class="ffw-manual__foot">

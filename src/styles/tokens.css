@@ -164,6 +164,10 @@
   /* ════════ L2 语义 · 字（**只有两档**） ════════ */
   --ff-text-1: var(--ff-raw-t1);
   --ff-text-2: var(--ff-raw-t2);
+  /* 占位符专用：`--ff-text-2` 压在 `--ff-field` 上浅色只有 4.46:1（< AA 4.5）⇒ 深半档到 5.20:1；
+     深色见 `[data-theme='dark']`（对 `--ff-field` 与玻璃底都 ≥4.5）。不要把 `--ff-text-2` 改深 ——
+     它同时是全站次要正文，语义不同。 */
+  --ff-placeholder: #575c63;
   /* ════════ L2 语义 · 高亮（唯一彩色） ════════
      2026-11-07 第二版裁决：**高亮色只用在三处** —— 卡片选中、悬浮、输入框焦点。
      其余一切（按钮、导航、文字、边框）保持 WorkBuddy / Codex 那套中性灰。
@@ -752,6 +756,9 @@
   --ff-raised-hover: var(--ff-raw-n3);
   --ff-text-1: var(--ff-raw-t1);
   --ff-text-2: var(--ff-raw-t2);
+  /* 深色占位符比 text-2 亮半档：text-2 对 --ff-field 已 5.47:1，但压 `--ff-tag-glass-bg`
+     的输入底（≈#3e3e3e）只有 4.50:1，贴线；#adadad 把两种真实底都抬到 ≥4.7 */
+  --ff-placeholder: #adadad;
   --ff-line: var(--ff-raw-line);
   --ff-line-strong: var(--ff-raw-line-strong);
   --ff-ctl-hover: var(--ff-chrome-active);
