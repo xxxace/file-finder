@@ -100,6 +100,8 @@ export function useVirtualGridCursor<T>(deps: {
      * 计数监听会把光标落到首个可见格（`activateCursor`），正好把刚还原的 key 冲掉。
      */
     let restoring = false;
+    /** 还原代次：并发的第二次 restoreView 顶掉第一次（第一次的 finally 不得清掉第二次的闸门） */
+    let restoreRun = 0;
 
     const effectiveCount = computed(() => {
         if (totalCount) return Math.max(0, totalCount.value);
@@ -493,6 +495,7 @@ export function useVirtualGridCursor<T>(deps: {
     });
 
     const dispose = () => {
+        restoreRun += 1;
         clearPinnedRatio();
         clearLocating();
         window.removeEventListener('keydown', onGridKeydown);
@@ -578,6 +581,7 @@ export function useVirtualGridCursor<T>(deps: {
     }): Promise<{ scrollY: number; after: number; frames: number; marked: boolean }> => {
         const key = state.cursorKey;
         const targetY = Math.max(0, state.scrollY);
+        const my = ++restoreRun;
         let frames = 0;
         let marked = false;
         restoring = true;
@@ -606,6 +610,9 @@ export function useVirtualGridCursor<T>(deps: {
             for (let i = 0; i < RESTORE_FRAMES && performance.now() < deadline; i++) {
                 frames = i + 1;
                 await nextTick();
+                if (my !== restoreRun) {
+                    return { scrollY: targetY, after: gridRef.value?.getScrollTop?.() ?? 0, frames, marked };
+                }
                 if (key && cursorKey.value !== key) {
                     return { scrollY: targetY, after: gridRef.value?.getScrollTop?.() ?? 0, frames, marked };
                 }
@@ -635,11 +642,14 @@ export function useVirtualGridCursor<T>(deps: {
                 }
                 // 分页请求是 IPC / 网络往返 ⇒ 必须让出真正的宏任务时间，只等微任务会空转
                 await yieldFrame();
+                if (my !== restoreRun) {
+                    return { scrollY: targetY, after: gridRef.value?.getScrollTop?.() ?? 0, frames, marked };
+                }
             }
             refreshMark();
             return { scrollY: targetY, after: gridRef.value?.getScrollTop?.() ?? 0, frames, marked };
         } finally {
-            restoring = false;
+            if (my === restoreRun) restoring = false;
         }
     };
 

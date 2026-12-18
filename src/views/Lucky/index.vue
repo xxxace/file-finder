@@ -489,6 +489,7 @@ function onInspectArtLoaded(ev: Event) {
 }
 
 function closeInspect() {
+    addrSeq += 1;
     inspectingCard.value = null;
     inspectingIndex.value = -1;
     inspectingLivePath.value = '';
@@ -522,6 +523,9 @@ function nextInspectCard() {
     resolveCardAddress(cards.value[nextIdx]);
 }
 
+/** 路径解析代次：关检视/翻页后旧响应不得再写 inspectingLivePath */
+let addrSeq = 0;
+
 function resolveCardAddress(card: DrawCard) {
     inspectingLivePath.value = '';
     isResolvingPath.value = false;
@@ -539,9 +543,11 @@ function resolveCardAddress(card: DrawCard) {
 
     // 极端边缘兜底：仅当标记在线但盘符映射缺失时才发起异步解析
     isResolvingPath.value = true;
+    const my = ++addrSeq;
     const anchor = anchorOf(card.src);
     resolveAnchorApi(anchor)
         .then(res => {
+            if (my !== addrSeq) return;
             if (res && typeof res.path === 'string') {
                 inspectingLivePath.value = res.path;
             }
@@ -550,7 +556,7 @@ function resolveCardAddress(card: DrawCard) {
             // 离线或解析异常使用离线合成路径
         })
         .finally(() => {
-            isResolvingPath.value = false;
+            if (my === addrSeq) isResolvingPath.value = false;
         });
 }
 

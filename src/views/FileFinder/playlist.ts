@@ -55,42 +55,57 @@ export function defaultPlaylist(summaries: PlaylistSummary[]): PlaylistSummary |
 
 // ── API ────────────────────────────────────────────────────────────────────
 
-/** 重取收录索引。启动时、每次变更后、插拔盘时都调它 */
-export async function refreshIndex(): Promise<PlaylistSummary[]> {
-    const data = await fetchPlaylists();
-    state.playlists = data?.playlists ?? [];
-    state.loaded = true;
-    return state.playlists;
+let refreshSeq = 0;
+let refreshInFlight: Promise<PlaylistSummary[]> | null = null;
+
+/** 重取收录索引。启动时、每次变更后、插拔盘时都调它；force=true 用于写后必取新（不复用写前在飞的 GET） */
+export async function refreshIndex(force = false): Promise<PlaylistSummary[]> {
+    if (refreshInFlight && !force) return refreshInFlight;
+    const seq = ++refreshSeq;
+    const promise = (async () => {
+        const data = await fetchPlaylists();
+        if (seq === refreshSeq) {
+            state.playlists = data?.playlists ?? [];
+            state.loaded = true;
+        }
+        return state.playlists;
+    })();
+    refreshInFlight = promise;
+    try {
+        return await promise;
+    } finally {
+        if (refreshInFlight === promise) refreshInFlight = null;
+    }
 }
 
 /** 新建清单。返回新建的清单本体（索引重取后按 id 找回）—— 调用方要立刻往里加条目 */
 export async function createPlaylist(name: string): Promise<PlaylistSummary | null> {
     const data = await createPlaylistRequest(name);
-    await refreshIndex();
+    await refreshIndex(true);
     const created = data?.playlist;
     return state.playlists.find(p => p.id === created?.id) ?? null;
 }
 
 export async function renamePlaylist(id: string, name: string): Promise<void> {
     await renamePlaylistRequest(id, name);
-    await refreshIndex();
+    await refreshIndex(true);
 }
 
 export async function deletePlaylist(id: string): Promise<void> {
     await deletePlaylistRequest(id);
-    await refreshIndex();
+    await refreshIndex(true);
 }
 
 /** 加入一个卡片快照。card 由调用方从网格条目现成拼（dir/name/ext/type/size/sig/files） */
 export async function addToPlaylist(id: string, card: CardSnapshot): Promise<void> {
     await addPlaylistItemsRequest(id, [card]);
-    await refreshIndex();
+    await refreshIndex(true);
 }
 
 /** 从清单移除。key = 条目当前形态的 `dir/真名`（即网格 keyOf 的值） */
 export async function removeFromPlaylist(id: string, key: string): Promise<void> {
     await removePlaylistItemRequest(id, key);
-    await refreshIndex();
+    await refreshIndex(true);
 }
 
 /** 详情屏取数。盘在不在由服务端逐条判（在线给实时路径、离线给锚点）—— 零读盘 */

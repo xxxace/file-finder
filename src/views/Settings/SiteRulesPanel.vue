@@ -234,7 +234,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue';
 import { NButton, NCheckbox, NIcon, NInput, NSelect, NSwitch } from 'naive-ui';
 import {
     ColorWandOutline, LinkOutline, OpenOutline, PlayOutline,
@@ -288,7 +288,27 @@ const queryInputRef = ref<{ focus: () => void } | null>(null);
 let pickAbort: AbortController | null = null;
 let recAbort: AbortController | null = null;
 let takeAbort: AbortController | null = null;
+let testAbort: AbortController | null = null;
 const takingOver = ref(false);
+
+/** 长请求代次：切规则 / 离开面板即作废并中断在飞的点选、录制、接管、试跑 */
+let runToken = 0;
+function abortLongRuns() {
+    runToken += 1;
+    pickAbort?.abort();
+    recAbort?.abort();
+    takeAbort?.abort();
+    testAbort?.abort();
+    pickAbort = null;
+    recAbort = null;
+    takeAbort = null;
+    testAbort = null;
+    picking.value = '';
+    recording.value = false;
+    takingOver.value = false;
+    running.value = false;
+    challenging.value = false;
+}
 
 const VAR_OPTIONS = [
     { label: '{q} 番号原样', value: '{q}' },
@@ -333,6 +353,7 @@ async function loadRules() {
 }
 
 function editRule(r: SiteRuleDraft) {
+    abortLongRuns();
     draft.value = cloneRule(r);
     savedSnap.value = JSON.stringify(toPayload(draft.value));
     isNew.value = false;
@@ -342,6 +363,7 @@ function editRule(r: SiteRuleDraft) {
 }
 
 function newRule() {
+    abortLongRuns();
     draft.value = blankRule();
     savedSnap.value = JSON.stringify(toPayload(draft.value));
     isNew.value = true;
@@ -418,18 +440,22 @@ function fail(message: string) {
 
 async function openTarget() {
     if (!ensureQueryIfNeeded()) return;
+    const my = runToken;
     try {
         const res = await openAssistantPage({
             rule: toPayload(draft.value),
             query: testQuery.value,
         });
+        if (my !== runToken) return;
         pageId.value = String(res.id || '');
     } catch (e) {
+        if (my !== runToken) return;
         notify('error', '站点规则', e instanceof Error ? e.message : String(e));
     }
 }
 
 async function useAsTemplate() {
+    const my = runToken;
     let res;
     try {
         res = await readAssistantWindowUrl({
@@ -437,10 +463,12 @@ async function useAsTemplate() {
             query: testQuery.value,
         });
     } catch (e) {
+        if (my !== runToken) return;
         notify('error', '站点规则', e instanceof Error ? e.message : String(e));
         pageId.value = '';
         return;
     }
+    if (my !== runToken) return;
     if (!res.ok) {
         notify('warning', '站点规则', '当前页地址里没包含测试番号 —— 若是搜索站请改用第 2 步「录一遍操作」');
         return;
@@ -457,6 +485,7 @@ function insertVar(v: string) {
 
 async function pickField(field: FieldKey) {
     if (!ensureQueryIfNeeded()) return;
+    const my = runToken;
     const ac = new AbortController();
     pickAbort = ac;
     picking.value = field;
@@ -469,6 +498,7 @@ async function pickField(field: FieldKey) {
             query: testQuery.value,
             kind,
         }, { signal: ac.signal });
+        if (my !== runToken) return;
         if (res.cancelled) { notify('warning', '站点规则', '已取消点选'); return; }
         if (!res.ok || (!res.selector && !res.xpath)) {
             notify('warning', '站点规则', '没点到元素 —— 在窗口里点击目标位置即可');
@@ -489,12 +519,15 @@ async function pickField(field: FieldKey) {
         }
         notify('success', '站点规则', '已将点选结果加入第 1 条候选');
     } catch (e) {
+        if (my !== runToken) return;
         // abort 会让 fetch 抛 AbortError —— 这不是失败，是本该有的"取消"
         if (ac.signal.aborted) notify('info', '站点规则', '已取消点选');
         else notify('error', '站点规则', String(e));
     } finally {
-        if (pickAbort === ac) pickAbort = null;
-        picking.value = '';
+        if (my === runToken) {
+            if (pickAbort === ac) pickAbort = null;
+            picking.value = '';
+        }
     }
 }
 
@@ -503,6 +536,7 @@ async function recordSteps() {
     if (!testQuery.value.trim()) {
         notify('info', '站点规则', '提示：未填调试番号时，输入的搜索词不会自动替换为 {q}');
     }
+    const my = runToken;
     const ac = new AbortController();
     recAbort = ac;
     recording.value = true;
@@ -511,6 +545,7 @@ async function recordSteps() {
             rule: toPayload(draft.value),
             query: testQuery.value,
         }, { signal: ac.signal });
+        if (my !== runToken) return;
         if (res.cancelled) { notify('info', '站点规则', '已取消录制'); return; }
         if (!res.ok) {
             notify('warning', '站点规则', '没录到动作 —— 操作完后记得点击底部红色的「结束录制」按钮');
@@ -521,19 +556,21 @@ async function recordSteps() {
         draft.value.steps = draft.value.steps.length ? [...draft.value.steps, ...mapped] : mapped;
         notify('success', '站点规则', `已录到 ${list.length} 步操作`);
     } catch (e) {
+        if (my !== runToken) return;
         if (ac.signal.aborted) notify('info', '站点规则', '已取消录制');
         else notify('error', '站点规则', String(e));
     } finally {
-        if (recAbort === ac) recAbort = null;
-        recording.value = false;
+        if (my === runToken) {
+            if (recAbort === ac) recAbort = null;
+            recording.value = false;
+        }
     }
 }
-
-let testAbort: AbortController | null = null;
 
 async function runTest() {
     const p = toPayload(draft.value);
     if (!p.detailUrl) { notify('warning', '站点规则', '请先填写入口地址'); return; }
+    const my = runToken;
     const ac = new AbortController();
     testAbort = ac;
     running.value = true;
@@ -544,6 +581,7 @@ async function runTest() {
             query: testQuery.value,
             show: showWindow.value,
         }, { signal: ac.signal });
+        if (my !== runToken) return;
         const f = (res?.fields ?? {}) as {
             cover?: string; title?: string;
             actors?: Array<{ name: string; link?: string }>;
@@ -587,21 +625,26 @@ async function runTest() {
             gateLog: (res?.gateLog ?? []) as string[],
         };
     } catch (e) {
+        if (my !== runToken) return;
         if (ac.signal.aborted) notify('info', '站点规则', '已取消试跑');
         else fail(String(e));
     } finally {
-        running.value = false;
-        if (testAbort === ac) testAbort = null;
+        if (my === runToken) {
+            running.value = false;
+            if (testAbort === ac) testAbort = null;
+        }
     }
 }
 
 async function challengeAndRetry() {
+    const my = runToken;
     challenging.value = true;
     try {
         const res = await challengeAssistantRule({
             rule: toPayload(draft.value),
             query: testQuery.value,
         });
+        if (my !== runToken) return;
         if (res?.ok) {
             notify('success', '站点规则', '验证已通过，正在重新试跑');
             await runTest();
@@ -609,7 +652,7 @@ async function challengeAndRetry() {
             notify('warning', '站点规则', '验证超时或未完成');
         }
     } finally {
-        challenging.value = false;
+        if (my === runToken) challenging.value = false;
     }
 }
 
@@ -635,6 +678,7 @@ const cancelRecord = () => {
 /** 接管：撞上过不去的墙时，让人在真页面上点一下 —— 这一次就变成一条卡口 */
 async function takeoverNow() {
     if (!ensureQueryIfNeeded()) return;
+    const my = runToken;
     const ac = new AbortController();
     takeAbort = ac;
     takingOver.value = true;
@@ -643,6 +687,7 @@ async function takeoverNow() {
             rule: toPayload(draft.value),
             query: testQuery.value,
         }, { signal: ac.signal });
+        if (my !== runToken) return;
         if (res.cancelled) { notify('info', '站点规则', '已取消接管'); return; }
         if (!res.ok || !res.gate) {
             notify('warning', '站点规则', '没点到按钮 —— 在窗口里点「点这个」，再点要按的那个按钮');
@@ -652,11 +697,14 @@ async function takeoverNow() {
         draft.value.gates.push({ ...g, id: `g${Date.now().toString(36)}` });
         notify('success', '站点规则', `记住了门槛「${g.name}」，记得保存`);
     } catch (e) {
+        if (my !== runToken) return;
         if (ac.signal.aborted) notify('info', '站点规则', '已取消接管');
         else notify('error', '站点规则', String(e));
     } finally {
-        if (takeAbort === ac) takeAbort = null;
-        takingOver.value = false;
+        if (my === runToken) {
+            if (takeAbort === ac) takeAbort = null;
+            takingOver.value = false;
+        }
     }
 }
 const cancelTakeover = () => {
@@ -705,16 +753,12 @@ async function init() {
 onMounted(init);
 
 /**
- * 组件卸载（关掉设置面板 / 切走页面）时把在飞的请求掐掉。
+ * 离开面板（KeepAlive 下切走只是 deactivated，不卸载）或卸载时把在飞的请求掐掉。
  * 不掐 ⇒ 连接不断 ⇒ 服务端 `abortOnClose` 收不到信号 ⇒ 那个可见窗继续活到 10 分钟上限。
  * 「关掉弹窗还一直转圈」的根因就在这里：只有按钮上的取消，没有"关窗即取消"。
  */
-onBeforeUnmount(() => {
-    testAbort?.abort();
-    pickAbort?.abort();
-    recAbort?.abort();
-    takeAbort?.abort();
-});
+onDeactivated(abortLongRuns);
+onBeforeUnmount(abortLongRuns);
 </script>
 
 <style lang="less" scoped>

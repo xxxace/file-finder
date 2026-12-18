@@ -974,9 +974,12 @@ async function confirmDelete() {
     }
 }
 
+let reloadSeq = 0;
+
 async function reload() {
     const id = props.actorId;
     if (!id) return;
+    const my = ++reloadSeq;
     if (actor.value?.actorId !== id) {
         actor.value = null;
         // 换人必须退出编辑模式并清空搜索/预览：上一位的状态不该继承过来
@@ -992,11 +995,11 @@ async function reload() {
     loading.value = true;
     try {
         const res = await fetchActor(id);
-        if (props.actorId === id) actor.value = res;
+        if (my === reloadSeq && props.actorId === id) actor.value = res;
     } catch (e) {
-        if (props.actorId === id) notify('error', '演员', String(e));
+        if (my === reloadSeq && props.actorId === id) notify('error', '演员', String(e));
     } finally {
-        if (props.actorId === id) loading.value = false;
+        if (my === reloadSeq && props.actorId === id) loading.value = false;
     }
 }
 

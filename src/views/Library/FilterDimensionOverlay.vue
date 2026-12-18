@@ -231,10 +231,12 @@ function syncDraft() {
 
 watch(
     () => [props.open, props.dimensionKey] as const,
-    async ([isOpen]) => {
+    async ([isOpen, key]) => {
         if (!isOpen) return;
         syncDraft();
         await nextTick();
+        // await 期间可能已关闭或换了维度：焦点/滚动不再写
+        if (!props.open || props.dimensionKey !== key) return;
         if (listRef.value) listRef.value.scrollTop = 0;
         if (props.searchable) searchInputRef.value?.focus();
         else panelRef.value?.focus({ preventScroll: true });

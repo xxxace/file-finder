@@ -82,6 +82,8 @@ export function useScrapeWorkbench(options: {
 
     let pollTimer: number | undefined;
     let clockTimer: number | undefined;
+    /** 轮询代次：stopPoll 自增，在飞响应回来发现不是本代就丢弃（不再排下一拍） */
+    let pollRun = 0;
     let lastObservedHits = 0;
     let pollFails = 0;
     let lastEventId = 0;
@@ -305,6 +307,7 @@ export function useScrapeWorkbench(options: {
     }
 
     function stopPoll() {
+        pollRun += 1;
         if (pollTimer !== undefined) {
             window.clearTimeout(pollTimer);
             pollTimer = undefined;
@@ -313,8 +316,10 @@ export function useScrapeWorkbench(options: {
 
     async function pollLiveJob(jobId: string) {
         stopPoll();
+        const run = pollRun;
         try {
             const res = await fetchAssistantJob<MetadataHttpJobSnapshot>(jobId);
+            if (run !== pollRun) return;
             pollFails = 0;
             const snap = res?.job ?? null;
             if (!snap) return;
@@ -345,11 +350,14 @@ export function useScrapeWorkbench(options: {
                 unseenJob.value = snap;
             }
             await loadHistory();
+            if (run !== pollRun) return;
             if (activeJobId.value === jobId) {
                 await Promise.all([loadJobItems(jobId), fetchIncrementalEvents(jobId)]);
             }
+            if (run !== pollRun) return;
             options.onLibraryMutated();
         } catch {
+            if (run !== pollRun) return;
             if (pollFails >= 5) {
                 stopClock();
                 return;
@@ -422,7 +430,8 @@ export function useScrapeWorkbench(options: {
                 limit: 300,
             });
             if (activeJobId.value !== jobId) return;
-            const list = res?.events ?? [];
+            const seen = new Set(events.value.map((ev) => ev.eventId));
+            const list = (res?.events ?? []).filter((ev) => ev.eventId > lastEventId && !seen.has(ev.eventId));
             if (list.length) {
                 events.value = [...events.value, ...list];
                 lastEventId = list[list.length - 1]!.eventId;

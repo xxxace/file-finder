@@ -243,6 +243,8 @@ watch(() => props.show, async (v) => {
     selIndex.value = -1;
     void loadAll();
     await nextTick();
+    // await 期间已关闭则不再抢焦点
+    if (!props.show) return;
     inputRef.value?.focus();
 });
 

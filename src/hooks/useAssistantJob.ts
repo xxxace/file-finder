@@ -20,6 +20,8 @@ export function useAssistantJob<Row = unknown>(
     let pollErrors = 0;
 
     const stopPoll = () => {
+        // 作废在飞响应：停止后它们不得再写 job / 触发结算回调
+        fetchSeq += 1;
         if (timer) {
             clearInterval(timer);
             timer = null;
