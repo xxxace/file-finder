@@ -12,7 +12,10 @@ import {
 } from '../services/proxyConfig';
 import type { ReqLike, RouteEntry, SendJson } from './types';
 
-const SERVER_PORT_FILE = path.join(config.userBasePath, 'server-port.json');
+/** 数据目录迁移会就地更新 config.userBasePath，路径必须在每次读写时现算，不能模块加载时定格。 */
+function serverPortFile(): string {
+    return path.join(config.userBasePath, 'server-port.json');
+}
 
 export function normalizePort(raw: unknown): number | null {
     if (raw === null || raw === undefined || raw === '' || raw === 0) return null;
@@ -23,7 +26,7 @@ export function normalizePort(raw: unknown): number | null {
 
 export async function readConfiguredPort(): Promise<number | null> {
     try {
-        const text = await fsasync.readFile(SERVER_PORT_FILE, 'utf8');
+        const text = await fsasync.readFile(serverPortFile(), 'utf8');
         const parsed = JSON.parse(text) as { port?: unknown };
         return normalizePort(parsed?.port);
     } catch {
@@ -32,7 +35,7 @@ export async function readConfiguredPort(): Promise<number | null> {
 }
 
 async function writeConfiguredPort(port: number | null): Promise<void> {
-    await atomicWrite(SERVER_PORT_FILE, JSON.stringify({ port }, null, 2));
+    await atomicWrite(serverPortFile(), JSON.stringify({ port }, null, 2));
 }
 
 export interface SettingsRouteDeps {

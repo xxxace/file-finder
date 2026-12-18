@@ -117,6 +117,56 @@ const MAX_KEPT = 20;
 
 const JOBS = new Map<string, Job>();
 
+/** 运行中或暂停中的任务都算「活着」：暂停的任务下一秒可以被 resume 写库/写盘。 */
+export function listActiveJobs(): Job[] {
+    return listJobs().filter(j => j.status === 'running' || j.status === 'paused');
+}
+
+export type DataExclusiveOp = 'restore' | 'merge' | 'migrate';
+
+const DATA_EXCLUSIVE_LABELS: Record<DataExclusiveOp, string> = {
+    restore: '还原备份',
+    merge: '合并备份',
+    migrate: '迁移数据目录',
+};
+
+/**
+ * 数据目录级独占操作（还原/合并备份、迁移数据目录）。
+ * 与后台任务互斥：独占期间不能创建/恢复后台任务；独占开始前也拒绝存在活任务。
+ * 状态只有这一份，两个方向都以它为准，避免只在单侧入口加判断留下反向竞态。
+ */
+let dataExclusiveOp: DataExclusiveOp | null = null;
+
+export function currentDataExclusiveOp(): DataExclusiveOp | null {
+    return dataExclusiveOp;
+}
+
+export function dataExclusiveLabel(op: DataExclusiveOp): string {
+    return DATA_EXCLUSIVE_LABELS[op];
+}
+
+export function tryBeginDataExclusive(op: DataExclusiveOp): boolean {
+    if (dataExclusiveOp) return false;
+    dataExclusiveOp = op;
+    return true;
+}
+
+export function endDataExclusive(op: DataExclusiveOp): void {
+    if (dataExclusiveOp === op) dataExclusiveOp = null;
+}
+
+export function jobConflictError(message: string): Error & { status: number; kind: string } {
+    const err = new Error(message) as Error & { status: number; kind: string };
+    err.status = 409;
+    err.kind = 'job-conflict';
+    return err;
+}
+
+function assertNoDataExclusiveForJobStart(): void {
+    if (!dataExclusiveOp) return;
+    throw jobConflictError(`正在${DATA_EXCLUSIVE_LABELS[dataExclusiveOp]}，请等它结束再启动后台任务`);
+}
+
 function sweep(): void {
     if (JOBS.size < MAX_KEPT) return;
     // 只淘汰**已结束**的，按开始时间从老到新。还在跑或暂停中的一条都不能动
@@ -138,6 +188,7 @@ export interface CreateJobOptions<Row = unknown> {
 }
 
 export function createJob<Row = unknown>(kind: JobKind, total = 0, opts?: CreateJobOptions<Row>): Job<Row> {
+    assertNoDataExclusiveForJobStart();
     sweep();
     const job: Job<Row> = {
         id: opts?.id || randomUUID(),
@@ -213,6 +264,7 @@ export function pauseJob(id: string): boolean {
 export function resumeJob(id: string): boolean {
     const job = JOBS.get(id);
     if (!job || job.status !== 'paused') return false;
+    assertNoDataExclusiveForJobStart();
     job.status = 'running';
     job.message = '';
     if (job.pausedAt !== undefined) {
@@ -249,6 +301,7 @@ export function cancelJob(id: string): boolean {
  * 一发起就判成取消。
  */
 export function reopenJob<Row>(job: Job<Row>): void {
+    assertNoDataExclusiveForJobStart();
     job.status = 'running';
     job.cancelled = false;
     job.endedAt = null;

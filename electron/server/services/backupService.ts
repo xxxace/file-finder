@@ -30,6 +30,14 @@ import { loadRules, mergeRules } from '../assistant/stores/rules';
 import type { SiteRule } from '../assistant/stores/rules';
 import { queueCacheWrite } from './folderCache';
 import type { SearchCache } from '../../../shared/contracts';
+import {
+    currentDataExclusiveOp,
+    dataExclusiveLabel,
+    endDataExclusive,
+    jobConflictError,
+    listActiveJobs,
+    tryBeginDataExclusive,
+} from '../assistant/stores/jobs';
 
 const BIN_IMPORT_BATCH_SIZE = 80;
 
@@ -54,14 +62,34 @@ function setImportProgress(patch: Partial<ImportProgress>): void {
     importProgress = { ...importProgress, ...patch };
 }
 
-function assertNoImportInFlight(): void {
+function assertCanStartImport(op: 'restore' | 'merge'): void {
     if (importProgress.active) {
-        throw new Error('已经有一份备份正在导入，等它结束再试（进度见备份面板）');
+        throw jobConflictError('已经有一份备份正在导入，等它结束再试（进度见备份面板）');
+    }
+    const exclusive = currentDataExclusiveOp();
+    if (exclusive) {
+        if (exclusive === 'restore' || exclusive === 'merge') {
+            throw jobConflictError('已经有一份备份正在导入，等它结束再试（进度见备份面板）');
+        }
+        throw jobConflictError(`正在${dataExclusiveLabel(exclusive)}，请等它结束再试`);
+    }
+    const activeJob = listActiveJobs()[0];
+    if (activeJob) {
+        const action = op === 'restore' ? '还原' : '合并';
+        throw jobConflictError(
+            `还有后台任务（${activeJob.kind}）正在运行或暂停中，请先等它结束或终止后再${action}备份`,
+        );
     }
 }
 
-async function withImportProgress<T>(fn: () => Promise<T>): Promise<T> {
-    assertNoImportInFlight();
+async function withImportProgress<T>(
+    op: 'restore' | 'merge',
+    fn: () => Promise<T>,
+): Promise<T> {
+    assertCanStartImport(op);
+    if (!tryBeginDataExclusive(op)) {
+        throw jobConflictError('已经有其他数据操作正在进行，请稍后再试');
+    }
     setImportProgress({ active: true, phase: 'reading', done: 0, total: 0, message: undefined });
     try {
         const result = await fn();
@@ -70,6 +98,8 @@ async function withImportProgress<T>(fn: () => Promise<T>): Promise<T> {
     } catch (e) {
         setImportProgress({ active: false, phase: 'error', message: e instanceof Error ? e.message : String(e) });
         throw e;
+    } finally {
+        endDataExclusive(op);
     }
 }
 
@@ -425,7 +455,7 @@ async function mergeCacheDocList(incoming: SearchCache[]): Promise<{ added: numb
 
 /** 「从文件还原…」核心逻辑（仅支持 `.ffbak`）。 */
 export async function runRestoreFromFile(dataDir: string, source: string) {
-    return withImportProgress(() => runRestoreFromFileInner(dataDir, source));
+    return withImportProgress('restore', () => runRestoreFromFileInner(dataDir, source));
 }
 
 async function runRestoreFromFileInner(dataDir: string, source: string) {
@@ -504,7 +534,7 @@ async function runRestoreFromFileInner(dataDir: string, source: string) {
 
 /** 「合并缓存…」核心逻辑（仅支持 `.ffbak`）。 */
 export async function runMergeCache(dataDir: string, source: string) {
-    return withImportProgress(() => runMergeCacheInner(dataDir, source));
+    return withImportProgress('merge', () => runMergeCacheInner(dataDir, source));
 }
 
 async function runMergeCacheInner(dataDir: string, source: string) {

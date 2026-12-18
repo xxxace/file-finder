@@ -686,8 +686,13 @@ export function waitForLegacyMigration(): Promise<void> {
     return migrationPromise;
 }
 
-/** 迁移/退出前安全冲刷队列、落盘并关闭 bin.sqlite 句柄 */
+/**
+ * 迁移/退出前安全冲刷队列、落盘并关闭 bin.sqlite 句柄。
+ * 必须同时清掉 readyPromise / activeDataDir：否则随后 initBinStore(同一目录) 会命中早返回，
+ * 拿到一个已 resolve 的旧 Promise 却没有打开的 db（句柄保持 null，读写静默失效）。
+ */
 export async function closeBinStore(): Promise<void> {
+    generation++;
     if (readyPromise) {
         await readyPromise.catch(() => {});
     }
@@ -706,6 +711,10 @@ export async function closeBinStore(): Promise<void> {
     dbNames.clear();
     legacyPending.clear();
     legacyBytesCache = null;
+    readyPromise = null;
+    activeDataDir = null;
+    loadError = null;
+    flushScheduled = false;
 }
 
 export async function closeBinStoreForTest(): Promise<void> {
@@ -726,7 +735,9 @@ export async function closeBinStoreForTest(): Promise<void> {
     stmtStats = null;
     readyPromise = null;
     activeDataDir = null;
+    loadError = null;
     dbNames.clear();
     legacyPending.clear();
     legacyBytesCache = null;
+    flushScheduled = false;
 }
