@@ -67,7 +67,8 @@ function scheduleDirty(target: ActiveWatchTarget): void {
     }, DEBOUNCE_MS);
 }
 
-export function stopActiveFolderWatch(): void {
+/** 释放监听句柄与待发定时器，但保留 `currentTarget`（SSE 重连/重新订阅时据此恢复监听） */
+function suspendActiveFolderWatch(): void {
     if (debounceTimer) {
         clearTimeout(debounceTimer);
         debounceTimer = null;
@@ -80,7 +81,43 @@ export function stopActiveFolderWatch(): void {
         }
         watcher = null;
     }
+}
+
+export function stopActiveFolderWatch(): void {
+    suspendActiveFolderWatch();
     currentTarget = null;
+}
+
+function attachWatcher(target: ActiveWatchTarget): fs.FSWatcher | null {
+    const useRecursive = target.relPath !== '' && (process.platform === 'win32' || process.platform === 'darwin');
+
+    const attach = (recursive: boolean): fs.FSWatcher => {
+        return fs.watch(target.fullPath, { persistent: false, recursive }, (_event, filename) => {
+            if (!isRelevantChange(filename, recursive)) return;
+            scheduleDirty(target);
+        });
+    };
+
+    let next: fs.FSWatcher;
+    try {
+        next = attach(useRecursive);
+    } catch {
+        if (!useRecursive) return null;
+        try {
+            next = attach(false);
+        } catch {
+            return null;
+        }
+    }
+    next.on('error', () => {
+        const snapshot = currentTarget;
+        stopActiveFolderWatch();
+        if (snapshot) {
+            markEphemeralNeedsRevalidate(snapshot.serial, snapshot.relPath, snapshot.mode, true);
+            emitDirty(snapshot);
+        }
+    });
+    return next;
 }
 
 export function setActiveFolderWatch(target: ActiveWatchTarget | null): boolean {
@@ -93,46 +130,27 @@ export function setActiveFolderWatch(target: ActiveWatchTarget | null): boolean 
     }
 
     stopActiveFolderWatch();
-    const useRecursive = target.relPath !== '' && (process.platform === 'win32' || process.platform === 'darwin');
-
-    const attach = (recursive: boolean): fs.FSWatcher => {
-        return fs.watch(target.fullPath, { persistent: false, recursive }, (_event, filename) => {
-            if (!isRelevantChange(filename, recursive)) return;
-            scheduleDirty(target);
-        });
-    };
-
-    try {
-        watcher = attach(useRecursive);
-    } catch {
-        if (!useRecursive) {
-            return false;
-        }
-        try {
-            watcher = attach(false);
-        } catch {
-            return false;
-        }
+    const next: ActiveWatchTarget = { ...target };
+    currentTarget = next;
+    watcher = attachWatcher(next);
+    if (!watcher) {
+        currentTarget = null;
+        return false;
     }
-
-    currentTarget = { ...target };
-    watcher.on('error', () => {
-        const snapshot = currentTarget;
-        stopActiveFolderWatch();
-        if (snapshot) {
-            markEphemeralNeedsRevalidate(snapshot.serial, snapshot.relPath, snapshot.mode, true);
-            emitDirty(snapshot);
-        }
-    });
     return true;
 }
 
 export function subscribeActiveFolderWatch(fn: (ev: FolderWatchDirtyEvent) => void): () => void {
     listeners.add(fn);
+    // SSE 断线重连 / 新订阅接入：期望目标仍在但句柄曾被 suspend ⇒ 恢复监听
+    if (currentTarget && !watcher) {
+        watcher = attachWatcher(currentTarget);
+    }
     return () => {
         listeners.delete(fn);
+        // 没有订阅者时先收句柄（避免占外接盘），但保留目标供重连恢复；离开由 /watchFolder(null) 或关窗清空
         if (listeners.size === 0) {
-            stopActiveFolderWatch();
+            suspendActiveFolderWatch();
         }
     };
 }

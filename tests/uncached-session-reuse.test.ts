@@ -25,7 +25,12 @@ import {
     loadEphemeralEntry,
     putEphemeralFolder,
 } from '../electron/server/services/ephemeralFolder';
-import { closeUncachedRepo, initUncachedRepo } from '../electron/server/repos/uncachedFolderRepo';
+import {
+    closeUncachedRepo,
+    initUncachedRepo,
+    loadUncachedSnapshot,
+    touchUncachedSnapshot,
+} from '../electron/server/repos/uncachedFolderRepo';
 import { haveFileItemsChanged, readFolder } from '../electron/server/services/folderCache';
 import {
     __setRenditionQueueForTest,
@@ -345,11 +350,22 @@ test('4. activeFolderWatch 监听文件改动并能即时释放目录句柄', as
         await new Promise((r) => setTimeout(r, 600));
         assert.ok(events.length >= 1);
 
+        // SSE 断线：最后订阅者退出只收句柄，监听目标保留；重新订阅（EventSource 重连）自动恢复监听
+        unsub();
+        assert.equal(getActiveWatchTargetForTest()?.relPath, 'watched');
+        const eventsAfterReconnect: string[] = [];
+        const unsub2 = subscribeActiveFolderWatch((ev) => {
+            eventsAfterReconnect.push(ev.path);
+        });
+        await fs.writeFile(path.join(watched, 'new-file-2.txt'), 'hello');
+        await new Promise((r) => setTimeout(r, 600));
+        assert.ok(eventsAfterReconnect.length >= 1);
+
         // 离开时清空监听：必须立刻释放句柄，Windows 下可无阻塞删除该目录
+        unsub2();
         setActiveFolderWatch(null);
         assert.equal(getActiveWatchTargetForTest(), null);
         await fs.rm(watched, { recursive: true, force: true });
-        unsub();
     } finally {
         await cleanupEnv(dir);
     }
@@ -417,4 +433,73 @@ test('5. 渲染层会话路径键归一化与可缓存盘符判据', () => {
     assert.equal(isCacheableDrivePath('@pl:123'), false);
     assert.equal(isCacheableDrivePath('#ABC/Movies'), false);
     assert.equal(isCacheableDrivePath('\\\\nas\\share'), false);
+});
+
+test('7. F5（noCache）与 deep 核对不按子目录 mtime 跳过 work 子目录（发现原地覆盖）', async () => {
+    const dir = await setupEnv();
+    __setRenditionQueueForTest({ driveCheck: async () => true });
+    const { call } = createJsonRouter();
+    try {
+        const folder = path.join(dir, 'f5-work');
+        const work = path.join(folder, 'workA');
+        await fs.mkdir(work, { recursive: true });
+        await fs.writeFile(path.join(work, 'cover.png'), PNG_1X1);
+        const clip = path.join(work, 'clip.mp4');
+        await fs.writeFile(clip, 'clip-v1');
+
+        const openNoSave = await call('GET', `/openFolder?path=${encodeURIComponent(folder)}&mode=cover&noSave=true`);
+        assert.equal(openNoSave.status, 200);
+        assert.equal(openNoSave.json.data.some((it: any) => it.type === 'work'), true);
+        await whenRenditionQueueIdle(15000);
+
+        const clipV2 = 'clip-v2-longer-content';
+        await fs.writeFile(clip, clipV2);
+
+        // 浅增量（未传 deep）：子目录 mtime 未变 ⇒ 允许跳过（增量核对的既定取舍）
+        const shallow = await call('POST', '/revalidateFolder', { path: folder, mode: 'cover', force: true });
+        assert.equal(shallow.json.data.changed, false);
+
+        // deep：真实重扫子目录，发现非封面文件原地覆盖
+        const deep = await call('POST', '/revalidateFolder', { path: folder, mode: 'cover', force: true, deep: true });
+        assert.equal(deep.json.data.changed, true);
+        assert.equal(deep.json.data.items.some((it: any) =>
+            it.type === 'work' && it.files?.some((f: any) => f.name === 'clip.mp4' && f.size === Buffer.byteLength(clipV2)),
+        ), true);
+
+        // 显式 F5（noCache）同样全量重扫子目录
+        const clipV3 = 'clip-v3-even-longer-content';
+        await fs.writeFile(clip, clipV3);
+        const f5 = await call('GET', `/openFolder?path=${encodeURIComponent(folder)}&mode=cover&noSave=true&noCache=true`);
+        assert.equal(f5.status, 200);
+        assert.equal(f5.json.data.some((it: any) =>
+            it.type === 'work' && it.files?.some((f: any) => f.name === 'clip.mp4' && f.size === Buffer.byteLength(clipV3)),
+        ), true);
+    } finally {
+        await cleanupEnv(dir);
+    }
+});
+
+test('8. touch=false 的持久层载入不续期，仅 touch=true 才低频续期', async () => {
+    const dir = await setupEnv();
+    try {
+        putEphemeralFolder({
+            serial: 'S1',
+            relPath: 'touch-case',
+            mode: 'cover',
+            data: [{ dir: 'touch-case', name: 'a', isDirectory: false, ext: 'png', type: 'image', size: 1, sig: 'c'.repeat(40) }],
+        });
+        const old = Date.now() - 25 * 60 * 60 * 1000;
+        touchUncachedSnapshot('S1', 'touch-case', 'cover', old);
+        clearEphemeralFoldersForTest();
+        assert.equal(loadUncachedSnapshot('S1', 'touch-case', 'cover')?.touchedAt, old);
+
+        assert.ok(loadEphemeralEntry('S1', 'touch-case', 'cover', false));
+        assert.equal(loadUncachedSnapshot('S1', 'touch-case', 'cover')?.touchedAt, old);
+
+        clearEphemeralFoldersForTest();
+        assert.ok(loadEphemeralEntry('S1', 'touch-case', 'cover', true));
+        assert.ok((loadUncachedSnapshot('S1', 'touch-case', 'cover')?.touchedAt ?? 0) > old);
+    } finally {
+        await cleanupEnv(dir);
+    }
 });

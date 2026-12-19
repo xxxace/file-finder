@@ -69,6 +69,7 @@ export async function revalidateFolder(params: {
     path: string;
     mode: OpenMode;
     force?: boolean;
+    deep?: boolean;
 }): Promise<FolderRevalidateResult> {
     return apiPost<FolderRevalidateResult>('/revalidateFolder', params);
 }

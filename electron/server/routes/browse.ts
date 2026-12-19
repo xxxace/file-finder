@@ -243,7 +243,7 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
         } else {
             // 不落盘视图（仅打开不缓存 / F5 刷新未缓存目录）：
             // 非显式刷新且命中会话临时仓时直接秒开返回，再由前端后台增量核对；
-            // 显式 F5（noCache）或首次打开则增量扫盘（仍复用未变动视频/图片指纹，不重抽）。
+            // 显式 F5（noCache）或首次打开则全量重扫子目录（仍复用未变动视频/图片指纹，不重抽）。
             const prevEntry = loadEphemeralEntry(serial, relPath, mode, !noCache);
             if (!noCache && prevEntry) {
                 markEphemeralNeedsRevalidate(serial, relPath, mode, true);
@@ -258,8 +258,8 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
                     drive, serial, relPath, mode, prevData,
                     {
                         lazyRenditions: true,
-                        prevSubDirMtimes: existing ? undefined : prevEntry?.subDirMtimes,
-                        prevDirCoverNames: existing ? undefined : prevEntry?.dirCoverNames,
+                        prevSubDirMtimes: existing || noCache ? undefined : prevEntry?.subDirMtimes,
+                        prevDirCoverNames: existing || noCache ? undefined : prevEntry?.dirCoverNames,
                         outSubDirMtimes,
                         outDirCoverNames,
                         retryFailed: noCache,
@@ -364,12 +364,13 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
         });
     }
 
-    /** 切回或监听到变更时对会话临时目录做轻量增量核对，只重扫变动的子目录与新文件 */
+    /** 切回或监听到变更时对会话临时目录做轻量增量核对；`deep` 时不按子目录 mtime 跳过 */
     async function revalidateFolderController(req: ReqLike, res: http.ServerResponse) {
-        const body = (req.body || {}) as { path?: string; mode?: OpenMode; force?: boolean };
+        const body = (req.body || {}) as { path?: string; mode?: OpenMode; force?: boolean; deep?: boolean };
         const raw = body.path || '';
         const mode = (body.mode || 'cover') as OpenMode;
         const force = Boolean(body.force);
+        const deep = Boolean(body.deep);
         const noop: FolderRevalidateResult = { changed: false };
         if (!raw || parseAnchor(raw)) return sendJson(res, { code: 200, data: noop });
 
@@ -402,8 +403,8 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
                 drive, serial, relPath, mode, prevEntry.doc.data,
                 {
                     lazyRenditions: true,
-                    prevSubDirMtimes: prevEntry.subDirMtimes,
-                    prevDirCoverNames: prevEntry.dirCoverNames,
+                    prevSubDirMtimes: deep ? undefined : prevEntry.subDirMtimes,
+                    prevDirCoverNames: deep ? undefined : prevEntry.dirCoverNames,
                     outSubDirMtimes,
                     outDirCoverNames,
                     retryFailed: false,

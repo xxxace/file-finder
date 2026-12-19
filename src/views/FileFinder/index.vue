@@ -1237,7 +1237,8 @@ const {
     notify,
     onDirty: (path, mode) => {
         if (!scanning.value && !loading.value) {
-            void revalidateFolderView(path, mode, { force: true });
+            // 监听事件可能来自 work 子目录内文件的原地覆盖（目录 mtime 不变）⇒ 深核对不跳过子目录
+            void revalidateFolderView(path, mode, { force: true, deep: true });
         }
     },
     onCacheChanged: (path, mode, cached) => {

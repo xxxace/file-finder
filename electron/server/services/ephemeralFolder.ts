@@ -128,7 +128,9 @@ export function getEphemeralEntry(
  * 取快照：内存热层优先；miss 时从持久层载入（应用重启后的首次打开）。
  *
  * ⚠️ 从持久层载入的条目一律 `needsRevalidate=true`：关闭期间磁盘可能已变化，
- *    必须由随后的 `/revalidateFolder` 做一次轻量增量核对；纯读取不写库（避免打开即写盘）。
+ *    必须由随后的 `/revalidateFolder` 做一次轻量增量核对。
+ * 从持久层读快照本身不写库；仅 `touch=true` 且 `touched_at` 超过 `TOUCH_REFRESH_MS` 时低频续期一次
+ *（`touch=false` 的 F5 / 后台取数路径不续期，避免把读取变成写盘）。
  */
 export function loadEphemeralEntry(
     serial: string,
@@ -142,7 +144,7 @@ export function loadEphemeralEntry(
     if (!rec) return null;
     const now = Date.now();
     let dbTouchedAt = rec.touchedAt;
-    if (now - dbTouchedAt >= TOUCH_REFRESH_MS) {
+    if (touch && now - dbTouchedAt >= TOUCH_REFRESH_MS) {
         touchUncachedSnapshot(serial, relPath, mode, now);
         dbTouchedAt = now;
     }

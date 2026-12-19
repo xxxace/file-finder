@@ -42,7 +42,10 @@ export interface ReadFolderOptions {
      *    判"有没有脸"，那些必须照旧同步生成，否则会被误报成缺封面。
      */
     lazyRenditions?: boolean;
-    /** 增量复核：上一轮会话记录的第一层子目录 mtimeMs（键为小写子目录名） */
+    /**
+     * 增量复核：上一轮会话记录的第一层子目录 mtimeMs（键为小写子目录名）。
+     * 跳过以目录 mtime 未变为前提 ⇒ 只识别增删改名，不识别已有文件原地覆盖；显式 F5 / `deep` 不传。
+     */
     prevSubDirMtimes?: Map<string, number>;
     /** 增量复核：上一轮会话记录的第一层目录封面文件名（键为小写子目录名） */
     prevDirCoverNames?: Map<string, string>;
@@ -214,6 +217,8 @@ export async function readFolder(
             const stat = await fsasync.stat(filepath);
 
             if (stat.isDirectory()) {
+                // 轻量增量捷径：子目录 mtime 未变 ⇒ 跳过 readdir/stat，复用上次收敛/封面结果。
+                // ⚠️ 目录 mtime 不反映已有文件原地覆盖；F5 / deep 核对不传 prev 映射，走完整扫描。
                 const lower = file.toLowerCase();
                 opts.outSubDirMtimes?.set(lower, stat.mtimeMs);
                 const prevMtime = opts.prevSubDirMtimes?.get(lower);

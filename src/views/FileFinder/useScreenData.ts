@@ -236,13 +236,13 @@ export function useScreenData(deps: ScreenDataDeps) {
     const revalidateFolderView = async (
         path: string,
         mode: OpenMode,
-        opts: { force?: boolean; expectedSeq?: number } = {},
+        opts: { force?: boolean; deep?: boolean; expectedSeq?: number } = {},
     ) => {
         const seq = opts.expectedSeq ?? fetchSeq;
         if (!path || path.startsWith('#') || deps.isFlatView.value) return;
         let res;
         try {
-            res = await revalidateFolder({ path, mode, force: opts.force });
+            res = await revalidateFolder({ path, mode, force: opts.force, deep: opts.deep });
         } catch {
             return;
         }
