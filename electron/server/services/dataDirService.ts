@@ -10,6 +10,8 @@ import { binStoreFailed, closeBinStore, initBinStore } from '../../utils/binStor
 import { atomicWrite } from '../../utils/fileAtomic';
 import { closeLibraryDb, initLibraryDb } from '../repos/libraryDb';
 import { closeCacheDb, initCacheDb } from '../repos/cacheRepo';
+import { closeUncachedRepo, initUncachedRepo } from '../repos/uncachedFolderRepo';
+import { clearEphemeralFolders } from './ephemeralFolder';
 import {
     currentDataExclusiveOp,
     dataExclusiveLabel,
@@ -84,6 +86,12 @@ async function activateDataDir(dir: string): Promise<void> {
     } catch (e) {
         failures.push(`领域库：${errMsg(e)}`);
     }
+    try {
+        clearEphemeralFolders();
+        initUncachedRepo(dir);
+    } catch (e) {
+        failures.push(`未缓存快照库：${errMsg(e)}`);
+    }
     if (failures.length) throw new Error(failures.join('；'));
 }
 
@@ -145,6 +153,7 @@ export async function migrateDataDir(
         await closeCacheDb();
         await closeLibraryDb();
         await closeBinStore();
+        closeUncachedRepo();
 
         const migratedNames: string[] = [];
         try {

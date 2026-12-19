@@ -869,3 +869,25 @@ export interface AuxiliaryMergeError {
     part: 'disks' | 'playlists' | 'hits' | 'siteRules';
     message: string;
 }
+
+// ── 会话临时目录复核 / 实时监听 / 地址栏转正缓存 ─────────────────────────────
+
+export interface FolderRevalidateResult {
+    changed: boolean;
+    missing?: boolean;
+    offline?: boolean;
+    cached?: boolean;
+    items?: WiredFileInfo[];
+}
+
+export interface FolderCachePromotionResult {
+    cached: boolean;
+    count: number;
+}
+
+export interface FolderWatchDirtyEvent {
+    path: string;
+    serial: string;
+    relPath: string;
+    mode: OpenMode;
+}

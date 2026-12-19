@@ -1360,20 +1360,7 @@
     padding: 2px 0 2px 16px;
 }
 
-/* ───────── 提示条 / 空态 ───────── */
-.ffw-notice {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    margin-bottom: var(--ff-sp-4);
-    padding: 8px 12px;
-    border-radius: var(--ff-r-ctl);
-    background: var(--ff-raised);
-    outline: 1px solid var(--ff-warn);
-    font-size: var(--ff-fs-meta);
-    color: var(--ff-text-1);
-}
-
+/* ───────── 空态 ───────── */
 .ffw-empty {
     height: 100%;
     display: grid;

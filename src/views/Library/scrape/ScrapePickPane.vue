@@ -1,16 +1,11 @@
 <template>
     <div class="scrape-pick-wrap">
         <!-- 崩溃中断恢复提示条 -->
-        <div v-if="interruptedJobs.length" class="scrape-alert-bar">
-            <div class="scrape-alert-main">
-                <n-icon :component="AlertCircleOutline" :size="16" class="scrape-alert-ico" />
-                <span>
-                    检测到上次未完成的抓取任务（已完成
-                    <b class="tabular">{{ interruptedJobs[0]!.processed }}/{{ interruptedJobs[0]!.total }}</b>
-                    · {{ resolveScopeLabel(interruptedJobs[0]!.serial, interruptedJobs[0]!.scope, disks) }}）
-                </span>
-            </div>
-            <div class="scrape-alert-acts">
+        <Banner v-if="interruptedJobs.length" type="warning" :icon="AlertCircleOutline" class="scrape-alert-bar">
+            检测到上次未完成的抓取任务（已完成
+            <b class="tabular">{{ interruptedJobs[0]!.processed }}/{{ interruptedJobs[0]!.total }}</b>
+            · {{ resolveScopeLabel(interruptedJobs[0]!.serial, interruptedJobs[0]!.scope, disks) }}）
+            <template #actions>
                 <button
                     type="button"
                     class="scrape-btn scrape-btn--ghost"
@@ -33,8 +28,8 @@
                 >
                     忽略标记
                 </button>
-            </div>
-        </div>
+            </template>
+        </Banner>
 
         <!-- 选材与策略控制卡片 -->
         <section class="scrape-card scrape-pick-controls" aria-label="选材范围与抓取策略">
@@ -286,6 +281,7 @@ import {
     PlayOutline,
     RefreshOutline,
 } from '@vicons/ionicons5';
+import Banner from '@/components/Overlay/Banner.vue';
 import EmptyState from '@/components/EmptyState.vue';
 import FfSegment, { type FfSegmentOption } from '@/components/FfSegment/index.vue';
 import type { DiskRow, MetadataScanTarget, ScrapeJobRecord } from '../../../../shared/contracts';

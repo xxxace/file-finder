@@ -1,22 +1,26 @@
 <template>
-    <div class="ffo-banner">
+    <div class="ffo-banner" :role="role">
         <span class="ffo-banner__icon" :class="`is-${kind}`">
-            <component :is="iconOf(kind)" />
+            <component :is="iconComp" />
         </span>
         <div class="ffo-banner__text">
             <div v-if="title" class="ffo-banner__title">{{ title }}</div>
-            <slot />
+            <div class="ffo-banner__body"><slot /></div>
+        </div>
+        <div v-if="$slots.actions" class="ffo-banner__actions">
+            <slot name="actions" />
         </div>
     </div>
 </template>
 
 <script setup lang="ts">
 /**
- * 页内条幅（替代 `n-alert`）。
+ * 页内告警条（替代 `n-alert`，全站所有"页面内提醒"共用这一份）。
  *
- * ⚠️ n-alert 是**零接管**：主题映射里根本没有 Alert 这一项，切主题它不跟着变 ——
- *   这就是"被原库影响"最直白的一处。所以自己画：底 = `--ff-raised` 一档、
- *   语义色只上在图标和标题上，不做整块彩色底（彩色块在深色主题下会脏）。
+ * 视觉：与卡片同一套玻璃材质（`--ff-glass-bg` / `--ff-glass-shadow`）+ 卡片圆角；
+ * 语义色只染左侧圆形图标章（弱水洗底 + 图形级状态色），整条不铺彩色底。
+ * 有 `#actions` 槽时操作按钮贴右居中，不改变正文行高。
+ * `icon` 可覆盖默认语义图标（如离线提示传 CloudOfflineOutline）。
  */
 import { computed } from 'vue';
 import { CheckmarkCircleOutline, InformationCircleOutline, WarningOutline, CloseCircleOutline } from '@vicons/ionicons5';
@@ -27,6 +31,7 @@ const props = defineProps<{
     /** 与 n-alert 的 type 同名（含 'default'），未知值一律当 info。 */
     type?: string;
     title?: string;
+    icon?: unknown;
 }>();
 
 const kind = computed<OverlayKind>(() => {
@@ -41,7 +46,8 @@ const ICONS: Record<OverlayKind, unknown> = {
     error: CloseCircleOutline,
 };
 
-function iconOf(k: OverlayKind) {
-    return ICONS[k];
-}
+const iconComp = computed(() => props.icon ?? ICONS[kind.value]);
+
+/** 警告/错误需要读屏立即播报；信息/成功用礼貌播报，不打断当前朗读。 */
+const role = computed(() => (kind.value === 'warning' || kind.value === 'error' ? 'alert' : 'status'));
 </script>

@@ -425,37 +425,9 @@
     border-radius: var(--ff-r-card);
 }
 
+/* 外观统一走 `Banner`（.ffo-banner）；这里只保留"在纵向 flex 里不被压缩" */
 .scrape-alert-bar {
     flex: 0 0 auto;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--ff-sp-3);
-    padding: 8px 12px;
-    border-radius: var(--ff-r-ctl);
-    background: var(--ff-raised);
-    border: 1px solid var(--ff-line);
-    font-size: var(--ff-fs-meta);
-    color: var(--ff-text-1);
-}
-
-.scrape-alert-main {
-    display: flex;
-    align-items: center;
-    gap: 8px;
-    min-width: 0;
-}
-
-.scrape-alert-ico {
-    flex: 0 0 auto;
-    color: var(--ff-status-warn);
-}
-
-.scrape-alert-acts {
-    flex: 0 0 auto;
-    display: flex;
-    align-items: center;
-    gap: 6px;
 }
 
 /* ── 选材控制卡 ────────────────────────────────────────────────────────── */
@@ -782,9 +754,11 @@
 
 .scrape-pace-bar {
     height: 32px;
-    padding: 0 10px;
+    padding: 0 12px;
     border-radius: var(--ff-r-ctl);
-    background: var(--ff-raised);
+    /* 与地址栏未缓存胶囊同一套小玻璃材质，不再用实心 --ff-raised 色块 */
+    background: var(--ff-glass-pill-bg);
+    box-shadow: var(--ff-glass-pill-shadow);
     display: flex;
     align-items: center;
     gap: 8px;
@@ -797,14 +771,17 @@
         height: 6px;
         border-radius: 50%;
         background: var(--ff-status-info);
+        box-shadow: 0 0 0 2px var(--ff-tag-glass-line);
     }
 
     &.is-active .pace-dot {
         background: var(--ff-highlight);
+        box-shadow: 0 0 0 2px var(--ff-highlight-weak);
     }
 
     &.is-warn .pace-dot {
         background: var(--ff-status-warn);
+        box-shadow: 0 0 0 2px var(--ff-warn-weak);
     }
 }
 

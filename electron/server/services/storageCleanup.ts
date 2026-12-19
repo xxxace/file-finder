@@ -2,6 +2,7 @@ import * as fsasync from 'node:fs/promises';
 import path from 'node:path';
 import { collectReferencedSigsFromCache } from '../repos/cacheRepo';
 import { collectActorAvatarSigs } from '../repos/libraryRepo';
+import { collectEphemeralSigs } from './ephemeralFolder';
 import { binStats, deleteBinsBatch, getBin, listBinStatsRows } from '../../utils/binStore';
 import type { BinKey } from '../../utils/binStore';
 
@@ -175,6 +176,7 @@ export async function inventoryRedundantStorage(
         const referenced = new Set<string>(cacheRefs.sigs);
         for (const s of plSigs) referenced.add(s);
         for (const s of collectActorAvatarSigs()) referenced.add(s);
+        for (const s of collectEphemeralSigs()) referenced.add(s);
 
         for (const row of listBinStatsRows()) {
             if (referenced.has(row.sig.toLowerCase())) continue;

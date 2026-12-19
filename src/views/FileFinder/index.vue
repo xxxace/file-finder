@@ -33,6 +33,25 @@
                     <span class="crumb-text">{{ row.name }}</span>
                 </n-tag>
                 </TransitionGroup>
+                <Transition name="uncached-pill">
+                    <button
+                        v-if="showUncachedPill"
+                        type="button"
+                        class="uncached-pill"
+                        :class="{ 'is-saving': promotingCache, 'is-saved': promotedJustNow }"
+                        :disabled="promotingCache || promotedJustNow"
+                        :aria-label="uncachedPillAria"
+                        v-tip="uncachedPillTip"
+                        @click="promoteCurrentToCache"
+                    >
+                        <span class="uncached-dot" aria-hidden="true" />
+                        <span class="uncached-text">
+                            <template v-if="promotingCache">缓存中…</template>
+                            <template v-else-if="promotedJustNow">已缓存</template>
+                            <template v-else>写入缓存</template>
+                        </span>
+                    </button>
+                </Transition>
             </div>
         </Teleport>
 
@@ -91,9 +110,11 @@
              不做 closable：它的寿命由取数结果管（下一次成功就自动消失）——
              手动关掉只会让"我读不到"这个事实重新变回一片空白，那是在骗人。
              文案来自服务端给的 kind（ApiError.kind），不是 match 错误文本。 -->
-        <!-- 横幅在**文档流里**（顶栏不再是浮层 ⇒ 不用再替它让出 `--ff-header-h`），
-             左右缩进与顶栏、网格共用同一个算式。 -->
-        <Banner v-if="banner.text" :type="banner.type" style="margin: 8px var(--ff-content-inset) 4px">
+        <!-- 横幅在**文档流里**（顶栏不再是浮层 ⇒ 不用再替它让出 `--ff-header-h`）。
+             左缩进与顶栏、网格共用 `--ff-content-inset`；右缩进再加 `--ff-scrollbar-w` ——
+             网格的 `scrollbar-gutter: stable` 常驻占 8px，否则横幅右缘会比卡片多出一条。 -->
+        <Banner v-if="banner.text" :type="banner.type"
+            style="margin: 8px calc(var(--ff-content-inset) + var(--ff-scrollbar-w)) 4px var(--ff-content-inset)">
             {{ banner.text }}
         </Banner>
         <!-- `--ff-grid-cols` 是列数的唯一出口（值来自 `density.ts`）；
@@ -481,6 +502,8 @@ import { useScanFlow, type ScanMode } from './useScanFlow';
 import { usePickMode } from './usePickMode';
 import { useSearchSlot } from './useSearchSlot';
 import { useScreenData } from './useScreenData';
+import { useUncachedSession, sessionFolderKey } from './useUncachedSession';
+import { normalizeSessionFolderPath } from './sessionPath';
 import { filterByName } from './filterByName';
 import { compareFileName } from './fileNameSort';
 import SortMenu from './SortMenu.vue';
@@ -1183,10 +1206,63 @@ const banner = computed(() => {
 });
 
 const notify = useNotify();
+let syncCacheStateFromFetch: (path: string, mode: OpenMode, cached: boolean) => void = () => undefined;
 /** 取数三个入口（目录 / 清单 / 统一出口）+ 请求序号 —— 见 useScreenData.ts */
-const { fetchFolder, fetchPlaylistItems, loadScreen, getFetchSeq, isThumbPatch } = useScreenData({
+const { fetchFolder, fetchPlaylistItems, loadScreen, revalidateFolderView, getFetchSeq, isThumbPatch } = useScreenData({
     notify, dataSource, loading, failKind, searchText,
     isFlatView,
+    onCacheStateSync: (path, mode, cached) => syncCacheStateFromFetch(path, mode, cached),
+});
+const currentMode = computed<OpenMode>(() => nav.current.value?.mode ?? 'cover');
+const canShowUncachedPill = computed(() =>
+    !atHome.value && !playlistLevel.value && !readOnlyLevel.value && !isFlatView.value,
+);
+const {
+    currentFolderCached,
+    promotingCache,
+    promotedJustNow,
+    showUncachedPill,
+    hasSessionNoSave,
+    markSessionNoSave,
+    clearSessionNoSave,
+    syncCacheStatus,
+    applySyncedCacheState,
+    promoteCurrentToCache,
+} = useUncachedSession({
+    pageActive,
+    currentPath,
+    currentMode,
+    canWatchCurrent: canShowUncachedPill,
+    canShowStatusPill: canShowUncachedPill,
+    notify,
+    onDirty: (path, mode) => {
+        if (!scanning.value && !loading.value) {
+            void revalidateFolderView(path, mode, { force: true });
+        }
+    },
+    onCacheChanged: (path, mode, cached) => {
+        const cur = nav.current.value;
+        if (cur && sessionFolderKey(cur.path, cur.mode) === sessionFolderKey(path, mode)) {
+            nav.replaceCurrent({ noSave: !cached });
+        }
+    },
+});
+syncCacheStateFromFetch = (path, mode, cached) => {
+    applySyncedCacheState(path, mode, cached);
+    const cur = nav.current.value;
+    if (cur && sessionFolderKey(cur.path, cur.mode) === sessionFolderKey(path, mode) && cur.noSave === cached) {
+        nav.replaceCurrent({ noSave: !cached });
+    }
+};
+const uncachedPillAria = computed(() => {
+    if (promotingCache.value) return '正在缓存当前文件夹';
+    if (promotedJustNow.value) return '已缓存当前文件夹';
+    return '未缓存，点击写入缓存';
+});
+const uncachedPillTip = computed(() => {
+    if (promotingCache.value) return { text: '正在将当前目录写入缓存…' };
+    if (promotedJustNow.value) return { text: '已写入缓存，下次可直接秒开' };
+    return { text: '当前仅临时打开（未写入缓存）· 点击写入缓存' };
 });
 const dialog = useConfirm();
 
@@ -1275,7 +1351,10 @@ const snapshotOf = (item: WiredFileInfo): CardSnapshot => ({
  */
 const reloadCurrentScreen = () => {
     const cur = nav.current.value;
-    if (cur) loadScreen(cur);
+    if (cur) {
+        loadScreen(cur);
+        void syncCacheStatus(cur.path, cur.mode);
+    }
 };
 
 const locateItemDir = (item: WiredFileInfo) => {
@@ -1656,16 +1735,27 @@ const onCursorConfirm = (item: WiredFileInfo) => {
 let enterSeq = 0;
 
 /**
- * 首次打开未缓存的真实文件夹时询问是否缓存；已缓存或不可缓存（首页/清单/平铺/只读锚点/UNC/离线盘）直接放行。
- * 返回 `{ noSave, prompted }`：`prompted` 为真且 `noSave` 为假表示用户刚确认缓存，打开后可给撤销提示。
+ * 首次打开未缓存的真实文件夹时询问是否缓存；已缓存、本次会话已拒绝过或不可缓存（首页/清单/平铺/只读锚点/UNC/离线盘）直接放行。
+ * 返回 `{ noSave, prompted, cachedHint }`：`prompted` 为真且 `noSave` 为假表示用户刚确认缓存，打开后可给撤销提示。
  */
-const askCacheIfNeeded = async (path: string, mode: OpenMode): Promise<{ noSave: boolean; prompted: boolean }> => {
+const askCacheIfNeeded = async (
+    path: string,
+    mode: OpenMode,
+): Promise<{ noSave: boolean; prompted: boolean; cachedHint: boolean | null }> => {
     try {
         const res = await isFolderCached(path, mode);
-        if (!res?.cacheable || res.cached) return { noSave: false, prompted: false };
+        if (!res?.cacheable) return { noSave: false, prompted: false, cachedHint: null };
+        if (res.cached) {
+            clearSessionNoSave(path, mode);
+            return { noSave: false, prompted: false, cachedHint: true };
+        }
     } catch {
         // 探测失败不阻塞打开，按原行为走
-        return { noSave: false, prompted: false };
+        return { noSave: false, prompted: false, cachedHint: null };
+    }
+
+    if (hasSessionNoSave(path, mode)) {
+        return { noSave: true, prompted: false, cachedHint: false };
     }
 
     const yes = await dialog.ask({
@@ -1675,7 +1765,12 @@ const askCacheIfNeeded = async (path: string, mode: OpenMode): Promise<{ noSave:
         negativeText: '仅打开（不缓存）',
         maskClosable: true,
     });
-    return { noSave: !yes, prompted: true };
+    if (yes) {
+        clearSessionNoSave(path, mode);
+        return { noSave: false, prompted: true, cachedHint: true };
+    }
+    markSessionNoSave(path, mode);
+    return { noSave: true, prompted: true, cachedHint: false };
 };
 
 /**
@@ -1689,12 +1784,14 @@ const enterScreen = async (path: string, mode: OpenMode = 'cover', pl?: NavEntry
     const myEnterSeq = ++enterSeq;
     globalSearchScope.value = false;
     resetGlobalSearchState(false);
-    let cacheChoice = { noSave: false, prompted: false };
+    let cacheChoice: { noSave: boolean; prompted: boolean; cachedHint: boolean | null } = {
+        noSave: false, prompted: false, cachedHint: null,
+    };
     if (!pl && path !== HOME_PATH && !keepFlat && !isReadOnlyPath(path)) {
         cacheChoice = await askCacheIfNeeded(path, mode);
         if (myEnterSeq !== enterSeq) return;
     }
-    const { noSave, prompted } = cacheChoice;
+    const { noSave, prompted, cachedHint } = cacheChoice;
 
     ensureHome();
     const entryDraft: NavEntry = { path, mode, pl, searchText: '', scrollY: 0, cursorKey: '', noSave, flat: !!keepFlat };
@@ -1719,6 +1816,11 @@ const enterScreen = async (path: string, mode: OpenMode = 'cover', pl?: NavEntry
     }
     if (path !== HOME_PATH) lockNavClickThrough();
     isFlatView.value = !!keepFlat;
+    void syncCacheStatus(
+        path,
+        mode,
+        !pl && path !== HOME_PATH && !keepFlat && !isReadOnlyPath(path) ? (cachedHint ?? undefined) : undefined,
+    );
     /**
      * 进新屏不带上一屏的搜索词（原有行为）。
      * ⚠️⚠️ **不许在这里写 `searchText`**：此刻 `dataSource` 还是上一屏 ⇒ 提前清词会渲染
@@ -1774,6 +1876,8 @@ const enterScreen = async (path: string, mode: OpenMode = 'cover', pl?: NavEntry
                             try {
                                 await unCacheFolder(path, mode);
                                 entry.noSave = true;
+                                markSessionNoSave(path, mode);
+                                applySyncedCacheState(path, mode, false);
                                 notify('info', '已撤销缓存', path);
                             } catch (err) {
                                 notify('error', '撤销缓存失败', String(err));
@@ -1816,9 +1920,8 @@ const enterPlaylist = (id: string, name: string, portalFromRoute?: HistoryRouteK
 /**
  * 到某个目录去，但**保留历史** —— 所以「返回」能回到刚才那一屏（"跳转"因此是可撤销的动作）。
  *
- * 与 `setRoot` 只差一个字：那个是"重新开始"（清空历史），这个是"去别处看看"。
- * 这两件事原来被混在同一个 `handleDirChange` 里（对任何入参都清栈），
- * 正是"从缓存跳转后返回体验怪"的根因。
+ * 选根（`setRoot`）与面包屑/缓存记录跳转都走这一语义：压历史、不清栈；
+ * 清空历史只归显式入口（`clearNavNow`：图标 × / 右键「清空导航历史」）。
  */
 const jumpTo = (path: string) => {
     enterScreen(path, 'cover');
@@ -2060,6 +2163,7 @@ const restoreFileEntry = async (to: NavEntry) => {
     resetGlobalSearchState(false);
     if (to.path === HOME_PATH) {
         isFlatView.value = false;
+        void syncCacheStatus(to.path, to.mode);
         void loadScreen(to, { adoptSearch: true });
         nav.markShown();
         fileGridRef.value?.scrollTo(0);
@@ -2074,6 +2178,7 @@ const restoreFileEntry = async (to: NavEntry) => {
      * （`useScreenData` 里 `opts.flat ?? deps.isFlatView.value`），晚一拍就会用目标屏的旧状态取数。
      */
     isFlatView.value = to.flat === true;
+    void syncCacheStatus(to.path, to.mode);
     if (fileList.value.length > 0) fadeOutGrid(imageBox.value);
     const done = loadScreen(to, { adoptSearch: true });
     const myFetchSeq = getFetchSeq();
@@ -2157,6 +2262,7 @@ const toggleFlatView = async () => {
     const cur = nav.current.value;
     if (cur) {
         await fetchFolder(cur.path, cur.mode, { flat: isFlatView.value, noSave: cur.noSave });
+        void syncCacheStatus(cur.path, cur.mode);
     }
 };
 
@@ -2181,13 +2287,17 @@ const onRefresh = () => {
     // F5 = 重新扫盘，要带 noCache 让服务端真去读盘；
     // saveIfCached 守住边界：原本已缓存的目录刷新后同步更新缓存，未缓存的目录刷新不偷偷建缓存。
     // 搜索词不用管：不带 `search` 就是"同一屏重取" ⇒ 词原样不动（见 useScreenData.commit）
-    fetchFolder(cur.path, cur.mode, { noCache: true, saveIfCached: true });
+    void fetchFolder(cur.path, cur.mode, { noCache: true, saveIfCached: true }).then(() => {
+        if (nav.current.value === cur) void syncCacheStatus(cur.path, cur.mode);
+    });
 }
 
 /**
- * 换根 / 清空根。**这是唯一"重新开始"的入口**，与「跳转」严格分开：
- * 这里清空历史（你真的换了个地方）；跳转保留历史（你只是去看看，返回随时能回来）。
- * 这两件事原来混在同一个 `handleDirChange` 里，是"返回体验怪"的根因之一。
+ * 换根 / 清空根（黄色文件夹按钮）。
+ *
+ * 选根是一次普通导航：`enterScreen` 压一条历史（`nav.push`），「返回」能回到刚才那一屏；
+ * 只有显式清空（图标 × / 右键「清空导航历史」）才 `nav.reset()`。
+ * 选中的路径与当前屏归一化后相同 ⇒ 完全不动（不重取、不清平铺/搜索/滚动、不截断前进尾巴）。
  * 传空串 = 清空起点：会先过 `confirmClearNav`，取消时 dir / 历史 / 搜索词一律不动。
  */
 const setRoot = (value: string) => {
@@ -2195,13 +2305,8 @@ const setRoot = (value: string) => {
         confirmClearNav();
         return;
     }
-    isFlatView.value = false;
-    globalSearchScope.value = false;
-    resetGlobalSearchState(false);
+    if (normalizeSessionFolderPath(value) === normalizeSessionFolderPath(currentPath.value)) return;
     dir.value = value;
-    nav.reset();
-    // 换根 = 重新开始，栈底仍然是首页（于是「上一屏」能从新根回到盘列表）
-    ensureHome();
     // 首层也用 cover。cover 模式才会对子目录调 handleCover（收敛成封面条目）；
     // 原来首层写的是 folder，而 folder 模式**根本不会调用 handleCover** ——
     // 结果是「封面收敛」只在点进去之后的第二层生效，第一层永远只看到一堆文件夹图标，
@@ -3074,7 +3179,17 @@ onActivated(async () => {
     }
     nav.unfreeze();
     nav.markShown();
-    if (atHome.value) void reloadHome();
+    if (atHome.value) {
+        void reloadHome();
+    } else if (!playlistLevel.value && !readOnlyLevel.value && !isFlatView.value) {
+        const modeNow = currentMode.value;
+        const pathNow = currentPath.value;
+        void syncCacheStatus(pathNow, modeNow).then(() => {
+            if (pageActive.value && currentPath.value === pathNow && currentFolderCached.value === false && !scanning.value && !loading.value) {
+                void revalidateFolderView(pathNow, modeNow, { force: true });
+            }
+        });
+    }
 });
 
 onDeactivated(() => {
@@ -3119,6 +3234,7 @@ const getAnchor = async (path: string): Promise<string> => {
  */
 const swapTopPath = async (path: string, top: NavEntry) => {
     nav.replaceCurrent({ path });
+    void syncCacheStatus(path, top.mode);
     await fetchFolder(path, top.mode, { noSave: top.noSave });
 };
 

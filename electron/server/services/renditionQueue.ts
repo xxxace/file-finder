@@ -11,7 +11,7 @@
  */
 import { findCache, updateCacheDataQuiet } from '../repos/cacheRepo';
 import { diskNameOf, getExt, makeRenditions, queueCacheWrite } from './folderCache';
-import { dropEphemeralFolder, getEphemeralFolder } from './ephemeralFolder';
+import { dropEphemeralFolder, getEphemeralFolder, persistEphemeralFolder } from './ephemeralFolder';
 import { findDriveByLetter, toFullPath } from '../../utils/driveIdentity';
 import type { FileInfo, OpenMode, SearchCache } from '../../../shared/contracts';
 
@@ -40,6 +40,9 @@ interface RenditionJob {
     updates: Map<string, RenditionUpdate>;
     lastFlushAt: number;
     writeFailed: boolean;
+    /** ephemeral 快照有未落盘的补图结果（节流持久化用） */
+    ephemeralDirty: boolean;
+    lastPersistAt: number;
 }
 
 const HEARTBEAT_MS = 15_000;
@@ -47,6 +50,8 @@ const FLUSH_EVERY = 3;
 const FLUSH_MS = 1500;
 /** 写回失败后的冷却：期间轮询得到 `stalled:true`（前端停轮询，不再反复触发重抽） */
 const STALL_MS = 30_000;
+/** 未缓存快照的补图进度持久化节流：整份目录重编码 + 写库较贵，攒够间隔或任务收尾时落一次 */
+const EPHEMERAL_PERSIST_MS = 5_000;
 
 let heartbeatMs = HEARTBEAT_MS;
 let driveCheck = defaultDriveCheck;
@@ -102,6 +107,8 @@ export function enqueueRenditionJob(ctx: RenditionJobCtx): void {
             updates: new Map(),
             lastFlushAt: now,
             writeFailed: false,
+            ephemeralDirty: false,
+            lastPersistAt: now,
         });
     }
     void pump().catch(e => console.error('[renditionQueue] pump 异常:', e));
@@ -165,15 +172,31 @@ function applyUpdates(data: FileInfo[], updates: Map<string, RenditionUpdate>): 
     return changed;
 }
 
+/** 任务收尾 / 离开时把节流期间攒下的 ephemeral 进度立即落盘 */
+function persistEphemeralIfDirty(job: RenditionJob): void {
+    if (job.ctx.source !== 'ephemeral' || !job.ephemeralDirty) return;
+    persistEphemeralFolder(job.ctx.serial, job.ctx.relPath, job.ctx.mode);
+    job.ephemeralDirty = false;
+    job.lastPersistAt = Date.now();
+}
+
 async function flushJob(job: RenditionJob): Promise<void> {
     const updates = job.updates;
     if (!updates.size || job.writeFailed) return;
     job.updates = new Map();
     job.lastFlushAt = Date.now();
     if (job.ctx.source === 'ephemeral') {
-        // 「仅打开（不缓存）」的内存文档：只改内存，不落 cache.sqlite
+        // 「仅打开（不缓存）」快照：不写 cache.sqlite，只更新自己的快照（内存 + uncached.sqlite）
         const doc = getEphemeralFolder(job.ctx.serial, job.ctx.relPath, job.ctx.mode, false);
-        if (doc) applyUpdates(doc.data, updates);
+        if (doc && applyUpdates(doc.data, updates)) job.ephemeralDirty = true;
+        if (job.ephemeralDirty) {
+            const noPending = !doc || !doc.data.some(it => it.rendition === 'pending');
+            if (noPending || Date.now() - job.lastPersistAt >= EPHEMERAL_PERSIST_MS) {
+                persistEphemeralFolder(job.ctx.serial, job.ctx.relPath, job.ctx.mode);
+                job.ephemeralDirty = false;
+                job.lastPersistAt = Date.now();
+            }
+        }
         return;
     }
     try {
@@ -207,6 +230,7 @@ async function processOne(job: RenditionJob, item: FileInfo): Promise<void> {
     if (!sig && !(await driveCheck(job.ctx.drive, job.ctx.serial))) {
         // 盘可能被拔了：不能误标 failed —— 保持 pending，等下次打开续补
         await flushJob(job);
+        persistEphemeralIfDirty(job);
         jobs.delete(job.key);
         return;
     }
@@ -228,6 +252,7 @@ async function pump(): Promise<void> {
             // 取最新（最近在看）的那一项；它做完自然轮到次新的
             const job = [...jobs.values()].pop()!;
             if (Date.now() >= job.watchUntil) {
+                persistEphemeralIfDirty(job);
                 jobs.delete(job.key);
                 continue;
             }
@@ -247,11 +272,13 @@ async function pump(): Promise<void> {
             const item = doc.data.find(it => it.rendition === 'pending' && !job.attempted.has(attemptKeyOf(it)));
             if (!item) {
                 await flushJob(job);
+                persistEphemeralIfDirty(job);
                 jobs.delete(job.key);
                 continue;
             }
             if (!(await driveCheck(job.ctx.drive, job.ctx.serial))) {
                 // 盘不在：保留 pending，丢掉任务（下次打开重新入队）
+                persistEphemeralIfDirty(job);
                 jobs.delete(job.key);
                 continue;
             }

@@ -16,7 +16,7 @@ import { getCurrentScope, onScopeDispose, toRaw } from 'vue';
 import { ApiError } from '@/utils/request';
 import { clearThumbReveal, expectThumbReveal } from '@/utils/thumbPipeline';
 import { thumbUrl } from '@/utils/thumb';
-import { fetchFolderThumbs, openFolder } from '@/api/browse';
+import { fetchFolderThumbs, openFolder, revalidateFolder } from '@/api/browse';
 import type { OverlayKind } from '@/components/Overlay/store';
 import type { FolderThumbState, FolderThumbsResult, OpenMode, WiredFileInfo } from '../../../shared/contracts';
 import { getPlaylistItems } from './playlist';
@@ -82,6 +82,8 @@ export interface ScreenDataDeps {
      *    原来那个 `/isCacheRoot` 探针（每次取数多一次往返）也随之删掉。
      */
     isFlatView: { value: boolean };
+    /** 后端核对返回该目录是否已写入永久缓存，供地址栏状态同步 */
+    onCacheStateSync?: (path: string, mode: OpenMode, cached: boolean) => void;
 }
 
 export function useScreenData(deps: ScreenDataDeps) {
@@ -182,6 +184,83 @@ export function useScreenData(deps: ScreenDataDeps) {
         }
     };
 
+    const filesListSame = (a?: WiredFileInfo['files'], b?: WiredFileInfo['files']) => {
+        if (a === b) return true;
+        if (!a || !b || a.length !== b.length) return false;
+        for (let i = 0; i < a.length; i++) {
+            if (a[i].name !== b[i].name || a[i].size !== b[i].size) return false;
+        }
+        return true;
+    };
+
+    const itemContentSame = (a: WiredFileInfo, b: WiredFileInfo) =>
+        a.type === b.type
+        && a.isDirectory === b.isDirectory
+        && a.ext === b.ext
+        && a.size === b.size
+        && a.folderRole === b.folderRole
+        && a.thumb === b.thumb
+        && a.preview === b.preview
+        && Boolean(a.previewReady) === Boolean(b.previewReady)
+        && Boolean(a.thumbPending) === Boolean(b.thumbPending)
+        && filesListSame(a.files, b.files);
+
+    /**
+     * 增量核对命中变更时原地贴补列表：复用未变条目的对象引用（`v-memo` 不重绘未变卡片），
+     * 并标成 `lastThumbPatch` 避免触发全屏溶解闪烁。
+     */
+    const applyIncrementalItems = (
+        incoming: WiredFileInfo[],
+        target: { path: string; mode: OpenMode; flat: boolean },
+    ) => {
+        const oldByKey = new Map<string, WiredFileInfo>();
+        for (const it of deps.dataSource.value) oldByKey.set(`${it.dir}/${it.name}`, it);
+
+        const next = incoming.map((it) => {
+            const old = oldByKey.get(`${it.dir}/${it.name}`);
+            if (old && itemContentSame(old, it)) return old;
+            if (old?.thumbPending === true && !it.thumbPending && it.thumb) {
+                expectThumbReveal(thumbUrl(it.thumb));
+            }
+            return it;
+        });
+
+        lastThumbPatch = next;
+        commit(next);
+        if (!target.path.startsWith('#') && next.some((it) => it.thumbPending)) {
+            if (thumbTimer === null) startThumbPoll(target);
+        }
+    };
+
+    /** 对当前会话临时目录向后端做一次轻量增量核对；切屏过快导致序号过期时静默丢弃 */
+    const revalidateFolderView = async (
+        path: string,
+        mode: OpenMode,
+        opts: { force?: boolean; expectedSeq?: number } = {},
+    ) => {
+        const seq = opts.expectedSeq ?? fetchSeq;
+        if (!path || path.startsWith('#') || deps.isFlatView.value) return;
+        let res;
+        try {
+            res = await revalidateFolder({ path, mode, force: opts.force });
+        } catch {
+            return;
+        }
+        if (seq !== fetchSeq) return;
+        if (typeof res.cached === 'boolean') {
+            deps.onCacheStateSync?.(path, mode, res.cached);
+        }
+        if (res.missing) {
+            stopThumbPoll();
+            deps.failKind.value = 'notFound';
+            commit([]);
+            return;
+        }
+        if (res.changed && res.items) {
+            applyIncrementalItems(res.items, { path, mode, flat: false });
+        }
+    };
+
     const startThumbPoll = (target: { path: string; mode: OpenMode; flat: boolean }) => {
         stopThumbPoll();
         const run = thumbRun;
@@ -233,6 +312,10 @@ export function useScreenData(deps: ScreenDataDeps) {
             // 快速扫描：列表已到、图在后台补 → 起轮询逐张贴回（只读屏：锚点不是盘上路径，不轮询）
             if (!path.startsWith('#') && data.some(it => it.thumbPending)) {
                 startThumbPoll({ path, mode, flat: flatNow });
+            }
+            // 会话复用的未缓存目录：秒开渲染后异步核对一次磁盘差异（冷扫/F5 在后端已置 needsRevalidate=false，零额外读盘）
+            if (opts.noSave && !opts.noCache && !flatNow && !path.startsWith('#')) {
+                void revalidateFolderView(path, mode, { expectedSeq: seq });
             }
         }).catch(err => {
             if (seq !== fetchSeq) return;
@@ -334,5 +417,12 @@ export function useScreenData(deps: ScreenDataDeps) {
 
 
 
-    return { fetchFolder, fetchPlaylistItems, loadScreen, getFetchSeq: () => fetchSeq, isThumbPatch };
+    return {
+        fetchFolder,
+        fetchPlaylistItems,
+        loadScreen,
+        revalidateFolderView,
+        getFetchSeq: () => fetchSeq,
+        isThumbPatch,
+    };
 }

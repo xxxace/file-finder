@@ -47,10 +47,10 @@
                 </button>
             </template>
 
-            <div v-if="!activeIsOnline" class="ffw-notice">
-                <n-icon :component="CloudOfflineOutline" :size="14" />
+            <Banner v-if="!activeIsOnline" type="warning" :icon="CloudOfflineOutline"
+                style="margin-bottom: var(--ff-sp-4)">
                 磁盘离线，只能查看缓存；写入前请先接上移动硬盘
-            </div>
+            </Banner>
 
             <SkeletonList v-if="scanning" variant="row" :count="10" />
 
@@ -168,6 +168,7 @@ import {
     updateAssistantAvatarIndex,
 } from '@/api/assistant';
 import useNotify from '@/hooks/useNotify';
+import Banner from '@/components/Overlay/Banner.vue';
 import AssistantShell from './assistant/AssistantShell.vue';
 import TaskDock from './assistant/TaskDock.vue';
 import AvatarRowItem from './assistant/AvatarRow.vue';

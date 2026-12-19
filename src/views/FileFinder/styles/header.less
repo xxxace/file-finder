@@ -301,6 +301,132 @@
     .crumb-current {
         cursor: default;
     }
+
+    /* 地址栏右侧内嵌「未缓存」玻璃胶囊（仅当前为在线未缓存目录时出现）：
+       圆润毛玻璃药丸 + 琥珀状态点；按钮文案直接说动作（写入缓存），不再靠悬停换字
+       —— 状态样子的标签藏着可点性，虚线框又像警告贴纸，两者都不符合这套界面的语气。
+       悬停只染色不位移；按压微缩；缓存中转小转环；成功后绿玻璃闪一下由上层卸载。 */
+    .uncached-pill {
+        position: relative;
+        z-index: 1;
+        flex: 0 0 auto;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 24px;
+        padding: 0 10px 0 9px;
+        margin: 0 3px 0 6px;
+        border: 0;
+        border-radius: 999px;
+        background: var(--ff-glass-pill-bg);
+        box-shadow: var(--ff-glass-pill-shadow);
+        color: var(--ff-text-1);
+        font-family: inherit;
+        font-size: var(--ff-fs-meta);
+        font-weight: 500;
+        line-height: 1;
+        white-space: nowrap;
+        cursor: pointer;
+        user-select: none;
+        transition:
+            background-color var(--ff-dur-hover) var(--ff-ease-move),
+            box-shadow var(--ff-dur-hover) var(--ff-ease-move),
+            color var(--ff-dur-hover) var(--ff-ease-move),
+            transform var(--ff-dur-tap) var(--ff-ease-move);
+
+        &:focus-visible {
+            outline: 2px solid var(--ff-focus-ring);
+            outline-offset: 1px;
+        }
+
+        &:hover:not(:disabled) {
+            background: var(--ff-highlight-weak);
+            box-shadow: inset 0 0 0 1px var(--ff-highlight-line);
+
+            .uncached-dot {
+                background: var(--ff-highlight);
+                box-shadow: 0 0 0 2px var(--ff-highlight-weak);
+            }
+        }
+
+        &:active:not(:disabled) {
+            transform: scale(0.97);
+        }
+
+        &.is-saving {
+            cursor: wait;
+
+            .uncached-dot {
+                /* 负外边距让 10px 转环仍占 6px 布局位 ⇒ 切态时文字不横跳 */
+                width: 10px;
+                height: 10px;
+                margin: -2px;
+                box-sizing: border-box;
+                border: 1.5px solid var(--ff-line-strong);
+                border-top-color: var(--ff-text-1);
+                background: transparent;
+                box-shadow: none;
+                @media (prefers-reduced-motion: no-preference) {
+                    animation: uncached-pill-spin 0.7s linear infinite;
+                }
+            }
+        }
+
+        &.is-saved {
+            cursor: default;
+            background: var(--ff-ok-weak);
+            box-shadow: inset 0 0 0 1px var(--ff-ok-line);
+
+            .uncached-dot {
+                background: var(--ff-status-ok);
+                box-shadow: 0 0 0 2px var(--ff-ok-weak);
+            }
+        }
+    }
+
+    .uncached-dot {
+        width: 6px;
+        height: 6px;
+        border-radius: 50%;
+        flex: 0 0 auto;
+        background: var(--ff-status-warn);
+        box-shadow: 0 0 0 2px var(--ff-warn-weak);
+        transition:
+            background-color var(--ff-dur-hover) var(--ff-ease-move),
+            box-shadow var(--ff-dur-hover) var(--ff-ease-move);
+    }
+
+    /* 4em = 四个汉字宽：写入缓存 / 缓存中… / 已缓存 三态同宽居中，切换时胶囊不横向跳 */
+    .uncached-text {
+        display: inline-grid;
+        align-items: center;
+        justify-items: center;
+        min-width: 4em;
+    }
+
+    .uncached-pill-enter-active,
+    .uncached-pill-leave-active {
+        transition: opacity var(--ff-dur-enter) var(--ff-ease-move);
+        @media (prefers-reduced-motion: no-preference) {
+            transition:
+                opacity var(--ff-dur-enter) var(--ff-ease-move),
+                transform var(--ff-dur-enter) var(--ff-ease-move);
+        }
+    }
+
+    .uncached-pill-enter-from,
+    .uncached-pill-leave-to {
+        opacity: 0;
+        @media (prefers-reduced-motion: no-preference) {
+            transform: translateX(4px);
+        }
+    }
+}
+
+@keyframes uncached-pill-spin {
+    to {
+        transform: rotate(360deg);
+    }
 }
 
 /**

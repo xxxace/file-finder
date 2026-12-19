@@ -35,6 +35,7 @@
                     </div>
 
                     <div v-if="scan?.counts.refConflict" class="ap-alert-line">
+                        <n-icon :component="WarningOutline" :size="14" class="ap-alert-ico" />
                         <span>存在 <b>{{ scan.counts.refConflict }}</b> 位站点 ID 冲突演员，请在下方面板打开主页合并</span>
                     </div>
 
@@ -256,7 +257,7 @@
 <script setup lang="ts">
 import { computed, onUnmounted, reactive, ref, watch } from 'vue';
 import { NCheckbox, NDrawer, NDrawerContent, NIcon, NInputNumber } from 'naive-ui';
-import { OpenOutline, RefreshOutline } from '@vicons/ionicons5';
+import { OpenOutline, RefreshOutline, WarningOutline } from '@vicons/ionicons5';
 import type { JobSnapshot } from '@/hooks/jobTypes';
 import {
     blockedKindLabel,
@@ -513,14 +514,26 @@ function onResearchWord(actorId: string) {
     color: var(--ff-text-2);
 }
 
+/* 与全站告警同语言：语义弱水洗底 + 发丝环 + 图形级状态图标 + 正文色 */
 .ap-alert-line {
-    padding: 6px 8px;
+    display: flex;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 7px 9px;
     border-radius: var(--ff-r-ctl);
-    background: var(--ff-panel);
-    font-size: var(--ff-fs-eyebrow);
-    color: var(--ff-status-warn);
+    background: var(--ff-warn-weak);
+    box-shadow: inset 0 0 0 1px var(--ff-warn-line);
+    font-size: var(--ff-fs-meta);
+    line-height: 1.5;
+    color: var(--ff-text-1);
 
     b { font-weight: 500; }
+}
+
+.ap-alert-ico {
+    flex: 0 0 auto;
+    margin-top: 2px;
+    color: var(--ff-status-warn);
 }
 
 .ap-batch-bar,

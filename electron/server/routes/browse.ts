@@ -5,8 +5,10 @@ import {
     findDriveByLetter, findDriveBySerial, getDrives,
     parseAnchor, serialOfDrive, splitPath, toAnchorPath, toFullPath,
 } from '../../utils/driveIdentity';
-import { findAllCachedCovers, findCache, findSubtreeLeafItems, removeCache } from '../repos/cacheRepo';
+import { findAllCachedCovers, findCache, findSubtreeLeafItems, insertCache, removeCache } from '../repos/cacheRepo';
 import {
+    haveFileItemsChanged,
+    mergeFreshRenditions,
     queueCacheWrite,
     readFolder,
     readFolderChecked,
@@ -22,9 +24,25 @@ import {
     resumeFromItems,
     resumeRenditionForDoc,
 } from '../services/renditionQueue';
-import { getEphemeralFolder, putEphemeralFolder } from '../services/ephemeralFolder';
-import type { FileInfo, FolderThumbState, OpenMode } from '../../../shared/contracts';
+import {
+    dropEphemeralFolder,
+    getEphemeralEntry,
+    loadEphemeralEntry,
+    markEphemeralNeedsRevalidate,
+    putEphemeralFolder,
+} from '../services/ephemeralFolder';
+import { setActiveFolderWatch, subscribeActiveFolderWatch } from '../services/activeFolderWatch';
+import type { FileInfo, FolderCachePromotionResult, FolderRevalidateResult, FolderThumbState, OpenMode } from '../../../shared/contracts';
 import type { ReqLike, RouteDeps, RouteEntry } from './types';
+
+/** 比较两份增量元信息（子目录 mtime / 目录封面名）是否有差异 */
+function mapsEqual<T>(a: Map<string, T>, b: Map<string, T>): boolean {
+    if (a.size !== b.size) return false;
+    for (const [k, v] of a) {
+        if (!b.has(k) || b.get(k) !== v) return false;
+    }
+    return true;
+}
 
 async function collectCodeList(root: string, level = 0): Promise<Record<string, any>[]> {
     let names: string[];
@@ -137,6 +155,17 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
         const { serial } = disk;
         const relPath = parts.relPath;
         await queueCacheWrite(serial, relPath, mode, async () => {
+            const existing = await findCache(serial, relPath, mode);
+            if (existing) {
+                putEphemeralFolder({
+                    serial,
+                    relPath: existing.relPath,
+                    mode,
+                    data: existing.data,
+                    dirMtime: existing.dirMtime,
+                    needsRevalidate: true,
+                });
+            }
             await removeCache(serial, relPath, mode);
         });
         return sendJson(res, { code: 200, data: { removed: true } });
@@ -212,17 +241,44 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
             data = doc.data;
             if (!deferRender) resumeRenditionForDoc(doc, drive);
         } else {
-            // 不落盘视图（仅打开不缓存 / F5 刷新未缓存目录）：同样快速扫描 + 后台补图，
-            // 只是补图状态写回进程内存里的临时文档（不写 cache.sqlite）；三屏体验一致。
-            // 同一目录短时间再次打开（临时文档还在）可复用既有 sig，少重抽一遍
-            if (deferRender) noteBulkScanActivity();
-            const prevEph = getEphemeralFolder(serial, relPath, mode, false);
-            const lazyData = await readFolderChecked(
-                drive, serial, relPath, mode, existing?.data ?? prevEph?.data, { lazyRenditions: true },
-            );
-            const eph = putEphemeralFolder({ serial, relPath, mode, data: lazyData });
-            if (!deferRender) resumeRenditionForDoc(eph, drive, 'ephemeral');
-            data = lazyData;
+            // 不落盘视图（仅打开不缓存 / F5 刷新未缓存目录）：
+            // 非显式刷新且命中会话临时仓时直接秒开返回，再由前端后台增量核对；
+            // 显式 F5（noCache）或首次打开则增量扫盘（仍复用未变动视频/图片指纹，不重抽）。
+            const prevEntry = loadEphemeralEntry(serial, relPath, mode, !noCache);
+            if (!noCache && prevEntry) {
+                markEphemeralNeedsRevalidate(serial, relPath, mode, true);
+                if (!deferRender) resumeRenditionForDoc(prevEntry.doc, drive, 'ephemeral');
+                data = prevEntry.doc.data;
+            } else {
+                if (deferRender) noteBulkScanActivity();
+                const outSubDirMtimes = new Map<string, number>();
+                const outDirCoverNames = new Map<string, string>();
+                const prevData = existing?.data ?? prevEntry?.doc.data;
+                const lazyData = await readFolderChecked(
+                    drive, serial, relPath, mode, prevData,
+                    {
+                        lazyRenditions: true,
+                        prevSubDirMtimes: existing ? undefined : prevEntry?.subDirMtimes,
+                        prevDirCoverNames: existing ? undefined : prevEntry?.dirCoverNames,
+                        outSubDirMtimes,
+                        outDirCoverNames,
+                        retryFailed: noCache,
+                    },
+                );
+                const dirMtime = await fsasync.stat(toFullPath(drive, relPath)).then((s) => s.mtimeMs, () => undefined);
+                const eph = putEphemeralFolder({
+                    serial,
+                    relPath,
+                    mode,
+                    data: lazyData,
+                    dirMtime,
+                    subDirMtimes: outSubDirMtimes,
+                    dirCoverNames: outDirCoverNames,
+                    needsRevalidate: false,
+                });
+                if (!deferRender) resumeRenditionForDoc(eph, drive, 'ephemeral');
+                data = lazyData;
+            }
         }
 
         sendJson(res, { code: 200, data: await toWire(data, drive, serial, relPath) });
@@ -272,11 +328,14 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
             items = await findSubtreeLeafItems(serial, relPath, mode);
             resumeFromItems(serial, drive, mode, items);
         } else {
-            // 缓存库优先；没有就是「仅打开（不缓存）」的内存临时文档（同一套轮询口）
+            // 缓存库优先；没有就是「仅打开（不缓存）」的快照（内存 / 持久层，同一套轮询口）
             let doc = await findCache(serial, relPath, mode);
             if (!doc) {
-                doc = getEphemeralFolder(serial, relPath, mode);
-                if (doc) source = 'ephemeral';
+                const eph = loadEphemeralEntry(serial, relPath, mode);
+                if (eph) {
+                    doc = eph.doc;
+                    source = 'ephemeral';
+                }
             }
             if (!doc) return sendJson(res, { code: 200, data: empty });
             items = doc.data;
@@ -305,12 +364,272 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
         });
     }
 
+    /** 切回或监听到变更时对会话临时目录做轻量增量核对，只重扫变动的子目录与新文件 */
+    async function revalidateFolderController(req: ReqLike, res: http.ServerResponse) {
+        const body = (req.body || {}) as { path?: string; mode?: OpenMode; force?: boolean };
+        const raw = body.path || '';
+        const mode = (body.mode || 'cover') as OpenMode;
+        const force = Boolean(body.force);
+        const noop: FolderRevalidateResult = { changed: false };
+        if (!raw || parseAnchor(raw)) return sendJson(res, { code: 200, data: noop });
+
+        const parts = splitPath(raw);
+        if (!parts) return sendJson(res, { code: 200, data: noop });
+        const disk = await findDriveByLetter(parts.drive);
+        if (!disk) return sendJson(res, { code: 200, data: { changed: false, offline: true } satisfies FolderRevalidateResult });
+
+        const { serial, drive } = disk;
+        const relPath = parts.relPath;
+        const existing = await findCache(serial, relPath, mode);
+        if (existing) {
+            dropEphemeralFolder(serial, relPath, mode);
+            return sendJson(res, { code: 200, data: { changed: false, cached: true } satisfies FolderRevalidateResult });
+        }
+
+        const prevEntry = loadEphemeralEntry(serial, relPath, mode, true);
+        if (!prevEntry) {
+            return sendJson(res, { code: 200, data: { changed: false, cached: false } satisfies FolderRevalidateResult });
+        }
+        if (!prevEntry.needsRevalidate && !force) {
+            return sendJson(res, { code: 200, data: { changed: false, cached: false } satisfies FolderRevalidateResult });
+        }
+
+        const outSubDirMtimes = new Map<string, number>();
+        const outDirCoverNames = new Map<string, string>();
+        let freshData: FileInfo[];
+        try {
+            freshData = await readFolderChecked(
+                drive, serial, relPath, mode, prevEntry.doc.data,
+                {
+                    lazyRenditions: true,
+                    prevSubDirMtimes: prevEntry.subDirMtimes,
+                    prevDirCoverNames: prevEntry.dirCoverNames,
+                    outSubDirMtimes,
+                    outDirCoverNames,
+                    retryFailed: false,
+                },
+            );
+        } catch (err: unknown) {
+            const kind = (err as { kind?: string } | null)?.kind;
+            if (kind === 'notFound') {
+                dropEphemeralFolder(serial, relPath, mode);
+                return sendJson(res, {
+                    code: 200,
+                    data: { changed: true, missing: true, cached: false } satisfies FolderRevalidateResult,
+                });
+            }
+            if (kind === 'offline') {
+                return sendJson(res, {
+                    code: 200,
+                    data: { changed: false, offline: true, cached: false } satisfies FolderRevalidateResult,
+                });
+            }
+            throw err;
+        }
+
+        const latestEntry = getEphemeralEntry(serial, relPath, mode, false);
+        const baseline = latestEntry?.doc.data ?? prevEntry.doc.data;
+        const merged = mergeFreshRenditions(freshData, baseline);
+        const changed = haveFileItemsChanged(baseline, merged);
+        const dirMtime = await fsasync.stat(toFullPath(drive, relPath)).then((s) => s.mtimeMs, () => undefined);
+        const metaChanged = dirMtime !== prevEntry.doc.dirMtime
+            || !mapsEqual(prevEntry.subDirMtimes, outSubDirMtimes)
+            || !mapsEqual(prevEntry.dirCoverNames, outDirCoverNames);
+        if (changed || metaChanged) {
+            const eph = putEphemeralFolder({
+                serial,
+                relPath,
+                mode,
+                data: merged,
+                dirMtime,
+                subDirMtimes: outSubDirMtimes,
+                dirCoverNames: outDirCoverNames,
+                needsRevalidate: false,
+            });
+            resumeRenditionForDoc(eph, drive, 'ephemeral');
+        } else {
+            // 核对结果与快照一致：只清内存待核对标记，不写库（减少无意义磁盘写）
+            markEphemeralNeedsRevalidate(serial, relPath, mode, false);
+        }
+
+        if (!changed) {
+            return sendJson(res, { code: 200, data: { changed: false, cached: false } satisfies FolderRevalidateResult });
+        }
+        return sendJson(res, {
+            code: 200,
+            data: {
+                changed: true,
+                cached: false,
+                items: await toWire(merged, drive, serial, relPath),
+            } satisfies FolderRevalidateResult,
+        });
+    }
+
+    /** 把当前会话临时目录一键转正写入永久缓存库（复用已有列表与视频指纹，无需重复读盘抽帧） */
+    async function cacheFolderController(req: ReqLike, res: http.ServerResponse) {
+        const body = (req.body || {}) as { path?: string; mode?: OpenMode };
+        const raw = body.path || '';
+        const mode = (body.mode || 'cover') as OpenMode;
+        const parts = splitPath(raw);
+        if (!parts) {
+            return sendJson(res, { code: 400, error: '当前路径不支持缓存' }, 400);
+        }
+        const disk = await findDriveByLetter(parts.drive);
+        if (!disk) {
+            return sendJson(res, { code: 500, error: `盘 ${parts.drive}: 现在不在`, kind: 'offline' }, 500);
+        }
+        const { serial, drive } = disk;
+        const relPath = parts.relPath;
+
+        const existing = await findCache(serial, relPath, mode);
+        if (existing) {
+            dropEphemeralFolder(serial, relPath, mode);
+            return sendJson(res, {
+                code: 200,
+                data: { cached: true, count: existing.count } satisfies FolderCachePromotionResult,
+            });
+        }
+
+        const ephEntry = loadEphemeralEntry(serial, relPath, mode, false);
+        let doc = ephEntry?.doc ?? null;
+        if (doc && ephEntry?.needsRevalidate) {
+            const outSubDirMtimes = new Map<string, number>();
+            const outDirCoverNames = new Map<string, string>();
+            const fresh = await readFolderChecked(
+                drive, serial, relPath, mode, doc.data,
+                {
+                    lazyRenditions: true,
+                    prevSubDirMtimes: ephEntry.subDirMtimes,
+                    prevDirCoverNames: ephEntry.dirCoverNames,
+                    outSubDirMtimes,
+                    outDirCoverNames,
+                    retryFailed: false,
+                },
+            );
+            const latest = getEphemeralEntry(serial, relPath, mode, false)?.doc.data ?? doc.data;
+            const merged = mergeFreshRenditions(fresh, latest);
+            const dirMtime = await fsasync.stat(toFullPath(drive, relPath)).then((s) => s.mtimeMs, () => undefined);
+            doc = putEphemeralFolder({
+                serial,
+                relPath,
+                mode,
+                data: merged,
+                dirMtime,
+                subDirMtimes: outSubDirMtimes,
+                dirCoverNames: outDirCoverNames,
+                needsRevalidate: false,
+            });
+        }
+
+        if (!doc) {
+            doc = await scanAndCache(serial, drive, relPath, mode, { lazyRenditions: true });
+            resumeRenditionForDoc(doc, drive, 'cache');
+            return sendJson(res, {
+                code: 200,
+                data: { cached: true, count: doc.count } satisfies FolderCachePromotionResult,
+            });
+        }
+
+        let canonicalRelPath = relPath;
+        if (relPath) {
+            try {
+                const real = await fsasync.realpath(toFullPath(drive, relPath));
+                const realParts = splitPath(real);
+                if (realParts && realParts.drive.toUpperCase() === drive.toUpperCase()) {
+                    const normReq = relPath.replace(/\/+$/, '').toLowerCase();
+                    const normReal = realParts.relPath.replace(/\/+$/, '').toLowerCase();
+                    if (normReq === normReal) {
+                        canonicalRelPath = realParts.relPath.replace(/\/+$/, '');
+                    }
+                }
+            } catch {
+                // 真实路径规范化失败时保留原 relPath
+            }
+        }
+
+        const persisted = {
+            ...doc,
+            relPath: canonicalRelPath,
+            count: doc.data.length,
+            dirMtime: doc.dirMtime ?? await fsasync.stat(toFullPath(drive, canonicalRelPath)).then((s) => s.mtimeMs, () => undefined),
+        };
+        await queueCacheWrite(serial, canonicalRelPath, mode, async () => {
+            if (canonicalRelPath.toLowerCase() === relPath.toLowerCase() && canonicalRelPath !== relPath) {
+                await removeCache(serial, relPath, mode);
+            }
+            await removeCache(serial, canonicalRelPath, mode);
+            await insertCache(persisted);
+        });
+        dropEphemeralFolder(serial, relPath, mode);
+        resumeRenditionForDoc(persisted, drive, 'cache');
+
+        return sendJson(res, {
+            code: 200,
+            data: { cached: true, count: persisted.count } satisfies FolderCachePromotionResult,
+        });
+    }
+
+    /** 切换当前停驻目录的单点实时监听（传入空 path 立即释放句柄） */
+    async function watchFolderController(req: ReqLike, res: http.ServerResponse) {
+        const body = (req.body || {}) as { path?: string | null; mode?: OpenMode };
+        const raw = typeof body.path === 'string' ? body.path : '';
+        const mode = (body.mode || 'cover') as OpenMode;
+        if (!raw || parseAnchor(raw)) {
+            setActiveFolderWatch(null);
+            return sendJson(res, { code: 200, data: { watching: false } });
+        }
+        const parts = splitPath(raw);
+        if (!parts) {
+            setActiveFolderWatch(null);
+            return sendJson(res, { code: 200, data: { watching: false } });
+        }
+        const disk = await findDriveByLetter(parts.drive);
+        if (!disk) {
+            setActiveFolderWatch(null);
+            return sendJson(res, { code: 200, data: { watching: false } });
+        }
+        const watching = setActiveFolderWatch({
+            fullPath: toFullPath(disk.drive, parts.relPath),
+            serial: disk.serial,
+            relPath: parts.relPath,
+            mode,
+        });
+        return sendJson(res, { code: 200, data: { watching } });
+    }
+
+    function watchFolderStreamController(req: ReqLike, res: http.ServerResponse) {
+        res.writeHead(200, {
+            'Content-Type': 'text/event-stream;charset=utf-8',
+            'Cache-Control': 'no-cache, no-transform',
+            Connection: 'keep-alive',
+        });
+        res.write(': connected\n\n');
+        const unsub = subscribeActiveFolderWatch((ev) => {
+            if (!res.writableEnded) {
+                res.write(`data: ${JSON.stringify(ev)}\n\n`);
+            }
+        });
+        let closed = false;
+        const cleanup = () => {
+            if (closed) return;
+            closed = true;
+            unsub();
+            if (!res.writableEnded) res.end();
+        };
+        req.on('close', cleanup);
+        res.on('close', cleanup);
+    }
+
     return [
         ['GET', '/getFileTree', getFileTree],
         ['GET', '/anchorOf', anchorOfController],
         ['POST', '/probeLayers', probeLayersController],
         ['GET', '/isFolderCached', isFolderCachedController],
         ['POST', '/unCacheFolder', unCacheFolderController],
+        ['POST', '/revalidateFolder', revalidateFolderController],
+        ['POST', '/cacheFolder', cacheFolderController],
+        ['POST', '/watchFolder', watchFolderController],
+        ['GET', '/watchFolderStream', watchFolderStreamController],
         ['GET', '/openFolder', openFolderController],
         ['GET', '/folderThumbs', folderThumbsController],
         ['GET', '/resolveAnchor', resolveAnchorController],

@@ -11,6 +11,7 @@ import { LOCAL_TOKEN } from '../server/token';
 import { destroyTrackedWindows } from '../server/assistant/browser/queue';
 import { closeMinnanoChromeSession } from '../server/assistant/scrape/providers/chromeSession';
 import { ensureScrapeProxyApplied } from '../server/services/proxyConfig';
+import { stopActiveFolderWatch } from '../server/services/activeFolderWatch';
 import { watchDiskChanges } from './diskWatch'
 import config from '../config';
 import dayjs from 'dayjs';
@@ -117,6 +118,7 @@ async function createWindow() {
   // 否则只要还开着一个隐藏窗，`window-all-closed` 就**永远不触发** ——
   // 用户关掉主界面，应用却还在后台赖着不走（D12 的窗口生命周期冲突）。
   win.on('closed', () => {
+    stopActiveFolderWatch()
     destroyTrackedWindows()
     void closeMinnanoChromeSession()
   })

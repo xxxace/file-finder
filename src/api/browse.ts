@@ -1,5 +1,11 @@
-import { apiGet, apiPost } from '@/utils/request';
-import type { FolderThumbsResult, OpenMode, WiredFileInfo } from '../../shared/contracts';
+import { apiGet, apiPost, apiUrl } from '@/utils/request';
+import type {
+    FolderCachePromotionResult,
+    FolderRevalidateResult,
+    FolderThumbsResult,
+    OpenMode,
+    WiredFileInfo,
+} from '../../shared/contracts';
 
 export interface ProbeLayerResult {    rel: string;
     changed: boolean;
@@ -57,6 +63,32 @@ export async function isFolderCached(path: string, mode: OpenMode): Promise<{ ca
 
 export async function unCacheFolder(path: string, mode: OpenMode): Promise<{ removed: boolean }> {
     return apiPost<{ removed: boolean }>('/unCacheFolder', { path, mode });
+}
+
+export async function revalidateFolder(params: {
+    path: string;
+    mode: OpenMode;
+    force?: boolean;
+}): Promise<FolderRevalidateResult> {
+    return apiPost<FolderRevalidateResult>('/revalidateFolder', params);
+}
+
+export async function cacheFolder(params: {
+    path: string;
+    mode: OpenMode;
+}): Promise<FolderCachePromotionResult> {
+    return apiPost<FolderCachePromotionResult>('/cacheFolder', params);
+}
+
+export async function watchFolder(params: {
+    path: string | null;
+    mode?: OpenMode;
+}): Promise<{ watching: boolean }> {
+    return apiPost<{ watching: boolean }>('/watchFolder', params);
+}
+
+export function watchFolderStreamUrl(): string {
+    return apiUrl('/watchFolderStream');
 }
 
 export async function resolveAnchor(anchor: string): Promise<{ path: string }> {

@@ -42,6 +42,16 @@ export interface ReadFolderOptions {
      *    判"有没有脸"，那些必须照旧同步生成，否则会被误报成缺封面。
      */
     lazyRenditions?: boolean;
+    /** 增量复核：上一轮会话记录的第一层子目录 mtimeMs（键为小写子目录名） */
+    prevSubDirMtimes?: Map<string, number>;
+    /** 增量复核：上一轮会话记录的第一层目录封面文件名（键为小写子目录名） */
+    prevDirCoverNames?: Map<string, string>;
+    /** 输出本轮收集的第一层子目录 mtimeMs */
+    outSubDirMtimes?: Map<string, number>;
+    /** 输出本轮收集的第一层目录封面文件名 */
+    outDirCoverNames?: Map<string, string>;
+    /** true = 显式刷新（如 F5），失败过的媒体重新排入抽帧；false = 未改动文件保持 failed，避免切回反复重试坏片 */
+    retryFailed?: boolean;
 }
 
 const IMAGE_EXT = ['jpg', 'jpeg', 'png', 'bmp', 'gif', 'svg', 'psd', 'webp'];
@@ -119,7 +129,7 @@ export async function makeDirCover(
     _serial: string,
     dirRel: string,
     prev: Map<string, FileInfo> | undefined,
-): Promise<{ sig: string; mtime: number; bytes: number; role: FolderRole } | null> {
+): Promise<{ sig: string; mtime: number; bytes: number; role: FolderRole; fileName: string } | null> {
     for (const name of DIR_COVER_FILES) {
         const filepath = `${dirPath}/${name}`;
         let stat: fs.Stats;
@@ -132,12 +142,30 @@ export async function makeDirCover(
         const hit = prev?.get(dirRel);
         if (hit?.sig && hit.srcMtime === stat.mtimeMs && hit.srcBytes === stat.size
             && hasBin(previewNameOf(hit.sig))) {
-            return { sig: hit.sig, mtime: stat.mtimeMs, bytes: stat.size, role };
+            return { sig: hit.sig, mtime: stat.mtimeMs, bytes: stat.size, role, fileName: name };
         }
         const sig = await makeRenditions(filepath, getExt(name));
-        if (sig) return { sig, mtime: stat.mtimeMs, bytes: stat.size, role };
+        if (sig) return { sig, mtime: stat.mtimeMs, bytes: stat.size, role, fileName: name };
     }
     return null;
+}
+
+function childSegmentOf(item: FileInfo, storeDir: string): string | null {
+    if (item.dir === storeDir) {
+        return item.type === 'folder' ? diskNameOf(item).toLowerCase() : null;
+    }
+    const prefix = storeDir ? `${storeDir}/` : '';
+    if (prefix && !item.dir.startsWith(prefix)) return null;
+    const rest = item.dir.slice(prefix.length);
+    if (!rest || rest.includes('/')) return null;
+    return rest.toLowerCase();
+}
+
+function cloneFileInfo(item: FileInfo): FileInfo {
+    return {
+        ...item,
+        ...(item.files ? { files: item.files.map((f) => ({ ...f })) } : {}),
+    };
 }
 
 /**
@@ -165,8 +193,17 @@ export async function readFolder(
     const folder: FileInfo[] = [];
 
     const prevAt = new Map<string, FileInfo>();
+    const prevByTopChild = new Map<string, FileInfo[]>();
     if (prev) {
-        for (const it of prev) prevAt.set(joinRel(it.dir, diskNameOf(it)), it);
+        for (const it of prev) {
+            prevAt.set(joinRel(it.dir, diskNameOf(it)), it);
+            const seg = childSegmentOf(it, storeDir);
+            if (seg) {
+                const list = prevByTopChild.get(seg);
+                if (list) list.push(it);
+                else prevByTopChild.set(seg, [it]);
+            }
+        }
     }
 
     for (const file of files) {
@@ -175,6 +212,46 @@ export async function readFolder(
 
         try {
             const stat = await fsasync.stat(filepath);
+
+            if (stat.isDirectory()) {
+                const lower = file.toLowerCase();
+                opts.outSubDirMtimes?.set(lower, stat.mtimeMs);
+                const prevMtime = opts.prevSubDirMtimes?.get(lower);
+                const cachedGroup = prevMtime !== undefined && prevMtime === stat.mtimeMs
+                    ? prevByTopChild.get(lower)
+                    : undefined;
+
+                if (cachedGroup && cachedGroup.length === 1) {
+                    const only = cachedGroup[0];
+                    if (mode === 'cover' && only.type === 'work' && only.dir === joinRel(storeDir, file)) {
+                        const coverStat = await fsasync.stat(`${filepath}/${diskNameOf(only)}`).catch(() => null);
+                        const coverMatch = Boolean(
+                            coverStat && coverStat.mtimeMs === only.srcMtime && coverStat.size === only.srcBytes,
+                        );
+                        const renditionOk = only.sig
+                            ? hasBin(previewNameOf(only.sig))
+                            : (only.rendition === 'pending' || (!opts.retryFailed && only.rendition === 'failed'));
+                        if (coverMatch && renditionOk) {
+                            folder.push(cloneFileInfo(only));
+                            continue;
+                        }
+                    } else if (only.type === 'folder' && only.dir === storeDir && diskNameOf(only) === file) {
+                        const covName = opts.prevDirCoverNames?.get(lower);
+                        if (only.sig && covName) {
+                            const covStat = await fsasync.stat(`${filepath}/${covName}`).catch(() => null);
+                            if (covStat && covStat.mtimeMs === only.srcMtime && covStat.size === only.srcBytes
+                                && hasBin(previewNameOf(only.sig))) {
+                                opts.outDirCoverNames?.set(lower, covName);
+                                folder.push(cloneFileInfo(only));
+                                continue;
+                            }
+                        } else if (!only.sig && !covName) {
+                            folder.push(cloneFileInfo(only));
+                            continue;
+                        }
+                    }
+                }
+            }
 
             if (mode === 'cover' && stat.isDirectory()) {
                 const converged = await handleCover(filepath, serial, joinRel(storeDir, file), prevAt, opts);
@@ -204,16 +281,18 @@ export async function readFolder(
                     info.srcMtime = avatar.mtime;
                     info.srcBytes = avatar.bytes;
                     info.folderRole = avatar.role;
+                    opts.outDirCoverNames?.set(file.toLowerCase(), avatar.fileName);
                 }
             } else if (info.type === 'image' || info.type === 'video') {
                 const hit = prevAt.get(joinRel(storeDir, file));
-                const reused =
-                    hit?.sig && hit.size === stat.size && hit.srcMtime === stat.mtimeMs
-                        && hasBin(previewNameOf(hit.sig))
-                        ? hit
-                        : null;
+                const metaSame = Boolean(
+                    hit && hit.srcMtime === stat.mtimeMs && (hit.srcBytes ?? hit.size) === stat.size,
+                );
+                const reused = metaSame && hit?.sig && hasBin(previewNameOf(hit.sig)) ? hit : null;
                 if (reused) {
                     info.sig = reused.sig;
+                } else if (metaSame && !opts.retryFailed && hit?.rendition === 'failed') {
+                    info.rendition = 'failed';
                 } else if (opts.lazyRenditions) {
                     info.rendition = 'pending';
                 } else {
@@ -296,10 +375,12 @@ export async function handleCover(
 
     // ⚠️ 复用闸门比较源文件大小 srcBytes，不比整组 size
     const hit = prev?.get(joinRel(storeDir, file));
-    const reused = hit?.sig && hit.srcMtime === stat.mtimeMs && hit.srcBytes === stat.size
-        && hasBin(previewNameOf(hit.sig)) ? hit : null;
+    const metaSame = Boolean(hit && hit.srcMtime === stat.mtimeMs && hit.srcBytes === stat.size);
+    const reused = metaSame && hit?.sig && hasBin(previewNameOf(hit.sig)) ? hit : null;
     if (reused) {
         info.sig = reused.sig;
+    } else if (metaSame && !opts.retryFailed && hit?.rendition === 'failed') {
+        info.rendition = 'failed';
     } else if (opts.lazyRenditions) {
         info.rendition = 'pending';
     } else {
@@ -520,4 +601,61 @@ export async function scanAndCache(
     });
 
     return doc;
+}
+
+const fileIdentityKey = (it: FileInfo) => `${it.type}\u0000${it.dir}\u0000${it.name}\u0000${it.ext || ''}`;
+
+function filesEqual(a?: FileInfoFiles[], b?: FileInfoFiles[]): boolean {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+        if (a[i].name !== b[i].name || a[i].size !== b[i].size) return false;
+    }
+    return true;
+}
+
+/** 比较两次目录快照在条目的增删改、大小与封面指纹上是否有实质差异 */
+export function haveFileItemsChanged(prev: FileInfo[], next: FileInfo[]): boolean {
+    if (prev.length !== next.length) return true;
+    const byKey = new Map<string, FileInfo>();
+    for (const it of prev) byKey.set(fileIdentityKey(it), it);
+    for (const it of next) {
+        const old = byKey.get(fileIdentityKey(it));
+        if (!old) return true;
+        if (old.isDirectory !== it.isDirectory
+            || old.size !== it.size
+            || old.sig !== it.sig
+            || old.rendition !== it.rendition
+            || old.folderRole !== it.folderRole
+            || old.srcMtime !== it.srcMtime
+            || old.srcBytes !== it.srcBytes
+            || !filesEqual(old.files, it.files)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/** 增量读取期间后台补图队列可能刚好落成新 sig，合并进新列表防倒退回 pending */
+export function mergeFreshRenditions(freshItems: FileInfo[], latestItems: FileInfo[]): FileInfo[] {
+    if (!latestItems.length) return freshItems;
+    const latestByKey = new Map<string, FileInfo>();
+    for (const it of latestItems) latestByKey.set(fileIdentityKey(it), it);
+    return freshItems.map((it) => {
+        if (it.rendition !== 'pending') return it;
+        const latest = latestByKey.get(fileIdentityKey(it));
+        if (!latest || latest.srcMtime !== it.srcMtime || latest.srcBytes !== it.srcBytes) return it;
+        if (latest.sig && hasBin(previewNameOf(latest.sig))) {
+            const copy = cloneFileInfo(it);
+            copy.sig = latest.sig;
+            delete copy.rendition;
+            return copy;
+        }
+        if (latest.rendition === 'failed') {
+            const copy = cloneFileInfo(it);
+            copy.rendition = 'failed';
+            return copy;
+        }
+        return it;
+    });
 }

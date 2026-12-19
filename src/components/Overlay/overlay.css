@@ -380,26 +380,37 @@
     transition: transform var(--ff-dur-move) var(--ff-ease-move);
 }
 
-/* ════ banner（页内条幅，不是浮层） ════ */
+/* ════ banner（页内告警条，不是浮层） ════
+   与卡片同一套玻璃材质（--ff-glass-bg / --ff-glass-shadow）+ 卡片圆角；
+   语义色只染左侧圆形图标章（弱水洗底 + 图形级状态色），整条不铺彩色底。
+   正文默认 text-1 保证玻璃上的可读性；有标题时正文降一档 text-2 形成层次。 */
 
 .ffo-banner {
     box-sizing: border-box;
     display: flex;
-    gap: 8px;
     align-items: flex-start;
-    padding: 10px 12px;
-    border: 1px solid var(--ff-overlay-outline);
-    border-radius: var(--ff-r-ctl);
-    background: var(--ff-raised);
+    gap: 10px;
+    padding: 9px 14px 9px 10px;
+    border-radius: var(--ff-r-card);
+    background: var(--ff-glass-bg);
+    box-shadow: var(--ff-glass-shadow);
     color: var(--ff-text-1);
     font-size: var(--ff-fs-body);
-    line-height: 1.6;
+    line-height: 20px;
 }
 
 .ffo-banner__icon {
     flex: 0 0 auto;
-    display: flex;
-    margin-top: 2px;
+    display: grid;
+    place-items: center;
+    width: 24px;
+    height: 24px;
+    /* 与正文首行中线对齐：首行行盒 20px、图标章 24px ⇒ 上移 2px */
+    margin-top: -2px;
+    border-radius: 50%;
+    background: var(--ff-glass-hi-bg);
+    box-shadow: var(--ff-glass-hi-shadow);
+    color: var(--ff-status-info);
 }
 
 .ffo-banner__icon svg {
@@ -408,19 +419,47 @@
     height: 16px;
 }
 
-.ffo-banner__icon.is-success { color: var(--ff-status-ok); }
-.ffo-banner__icon.is-warning { color: var(--ff-status-warn); }
-.ffo-banner__icon.is-error   { color: var(--ff-status-err); }
-.ffo-banner__icon.is-info    { color: var(--ff-status-info); }
+.ffo-banner__icon.is-success {
+    color: var(--ff-status-ok);
+    background: var(--ff-ok-weak);
+    box-shadow: none;
+}
+.ffo-banner__icon.is-warning {
+    color: var(--ff-status-warn);
+    background: var(--ff-warn-weak);
+    box-shadow: none;
+}
+.ffo-banner__icon.is-error {
+    color: var(--ff-status-err);
+    background: var(--ff-danger-weak);
+    box-shadow: none;
+}
+
+.ffo-banner__text {
+    flex: 1 1 auto;
+    min-width: 0;
+    word-break: break-word;
+}
 
 .ffo-banner__title {
     font-weight: 500;
     margin-bottom: 2px;
 }
 
-.ffo-banner__text {
+.ffo-banner__body {
+    color: var(--ff-text-1);
+}
+
+.ffo-banner__title + .ffo-banner__body {
     color: var(--ff-text-2);
-    word-break: break-word;
+}
+
+.ffo-banner__actions {
+    flex: 0 0 auto;
+    align-self: center;
+    display: flex;
+    align-items: center;
+    gap: 6px;
 }
 
 /* 关掉动效后仍要能表达同样的信息：toast 靠停留时长 + 文字，确认框靠位置与反色按钮 */

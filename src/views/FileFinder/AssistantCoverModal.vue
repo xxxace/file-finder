@@ -190,10 +190,10 @@
                 </div>
             </template>
 
-            <div v-if="selectedSerial && !canOperate" class="ffw-notice">
-                <n-icon :component="CloudOfflineOutline" :size="14" />
+            <Banner v-if="selectedSerial && !canOperate" type="warning" :icon="CloudOfflineOutline"
+                style="margin-bottom: var(--ff-sp-4)">
                 磁盘当前离线，只能查看缓存；插上移动硬盘后才可抓取、抽帧或写入
-            </div>
+            </Banner>
 
             <SkeletonList v-if="scanLoading" variant="card" :count="8" />
 
@@ -508,6 +508,7 @@ import {
     startAssistantJob,
 } from '@/api/assistant';
 import useNotify from '@/hooks/useNotify';
+import Banner from '@/components/Overlay/Banner.vue';
 import AssistantShell from './assistant/AssistantShell.vue';
 import TaskDock from './assistant/TaskDock.vue';
 import CoverCard from './assistant/CoverCard.vue';
