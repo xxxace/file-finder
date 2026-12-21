@@ -140,7 +140,7 @@
 
 ## 五、实施回填（2026-12-21 已落地 P0 / P1；P2 材质统一留待目视后）
 
-**回退**：本分支 `feat/apple-light-theme` 工作区；改前快照在 `.workbuddy/backup/light-theme-2026-12-21/`（`tokens.css` + `tokens.pre-yinyang.patch`），覆盖回 `src/styles/tokens.css` 即撤销。
+**回退**：已随提交 `c037eb1` 入库；改前版本见提交 `d0d2622` 的 `src/styles/tokens.css`（`git checkout d0d2622 -- src/styles/tokens.css`），或直接 revert `c037eb1`。会话中的本地临时快照已清理，不入库。
 
 **实际改动（仅 `src/styles/tokens.css` 的 `:root` 段）**
 
