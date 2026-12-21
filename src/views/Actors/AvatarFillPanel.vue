@@ -11,7 +11,7 @@
                         <span class="count-text">{{ job.progress.processed }} / {{ job.progress.total }}</span>
                     </div>
                     <div class="bar-track">
-                        <div class="bar-fill" :style="{ width: `${percent}%` }" />
+                        <div class="bar-fill" :style="{ transform: `scaleX(${Math.max(0, Math.min(100, percent)) / 100})` }" />
                     </div>
                     <div class="stats-row">
                         <span>命中 <b>{{ job.progress.hits }}</b></span>
@@ -179,15 +179,17 @@ async function openChallenge(url: string) {
 .bar-track {
     height: 6px;
     border-radius: 999px;
-    background: var(--ff-panel);
+    background: var(--ff-field);
     overflow: hidden;
 }
 
 .bar-fill {
+    width: 100%;
     height: 100%;
     border-radius: 999px;
     background: var(--ff-highlight);
-    transition: width 200ms var(--ff-ease-move);
+    transform-origin: left center;
+    transition: transform var(--ff-dur-move) linear;
 }
 
 .stats-row {
@@ -196,7 +198,7 @@ async function openChallenge(url: string) {
     font-size: var(--ff-fs-meta);
     color: var(--ff-text-2);
 
-    b { color: var(--ff-text-1); font-weight: 600; }
+    b { color: var(--ff-text-1); font-weight: 600; font-variant-numeric: tabular-nums; }
 }
 
 .current-line {

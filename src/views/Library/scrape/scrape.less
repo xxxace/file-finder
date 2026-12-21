@@ -22,6 +22,7 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+    /* 统一 8px 呼吸缝（与筛选侧栏/其它卡片一致）；落影靠溢出不被裁剪，不靠加大留白 */
     margin: var(--ff-sp-2) 0 var(--ff-sp-2) var(--ff-sp-2);
     border-radius: var(--ff-r-card);
     background: var(--ff-glass-bg);
@@ -246,8 +247,13 @@
     cursor: pointer;
     transition: background-color var(--ff-dur-hover) var(--ff-ease-move);
 
-    &:hover {
+    &:hover:not(:disabled) {
         background: var(--ff-ctl-hover);
+    }
+
+    &:disabled {
+        opacity: .42;
+        cursor: default;
     }
 }
 
@@ -255,10 +261,25 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
+    scrollbar-gutter: stable;
     padding: var(--ff-sp-2);
     display: flex;
     flex-direction: column;
     gap: 2px;
+}
+
+/* 与筛选侧栏 `.lf-body` 同一套细滚动条：滚动条出现/消失不挤动列表宽度 */
+.scrape-rail-body::-webkit-scrollbar {
+    width: 4px;
+}
+
+.scrape-rail-body::-webkit-scrollbar-track {
+    background: transparent;
+}
+
+.scrape-rail-body::-webkit-scrollbar-thumb {
+    background: var(--ff-scroll);
+    border-radius: 999px;
 }
 
 .scrape-rail-sec {
@@ -405,10 +426,12 @@
     min-height: 0;
     display: flex;
     flex-direction: column;
+    /* 不裁切：卡片落影要跨过留白画到左轨/检查器边上；越界由外层 workbench 统一兜底 */
     padding: var(--ff-sp-2);
-    overflow: hidden;
 }
 
+/* 不设 overflow:hidden：这两个包裹层的盒子就贴着卡片边缘，裁掉 = 卡片落影四面全没
+   （浅色玻璃卡唯一厚度来源）。内部滚动各自在 `.scrape-table-scroll` 等子容器里 */
 .scrape-pick-wrap,
 .scrape-job-wrap {
     flex: 1 1 auto;
@@ -416,7 +439,6 @@
     display: flex;
     flex-direction: column;
     gap: var(--ff-sp-2);
-    overflow: hidden;
 }
 
 .scrape-card {
@@ -656,23 +678,31 @@
     gap: 10px;
 }
 
+/* 态势卡高度必须与任务状态无关：切换任务时下方面板不能跳。
+   策略 = ① 顶行不换行（超长指标省略） ② 节拍条幅槽位常驻（无内容时 visibility:hidden） */
 .scrape-status-top {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: var(--ff-sp-2);
+    /* 按钮组随任务状态有无（「重试失败/断点继续…」28px，状态胶囊 24px）：
+       行高钉在控件高度，否则无按钮的任务会把顶行压矮 4px、卡高跟着变 */
+    min-height: var(--ff-h-ctl);
 }
 
 .scrape-status-metrics {
+    flex: 1 1 auto;
     display: flex;
     align-items: center;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     gap: 12px;
     min-width: 0;
+    overflow: hidden;
 }
 
 .scrape-status-pill {
+    flex: 0 0 auto;
     display: inline-flex;
     align-items: center;
     gap: 6px;
@@ -709,8 +739,10 @@
 }
 
 .scrape-progress-num {
+    flex: 0 0 auto;
     font-size: var(--ff-fs-title);
     color: var(--ff-text-2);
+    white-space: nowrap;
 
     b {
         color: var(--ff-text-1);
@@ -719,19 +751,28 @@
 }
 
 .scrape-breakdown {
+    flex: 0 1 auto;
+    min-width: 0;
     font-size: var(--ff-fs-meta);
     color: var(--ff-text-2);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .scrape-eta {
+    flex: 0 0 auto;
     font-size: var(--ff-fs-meta);
     color: var(--ff-text-2);
     white-space: nowrap;
 }
 
 .scrape-status-acts {
+    flex: 0 1 auto;
     display: flex;
     align-items: center;
+    justify-content: flex-end;
+    flex-wrap: wrap;
     gap: 6px;
     margin-left: auto;
 }
@@ -774,6 +815,13 @@
         box-shadow: 0 0 0 2px var(--ff-tag-glass-line);
     }
 
+    .pace-text {
+        min-width: 0;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
     &.is-active .pace-dot {
         background: var(--ff-highlight);
         box-shadow: 0 0 0 2px var(--ff-highlight-weak);
@@ -782,6 +830,11 @@
     &.is-warn .pace-dot {
         background: var(--ff-status-warn);
         box-shadow: 0 0 0 2px var(--ff-warn-weak);
+    }
+
+    /* 无条幅时占位不塌陷：隐藏内容但保留 32px 高度 */
+    &.is-empty {
+        visibility: hidden;
     }
 }
 
@@ -870,6 +923,9 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow: auto;
+    /* 留出卡片 1px 内描边（ink 环）：thead 的 --ff-panel 不透明底与行 hover 底
+       会盖掉环的左右 1px，表头看起来比数据行宽出一线（"凸出来"）⇒ 表格内缩 1px */
+    padding: 0 1px;
 }
 
 .scrape-table {
@@ -1245,6 +1301,7 @@ td.col-jact {
     min-height: 0;
     display: flex;
     flex-direction: column;
+    /* 收起时零宽零边距：margin-right 只在 .is-open 给，否则会白占 8px 把主区右缝撑成双倍 */
     margin: var(--ff-sp-2) 0 var(--ff-sp-2) 0;
     border-radius: var(--ff-r-card);
     background: var(--ff-glass-bg);

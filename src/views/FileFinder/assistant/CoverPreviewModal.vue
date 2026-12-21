@@ -217,6 +217,7 @@ onBeforeUnmount(() => {
     justify-content: space-between;
     padding: 18px 24px 22px;
     background: var(--ff-lightbox-scrim);
+    backdrop-filter: var(--ff-lightbox-backdrop);
 }
 
 .cpm-head {
@@ -237,7 +238,7 @@ onBeforeUnmount(() => {
     align-items: center;
     gap: 8px;
     background: var(--ff-media-bar-bg);
-    backdrop-filter: var(--ff-tip-backdrop);
+    backdrop-filter: var(--ff-media-bar-backdrop);
     box-shadow: var(--ff-media-bar-shadow);
     color: var(--ff-media-icon);
     font-size: var(--ff-fs-meta);
@@ -281,7 +282,7 @@ onBeforeUnmount(() => {
     display: grid;
     place-items: center;
     background: var(--ff-media-bar-bg);
-    backdrop-filter: var(--ff-tip-backdrop);
+    backdrop-filter: var(--ff-media-bar-backdrop);
     box-shadow: var(--ff-media-bar-shadow);
     color: var(--ff-media-icon);
     cursor: pointer;
@@ -334,7 +335,7 @@ onBeforeUnmount(() => {
     font-size: var(--ff-fs-eyebrow);
     font-weight: 500;
     background: var(--ff-media-bar-bg);
-    backdrop-filter: var(--ff-tip-backdrop);
+    backdrop-filter: var(--ff-media-bar-backdrop);
     box-shadow: var(--ff-media-bar-shadow);
     color: var(--ff-media-icon);
 
@@ -386,7 +387,7 @@ onBeforeUnmount(() => {
     align-items: center;
     gap: 4px;
     background: var(--ff-media-bar-bg);
-    backdrop-filter: var(--ff-tip-backdrop);
+    backdrop-filter: var(--ff-media-bar-backdrop);
     box-shadow: var(--ff-media-bar-shadow);
     color: var(--ff-media-icon);
 }

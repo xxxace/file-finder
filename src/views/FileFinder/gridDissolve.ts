@@ -53,7 +53,10 @@ export const fadeOutGrid = (el: HTMLElement | null): void => {
 
     cancelCurrent();
     const cs = getComputedStyle(el);
-    const duration = readMs(cs.getPropertyValue('--ff-dur-exit'), 90);
+    // `--ff-dur-exit` 在 tokens.css 里是 `calc(var(--ff-dur-move) * 0.45)`，直接 parseFloat 会得到 NaN
+    const moveMs = readMs(cs.getPropertyValue('--ff-dur-move'), 40);
+    const rawExit = readMs(cs.getPropertyValue('--ff-dur-exit'), Number.NaN);
+    const duration = Number.isFinite(rawExit) ? rawExit : Math.round(moveMs * 0.45);
     const easing = cs.getPropertyValue('--ff-ease-exit').trim() || 'ease-out';
     current = el.animate([{ opacity: 1 }, { opacity: 0 }], { duration, easing, fill: 'forwards' });
 };
@@ -78,9 +81,9 @@ export const dissolveGrid = (el: HTMLElement | null): void => {
     const easing = cs.getPropertyValue('--ff-ease-size').trim() || 'ease-out';
     current = el.animate(
         [
-            { opacity: 0, transform: 'translateY(6px)', offset: 0 },
-            { opacity: 0, transform: 'translateY(6px)', offset: 0.08 },
-            { opacity: 1, transform: 'translateY(0)', offset: 1 },
+            { opacity: 0, offset: 0 },
+            { opacity: 0, offset: 0.08 },
+            { opacity: 1, offset: 1 },
         ],
         { duration, easing, fill: 'backwards' },
     );

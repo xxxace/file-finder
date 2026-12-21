@@ -61,7 +61,7 @@
     --n-border-radius: var(--ff-r-ctl) !important;
     background-color: var(--ff-media-bar-bg);
     box-shadow: var(--ff-media-bar-shadow);
-    backdrop-filter: var(--ff-tip-backdrop);
+    backdrop-filter: var(--ff-media-bar-backdrop);
 }
 
 /* 内衬：纵向菜单行高 26 ⇒ 2px（越紧越像系统菜单）。 */

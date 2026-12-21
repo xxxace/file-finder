@@ -1,6 +1,6 @@
 <template>
     <div class="rules-wrap">
-        <RuleSiteList :rules="rules" :active-id="draft.id" @select="editRule" @create="newRule"
+        <RuleSiteList :rules="rules" :active-id="draft.id" @select="confirmSelectRule" @create="confirmNewRule"
             @toggle="toggleRule" @remove="removeRule" @move="moveRule" />
 
         <section class="rules-main">
@@ -255,6 +255,7 @@ import {
     takeoverAssistantRule,
 } from '@/api/assistant';
 import useNotify from '@/hooks/useNotify';
+import useConfirm from '@/hooks/useConfirm';
 import RuleSiteList from '@/views/FileFinder/rules/RuleSiteList.vue';
 import RuleStepList from '@/views/FileFinder/rules/RuleStepList.vue';
 import RuleCoverList from '@/views/FileFinder/rules/RuleCoverList.vue';
@@ -268,6 +269,7 @@ import {
 const DEFAULT_PICK_HINT = '点在当前页就能选；若目标在下一页，先点窗口底部的「先浏览」走过去，再「开始拾取」';
 
 const notify = useNotify();
+const dialog = useConfirm();
 const rules = ref<SiteRuleDraft[]>([]);
 const draft = ref<SiteRuleDraft>(blankRule());
 const savedSnap = ref(JSON.stringify(toPayload(blankRule())));
@@ -372,6 +374,29 @@ function newRule() {
     pickHint.value = DEFAULT_PICK_HINT;
 }
 
+function runWithDirtyGuard(onProceed: () => void) {
+    if (!isDirty.value) {
+        onProceed();
+        return;
+    }
+    dialog.warning({
+        title: '放弃未保存的修改？',
+        content: '当前站点规则还有未保存的改动，切换后会丢失。',
+        positiveText: '放弃并继续',
+        negativeText: '留下',
+        onPositiveClick: onProceed,
+    });
+}
+
+function confirmSelectRule(r: SiteRuleDraft) {
+    if (!isNew.value && draft.value.id === r.id) return;
+    runWithDirtyGuard(() => editRule(r));
+}
+
+function confirmNewRule() {
+    runWithDirtyGuard(() => newRule());
+}
+
 function resetDraft() {
     const orig = rules.value.find((r) => r.id === draft.value.id);
     if (orig) editRule(orig);
@@ -387,29 +412,37 @@ function autoFillId() {
 }
 
 async function toggleRule(r: SiteRuleDraft, value: boolean) {
-    await saveAssistantRule({ ...toPayload(cloneRule(r)), enabled: value });
-    await loadRules();
-    if (!isNew.value && draft.value.id === r.id) {
-        draft.value.enabled = value;
-        // 仅同步 savedSnap 里的 enabled 字段，保留未保存的表单编辑状态
-        try {
-            const snap = JSON.parse(savedSnap.value) as Record<string, unknown>;
-            snap.enabled = value;
-            savedSnap.value = JSON.stringify(snap);
-        } catch {
-            savedSnap.value = JSON.stringify(toPayload(draft.value));
+    try {
+        await saveAssistantRule({ ...toPayload(cloneRule(r)), enabled: value });
+        await loadRules();
+        if (!isNew.value && draft.value.id === r.id) {
+            draft.value.enabled = value;
+            // 仅同步 savedSnap 里的 enabled 字段，保留未保存的表单编辑状态
+            try {
+                const snap = JSON.parse(savedSnap.value) as Record<string, unknown>;
+                snap.enabled = value;
+                savedSnap.value = JSON.stringify(snap);
+            } catch {
+                savedSnap.value = JSON.stringify(toPayload(draft.value));
+            }
         }
+    } catch (e) {
+        notify('error', '站点规则', `切换启用状态失败：${e instanceof Error ? e.message : String(e)}`);
     }
 }
 
 async function removeRule(r: SiteRuleDraft) {
-    const res = await deleteAssistantRule(r.id);
-    rules.value = (res?.rules ?? []).map(cloneRule);
-    if (!isNew.value && draft.value.id === r.id) {
-        if (rules.value[0]) editRule(rules.value[0]);
-        else newRule();
+    try {
+        const res = await deleteAssistantRule(r.id);
+        rules.value = (res?.rules ?? []).map(cloneRule);
+        if (!isNew.value && draft.value.id === r.id) {
+            if (rules.value[0]) editRule(rules.value[0]);
+            else newRule();
+        }
+        notify('success', '站点规则', `已删除「${r.name || r.id}」`);
+    } catch (e) {
+        notify('error', '站点规则', `删除规则失败：${e instanceof Error ? e.message : String(e)}`);
     }
-    notify('success', '站点规则', `已删除「${r.name || r.id}」`);
 }
 
 async function moveRule(index: number, delta: number) {
@@ -417,8 +450,12 @@ async function moveRule(index: number, delta: number) {
     if (j < 0 || j >= rules.value.length) return;
     const ids = rules.value.map((r) => r.id);
     [ids[index], ids[j]] = [ids[j], ids[index]];
-    const res = await reorderAssistantRules(ids);
-    rules.value = (res?.rules ?? []).map(cloneRule);
+    try {
+        const res = await reorderAssistantRules(ids);
+        rules.value = (res?.rules ?? []).map(cloneRule);
+    } catch (e) {
+        notify('error', '站点规则', `调整顺序失败：${e instanceof Error ? e.message : String(e)}`);
+    }
 }
 
 function ensureQueryIfNeeded(): boolean {
@@ -651,18 +688,26 @@ async function challengeAndRetry() {
         } else if (!res?.abandoned) {
             notify('warning', '站点规则', '验证超时或未完成');
         }
+    } catch (e) {
+        if (my === runToken) {
+            notify('error', '站点规则', `触发验证失败：${e instanceof Error ? e.message : String(e)}`);
+        }
     } finally {
         if (my === runToken) challenging.value = false;
     }
 }
 
 async function clearSiteCookies() {
-    const res = await clearAssistantRuleSession({
-        rule: toPayload(draft.value),
-        query: testQuery.value,
-    });
-    if (res?.ok) notify('success', '站点规则', '已清理该站点的本地 Cookie 与缓存');
-    else notify('warning', '站点规则', '清理失败（请检查入口地址是否有效）');
+    try {
+        const res = await clearAssistantRuleSession({
+            rule: toPayload(draft.value),
+            query: testQuery.value,
+        });
+        if (res?.ok) notify('success', '站点规则', '已清理该站点的本地 Cookie 与缓存');
+        else notify('warning', '站点规则', '清理失败（请检查入口地址是否有效）');
+    } catch (e) {
+        notify('error', '站点规则', `清理站点会话失败：${e instanceof Error ? e.message : String(e)}`);
+    }
 }
 
 const cancelTest = () => {
@@ -744,7 +789,11 @@ async function save() {
 
 async function init() {
     last.value = null;
-    await loadRules();
+    try {
+        await loadRules();
+    } catch (e) {
+        notify('error', '站点规则', `加载规则列表失败：${e instanceof Error ? e.message : String(e)}`);
+    }
     const first = rules.value[0];
     if (first) editRule(first);
     else newRule();
@@ -767,13 +816,18 @@ onBeforeUnmount(abortLongRuns);
     flex: 1 1 auto;
     min-height: 0;
     gap: 16px;
+    /* 顶部间距放在外层：左侧站点列表与右侧编辑区同一起点，
+       数值与 .page 左侧缩进一致（--ff-content-inset） */
+    padding-top: var(--ff-content-inset);
 }
 
 .rules-main {
     flex: 1 1 auto;
     min-width: 0;
     overflow-y: auto;
-    padding-right: 6px;
+    scrollbar-gutter: stable;
+    /* 左/右/底 12px：给玻璃卡落影留位（贴边会被 overflow-y 裁掉），顶部由 .rules-wrap 统一给 */
+    padding: 0 var(--ff-sp-3) var(--ff-sp-3);
     display: flex;
     flex-direction: column;
     gap: 12px;

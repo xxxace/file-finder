@@ -576,8 +576,18 @@ function buildWorkFilterWhere(
 
     const years = uniqueStrings(filter.years);
     if (years.length > 0) {
-        clauses.push('substr(w.release_date, 1, 4) IN (SELECT value FROM json_each(?))');
-        params.push(JSON.stringify(years));
+        const validYears = years.filter((y) => /^\d{4}$/.test(y));
+        if (validYears.length === years.length) {
+            // 范围谓词可直接命中 idx_works_release_date；端点取 YYYY..YYYY+1 以同时兼容 '2024' 与 '2024-01-01'
+            const yearClauses = validYears.map(() => '(w.release_date >= ? AND w.release_date < ?)');
+            clauses.push(`(${yearClauses.join(' OR ')})`);
+            for (const y of validYears) {
+                params.push(y, String(Number(y) + 1).padStart(4, '0'));
+            }
+        } else {
+            clauses.push('substr(w.release_date, 1, 4) IN (SELECT value FROM json_each(?))');
+            params.push(JSON.stringify(years));
+        }
     }
 
     const studios = uniqueStrings(filter.studios);

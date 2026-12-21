@@ -3,8 +3,8 @@ import App from './App.vue'
 import { router } from './router'
 import './styles/tokens.css'
 import './styles/theme-transition.css'
-// vectors 已完全包含 classic（369 条规则里 368 条逐字相同，剩 1 条选择器是其子集），只引这一个。
-import 'file-icon-vectors/dist/file-icon-vectors.min.css';
+// 项目只使用 `fiv-cla`（classic 363 个图标与 vectors 完全一致）；引 full 版会多打入 square-o / vivid 两套死样式
+import 'file-icon-vectors/dist/file-icon-classic.min.css';
 import { preloadSfx } from './utils/sfx'
 import { vTip } from './components/FluidTip/directive'
 

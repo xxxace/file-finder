@@ -1054,6 +1054,7 @@ const runGlobalSearch = async (q: string, silent = false) => {
         if (seq !== globalSearchSeq || !inGlobalSearch.value) return;
         globalSearchTruncated.value = !!res?.truncated;
         dataSource.value = Array.isArray(res?.items) ? res.items : [];
+        resetGridScrollTop();
     } catch (err) {
         if (seq !== globalSearchSeq) return;
         notify('error', '全局搜索失败', String(err));
@@ -1063,9 +1064,12 @@ const runGlobalSearch = async (q: string, silent = false) => {
 };
 
 watch(sortMode, () => {
-    if (!inGlobalSearch.value) return;
-    const q = searchText.value.trim();
-    if (q) void runGlobalSearch(q, true);
+    if (inGlobalSearch.value) {
+        const q = searchText.value.trim();
+        if (q) void runGlobalSearch(q, true);
+        return;
+    }
+    resetGridScrollTop();
 });
 
 watch(inGlobalSearch, (v) => {
@@ -1110,6 +1114,18 @@ const resetGlobalSearchState = (restoreFolder = false) => {
     savedFolderPath = '';
 };
 
+const resetGridScrollTop = () => {
+    fileGridRef.value?.scrollTo(0);
+    lastScrollY = 0;
+};
+
+let suppressSearchScrollReset = false;
+watch(() => searchText.value, () => {
+    if (suppressSearchScrollReset || inGlobalSearch.value) return;
+    // 本地过滤同步归零：既避免误导用户停在末尾，也不覆盖 locateDir 随后的 nextTick 定位
+    resetGridScrollTop();
+}, { flush: 'sync' });
+
 watch([inGlobalSearch, () => searchText.value], ([active, text], [prevActive]) => {
     const trimmed = text.trim();
     if (active) {
@@ -1130,10 +1146,12 @@ watch([inGlobalSearch, () => searchText.value], ([active, text], [prevActive]) =
             dataSource.value = [];
             savedFolderData = null;
             savedFolderPath = '';
+            if (prevActive) resetGridScrollTop();
         } else if (savedFolderData !== null && savedFolderPath === currentPath.value) {
             dataSource.value = savedFolderData;
             savedFolderData = null;
             savedFolderPath = '';
+            if (prevActive) resetGridScrollTop();
         }
     }
 });
@@ -1212,6 +1230,10 @@ const { fetchFolder, fetchPlaylistItems, loadScreen, revalidateFolderView, getFe
     notify, dataSource, loading, failKind, searchText,
     isFlatView,
     onCacheStateSync: (path, mode, cached) => syncCacheStateFromFetch(path, mode, cached),
+    withSearchAdopt: (fn) => {
+        suppressSearchScrollReset = true;
+        try { fn(); } finally { suppressSearchScrollReset = false; }
+    },
 });
 const currentMode = computed<OpenMode>(() => nav.current.value?.mode ?? 'cover');
 const canShowUncachedPill = computed(() =>

@@ -146,7 +146,10 @@ onMounted(() => {
     min-height: 0;
     display: flex;
     flex-direction: column;
-    padding: var(--ff-sp-4) var(--ff-content-inset) 0;
+    /* 顶部/右侧不留白：左导航与各面板自己留 12px 顶部间距；
+       留白交给面板内 padding 承担，滚动条才能贴到窗口最右缘
+       （给 .page 加右内边距会把滚动条一起往里推）。 */
+    padding: 0 0 0 var(--ff-content-inset);
     box-sizing: border-box;
 }
 
@@ -164,7 +167,8 @@ onMounted(() => {
     display: flex;
     flex-direction: column;
     gap: 4px;
-    padding-top: 2px;
+    /* 与 .page 左侧缩进同值（--ff-content-inset = 页边距 + 焦点环让位），顶部和左侧对齐 */
+    padding-top: var(--ff-content-inset);
 }
 
 .nav-row {
@@ -188,8 +192,8 @@ onMounted(() => {
     /* 选中块走玻璃高亮片（同一套材质、同一明度）：原来是实心 `--ff-ctl-on`，
        在纯色画布上跟旁边的玻璃卡片是两种质感。 */
     &.is-active {
-        background: var(--ff-glass-hi-bg);
-        box-shadow: var(--ff-glass-hi-shadow);
+        background: var(--ff-nav-active-bg);
+        box-shadow: var(--ff-nav-active-shadow);
     }
 
     &:focus-visible {

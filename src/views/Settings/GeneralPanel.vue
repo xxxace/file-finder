@@ -60,7 +60,7 @@
                 <div class="set-text">
                     <span class="set-title">数据与缓存目录位置</span>
                     <span class="set-desc data-dir-path" :title="dataDir">
-                        {{ dataDir || '加载中…' }}
+                        {{ dataDir || (dataDirLoadFailed ? '读取失败' : '加载中…') }}
                         <template v-if="!isDefaultDataDir">（已自定义）</template>
                     </span>
                 </div>
@@ -84,10 +84,10 @@
                     </span>
                 </div>
                 <n-button v-if="proxyDraft.mode !== 'custom'" size="small" secondary :loading="proxyTesting"
-                    :disabled="proxySaving" @click="runProxyTest">
+                    :disabled="proxySaving || proxyLoadFailed" @click="runProxyTest">
                     测试
                 </n-button>
-                <n-radio-group :value="proxyDraft.mode" size="small" :disabled="proxySaving"
+                <n-radio-group :value="proxyDraft.mode" size="small" :disabled="proxySaving || proxyLoadFailed"
                     @update:value="onChangeProxyMode">
                     <n-radio-button value="system">跟随系统</n-radio-button>
                     <n-radio-button value="custom">自定义</n-radio-button>
@@ -126,16 +126,19 @@
                 <div class="set-text">
                     <span class="set-title">本地服务端口</span>
                     <span class="set-desc">
-                        当前运行在 127.0.0.1:{{ activePort }}
-                        <template v-if="fallbackFrom">（原配置 {{ fallbackFrom }} 被占用，已自动换用空闲端口）</template>
-                        <template v-else-if="restartNeeded">（已保存，重启应用后生效）</template>
+                        <template v-if="portLoadFailed">当前端口配置读取失败</template>
+                        <template v-else>
+                            当前运行在 127.0.0.1:{{ activePort }}
+                            <template v-if="fallbackFrom">（原配置 {{ fallbackFrom }} 被占用，已自动换用空闲端口）</template>
+                            <template v-else-if="restartNeeded">（已保存，重启应用后生效）</template>
+                        </template>
                     </span>
                 </div>
-                <n-button v-if="restartNeeded" size="small" secondary @click="relaunchApp">立即重启</n-button>
+                <n-button v-if="restartNeeded && !portLoadFailed" size="small" secondary @click="relaunchApp">立即重启</n-button>
                 <span class="port-mode-label">自动空闲</span>
-                <n-switch :value="autoPort" :disabled="portSaving" @update:value="onToggleAutoPort" />
+                <n-switch :value="autoPort" :disabled="portSaving || portLoadFailed" @update:value="onToggleAutoPort" />
             </div>
-            <div v-if="!autoPort" class="set-row">
+            <div v-if="!autoPort && !portLoadFailed" class="set-row">
                 <div class="set-text">
                     <span class="set-title">指定端口号</span>
                     <span class="set-desc">1024 ~ 65535；若启动时被占用会自动回退到空闲端口</span>
@@ -191,15 +194,17 @@ const dataDir = ref('');
 const defaultDataDir = ref('');
 const isDefaultDataDir = ref(true);
 const dirMigrating = ref(false);
+const dataDirLoadFailed = ref(false);
 
 async function loadDataDir() {
+    dataDirLoadFailed.value = false;
     try {
         const res = await fetchDataDir();
         dataDir.value = res.currentDir || '';
         defaultDataDir.value = res.defaultDir || '';
         isDefaultDataDir.value = res.isDefault !== false;
     } catch {
-        // 读取失败保留空展示
+        dataDirLoadFailed.value = true;
     }
 }
 
@@ -254,13 +259,15 @@ const fallbackFrom = ref<number | null>(null);
 const autoPort = ref(true);
 const customPort = ref<number | null>(3060);
 const portSaving = ref(false);
+const portLoadFailed = ref(false);
 
 const restartNeeded = computed(() =>
     configuredPort.value !== null && configuredPort.value !== activePort.value,
 );
 
 const canSaveCustomPort = computed(() =>
-    typeof customPort.value === 'number'
+    !portLoadFailed.value
+    && typeof customPort.value === 'number'
     && Number.isInteger(customPort.value)
     && customPort.value >= 1024
     && customPort.value <= 65535
@@ -268,6 +275,7 @@ const canSaveCustomPort = computed(() =>
 );
 
 async function loadPortConfig() {
+    portLoadFailed.value = false;
     try {
         const res = await fetchServerPort();
         activePort.value = res.activePort || 3060;
@@ -280,7 +288,7 @@ async function loadPortConfig() {
             customPort.value = activePort.value;
         }
     } catch {
-        // 读取失败保留默认展示
+        portLoadFailed.value = true;
     }
 }
 
@@ -356,7 +364,10 @@ function isSameProxyConfig(a: ScrapeProxyConfig, b: ScrapeProxyConfig): boolean 
     );
 }
 
+const proxyLoadFailed = ref(false);
+
 const proxyStatusText = computed(() => {
+    if (proxyLoadFailed.value) return '读取失败';
     const cur = savedProxy.value;
     if (cur.mode === 'direct') return '直连（不使用代理）';
     if (cur.mode === 'custom' && cur.host && cur.port !== null) {
@@ -366,11 +377,13 @@ const proxyStatusText = computed(() => {
 });
 
 const canTestProxy = computed(() => {
+    if (proxyLoadFailed.value) return false;
     if (proxyDraft.mode !== 'custom') return true;
     return isValidProxyHost(proxyDraft.host) && isValidProxyPort(proxyDraft.port);
 });
 
 const canSaveCustomProxy = computed(() => {
+    if (proxyLoadFailed.value) return false;
     if (proxyDraft.mode !== 'custom') return false;
     if (!isValidProxyHost(proxyDraft.host) || !isValidProxyPort(proxyDraft.port)) return false;
     return !isSameProxyConfig(proxyDraft, savedProxy.value);
@@ -384,12 +397,13 @@ function syncProxyDraft(cfg: ScrapeProxyConfig) {
 }
 
 async function loadProxyConfig() {
+    proxyLoadFailed.value = false;
     try {
         const res = await fetchProxyConfig();
         savedProxy.value = { ...res };
         syncProxyDraft(res);
     } catch {
-        // 读取失败保留默认展示
+        proxyLoadFailed.value = true;
     }
 }
 
@@ -504,11 +518,13 @@ onMounted(() => {
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
+    scrollbar-gutter: stable;
     width: 100%;
-    max-width: 900px;
-    /* 窗口宽时居中（Windows 11 设置同款），窄窗自动贴满 */
-    margin-inline: auto;
-    padding-right: 6px;
+    /* ⚠️ 收窄内容不能给滚动容器本体加 max-width + margin:auto ——
+       那样滚动条会跟着停在 900px 的右缘、在大窗口里浮在屏幕中间。
+       改由 padding 承担：内容最长 900px 且居中，滚动条永远贴窗口最右缘。
+       顶部与 .page 左侧缩进同值（--ff-content-inset）；左右/底部 12px 给玻璃卡落影留位（贴边会被 overflow-y 裁掉）。 */
+    padding: var(--ff-content-inset) max(var(--ff-sp-3), calc((100% - 900px) / 2)) var(--ff-sp-3);
     box-sizing: border-box;
 }
 

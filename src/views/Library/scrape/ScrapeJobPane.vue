@@ -121,10 +121,15 @@
                 <div class="scrape-progress-fill" :style="{ transform: `scaleX(${progressRatio})` }" />
             </div>
 
-            <!-- 32px 实时节拍 / 冷却 / 阻塞条幅 -->
-            <div v-if="paceBanner" class="scrape-pace-bar" :class="`is-${paceBanner.tone}`">
+            <!-- 节拍 / 冷却 / 阻塞条幅：槽位常驻（无内容时只隐身不塌陷），
+                 否则切换不同状态的任务时态势卡高度会变、下方面板跟着跳 -->
+            <div
+                class="scrape-pace-bar"
+                :class="paceBanner ? `is-${paceBanner.tone}` : 'is-empty'"
+                :aria-hidden="paceBanner ? undefined : 'true'"
+            >
                 <span class="pace-dot" aria-hidden="true" />
-                <span class="pace-text tabular">{{ paceBanner.text }}</span>
+                <span class="pace-text tabular">{{ paceBanner?.text ?? '' }}</span>
             </div>
         </section>
 

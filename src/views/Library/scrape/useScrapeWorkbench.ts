@@ -322,7 +322,17 @@ export function useScrapeWorkbench(options: {
             if (run !== pollRun) return;
             pollFails = 0;
             const snap = res?.job ?? null;
-            if (!snap) return;
+            if (!snap) {
+                const wasActive = liveSnap.value?.id === jobId
+                    && (liveSnap.value.status === 'running' || liveSnap.value.status === 'paused');
+                stopClock();
+                if (liveSnap.value?.id === jobId) liveSnap.value = null;
+                if (wasActive) {
+                    options.onNotify('warning', '抓取任务状态丢失', '服务端未返回该任务记录，已刷新历史列表');
+                    await loadHistory();
+                }
+                return;
+            }
 
             liveSnap.value = snap;
             nowMs.value = Date.now();
@@ -360,6 +370,7 @@ export function useScrapeWorkbench(options: {
             if (run !== pollRun) return;
             if (pollFails >= 5) {
                 stopClock();
+                options.onNotify('warning', '抓取进度轮询已断开', '连续多次拉取任务状态失败，请检查服务后刷新任务列表');
                 return;
             }
             pollFails += 1;
@@ -404,21 +415,28 @@ export function useScrapeWorkbench(options: {
         }
     }
 
+    /** 明细请求代次：连续切换任务时，旧请求的收尾不得清掉新任务的 loading / 明细 */
+    let itemsSeq = 0;
     async function loadJobItems(jobId: string) {
+        const seq = ++itemsSeq;
         if (!jobId) {
             jobItems.value = [];
+            itemsLoading.value = false;
             return;
         }
         itemsLoading.value = true;
         try {
             const res = await fetchScrapeJobItems(jobId);
-            if (activeJobId.value === jobId) {
+            if (seq === itemsSeq && activeJobId.value === jobId) {
                 jobItems.value = res?.items ?? [];
             }
         } catch (err) {
-            options.onNotify('error', '读取任务明细失败', String(err));
+            if (seq === itemsSeq) {
+                jobItems.value = [];
+                options.onNotify('error', '读取任务明细失败', String(err));
+            }
         } finally {
-            itemsLoading.value = false;
+            if (seq === itemsSeq) itemsLoading.value = false;
         }
     }
 
@@ -573,7 +591,8 @@ export function useScrapeWorkbench(options: {
             selectedRow.value = null;
             archiveRecord.value = null;
             libraryDetail.value = null;
-            jobItems.value = [];
+            // 不先清 jobItems：清空会让汇总/按钮/筛选计数先闪成 0 再弹回，态势卡高度也跟着跳。
+            // 新明细到了整批替换（loadJobItems 的代次守卫保证只认最后一次）。
         }
         if (nextId && liveSnap.value?.id === nextId && liveSnap.value.status !== 'running' && liveSnap.value.status !== 'paused') {
             unseenJob.value = null;
@@ -824,13 +843,26 @@ export function useScrapeWorkbench(options: {
         const my = ++compareSeq;
         compareLoading.value = true;
         try {
+            const isMissingError = (err: unknown) =>
+                err instanceof ApiError && (err.status === 404 || err.kind === 'notFound');
             const [archRes, workRes] = await Promise.all([
-                fetchScrapeArchive(workKey, providerId || undefined).catch(() => ({ archive: null })),
-                fetchWorkDetail(workKey).catch(() => null),
+                fetchScrapeArchive(workKey, providerId || undefined).catch((err) => {
+                    if (isMissingError(err)) return { archive: null };
+                    throw err;
+                }),
+                fetchWorkDetail(workKey).catch((err) => {
+                    if (isMissingError(err)) return null;
+                    throw err;
+                }),
             ]);
             if (my !== compareSeq) return;
             archiveRecord.value = archRes?.archive ?? null;
             libraryDetail.value = workRes ?? null;
+        } catch (err) {
+            if (my !== compareSeq) return;
+            archiveRecord.value = null;
+            libraryDetail.value = null;
+            options.onNotify('error', '读取作品对比资料失败', String(err));
         } finally {
             if (my === compareSeq) compareLoading.value = false;
         }
@@ -963,6 +995,7 @@ export function useScrapeWorkbench(options: {
         summary,
         rowFilter,
         rowQuery,
+        itemsLoading,
         paceBanner,
         crossTabPill,
         headerTitle,

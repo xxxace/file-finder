@@ -3,13 +3,18 @@
         <RailNav :active="active" :is-dark="isDark" @select="go" @toggle-theme="toggleTheme" />
         <div class="shell-body">
             <ShellHeader />
-            <!-- KeepAlive：切页不销毁页面 ⇒ 文件页的导航栈 / 滚动位置 / 搜索词 / 焦点
-                 在「去清单看一眼再回来」之后原样还在（这是本次改造的硬要求）。 -->
-            <RouterView v-slot="{ Component }">
-                <KeepAlive>
-                    <component :is="Component" />
-                </KeepAlive>
-            </RouterView>
+            <!-- 内容画布：左上角圆角压在左轨 + 顶栏交汇处（露出 .shell 的 chrome 底）。
+                 ⚠️ 必须是 flex 列容器且 min-height:0 —— 各页根节点都靠 flex:1 1 auto
+                   撑满，直接包一层普通 div 会切断高度链、压扁页内滚动区。 -->
+            <div class="shell-content">
+                <!-- KeepAlive：切页不销毁页面 ⇒ 文件页的导航栈 / 滚动位置 / 搜索词 / 焦点
+                     在「去清单看一眼再回来」之后原样还在（这是本次改造的硬要求）。 -->
+                <RouterView v-slot="{ Component }">
+                    <KeepAlive>
+                        <component :is="Component" />
+                    </KeepAlive>
+                </RouterView>
+            </div>
         </div>
     </div>
 </template>
@@ -119,7 +124,8 @@ onMounted(() => {
        下面一截是页底色，看起来像"左轨断了"。100vh 与父链无关，一次解决。 */
     height: 100vh;
     overflow: hidden;
-    background: var(--ff-bg);
+    /* chrome 底而不是画布底：内容画布左上角的圆角缺口要露出与左轨/顶栏同色的 chrome */
+    background: var(--ff-chrome-bg);
     color: var(--ff-text-1);
     /* 启动入场：与 preload 覆盖层的淡出（320ms）交叉成一次溶解。
        .shell 是 App 根、只挂载一次 ⇒ 天然只跑一次，KeepAlive 切页不触发。
@@ -153,6 +159,19 @@ onMounted(() => {
     min-width: 0;
     display: flex;
     flex-direction: column;
+    overflow: hidden;
+}
+
+/* 内容画布：只圆左上角（左轨/顶栏/画布的交汇处），半径用大面外框档；
+   overflow: hidden 只裁这 14px 角，各页真正的滚动容器仍在内部，
+   预览/提示浮层都是 Teleport 到 body 或 fixed，不受影响。 */
+.shell-content {
+    flex: 1 1 auto;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--ff-bg);
+    border-top-left-radius: var(--ff-r-panel);
     overflow: hidden;
 }
 </style>

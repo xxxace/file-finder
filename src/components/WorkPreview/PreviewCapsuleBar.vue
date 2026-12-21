@@ -7,6 +7,8 @@
             <span v-if="total > 1" class="ptb-count">{{ index + 1 }} / {{ total }}</span>
         </div>
 
+        <span class="ptb-sep ptb-sep-info" aria-hidden="true" />
+
         <div ref="toolsRef" class="ptb-tools" @pointerleave="onToolsLeave">
             <div class="ptb-sel" :class="{ 'is-on': sel.on }" :style="selStyle" aria-hidden="true" />
 
@@ -98,7 +100,7 @@ const emit = defineEmits<{
 const toolsRef = ref<HTMLElement | null>(null);
 const sel = reactive({ on: false, left: 0, width: 0 });
 const selStyle = computed(() => ({
-    left: `${sel.left}px`,
+    transform: `translateX(${sel.left}px)`,
     width: `${sel.width}px`,
 }));
 
@@ -127,30 +129,34 @@ function onToolsLeave() {
     z-index: 32;
     transform: translateX(-50%);
     box-sizing: border-box;
-    max-width: min(92vw, 980px);
+    /* 视口底部居中定宽：既防切图时短/长文件名伸缩造成按钮横跳，也避开过宽留空 */
+    width: min(92vw, 620px);
     height: 48px;
-    padding: 0 10px;
+    padding: 0 8px 0 16px;
     border-radius: 999px;
     overflow: hidden;
     display: flex;
     align-items: center;
-    justify-content: flex-end;
     background: var(--ff-media-bar-bg);
-    backdrop-filter: blur(20px) saturate(140%);
+    backdrop-filter: var(--ff-media-bar-backdrop);
     box-shadow: var(--ff-media-bar-shadow);
     color: var(--ff-media-icon);
 }
 
 .ptb-info {
     position: relative;
+    flex: 1 1 auto;
     display: flex;
     align-items: center;
+    justify-content: space-between;
+    gap: 10px;
     min-width: 0;
-    padding: 0 12px 0 8px;
+    padding-right: 4px;
 }
 
 .ptb-name {
-    max-width: min(36vw, 480px);
+    flex: 1 1 auto;
+    min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
@@ -160,10 +166,10 @@ function onToolsLeave() {
 }
 
 .ptb-count {
-    margin-left: 10px;
+    flex: 0 0 auto;
     font-size: var(--ff-fs-meta);
     color: var(--ff-media-icon);
-    opacity: 0.55;
+    opacity: 0.6;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
 }
@@ -186,12 +192,11 @@ function onToolsLeave() {
     opacity: 0;
     pointer-events: none;
     transition:
-        left 0.35s cubic-bezier(0.2, 0.8, 0.2, 1),
-        width 0.35s cubic-bezier(0.2, 0.8, 0.2, 1),
-        opacity 0.18s ease-out;
+        transform var(--ff-dur-slide) var(--ff-ease-move),
+        opacity var(--ff-dur-hover) ease-out;
 
     &.is-on { opacity: 1; }
-    &:not(.is-on) { transition: opacity 0.18s ease-out; }
+    &:not(.is-on) { transition: opacity var(--ff-dur-hover) ease-out; }
 }
 
 .ptb-cell {
@@ -222,10 +227,16 @@ function onToolsLeave() {
 }
 
 .ptb-sep {
+    flex: 0 0 1px;
     width: 1px;
     height: 22px;
     margin: 0 8px;
     background: var(--ff-media-bar-line);
+}
+
+.ptb-sep-info {
+    height: 20px;
+    margin: 0 8px;
 }
 
 .ptb-sep-wide {

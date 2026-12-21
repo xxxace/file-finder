@@ -993,6 +993,8 @@ export function mergeSubtreeBytes(
 
 /**
  * 纯函数：从一组缓存记录中归并提取指定子树内的全部叶子条目（非目录项）。
+ * 已收敛的作品目录（`work` 及旧缓存带 `files` 的 `image`）按单一作品卡保留，
+ * 其子目录即使单独存在缓存记录也不再经由兜底循环展开成散文件。
  */
 export function mergeSubtreeLeafItems(
     rows: SearchCache[],
@@ -1000,34 +1002,59 @@ export function mergeSubtreeLeafItems(
     baseRel: string,
 ): FileInfo[] {
     if (!serial) return [];
-    const baseLower = (baseRel || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    const normalizeRelKey = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    const isWorkItem = (it: FileInfo) =>
+        it.type === 'work' || (it.type === 'image' && Array.isArray(it.files) && it.files.length > 0);
+
+    const baseLower = normalizeRelKey(baseRel || '');
     const prefix = baseLower ? `${baseLower}/` : '';
     const seen = new Set<string>();
     const leaves: FileInfo[] = [];
 
     const docByPath = new Map<string, FileInfo[]>();
+    const workDirLowers = new Set<string>();
     for (const doc of rows) {
-        if (doc.serial === serial && Array.isArray(doc.data)) {
-            const rel = (doc.relPath || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-            docByPath.set(rel, doc.data);
+        if (doc.serial !== serial || !Array.isArray(doc.data)) continue;
+        const rel = normalizeRelKey(doc.relPath || '');
+        docByPath.set(rel, doc.data);
+        // 预收集作品目录集合：防止父层未从 baseLower 可达时，兜底循环先扫到作品目录自身缓存
+        if (rel === baseLower || !prefix || rel.startsWith(prefix)) {
+            for (const it of doc.data) {
+                if (!isWorkItem(it) || !it.dir) continue;
+                const workLower = normalizeRelKey(it.dir);
+                if (workLower && workLower !== baseLower && workLower !== rel && (!prefix || workLower.startsWith(prefix))) {
+                    workDirLowers.add(workLower);
+                }
+            }
         }
     }
+
+    const isInsideWorkDir = (relLower: string): boolean => {
+        if (!workDirLowers.size) return false;
+        let cur = relLower;
+        while (cur) {
+            if (workDirLowers.has(cur)) return true;
+            const cut = cur.lastIndexOf('/');
+            if (cut === -1) break;
+            cur = cur.slice(0, cut);
+        }
+        return false;
+    };
 
     const visitedDirs = new Set<string>();
 
     function collect(relLower: string) {
-        if (visitedDirs.has(relLower)) return;
+        if (visitedDirs.has(relLower) || isInsideWorkDir(relLower)) return;
         visitedDirs.add(relLower);
         const items = docByPath.get(relLower);
         if (!items) return;
 
         for (const it of items) {
+            const diskName = it.ext ? `${it.name}.${it.ext}` : it.name;
             if (it.type === 'folder' || it.isDirectory) {
-                const childRel = it.dir ? `${it.dir}/${it.name}` : it.name;
-                const childLower = childRel.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
-                collect(childLower);
+                const childRel = it.dir ? `${it.dir}/${diskName}` : diskName;
+                collect(normalizeRelKey(childRel));
             } else {
-                const diskName = it.ext ? `${it.name}.${it.ext}` : it.name;
                 const key = `${it.dir || ''}/${diskName}`.toLowerCase();
                 if (!seen.has(key)) {
                     seen.add(key);
@@ -1041,9 +1068,9 @@ export function mergeSubtreeLeafItems(
 
     for (const doc of rows) {
         if (doc.serial !== serial) continue;
-        const curLower = (doc.relPath || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+        const curLower = normalizeRelKey(doc.relPath || '');
         const isChild = prefix ? curLower.startsWith(prefix) : true;
-        if (isChild && !visitedDirs.has(curLower)) {
+        if (isChild && !visitedDirs.has(curLower) && !isInsideWorkDir(curLower)) {
             collect(curLower);
         }
     }

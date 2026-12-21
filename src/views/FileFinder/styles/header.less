@@ -478,18 +478,9 @@
         flex: 0 0 auto;
         width: 28px;
         height: 28px;
-        /* 曲线用 `--ff-ease-size` 而不是 `--ff-ease-move`（2026-11-08）：
-           后者初始斜率 5.26，在 192px 的宽度上等于"空白猛弹开"（峰值 6733px/s，
-           面包屑只有 1578px/s）。详见 tokens.css 那条注释。 */
-        transition: width calc(var(--ff-dur-move) * 0.55) var(--ff-ease-size) var(--ff-dur-exit);
 
         &.is-open {
             width: 220px;
-            /* 展开**拉满一拍**，不再用 0.75 拍。
-               原来那 25% 是留给"先落位、后显形"的，但宽度不是位移 ——
-               它的"落位"就是一块**空白**，内容被推迟到落位之后 ⇒ 眼睛看到的是
-               "空格子先弹开、输入框才浮现"。内容已改成同起跑，这一拍就该用满。 */
-            transition: width var(--ff-dur-move) var(--ff-ease-size);
         }
 
         /* 收起态的输入框**留在 DOM 里**（只关可见与命中）：`v-if` 会让它没有"上一帧"，

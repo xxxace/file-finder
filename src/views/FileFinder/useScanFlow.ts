@@ -222,6 +222,7 @@ export function useScanFlow(deps: ScanFlowDeps) {
         const rootRel = rootParts?.relPath ?? '';
         const visitedRel = new Set<string>();
         const failedPrefixes: string[] = [];
+        let failedDirCount = 0;
 
         try {
             const { serialOf, keys, subtreeRecords } = await fetchScanContext(rootDrive, rootRel);
@@ -379,8 +380,11 @@ export function useScanFlow(deps: ScanFlowDeps) {
                     // 单个目录失败不中断整轮 —— 和 readFolder 里"逐项 try/catch"同一个原则
                     console.error('[批量扫描] 目录失败:', dir, err);
                     const dirParts = splitDrive(dir);
-                    if (dirParts && err?.kind !== 'notFound') {
-                        failedPrefixes.push(dirParts.relPath.toLowerCase());
+                    if (err?.kind !== 'notFound') {
+                        failedDirCount += 1;
+                        if (dirParts) {
+                            failedPrefixes.push(dirParts.relPath.toLowerCase());
+                        }
                     }
                 }
 
@@ -418,6 +422,7 @@ export function useScanFlow(deps: ScanFlowDeps) {
             // 连已缓存集合/盘列表都取不到（服务没起来）—— 再往下扫也没意义，直接报错收工
             console.error('[批量扫描] 准备失败:', err);
             deps.notify('error', rescan ? '重新读取失败' : (mode === 'update' ? '更新读取失败' : '补全失败'), String(err));
+            aborted = true;
             scanOk.value = false;
         } finally {
             scanning.value = false;
@@ -441,15 +446,18 @@ export function useScanFlow(deps: ScanFlowDeps) {
                     deps.notify('info', '已终止',
                         `${isReload ? '重读' : '核对'}了 ${scanDone.value} 个目录，剩下的没动`);
                 } else if (scanOk.value) {
+                    const failSuffix = failedDirCount > 0 ? `，${failedDirCount} 个目录读取失败` : '';
                     // 动画扫到顶时 `@swept` 会统一播放完成音，这里静音免得先响一声叠音
                     deps.notify(
-                        !isReload && !updatedLayers ? 'info' : 'success',
+                        failedDirCount > 0 ? 'warning' : (!isReload && !updatedLayers ? 'info' : 'success'),
                         isReload
-                            ? `重读了 ${updatedLayers} 个目录`
-                            : (updatedLayers ? `更新了 ${updatedLayers} 个目录` : '没有需要更新的目录'),
+                            ? `重读了 ${updatedLayers} 个目录${failedDirCount > 0 ? `（${failedDirCount} 个失败）` : ''}`
+                            : (updatedLayers
+                                ? `更新了 ${updatedLayers} 个目录${failedDirCount > 0 ? `（${failedDirCount} 个失败）` : ''}`
+                                : (failedDirCount > 0 ? `核对完成，${failedDirCount} 个目录失败` : '没有需要更新的目录')),
                         isReload
-                            ? `整片共 ${scanDone.value} 个目录，已按盘上实况重写`
-                            : `核对了 ${scanDone.value} 个目录${updatedLayers ? `，重读 ${updatedLayers} 个` : ''}`,
+                            ? `整片共 ${scanDone.value} 个目录${failedDirCount > 0 ? failSuffix : '，已按盘上实况重写'}`
+                            : `核对了 ${scanDone.value} 个目录${updatedLayers ? `，重读 ${updatedLayers} 个` : ''}${failSuffix}`,
                         { silent: true },
                     );
                 }

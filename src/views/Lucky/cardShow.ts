@@ -86,8 +86,8 @@ export class CardShow {
     /** 舞台尺寸：扇形落点与螺旋半径都按**容器**算，不按窗口 */
     private vw = window.innerWidth;
     private vh = window.innerHeight;
-    /** 卡面元素缓存（每帧要写三个 CSS 变量，别每帧 querySelector） */
-    private faces = new WeakMap<HTMLElement, HTMLElement | null>();
+    /** 箔面反光消费层缓存（只写 `.holo/.glare/.glaze`，不污染整张 `.face` 子树） */
+    private foils = new WeakMap<HTMLElement, CSSStyleDeclaration[]>();
 
     /** 螺旋开始 / 每张卡落位 —— 页面拿去配音。⚠️ 由本类**在正确的时刻**调用，别在页面里猜时间 */
     onUnwind: (() => void) | null = null;
@@ -315,29 +315,51 @@ export class CardShow {
             if (c.phase === 'spread') {
                 const a = reduce ? 1 : clamp((t - c.landAt - 0.2) / 0.5, 0, 1);
                 if (a) {
-                    const nx = clamp(ry / 24, -1, 1) * a;
-                    const ny = clamp(rx / 24, -1, 1) * a;
-                    const st = this.faceStyle(el);
-                    if (st) {
-                        const px = (50 + nx * 50).toFixed(1);
-                        const py = (50 - ny * 50).toFixed(1);
-                        const hyp = Math.min(1, Math.hypot(nx, ny)).toFixed(3);
-                        if (px !== c.px) { c.px = px; st.setProperty('--px', px); }
-                        if (py !== c.py) { c.py = py; st.setProperty('--py', py); }
-                        if (hyp !== c.hyp) { c.hyp = hyp; st.setProperty('--hyp', hyp); }
+                    const interactive = c.hover || c.active;
+                    let shouldUpdate = true;
+                    if (interactive) {
+                        c.foilTick = -1;
+                    } else if (!reduce) {
+                        // 静置呼吸期按 ~12fps 分桶更新箔面，避免每帧触发全息混合模式与 SVG 噪点重绘
+                        const bucket = Math.floor(t * 12);
+                        if (bucket === c.foilTick) shouldUpdate = false;
+                        else c.foilTick = bucket;
+                    }
+                    if (shouldUpdate) {
+                        const nx = clamp(ry / 24, -1, 1) * a;
+                        const ny = clamp(rx / 24, -1, 1) * a;
+                        const targets = this.foilStyles(el);
+                        if (targets.length) {
+                            const px = (50 + nx * 50).toFixed(1);
+                            const py = (50 - ny * 50).toFixed(1);
+                            const hyp = Math.min(1, Math.hypot(nx, ny)).toFixed(3);
+                            const dirtyPx = px !== c.px;
+                            const dirtyPy = py !== c.py;
+                            const dirtyHyp = hyp !== c.hyp;
+                            if (dirtyPx || dirtyPy || dirtyHyp) {
+                                c.px = px;
+                                c.py = py;
+                                c.hyp = hyp;
+                                for (const st of targets) {
+                                    if (dirtyPx) st.setProperty('--px', px);
+                                    if (dirtyPy) st.setProperty('--py', py);
+                                    if (dirtyHyp) st.setProperty('--hyp', hyp);
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
 
-    private faceStyle(el: HTMLElement): CSSStyleDeclaration | null {
-        let face = this.faces.get(el);
-        if (face === undefined) {
-            face = el.querySelector('.face') as HTMLElement | null;
-            this.faces.set(el, face);
+    private foilStyles(el: HTMLElement): CSSStyleDeclaration[] {
+        let list = this.foils.get(el);
+        if (list === undefined) {
+            list = Array.from(el.querySelectorAll<HTMLElement>('.holo, .glare, .glaze')).map(n => n.style);
+            this.foils.set(el, list);
         }
-        return face ? face.style : null;
+        return list;
     }
 
     private unwind(t: number, pack: PackPose): void {

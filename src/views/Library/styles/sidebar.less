@@ -32,7 +32,7 @@
     justify-content: space-between;
     height: 38px;
     padding: 0 10px 0 12px;
-    border-bottom: 1px solid var(--ff-tag-glass-line);
+    border-bottom: 1px solid var(--ff-line);
 }
 
 .lf-head-left {
@@ -89,6 +89,7 @@
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
+    scrollbar-gutter: stable;
     padding: 8px 8px 14px;
     display: flex;
     flex-direction: column;
@@ -104,7 +105,7 @@
 }
 
 .lf-body::-webkit-scrollbar-thumb {
-    background: var(--ff-tag-glass-line);
+    background: var(--ff-scroll);
     border-radius: 999px;
 }
 
@@ -120,7 +121,7 @@
 
 .lf-group + .lf-group {
     padding-top: 10px;
-    border-top: 1px solid var(--ff-tag-glass-line);
+    border-top: 1px solid var(--ff-line);
 }
 
 .lf-eyebrow {

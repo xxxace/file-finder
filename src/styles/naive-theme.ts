@@ -54,10 +54,10 @@ export function useNaiveOverrides(): ComputedRef<GlobalThemeOverrides> {
                 bodyColor: v('--ff-canvas'),
                 cardColor: v('--ff-panel'),
                 modalColor: v('--ff-panel'),
-                popoverColor: v('--ff-raised'),
+                popoverColor: v('--ff-popover'),
                 tableColor: v('--ff-panel'),
                 tableHeaderColor: v('--ff-panel'),
-                inputColor: v('--ff-raised'),
+                inputColor: v('--ff-input-bg'),
                 hoverColor: v('--ff-raised-hover'),
                 /* 文字只有两档（L2 只有 text-1 / text-2） */
                 textColorBase: v('--ff-text-1'),
@@ -125,17 +125,13 @@ export function useNaiveOverrides(): ComputedRef<GlobalThemeOverrides> {
             },
 
             Input: {
-                /* ⚠️ 不是 `--ff-raised`：那个在深色下贴面板只差 5 级，输入框会"看不见"
-                   （2026-11-08 主人："过滤框的颜色太浅"）。见 tokens 的 `--ff-field`。 */
-                color: v('--ff-field'),
-                colorFocus: v('--ff-field'),
-                border: '1px solid transparent',
+                /* 浅色：微凹常态 → 聚焦亮白 + 柔蓝光晕；深色：沿用 --ff-field 凹槽无外晕 */
+                color: v('--ff-input-bg'),
+                colorFocus: v('--ff-input-focus-bg'),
+                border: `1px solid ${v('--ff-input-border')}`,
                 borderHover: `1px solid ${v('--ff-line-strong')}`,
-                /* 输入框聚焦是「交互态」⇒ 用高亮色描边，**实色不是半透明**
-                   （2026-11-07 主人："浅色主题下的蓝色也用 #049eff，不然太淡了"）。
-                   不铺蓝底、不加外发光环。 */
                 borderFocus: `1px solid ${v('--ff-highlight')}`,
-                boxShadowFocus: 'none',
+                boxShadowFocus: v('--ff-input-focus-shadow'),
                 borderRadius: v('--ff-r-ctl'),
                 caretColor: v('--ff-highlight'),
                 textColor: v('--ff-text-1'),

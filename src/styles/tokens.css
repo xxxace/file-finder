@@ -28,6 +28,8 @@
   --ff-raw-card: 10px;
   --ff-raw-ctl: 8px;
   --ff-raw-pill: 6px;
+  /* 大面外框（主内容画布）的圆角：比卡片大一档，外框半径不小于内层卡片 */
+  --ff-raw-panel: 14px;
   --ff-raw-fs-title: 15px;
   --ff-raw-fs-body: 13px;
   --ff-raw-fs-meta: 12px;
@@ -38,24 +40,20 @@
   --ff-raw-sp-4: 16px;
   --ff-raw-sp-6: 24px;
 
-  /* ════════ L1 原始值 · 颜色（浅色主题） ════════ */
-  /* ⚠️ 2026-11-07 第二版：原来的 #f7f7f8 太浅，白卡片贴上去几乎没有边界（Δ明度约 3%），
-     整个界面像"蒙了一层雾"。拉回到 #f1f2f3 才让"白卡片浮在灰底上"成立。 */
-  --ff-raw-n0: #f1f2f3;
+  /* ════════ L1 原始值 · 颜色（浅色主题 · 暗色的中性镜像） ════════
+     暗色中性灰 C=0 ⇒ 浅色同为零彩度，不带蓝紫偏；白面(100)托灰画布(93.8)，
+     面板/画布对比 1.17 = 暗色 1.17 —— 明度带宽对齐，不得挤在近白区间。 */
+  --ff-raw-n0: #ededee;
   --ff-raw-n1: #ffffff;
-  /* ⚠️ 2026-11-08：原来是 #f6f7f8 / #eceef1 —— 在纯白面板上只差 2%~3%，hover 和输入框
-     几乎看不出来，叠在一起就像"蒙了层脏灰"。浅色主题的抬升必须比深色更狠一点才看得见。 */
-  --ff-raw-n2: #eef0f2;
-  --ff-raw-n3: #e3e5e8;
-  --ff-raw-t1: #18191c;
-  --ff-raw-t2: #61666d;
-  /* ⚠️ 2026-11-09：0.09/0.16 → 0.12/0.20（主人："浅色主题配色有点问题"）。
-     根因不是某个色值错了，是浅色下**所有**发丝线一起太淡：白表格贴白画布、9% 黑的行分隔线
-     和 6% 的卡片描边全都"耳语"，整页糊成一张白纸（深色靠明度差分层没这问题）。
-     macOS 浅色分隔线实测 ≈ 10%~15% 黑，取 12/20 落在区间里。
-     ⚠️ 深色块的线是独立的 rgba(255,255,255,…) 那两行，不受这次改动影响。 */
-  --ff-raw-line: rgba(0, 0, 0, 0.12);
-  --ff-raw-line-strong: rgba(0, 0, 0, 0.2);
+  /* 面板内凹槽/填充（封面兜底 / 表格 hover）：L* 91.3 */
+  --ff-raw-n2: #e6e6e8;
+  /* 按下 / 选中 / 骨架块：L* 86.7，与 raised 拉开 4.6 */
+  --ff-raw-n3: #d9d9db;
+  --ff-raw-t1: #1d1d1f;
+  /* 次字：白 7.44 / 画布 6.36 / 最坏 hover 5.28（对应暗色 #a8a8a8 最坏 5.47） */
+  --ff-raw-t2: #555557;
+  --ff-raw-line: rgba(0, 0, 0, 0.08);
+  --ff-raw-line-strong: rgba(0, 0, 0, 0.16);
 
   /* ════════ L2 语义 · 面（三档，靠明度差分区） ════════
      ⚠️ `--ff-raised` 只适合**大面积**底（整块卡片、骨架块）：深色下它离面板只有 5 级，
@@ -69,16 +67,21 @@
   --ff-panel: var(--ff-raw-n1);
   --ff-raised: var(--ff-raw-n2);
   --ff-raised-hover: var(--ff-raw-n3);
-  /* ════════ L2 语义 · 输入框底（**不是** `--ff-raised`） ════════
-     判据：输入框必须"一眼看出这里可以打字"。它靠**底色与所在面的明度差**成立，
-     参考 WorkBuddy 搜索框实测：画布 #0e0e0e / 框 #262626，明度差 **18**，无描边。
-     ⚠️ 2026-11-09：浅色原来别名到 --ff-raised（#eef0f2），可它在**白色**页头/面板上
-     只差 2~3%，输入框和背景融成一片（主人："过滤框都和背景色融一起你没看到吗"）。
-     浅色从此给显式值 #e0e2e6：对白底 ≈10 级明度差，一眼见框；深色维持 11-08 定的 #313131。 */
-  --ff-field: #e0e2e6;
+  /* ════════ L2 语义 · 凹槽底（地址槽 / 实心面板内 tag） ════════
+     用于纯白顶栏与白面板内部的凹槽（浅色 #dfdfe1，L* 88.9，对纯白一眼见槽）。
+     直接躺在灰画布上的文本输入框走下方 `--ff-input-*`（中性薄黑凹槽 + 发丝），不与画布融成灰块。 */
+  --ff-field: #dfdfe1;
+  /* ════════ L2 语义 · 文本输入框（浅色：常态微凹槽 → 聚焦亮白+柔光环；深色：沿用凹槽） ════════
+     中性薄黑 5.5% + 12% 发丝：合成后灰画布 L* 89.2 / 白面板 L* 95.1，两边都读得出凹槽；
+     聚焦提亮纯白 + 柔蓝光晕（同 `--ff-highlight` 色相）。 */
+  --ff-input-bg: rgba(0, 0, 0, 0.055);
+  --ff-input-border: rgba(0, 0, 0, 0.12);
+  --ff-input-shadow: inset 0 1px 1.5px rgba(0, 0, 0, 0.04);
+  --ff-input-focus-bg: #ffffff;
+  --ff-input-focus-shadow: 0 0 0 3px rgba(4, 158, 255, 0.16);
   /* ════════ L2 语义 · 小标签（类型 tag / 元信息胶囊） ════════
      与输入框**同一个判据**：靠"和所在面的明度差"定界，不靠描边 —— 所以底直接复用 `--ff-field`
-     （浅色 #e0e2e6 对白面板差 ~10 级；深色 #313131 对面板 #1f1f1f 差 ~18 级）。
+     （浅色 #dfdfe1 对白面板 L* 差 11；深色 #313131 对面板 #1f1f1f 差 18 级）。
      ⚠️ 2026-11-29 前它 alias 到 `--ff-raised`：深色下 #242424 对面板 #1f1f1f 只差 5 级，
         标签看起来是"背景脏了一块"而不是"一个标签"；字又用 `--ff-text-2`(#a8a8a8)，
         小字压在近底色上很吃力（主人原话："tag 颜色太浅了和背景都溶一起了"）。
@@ -92,14 +95,14 @@
         （主人 2026-11-30 第二次报"tag 还是很难看清"的真根因）。
      ⇒ 这里的值必须是**相对**的：一层白/黑薄涂 + 1px 发丝边，跟着底色走，不赌底色。
      判据：底是玻璃 ⇒ 这一组；底是实心面板 ⇒ `--ff-tag-*`。 */
-  --ff-tag-glass-bg: rgba(0, 0, 0, 0.06);
-  --ff-tag-glass-line: rgba(0, 0, 0, 0.12);
+  --ff-tag-glass-bg: rgba(0, 0, 0, 0.055);
+  --ff-tag-glass-line: rgba(0, 0, 0, 0.11);
   /* ════════ L2 语义 · 星座四元素点睛色（2026-11-30） ════════
      12 星座没有官方色；占星里按**元素**分组（火土风水），4 色比 12 色有体系、也不会吵。
      ⚠️ 只用来染**符号**（小面积点睛），不染底、不染字：一屏出现两个同色系符号是常态，
         底一旦上色，一行三个徽标就成了色块墙。浅色取深一档保证在浅玻璃上读得出来。 */
-  --ff-zx-fire: #b45309;
-  --ff-zx-earth: #4d7c0f;
+  --ff-zx-fire: #9a4708;
+  --ff-zx-earth: #436e0c;
   --ff-zx-air: #0369a1;
   --ff-zx-water: #0f766e;
   /* ════════ L2 语义 · 界面外框（左轨 + 顶部操作栏，2026-11-08 主人给定值） ════════
@@ -110,9 +113,9 @@
   /* ⚠️ 当前**零引用**（2026-11-08 裁决：左轨与顶栏都不画分割线，靠 `--ff-chrome-bg`
      比画布亮一档来分区）。保留是因为这两个值是主人给定的，要恢复时改两行就能用上 ——
      恢复前先想清楚：多一条线就多一个要跟着换主题同步的值。 */
-  --ff-chrome-line: #e6e6e6;
-  --ff-chrome-icon: #171717;
-  --ff-chrome-active: #ebebeb;
+  /* 常态图标＝暗色同角色（≈正文级：白 13.6:1），不另掉到次字档；hover/active 至 --ff-text-1 */
+  --ff-chrome-icon: #2e2e30;
+  --ff-chrome-active: #e4e4e6;
   --ff-header-h: 44px;
   /* ════════ L2 语义 · 控件反馈两档（按钮 / 开关 / 模式标签共用） ════════
      「悬停」直接取左轨那个值 ⇒ 鼠标扫过左轨和扫过工具条是**同一个灰**（主人 2026-11-08：
@@ -132,18 +135,16 @@
      判据：分段控件是**一凹一凸** —— 槽比所在面**暗**（内阴影），选中段比槽亮且**有顶高光**。
         选中段本身是玻璃片：半透渐变（上亮下暗）+ 1px 顶高光 + 软落影。
      ⚠️ 配套红线：悬停**不要再给底色**（`--ff-ctl-hover` 离选中段只差几级，一指就像选中）。 */
-  --ff-seg-track-bg: rgba(0, 0, 0, 0.05);
-  --ff-seg-track-inset: inset 0 1px 2px rgba(0, 0, 0, 0.08);
-  --ff-seg-thumb-bg: linear-gradient(180deg, #ffffff, rgba(255, 255, 255, 0.94));
-  --ff-seg-thumb-shadow: 0 1px 3px rgba(0, 0, 0, 0.12), inset 0 0 0 1px rgba(0, 0, 0, 0.06);
-  /* 控件自带的落影（开关拇指那一颗）。不同于 `--ff-shadow-1`（卡片抬升）：
-     它只有 1~3px，作用是让白拇指在轨道上有厚度，不是把整块浮起来。 */
-  --ff-ctl-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+  --ff-seg-track-bg: rgba(0, 0, 0, 0.07);
+  --ff-seg-track-inset: inset 0 1px 2px rgba(0, 0, 0, 0.05);
+  --ff-seg-thumb-bg: linear-gradient(180deg, #ffffff, #fbfbfb);
+  --ff-seg-thumb-shadow: 0 1px 3px rgba(0, 0, 0, 0.10), 0 0 0 0.5px rgba(0, 0, 0, 0.04);
+  /* 开关拇指 / 网格选勾白环的软双层落影（避免单层重黑圈） */
+  --ff-ctl-shadow: 0 1px 2px rgba(0, 0, 0, 0.10), 0 3px 8px rgba(0, 0, 0, 0.12);
   --ff-line: var(--ff-raw-line);
   --ff-line-strong: var(--ff-raw-line-strong);
-  /* 卡片描边：浅色下靠它给白卡片定边界（2026-11-09 随发丝线一起 0.06→0.10）；
-     深色下设为 transparent（靠明度差就够，加线反而脏） */
-  --ff-card-outline: rgba(0, 0, 0, 0.1);
+  /* 卡片描边：浅色用极轻 Apple 发丝环（0.06）；深色设为 transparent（靠明度差分区） */
+  --ff-card-outline: rgba(0, 0, 0, 0.05);
 
   /* ════════ L2 语义 · 字体 ════════
      ⚠️ **这是全站唯一的字体栈**（`naive-theme.ts` 也读它，不许再写第二份）。
@@ -164,29 +165,22 @@
   /* ════════ L2 语义 · 字（**只有两档**） ════════ */
   --ff-text-1: var(--ff-raw-t1);
   --ff-text-2: var(--ff-raw-t2);
-  /* 占位符专用：`--ff-text-2` 压在 `--ff-field` 上浅色只有 4.46:1（< AA 4.5）⇒ 深半档到 5.20:1；
-     深色见 `[data-theme='dark']`（对 `--ff-field` 与玻璃底都 ≥4.5）。不要把 `--ff-text-2` 改深 ——
-     它同时是全站次要正文，语义不同。 */
-  --ff-placeholder: #575c63;
-  /* ════════ L2 语义 · 高亮（唯一彩色） ════════
-     2026-11-07 第二版裁决：**高亮色只用在三处** —— 卡片选中、悬浮、输入框焦点。
-     其余一切（按钮、导航、文字、边框）保持 WorkBuddy / Codex 那套中性灰。
-     ⇒ 所以它叫 `--ff-highlight` 而不是 accent：名字要说真话，避免有人拿它去涂按钮。
-     ⚠️ 想换色相只改这 5 行。 */
+  /* 占位符：白 6.67 / 画布 5.70 / 最坏 hover 4.73 —— 对齐全表面 AA（暗色对应最坏 5.80） */
+  --ff-placeholder: #5c5c5e;
+  /* ════════ L2 语义 · 高亮（唯一彩色 · **两套主题同一个蓝**） ════════
+     主人 2026-12-21 裁决：暗色的 #049eff 最完美，浅色直接统一，不再降明度（#005cb8 / #0071e3 均弃）。
+     代价如实记：白底高亮字/白字压高亮底同为 2.86:1，与暗色同值、不再做单边 AA 补偿；
+     焦点环在浅底 2.58~2.86（暗底 5.76~6.75），靠 2px/3px 环宽 + 外留缝保可见。
+     派生 alpha 仍按各自底取：浅色弱底 .12 / 发丝线 .7（暗色 .16 / .55）。 */
   --ff-highlight: #049eff;
   --ff-highlight-hover: #33b1ff;
-  --ff-highlight-pressed: #0086db;
   --ff-highlight-weak: rgba(4, 158, 255, 0.12);
   --ff-highlight-line: rgba(4, 158, 255, 0.7);
-  /* ════════ L2 语义 · 焦点环（focus-visible / 键盘光标 / 输入框焦点） ════════
-     ⚠️ 焦点环**不能**直接复用 `--ff-highlight`：浅色下对白底仅 2.86:1、对画布 2.55:1，
-        低于 WCAG 1.4.11 非文本 3:1；而 `--ff-highlight` 还承担选中/文字，改它会污染语义。
-        浅色取 #0077c8（对白 4.70 / 画布 4.19 / 抬升面 4.11 / 输入框底 3.62），深色沿用
-        高亮蓝（对深底 4.55~6.75）。消费点一律用 `var(--ff-focus-ring)`。 */
-  --ff-focus-ring: #0077c8;
+  /* 焦点环（focus-visible / 键盘光标）：与 --ff-highlight 完全统一，杜绝亮蓝字+暗蓝框撞色显脏 */
+  --ff-focus-ring: var(--ff-highlight);
   /* 演员性别区分图标色（仅用于作品详情演员胶囊上的 ♀/♂ 标识） */
-  --ff-gender-female: #e2558a;
-  --ff-gender-male: #2584eb;
+  --ff-gender-female: #b32458;
+  --ff-gender-male: #185cb9;
 
   /* ════════ L2 语义 · 顶部进度条（2026-11-08 · 照搬 galaxy-effort-slider 的轨道） ════════
      ⚠️ **这是对「无彩」的唯一例外**：主人 2026-11-08 裁决「全抄人家的，并且也用紫色，
@@ -264,21 +258,41 @@
   --ff-action-hover: #000000;
   --ff-action-pressed: #333333;
   --ff-on-action: #ffffff;
-  /* ════════ L2 语义 · 媒体浮层（图片预览的工具条） ════════
-     ⚠️ 2026-11-09 二次裁决：**随主题走**（推翻 2026-11-08 的"永远深色"）——
-     暗玻璃压在浅色预览背景上被磨砂吸成泥（主人："浅色看起来很脏"）。
-     浅色 = Apple light material：白磨砂 + 黑发丝 + 深图标；深色值见 [data-theme='dark'] 块。 */
-  --ff-media-bar-bg: rgba(255, 255, 255, 0.68);
-  --ff-media-bar-line: rgba(0, 0, 0, 0.1);
-  --ff-media-icon: #1f2023;
+  /* ════════ L2 语义 · 媒体浮层（底部胶囊 / 右键与下拉菜单 / 3D HUD） ════════
+     浅色采用 Apple Liquid Glass：0.82 白底确保直压纯黑照片时次字仍 ≥4.93:1，
+     配合 blur(24px) saturate(180%) 与「内白高光棱 + 外发丝 + 双层柔影」。 */
+  --ff-media-bar-bg: rgba(255, 255, 255, 0.82);
+  --ff-media-bar-backdrop: blur(24px) saturate(180%);
+  --ff-media-bar-line: rgba(0, 0, 0, 0.10);
+  --ff-media-icon: #1d1d1f;
   --ff-media-icon-hover: #000000;
-  --ff-media-bar-sel: rgba(0, 0, 0, 0.08);
-  /* 三层：黑发丝内描边（勾边）+ 顶缘白高光（拟物光源）+ 柔和落影 */
+  --ff-media-bar-sel: rgba(0, 0, 0, 0.09);
   --ff-media-bar-shadow:
-      inset 0 0 0 1px rgba(0, 0, 0, 0.08),
-      inset 0 1px 0 rgba(255, 255, 255, 0.55),
-      0 2px 8px rgba(0, 0, 0, 0.12),
-      0 12px 32px -12px rgba(0, 0, 0, 0.28);
+      inset 0 1px 0 rgba(255, 255, 255, 0.96),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.50),
+      0 0 0 1px rgba(0, 0, 0, 0.08),
+      0 4px 14px -2px rgba(0, 0, 0, 0.09),
+      0 18px 40px -12px rgba(0, 0, 0, 0.16);
+
+  /* ════════ L2 语义 · 3D 漫游 HUD（恒定暗房上的玻璃，明暗互为反向） ════════
+     舞台恒暗（`engine.ts` 写死）⇒ HUD 不能直接套上面那套 `--ff-media-bar-*`：
+     浅色媒体浮层为"白页上压照片"调，白高光压白底等于没有，浅色主题下只剩平白片。
+     反向不是把深色值取反，按 4 条派生：
+     ① 抬升靠亮度差完成 ⇒ 不搬深色的重落影，只留 1px 接触 + 短柔影（重影在暗场糊成灰圈）；
+     ② 次字按合成后的玻璃底算 WCAG：深色 #a8a8a8 实测 4.2~8.1:1 ⇒ 浅色 #4a4a4e 实测 6.3~8.8:1；
+     ③ 边光反极性：白顶棱 + 内发丝保留，外沿换深发丝（压亮封面时才有轮廓）；
+     ④ 状态层反极性：深色 hover 加白，浅色 hover 压灰（`--ff-tunnel-hud-sel`）。 */
+  --ff-tunnel-hud-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.97) 0%, rgba(245, 245, 247, 0.88) 100%);
+  --ff-tunnel-hud-backdrop: blur(24px) saturate(180%);
+  --ff-tunnel-hud-sel: rgba(0, 0, 0, 0.09);
+  --ff-tunnel-hud-text-2: #4a4a4c;
+  --ff-tunnel-hud-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.92),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.52),
+      inset 0 -1px 0 rgba(0, 0, 0, 0.08),
+      0 0 0 1px rgba(0, 0, 0, 0.10),
+      0 1px 2px rgba(0, 0, 0, 0.12),
+      0 6px 14px -6px rgba(0, 0, 0, 0.18);
 
   /* ════════ L2 语义 · 封面角标（压在小缩略图上的那两颗胶囊） ════════
      2026-11-13 对齐 tapnow 视频卡的实测值。造出"好看"的只有三件事：
@@ -310,24 +324,24 @@
   --ff-badge-fs: 12px;
 
   /* ════════ L2 语义 · 文件视图目录卡（普通文件夹 / 演员目录） ════════
-     浅色画布上白卡片靠 1px 发丝外框与画布分开，文件夹下严禁再叠深阴影与灰雾渐变（会晕出脏灰）。
-     ⚠️ 头像的环与落影在浅色下必须换语言：白卡上沿用深色主题的白色内环 + 高浓度黑影，
-        会变成一圈脏灰晕；浅色改用黑色发丝内环定形 + 轻短落影托起，保持干净。
-     ⚠️ 目录卡角标压在**实心卡台**上（不是封面照片），浅色用中性浅灰片 + 深字，
-        与深色主题"角标安静贴底"的层次一致；黑底白字胶囊在浅色卡上会读成脏黑块。 */
-  --ff-folder-stage-bg: var(--ff-panel);
-  --ff-folder-stage-shadow: none;
-  --ff-folder-shadow-grad: none;
+     浅色用极净亮白微坡度 + 干净轻影 + 椭圆落地柔影；角标用无外晕细框片，避免小胶囊在白卡上洇出灰雾。 */
+  --ff-folder-stage-bg: linear-gradient(180deg, #ffffff 0%, #f6f6f7 100%);
+  --ff-folder-stage-shadow:
+      0 1px 2px rgba(0, 0, 0, 0.035),
+      0 4px 12px -4px rgba(0, 0, 0, 0.06);
+  --ff-folder-shadow-grad: radial-gradient(ellipse 50% 50% at 50% 50%, rgba(0, 0, 0, 0.13) 0%, rgba(0, 0, 0, 0.04) 55%, transparent 100%);
   --ff-avatar-ring: rgba(0, 0, 0, 0.10);
-  --ff-avatar-shadow: 0 4px 12px rgba(0, 0, 0, 0.10), 0 1px 3px rgba(0, 0, 0, 0.07);
-  --ff-dir-badge-bg: var(--ff-raised);
+  --ff-avatar-shadow:
+      0 2px 6px rgba(0, 0, 0, 0.10),
+      0 8px 20px -4px rgba(0, 0, 0, 0.13);
+  --ff-dir-badge-bg: #f1f1f1;
   --ff-dir-badge-text: var(--ff-text-1);
-  --ff-dir-badge-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06);
-  --ff-dir-badge-icon: var(--ff-text-1);
-  /* 封面图（比例不匹配 3:2 时按需激活）：24% 缩微图 + blur(4px) 放大铺底，兼顾柔和延展与极低 GPU 开销 */
-  --ff-media-ambient-bg: #e4e6ea;
-  --ff-media-ambient-filter: blur(4px) saturate(1.12) brightness(0.90);
-  --ff-media-ambient-scrim: rgba(255, 255, 255, 0.22);
+  --ff-dir-badge-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.075);
+  --ff-dir-badge-icon: var(--ff-chrome-icon);
+  /* 封面图（比例不匹配 3:2 时按需激活）：24% 缩微图 + blur(4px) 放大铺底，浅色保持通透避免压灰 */
+  --ff-media-ambient-bg: #ececec;
+  --ff-media-ambient-filter: blur(4px) saturate(1.18) brightness(0.98);
+  --ff-media-ambient-scrim: rgba(255, 255, 255, 0.34);
 
   /* ════════ L2 语义 · 抽卡（手气不错 · CD 专辑，2026-11-15） ════════
      只服务 `views/Lucky` 与 `components/LuckyDisc*`。**两族，不许混用**：
@@ -339,29 +353,18 @@
         封面只吃 `--ff-jewel-edge` 的玻璃倒角与眩光。
      ⚠️ 两套主题的箔**不是同一个值**：深底上原值发闷、浅底上原值像塑料糖纸 ——
         浅色降饱和、深色提亮度，各给各的值。 */
-  --ff-disc-face: #b9bec7;
-  --ff-disc-sheen: rgba(255, 255, 255, 0.78);
   --ff-jewel-edge: rgba(255, 255, 255, 0.55);
-  --ff-jewel-shadow: rgba(18, 16, 34, 0.18);
-  --ff-pack-ground-shadow: rgba(18, 16, 34, 0.28);
+  --ff-jewel-shadow: rgba(0, 0, 0, 0.18);
+  --ff-pack-ground-shadow: rgba(0, 0, 0, 0.28);
   --ff-pack-ground-glow: transparent;
-  --ff-pack-drop-shadow: rgba(18, 16, 34, 0.16);
-  /* 收缩膜的两层：`veil` 是膜本身那层雾（不撕开就看不透），`sheen` 是膜上的折痕高光。
-     ⚠️ 深色下膜必须是**暗雾**：用白色半透会把整个深色界面照成灰白一块，
-        与"一片灰暗"那个症状方向相反但同样难看（spike 里两套都试过）。 */
-  --ff-film-veil: rgba(255, 255, 255, 0.6);
+  /* 收缩膜折痕高光。 */
   --ff-film-sheen: rgba(255, 255, 255, 0.9);
-  --ff-inner-paper: var(--ff-panel);
-  --ff-on-paper: var(--ff-text-1);
   /* 内页底部那条"印刷黑条"。
      ⚠️ 两套主题**同一个值**，所以只在 :root 定义、深色不覆盖 —— CD 内页的黑条
         压在白纸上就是黑的，深色模式没道理把它变白（深色下会出现一条刺眼的白色横带）。
         这是"实体的颜色"，不是"界面的面"，别拿 `--ff-text-1` 反色那套替它。 */
   --ff-inner-band: #141519;
   --ff-on-band: #f1f2f3;
-  --ff-foil-a: #f09ab6;
-  --ff-foil-b: #e8c98a;
-  --ff-foil-c: #9ad9ec;
 
   /* ════════ 抽卡实体物料 · 包装内层与撕口金属（2026-11-16） ════════
      ⚠️ 这是包装袋撕开后的实体铝箔内层与断面金属亮边（两套主题恒同值，深色模式不覆盖）。
@@ -383,15 +386,15 @@
        · 深色主题：暗色落影与轮廓辉光融合（密实暗部接触影 + 柔和环境漫射晕 + 1px 发丝轮廓反光）。
      彻底解决暗色底上卡片因缺少阴影与边缘光融于背景（"看不清"）的体验缺陷。 */
   --ff-card-stage-shadow:
-    0 2px 6px -1px rgba(18, 16, 34, 0.14),
-    0 12px 28px -6px rgba(18, 16, 34, 0.22),
-    0 24px 44px -12px rgba(18, 16, 34, 0.16),
-    0 0 0 1px rgba(18, 16, 34, 0.06);
+    0 2px 6px -1px rgba(0, 0, 0, 0.14),
+    0 12px 28px -6px rgba(0, 0, 0, 0.22),
+    0 24px 44px -12px rgba(0, 0, 0, 0.16),
+    0 0 0 1px rgba(0, 0, 0, 0.06);
   --ff-card-stage-shadow-lift:
-    0 4px 12px -2px rgba(18, 16, 34, 0.18),
-    0 24px 48px -8px rgba(18, 16, 34, 0.28),
-    0 42px 68px -14px rgba(18, 16, 34, 0.2),
-    0 0 0 1px rgba(18, 16, 34, 0.08);
+    0 4px 12px -2px rgba(0, 0, 0, 0.18),
+    0 24px 48px -8px rgba(0, 0, 0, 0.28),
+    0 42px 68px -14px rgba(0, 0, 0, 0.2),
+    0 0 0 1px rgba(0, 0, 0, 0.08);
 
   /* ════════ L2 物料 · 卡包皮肤（2026-11-15） ════════
      这是**实体印刷色**，不是界面色 —— "无彩裁决"管的是界面（按钮/文字/边框），
@@ -429,10 +432,6 @@
   --ff-card-ultra-ink: #3a2600;
   --ff-card-ultra-edge: #94661a;
 
-  /* "只剩卡框"的 mask：整块 100×100 挖掉图窗那块（6%~94% × 4.3%~64.3%，带 4% 圆角倒角），
-     用 evenodd 一次成形。 */
-  --ff-frame-mask: url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100' preserveAspectRatio='none'><path fill-rule='evenodd' d='M0 0H100V100H0Z M10 4.3H90Q94 4.3 94 7.1V61.5Q94 64.3 90 64.3H10Q6 64.3 6 61.5V7.1Q6 4.3 10 4.3Z'/></svg>");
-
   /* 源项目 holo-reverse 经典图窗背景（无封面图或卡牌回退底纹） */
   --ff-card-win-blip: repeating-radial-gradient(circle at 50% 62%, #ffb59c 0 7%, #ffa384 7% 14%);
   --ff-card-win-cubit: repeating-linear-gradient(30deg, rgba(255, 255, 255, 0.14) 0 1px, transparent 1px 16px), repeating-linear-gradient(150deg, rgba(255, 255, 255, 0.14) 0 1px, transparent 1px 16px), linear-gradient(#1f8a6f, #0f5446);
@@ -457,39 +456,35 @@
 
   /* 计数角标与状态图形共用的**图形级**红（2026-11-08 主人要求用回红 badge）。
      ⚠️ 别拿 `--ff-danger` 替它：那个只做文字与 1px 描边，而这个要撑色块 / 当图标填充。 */
-  --ff-danger-badge: #d03050;
+  --ff-danger-badge: #b8233f;
   --ff-on-danger: #ffffff;
-  /* 语义色只做**文字与 1px 描边**，不做色块（见 SPEC §六.1） */
-  --ff-danger: #b93a32;
-  /* 危险动作的**悬停水洗**（2026-11-26）：8~14% 淡底不是"色块"，是把红从描边挪到底上 ——
-     原来 hover 同时染「红字 + 红边 + 灰底」三色，主人："好丑"。语义色仍只走字与边，这里只是底光。 */
-  --ff-danger-weak: rgba(185, 58, 50, 0.08);
-  --ff-warn: #8a6a12;
+  /* 语义色只做文字与 1px 描边，不做色块 */
+  --ff-danger: #b3261e;
+  --ff-danger-weak: rgba(179, 38, 30, 0.08);
+  --ff-warn: #8a5200;
   --ff-warn-weak: rgba(217, 119, 6, 0.10);
   --ff-warn-line: rgba(217, 119, 6, 0.40);
-  --ff-ok: #3f7a4f;
+  --ff-ok: #1b6b31;
   --ff-ok-weak: rgba(52, 199, 89, 0.12);
   --ff-ok-line: rgba(52, 199, 89, 0.42);
   /* ════════ L2 场景 · 状态图形（toast / banner 的图标填充） ════════
      ⚠️ 与上面那组**文字级**语义色是两个工种，混用就是 2026-11-08 "图标很暗"的根因：
        文字级 L≈0.53、低彩度，是给**白底上的字**保对比的（#8a6a12 色相 86 是橄榄，
        当 14px 图标填充就是一团泥黄）；图形级要亮、要饱和，浅底上读作「信号灯」。
-     ⚠️ 对底 ≥3:1（WCAG 1.4.11 非文本对比）：琥珀 3.19 / 红 4.98。
+     ⚠️ 对底 ≥3:1（WCAG 1.4.11 非文本对比）：琥珀 #b45309 对 field 3.77 / 红 #b8233f 对 field 4.71。
      ⚠️ 绿是**一个有记录的例外**（2026-11-09 主人："chip 绿点在浅色不够亮"）：
         #2f9e44 守住了 3.45:1 但读作"暗绿"；改 **#34c759 = Apple 系统绿**——
         Apple 自己在白底上就把这个值当在线点用，点状信号以"鲜"为先、信息靠色相携带，
         不再守 3:1（3:1 继续约束琥珀/红这两种同时承载成败语义的图形）。
      ⚠️ err 直接别名到角标红 —— 同一个值只许写一份。info 是中性提示，不走彩。 */
   --ff-status-ok: #34c759;
-  --ff-status-warn: #d97706;
+  --ff-status-warn: #b45309;
   --ff-status-err: var(--ff-danger-badge);
   --ff-status-info: var(--ff-text-2);
 
-  /* ════════ L2 语义 · 链接 / 警告底 / 盘条 chip（2026-11-08 缓存页重皮新增） ════════
-     --ff-link：主人 2026-11-08 裁决「目录链接保持旧蓝」，不并入 --ff-highlight
-     （无彩裁决的高亮只给选中/悬浮/焦点）。值只在这里出现，业务 .vue 禁止写 hex。 */
-  --ff-link: #2080f0;
-  --ff-link-hover: #4098fc;
+  /* 目录链接对齐 Apple Link Blue（白底 5.57:1），深色块独立提亮见 [data-theme='dark'] */
+  --ff-link: #0066cc;
+  --ff-link-hover: #0077ed;
   /* 盘条 chip 底：浅色=白面板（灰画布上靠描边定界）；深色=抬一档（画布上靠明度差，
      #1f1f1f 贴 #0e0e0e 只差 5 级不够，所以深色单独指向 --ff-raised）。 */
   --ff-chip-bg: var(--ff-panel);
@@ -498,6 +493,7 @@
   --ff-r-card: var(--ff-raw-card);
   --ff-r-ctl: var(--ff-raw-ctl);
   --ff-r-pill: var(--ff-raw-pill);
+  --ff-r-panel: var(--ff-raw-panel);
   --ff-fs-title: var(--ff-raw-fs-title);
   --ff-fs-body: var(--ff-raw-fs-body);
   --ff-fs-meta: var(--ff-raw-fs-meta);
@@ -514,7 +510,7 @@
   --ff-w-empty: 440px;
 
   /* 结构常量 */
-  --ff-scroll: #c9cdd4;
+  --ff-scroll: rgba(0, 0, 0, 0.20);
   --ff-mask: rgba(0, 0, 0, 0.45);
   --ff-rail-w: 64px;
   --ff-grid-gap: 16px;
@@ -558,9 +554,10 @@
   --ff-fade-in-delay: calc(var(--ff-dur-move) * 0.25); /* 前 25% 只落位、不显形 */
   --ff-dur-badge: 120ms;  /* 角标自己的节奏（比一拍短：它只是报个数） */
   --ff-dur-slide: 200ms; /* 滑块类位移反馈（分段控件滑块）。⚠️ **不能**用 --ff-dur-move：
-                            2026-12-01 一拍收至 10ms（换层近即时），而滑块的价值恰好在
-                            "看得见在滑"——两件事同挂一拍只会互相打架。体系新增一档，
-                            消费点：FfSegment */
+                            一拍收至 40ms 后，滑块的价值恰好在"看得见在滑"。消费点：FfSegment / PreviewCapsuleBar */
+  /* 确认框 / Toast 独立时长：与 `--ff-dur-move`（40ms 换层节奏）解耦，避免偶发浮层变成 1~2 帧瞬闪 */
+  --ff-dur-overlay: 200ms;
+  --ff-dur-overlay-exit: 140ms;
 
   /* ⚠️ 过冲取 1.28，不是参考样本的 1.35：本产品是高频点选的生产力工具，
      密集网格里过冲过大会晃眼。要更 Q 就单点改这一行。 */
@@ -585,31 +582,28 @@
      ⚠️ 2026-11-07 主人反馈"菜单悬浮背景色过淡"：原来浮层底＝raised(#f6f7f8)、悬停＝#eceef1，
      两者差不到 3% 明度，等于没反馈。改成「浮层用最亮的白、悬停用实打实的灰」。 */
   --ff-popover: var(--ff-panel);
-  /* 2026-11-09 提一档（0.10→0.14）：白底 popover 上 0.10 太耳语（主人报"浅色 hover 太浅"） */
-  --ff-menu-hover: rgba(0, 0, 0, 0.14);
+  --ff-menu-hover: rgba(0, 0, 0, 0.07);
 
-  /* 卡片抬升阴影。深色下大而虚（不靠阴影分区，只为"这一张在最前面"）；
-     浅色下必须小而淡 —— 浅底上的深阴影会变成一圈脏灰，就是主人说的"好丑"。 */
-  --ff-shadow-lift: 0 2px 10px rgba(0, 0, 0, 0.1);
+  /* 卡片抬升阴影（光标选中时环外保持清爽，不往亮蓝环外洇出脏灰雾） */
+  --ff-shadow-lift: 0 4px 14px -4px rgba(0, 0, 0, 0.08);
   /* ⚠️ `--ff-shadow-1` 这个名字**此前从未定义**（2026-11-30 才发现）：
      4 处 `var(--ff-shadow-1)` 全都没有 fallback ⇒ var 解析失败 ⇒ 整条 box-shadow 变 initial，
      表现就是"写了阴影但没有阴影"（演员墙 tab 的选中片因此彻底没有反馈）。
      别名到 `--ff-shadow-lift`，值只留一份。 */
   --ff-shadow-1: var(--ff-shadow-lift);
 
-  /* ════════ L2 语义 · 浮层（toast / confirm / banner） ════════
-     ⚠️ 别拿 `--ff-mask`（0.45/0.55 黑）当全屏遮罩：那是**角标底**用的半透明黑，
-        压满整屏在浅色下会把白界面糊成灰雾。全屏遮罩是另一种语义，必须单独给值。
-     ⚠️ 浅底明度差不够 ⇒ 边界靠 **1px 发丝描边**，投影只做极轻的一层；
-        深底本身有明度分层 ⇒ 描边一律 transparent（加了只会脏，见深色块）。 */
-  --ff-overlay-surface: var(--ff-panel);
-  --ff-overlay-outline: rgba(0, 0, 0, 0.10);
-  --ff-overlay-shadow: 0 4px 14px rgba(0, 0, 0, 0.08);
-  --ff-overlay-mask: rgba(24, 25, 28, 0.20);
-  /* 看图浮层的遮罩（`WorkPreviewOverlay`）。**单独一档**，不复用 `--ff-overlay-mask`：
-     那个 20% 是给"小浮层"垫底用的，压在满屏封面上等于没压，图会被底下的封面抢注意力。
-     看图要的是"只剩这张图"，所以浅色下也要沉。 */
-  --ff-lightbox-scrim: rgba(12, 13, 15, 0.86);
+  /* ════════ L2 语义 · 浮层（toast / confirm / modal / drawer） ════════
+     分工：边界（内白高光棱 + 1px 外环）由 `--ff-glass-cover-shadow` 唯一承担，
+          `--ff-overlay-shadow` 只负责悬浮漫射落影，组合时不产生双层边框。 */
+  --ff-overlay-outline: transparent;
+  --ff-overlay-shadow:
+      0 6px 16px -4px rgba(0, 0, 0, 0.08),
+      0 20px 44px -12px rgba(0, 0, 0, 0.14);
+  --ff-overlay-mask: rgba(0, 0, 0, 0.16);
+  /* 看图浮层遮罩：与深色同构 —— 遮罩自身不模糊，保持底层网格轮廓清晰可透，
+     由浮起的资料卡与工具胶囊自己做磨砂折射；浅纱幕 0.72 兼顾穿透感与白玻璃洁净度。 */
+  --ff-lightbox-scrim: rgba(242, 242, 242, 0.72);
+  --ff-lightbox-backdrop: none;
 
   /* 任务完成时的一次性光雾（管理助手底栏）。**只在深色成立** ——
      浅底上的白雾看不见，与其硬凑一层灰，不如不做。 */
@@ -638,49 +632,48 @@
   --ff-flow-mask-clear: rgba(0, 0, 0, 0);
   --ff-flow-mask-solid: #000000;
 
-  /* 磨砂面板材质（"浮在内容上的面"：左轨浮标、助手面板的头/底栏、富内容提示）。
-     ⚠️ 浅色的历史：2026-11-08 曾裁决「浅色不走玻璃」（当时是实心面板 + `backdrop: none`），
-     理由是玻璃会吸到身后封面图的颜色、看着脏。2026-11-14 主人改判：浅色也要毛玻璃
-     ⇒ 半透明白 + 与深色同一档模糊。深色同组值见 `[data-theme='dark']`。 */
+  /* 信息磨砂面板（资料栏 / 悬浮返回胶囊 / 状态栏 / 左轨 RailTip / 富内容提示） */
   --ff-tip-bg: rgba(255, 255, 255, 0.82);
-  /* 胶囊专用的一层"更薄"的玻璃（2026-11-26 主人："磨砂效果可以再透一些"）。
-     ⚠️ 为什么不直接改 `--ff-tip-bg`：那一档还被**富内容提示**（多行键值表）和助手面板头/尾栏吃 ——
-     要读表格的地方再透就花了。判据是**可读性预算**：一行字可以透，一张表不行。 */
-  --ff-tip-bg-thin: rgba(255, 255, 255, 0.66);
+  --ff-tip-bg-thin: rgba(255, 255, 255, 0.78);
   --ff-tip-text: var(--ff-text-1);
-  --ff-tip-shadow: 0 4px 12px rgba(0, 0, 0, 0.08), inset 0 0 0 1px rgba(0, 0, 0, 0.08);
-  --ff-tip-backdrop: blur(14px) saturate(160%);
+  --ff-tip-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.96),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.55),
+      0 0 0 1px rgba(0, 0, 0, 0.075),
+      0 4px 12px -2px rgba(0, 0, 0, 0.08),
+      0 18px 40px -12px rgba(0, 0, 0, 0.14);
+  --ff-tip-backdrop: blur(24px) saturate(180%);
 
-  /* ════════ L2 语义 · 玻璃材质（2026-11-26 主人：设置页卡片"上毛玻璃"） ════════
-     ⚠️ 物理前提：设置页背后是**纯色画布** ⇒ `backdrop-filter` 模糊一片纯色 = **零变化**。
-     所以玻璃感只能由三样东西给：① 顶亮底暗的渐变（光从上来）② 1px 发丝内描边（任何底色都画得出边）
-     ③ 半透明（将来有叠层时能透出一点内容）。**blur 只在"会盖住滚动内容"的面**上才有意义。
-     ⚠️ 所以分组：`--ff-glass-*` 压画布、不遮内容（卡）；`--ff-glass-cover-*` 遮内容（sticky 编辑头）
-     —— 后者必须够不透明，否则底下的字会从卡里渗出来。深色同组值见 `[data-theme='dark']`。
-     ⚠️ **浅色和深色不是同一套物理**：深色画布 #0e0e0e 有 240 级余量 ⇒ 靠"顶亮底暗"的渐变立材质；
-     浅色画布 #f1f2f3 只有 14 级就到纯白，渐变根本画不出来（旧值 0.95→0.78 实际只差 2 级 =
-     等于没开）。浅色**只能靠"白磨砂片 + 落影 + 发丝边"**表达玻璃 —— 影是它唯一的厚度来源。 */
-  --ff-glass-bg: linear-gradient(180deg, rgba(255, 255, 255, 1), rgba(255, 255, 255, 0.72));
-  /* 可交互玻璃卡（首页盘卡）的悬停 = 同一块玻璃**再亮一档**，不能切成实心 --ff-raised，
-     否则鼠标扫过时材质凭空变了（2026-11-26 主人刚就"hover 换了个控件"拍过桌）。 */
-  --ff-glass-hover-bg: linear-gradient(180deg, rgba(255, 255, 255, 1), rgba(255, 255, 255, 0.82));
-  /* 落影照 `--ff-tip-shadow`（浅色唯一既有的"浮起面板"配方）：12px 柔影 + 1px 发丝内描边。
-     ⚠️ 深色那侧没有这层 — 黑底上的黑影只会糊成灰雾，所以那边靠渐变，这边靠影。 */
-  --ff-glass-shadow: 0 4px 12px rgba(0, 0, 0, 0.07), inset 0 0 0 1px rgba(0, 0, 0, 0.08);
-  --ff-glass-cover-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.94), rgba(255, 255, 255, 0.86));
-  --ff-glass-cover-shadow: 0 2px 10px rgba(0, 0, 0, 0.07), inset 0 0 0 1px rgba(0, 0, 0, 0.08);
-  --ff-glass-cover-backdrop: blur(18px) saturate(160%);
-  /* 玻璃「高亮片」：选中行 / 当前项那一层填充（左导航、站点列表）。
-     背后同样只有纯色画布 ⇒ 玻璃感靠 ① alpha 校准到与旧 `--ff-ctl-on` 同一明度 ② 1px 发丝边。
-     ⚠️ 只管"行/块选中"这一类；工具条按钮、右键菜单等 30 处仍走 `--ff-ctl-on`（全局填充色不动）。 */
-  --ff-glass-hi-bg: rgba(0, 0, 0, 0.05);
-  --ff-glass-hi-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.06);
-  /* 小玻璃胶囊 / 状态条（地址栏未缓存药丸、抓取节拍条等，压在 --ff-field 或玻璃卡上）：
-     浅色用近白磨砂片 + 发丝环 + 2px 贴地影（白片在灰槽上靠影立厚度）；
-     深色见深色块：不能用白片（会亮成实心按钮）也不能只描边（会消失）。
-     ⚠️ 用纯色而不是渐变：悬停要过渡到 --ff-highlight-weak，渐变切纯色会瞬跳。 */
+  /* ════════ L2 语义 · 玻璃材质 ════════
+     浅色静态卡片保持纯白洁净质感（极轻 Δ4 坡度 + 单一细环 + 轻空气感落影），避免底边灰闷发脏。 */
+  --ff-glass-bg: linear-gradient(180deg, #ffffff 0%, #fbfbfb 100%);
+  --ff-glass-hover-bg: linear-gradient(180deg, #ffffff 0%, #f5f5f5 100%);
+  /* 无外环轻抬影：供保留 CSS border 做选中蓝框过渡的卡片（HomeDisks）叠加 */
+  --ff-glass-lift:
+      0 1px 2px rgba(0, 0, 0, 0.03),
+      0 4px 10px -4px rgba(0, 0, 0, 0.055);
+  --ff-glass-shadow:
+      0 0 0 1px rgba(0, 0, 0, 0.06),
+      0 1px 2px rgba(0, 0, 0, 0.03),
+      0 4px 10px -4px rgba(0, 0, 0, 0.055);
+  /* 遮内容磨砂玻璃（吸顶条 / 助手头尾 / Modal / Drawer / Toast / Confirm） */
+  --ff-glass-cover-bg: rgba(255, 255, 255, 0.88);
+  --ff-glass-cover-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.95),
+      inset 0 0 0 1px rgba(255, 255, 255, 0.50),
+      0 0 0 1px rgba(0, 0, 0, 0.075),
+      0 2px 8px -2px rgba(0, 0, 0, 0.06);
+  --ff-glass-cover-backdrop: blur(22px) saturate(180%);
+  /* 画布上的激活导航块（设置左侧等）：浅色用纯白浮起卡，杜绝灰底上再涂一层更暗脏灰 */
+  --ff-nav-active-bg: #ffffff;
+  --ff-nav-active-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 1px 3px rgba(0, 0, 0, 0.05);
+  --ff-glass-hi-bg: rgba(0, 0, 0, 0.048);
+  --ff-glass-hi-shadow: none;
   --ff-glass-pill-bg: rgba(255, 255, 255, 0.92);
-  --ff-glass-pill-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08), 0 1px 2px rgba(0, 0, 0, 0.06);
+  --ff-glass-pill-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.96),
+      0 0 0 1px rgba(0, 0, 0, 0.08),
+      0 1px 3px rgba(0, 0, 0, 0.06);
 
   /* ════════ 提示气泡（naive Tooltip + Fluid Tip 胶囊）—— **不是**上面那组磨砂面板 ════════
      ⚠️ 全站提示的视觉基准 = **顶栏操作按钮那颗胶囊**，就是这一组。只有两种东西可以用提示：
@@ -714,19 +707,19 @@
   --ff-tooltip-text: var(--ff-text-1);
   --ff-tooltip-weight: 540;
   /* 键帽：受光微渐变白片 + 四周 8% 轮廓 + 1px 实体键裙底边，呈真实实体键帽质感 */
-  --ff-tooltip-kbd-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(241, 242, 244, 0.92));
-  --ff-tooltip-kbd-line: rgba(0, 0, 0, 0.12);
+  --ff-tooltip-kbd-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(242, 242, 242, 0.92));
+  --ff-tooltip-kbd-line: rgba(0, 0, 0, 0.13);
   --ff-tooltip-kbd-text: var(--ff-text-1);
   --ff-tooltip-kbd-shadow:
       inset 0 0 0 1px rgba(0, 0, 0, 0.08),
       inset 0 -1px 0 var(--ff-tooltip-kbd-line),
       0 1px 1px rgba(0, 0, 0, 0.04);
   /* 浅片上的悬停底（多文件弹层的行） */
-  --ff-tooltip-hover: rgba(0, 0, 0, 0.065);
+  --ff-tooltip-hover: rgba(0, 0, 0, 0.055);
   --ff-tooltip-shadow:
       inset 0 1px 0 rgba(255, 255, 255, 0.95),
       inset 0 0 0 1px rgba(255, 255, 255, 0.45),
-      0 0 0 1px rgba(0, 0, 0, 0.065),
+      0 0 0 1px rgba(0, 0, 0, 0.07),
       0 2px 6px -1px rgba(0, 0, 0, 0.07),
       0 8px 20px -4px rgba(0, 0, 0, 0.10);
   --ff-tooltip-backdrop: blur(20px) saturate(180%);
@@ -756,7 +749,6 @@
   --ff-raw-line: rgba(255, 255, 255, 0.08);
   --ff-raw-line-strong: rgba(255, 255, 255, 0.14);
   --ff-chrome-bg: #1f1f1f;
-  --ff-chrome-line: #262626;
   --ff-chrome-icon: #ebebeb;
   --ff-chrome-active: #313131;
   /* ⚠️⚠️ 下面这组**只是指向**（没有新值），但不写就会出事故。
@@ -816,6 +808,11 @@
   /* 深色下输入框要再亮一档：面板 31 + 18（WorkBuddy 实测的明度差）= 49 = #313131。
      ⚠️ 这不是"又一个灰"：`--ff-raised`(#242424) 在深色面板上只差 5，等于没画框。 */
   --ff-field: #313131;
+  --ff-input-bg: var(--ff-field);
+  --ff-input-border: transparent;
+  --ff-input-shadow: none;
+  --ff-input-focus-bg: var(--ff-field);
+  --ff-input-focus-shadow: none;
 
   --ff-danger: #e0655e;
   --ff-danger-weak: rgba(224, 101, 94, 0.14);
@@ -831,16 +828,14 @@
   --ff-status-warn: #fbbf24;
   --ff-status-err: #f87171;
   --ff-status-info: var(--ff-text-2);
+  --ff-link: #4098fc;
+  --ff-link-hover: #6bb0ff;
 
   /* 抽卡 · 介质与箔（深色）。理由与浅色同段；两处唯一差异是"深底要更亮、纸要抬一档" */
-  --ff-disc-face: #8d939d;
-  /* 0.34 → 0.58：深底上光盘是盒子里**唯一的高光物体**，反光太弱就只剩一个黑洞 */
-  --ff-disc-sheen: rgba(255, 255, 255, 0.58);
   --ff-jewel-edge: rgba(255, 255, 255, 0.26);
   --ff-jewel-shadow: rgba(0, 0, 0, 0.55);
   --ff-pack-ground-shadow: rgba(0, 0, 0, 0.95);
   --ff-pack-ground-glow: rgba(255, 255, 255, 0.22);
-  --ff-pack-drop-shadow: rgba(0, 0, 0, 0.85);
 
   /* 抽卡卡片空间立体阴影（深色）：密实暗部接触影 + 柔和环境漫射晕 + 1px 发丝轮廓反光 */
   --ff-card-stage-shadow:
@@ -853,21 +848,12 @@
     0 28px 56px -6px rgba(0, 0, 0, 0.92),
     0 0 40px 3px rgba(255, 255, 255, 0.11),
     0 0 0 1px rgba(255, 255, 255, 0.18);
-  --ff-inner-paper: var(--ff-raised);
-  --ff-on-paper: var(--ff-text-1);
-  /* 膜在深色下是**浅雾**，不是暗雾 —— 2026-11-15 实测截图：深色用暗雾时盒子是
-     #242424 套 #0e0e0e 再压 0.66 黑，和背景糊成一片，"CD 盒"根本看不见。
-     真实的收缩膜在暗环境里是反光的：它比周围**亮**。所以这里用冷灰白薄雾。 */
-  --ff-film-veil: rgba(12, 14, 18, 0.13);
+  /* 收缩膜折痕高光（深色用冷灰白薄雾）。 */
   --ff-film-sheen: rgba(255, 255, 255, 0.3);
-  --ff-foil-a: #ff8fba;
-  --ff-foil-b: #ffd98a;
-  --ff-foil-c: #86e8ff;
 
   /* 高亮：深色下同一个 #049eff 直接可用（在 #0e0e0e 上足够亮），只把淡底加一档 */
   --ff-highlight: #049eff;
   --ff-highlight-hover: #33b1ff;
-  --ff-highlight-pressed: #0086db;
   --ff-highlight-weak: rgba(4, 158, 255, 0.16);
   --ff-highlight-line: rgba(4, 158, 255, 0.55);
   /* 深色焦点环：高亮蓝在深底上已达 4.55:1（对 --ff-field）～6.75:1（对画布），保持原观感 */
@@ -886,6 +872,7 @@
 
   /* 媒体浮层（深色值）：黑磨砂 + 白发丝 + 浅图标（随主题裁决见浅色块注释） */
   --ff-media-bar-bg: rgba(16, 16, 16, 0.66);
+  --ff-media-bar-backdrop: var(--ff-tip-backdrop);
   --ff-media-bar-line: rgba(255, 255, 255, 0.12);
   --ff-media-icon: #f2f2f2;
   --ff-media-icon-hover: #ffffff;
@@ -895,6 +882,12 @@
       inset 0 1px 0 rgba(255, 255, 255, 0.16),
       0 2px 8px rgba(0, 0, 0, 0.35),
       0 12px 32px -12px rgba(0, 0, 0, 0.6);
+  /* 3D 漫游 HUD（深色）＝ 原媒体浮层黑磨砂；两套主题各声明一遍，子树作用域才完整 */
+  --ff-tunnel-hud-bg: var(--ff-media-bar-bg);
+  --ff-tunnel-hud-backdrop: var(--ff-media-bar-backdrop);
+  --ff-tunnel-hud-sel: var(--ff-media-bar-sel);
+  --ff-tunnel-hud-text-2: var(--ff-text-2);
+  --ff-tunnel-hud-shadow: var(--ff-media-bar-shadow);
 
   --ff-scroll: #3f3f3f;
   --ff-mask: rgba(0, 0, 0, 0.55);
@@ -932,12 +925,12 @@
   --ff-shadow-lift: 0 2px 12px 4px rgba(0, 0, 0, 0.32);
 
   /* 浮层（深色）：靠大而虚的投影分层，不加描边；遮罩要压得更沉 */
-  --ff-overlay-surface: var(--ff-panel);
   --ff-overlay-outline: transparent;
   --ff-overlay-shadow: var(--ff-shadow-lift);
   --ff-overlay-mask: var(--ff-mask);
   /* 看图遮罩（深色）：再沉一点 —— 深底上 0.86 仍能看出底下的格子轮廓 */
   --ff-lightbox-scrim: rgba(6, 7, 9, 0.92);
+  --ff-lightbox-backdrop: none;
 
   /* galaxy（深色）：参考 palette 原样照抄。亮心偏白才不会变成一坨"死紫"。
      全程暗底 ⇒ 两色标够用，不需要浅色那套 OKLab 九段（暗部感知差看不出来）。 */
@@ -970,6 +963,7 @@
   --ff-glass-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.075), rgba(255, 255, 255, 0.042));
   /* 悬停同一条光向，只把两端各抬 ~0.03（≈ 亮 7 级），保住"玻璃被照亮"而不是"换成实心块"。 */
   --ff-glass-hover-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.105), rgba(255, 255, 255, 0.072));
+  --ff-glass-lift: none;
   --ff-glass-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
   /* 遮内容的挡片：和卡片**同一条光向、同一组端点**，只把密度抬到 0.86 ——
      0.86 × (36→28) 落在画布上 ≈ #212121 → #1a1a1a，与卡的 32→24 基本同线；
@@ -981,6 +975,8 @@
      **不改亮度，只把它从"实心灰"换成"半透明 + 顶边高光 + 发丝边"**，这样它和卡片才是同一套材质。 */
   --ff-glass-hi-bg: rgba(255, 255, 255, 0.18);
   --ff-glass-hi-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), inset 0 0 0 1px rgba(255, 255, 255, 0.07);
+  --ff-nav-active-bg: var(--ff-glass-hi-bg);
+  --ff-nav-active-shadow: var(--ff-glass-hi-shadow);
   /* 小玻璃胶囊 / 状态条（深色）：薄玻璃 + 受光顶边 + 发丝环。
      alpha 取 0.085：0.18（--ff-glass-hi-bg）压在 #313131 槽上会亮成实心灰按钮，
      再低又几乎看不见边界；厚度由受光顶边（0.16）补出。 */

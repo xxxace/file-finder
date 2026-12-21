@@ -367,8 +367,9 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             try {
                 const buf = await fsp.readFile(body.filePath);
                 sig = await cacheAvatarBin(buf);
-            } catch {
-                sendJson(res, { code: 400, error: '读取本地图片失败' }, 400);
+            } catch (e) {
+                const msg = e instanceof Error ? e.message : String(e);
+                sendJson(res, { code: 400, error: `读取本地图片失败：${msg}` }, 400);
                 return;
             }
             if (!sig) {
@@ -571,9 +572,13 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
             return;
         }
         let avatarFailed = false;
+        let avatarError = '';
         if (out.created && avatarUrl) {
             const ac = new AbortController();
-            const fetched = await fetchAvatarToBin(avatarUrl, ac.signal).catch(() => null);
+            const fetched = await fetchAvatarToBin(avatarUrl, ac.signal).catch((e) => {
+                avatarError = e instanceof Error ? e.message : String(e);
+                return null;
+            });
             if (fetched) {
                 await updateActorAvatar(out.actorId, { avatarUrl, avatarSig: fetched.sig, avatarSource: 'manual' });
             } else {
@@ -586,7 +591,7 @@ export function createLibraryRoutes(deps: LibraryDeps): LibraryRoute[] {
                 actorId: out.actorId,
                 canonicalName: out.canonicalName,
                 created: out.created,
-                ...(avatarFailed ? { avatarFailed: true } : {}),
+                ...(avatarFailed ? { avatarFailed: true, ...(avatarError ? { avatarError } : {}) } : {}),
             },
         });
     }

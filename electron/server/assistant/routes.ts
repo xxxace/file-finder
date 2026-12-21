@@ -1423,7 +1423,11 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
 
         const cached = previewCache.get(raw);
         if (cached?.buf?.length) {
-            res.writeHead(200, { 'Content-Type': cached.type || 'image/jpeg', 'Content-Length': cached.buf.length });
+            res.writeHead(200, {
+                'Content-Type': cached.type || 'image/jpeg',
+                'Content-Length': cached.buf.length,
+                'Cache-Control': 'private, max-age=300',
+            });
             res.end(cached.buf);
             return;
         }
@@ -1440,10 +1444,15 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             }
             const jpg = cover.jpg!;
             previewCache.set(raw, { buf: jpg, type: 'image/jpeg' });
-            res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': jpg.length });
+            res.writeHead(200, {
+                'Content-Type': 'image/jpeg',
+                'Content-Length': jpg.length,
+                'Cache-Control': 'private, max-age=300',
+            });
             res.end(jpg);
-        } catch {
-            if (!res.writableEnded) sendJson(res, { code: 502, error: '预览图下载失败' }, 502);
+        } catch (e) {
+            const msg = e instanceof Error ? e.message : String(e);
+            if (!res.writableEnded) sendJson(res, { code: 502, error: `预览图下载失败：${msg}` }, 502);
         } finally {
             merged.dispose();
         }

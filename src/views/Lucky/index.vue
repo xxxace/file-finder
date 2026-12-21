@@ -655,6 +655,7 @@ function onPointer(ev: PointerEvent) {
     if (i === hoverIndex.value) return;
     hoverIndex.value = i;
     show.setHover(i);
+    if (stage.reduce) stage.kick();
     if (i >= 0) {
         kbNav.value = false;
         // 声道按"它在整排里的第几张"分左右，用 slot 不用 i（i 是洗牌后的顺序）

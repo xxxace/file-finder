@@ -534,18 +534,27 @@
     display: block;
     width: 88%;
     height: 12px;
-    margin-top: 8px;
+    /* 与真实卡片 chromeH（6px 间距 + 2 * --item-title-lh + --item-pad-b）严格等高，避免骨架切真实卡时跳动 */
+    margin-top: calc(6px + (var(--item-title-lh) - 12px) / 2);
     border-radius: 4px;
 
     &.ff-sk-short {
         width: 58%;
-        margin-top: 6px;
+        margin-top: calc(var(--item-title-lh) - 12px);
+        margin-bottom: calc((var(--item-title-lh) - 12px) / 2);
     }
 }
 
 .ff-sk-grid .sk {
     background: var(--ff-raised);
     animation: ff-sk-pulse 1.2s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ff-sk-grid .sk {
+        animation: none;
+        opacity: 0.75;
+    }
 }
 
 @keyframes ff-sk-pulse {

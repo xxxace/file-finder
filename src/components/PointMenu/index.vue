@@ -210,7 +210,7 @@ onBeforeUnmount(() => {
     border-radius: var(--ff-r-ctl);
     background-color: var(--ff-media-bar-bg);
     box-shadow: var(--ff-media-bar-shadow);
-    backdrop-filter: var(--ff-tip-backdrop);
+    backdrop-filter: var(--ff-media-bar-backdrop);
     overflow: hidden;
 }
 
@@ -247,11 +247,11 @@ onBeforeUnmount(() => {
 }
 
 .ff-point-menu-fade-enter-active {
-    transition: opacity 0.12s ease-out;
+    transition: opacity 120ms linear;
 }
 
 .ff-point-menu-fade-leave-active {
-    transition: opacity 0.1s ease-in;
+    transition: opacity 100ms linear;
     pointer-events: none;
 }
 

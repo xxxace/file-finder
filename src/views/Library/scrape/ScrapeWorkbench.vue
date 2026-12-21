@@ -53,6 +53,7 @@
                 :snap="wb.viewingSnap.value"
                 :viewing-is-live="wb.viewingIsLive.value"
                 :is-interrupted="isViewingInterrupted"
+                :items-loading="wb.itemsLoading.value"
                 :is-busy-any="wb.isLiveRunningOrPaused.value"
                 :is-busy-other="wb.isLiveRunningOrPaused.value && !wb.viewingIsLive.value"
                 :acting="wb.acting.value"

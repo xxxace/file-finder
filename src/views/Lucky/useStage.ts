@@ -22,14 +22,18 @@ export interface StageHandle {
     start: () => void;
     /** 停止（重复调用无害） */
     stop: () => void;
+    /** 离散状态变化后补画一帧（reduced-motion 停表时用） */
+    kick: () => void;
     readonly running: boolean;
     /** 用户要求减少动态效果 —— 调用方应跳过物理直接把元素摆到终态 */
     readonly reduce: boolean;
 }
 
 export function useStage(onFrame: (dt: number, t: number) => void): StageHandle {
-    const reduce = typeof window !== 'undefined'
-        && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const mq = typeof window !== 'undefined'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
+    let reduce = mq?.matches ?? false;
 
     let raf = 0;
     let last = 0;
@@ -37,11 +41,18 @@ export function useStage(onFrame: (dt: number, t: number) => void): StageHandle 
     let running = false;
     let warmFrames = 2;
 
+    const shouldStopLoop = () => reduce || (typeof document !== 'undefined' && document.hidden);
+
     const loop = (now: number) => {
+        raf = 0;
         if (!running) return;
+        if (shouldStopLoop()) {
+            onFrame(0, t);
+            return;
+        }
         const raw = last ? (now - last) / 1000 : 0;
         last = now;
-        let dt = reduce ? 0 : Math.min(0.05, raw);
+        let dt = Math.min(0.05, raw);
         // 冷启动防抖：首两帧可能经历 DOM 插入与着色器编译耗时，夹紧 dt 避免物理弹簧突跳
         if (warmFrames > 0) {
             warmFrames -= 1;
@@ -49,15 +60,35 @@ export function useStage(onFrame: (dt: number, t: number) => void): StageHandle 
         }
         t += dt;
         onFrame(dt, t);
+        if (running && !shouldStopLoop()) {
+            raf = requestAnimationFrame(loop);
+        }
+    };
+
+    const schedule = () => {
+        if (raf || !running) return;
+        if (shouldStopLoop()) {
+            onFrame(0, t);
+            return;
+        }
+        last = 0;
+        warmFrames = 2;
         raf = requestAnimationFrame(loop);
     };
 
     const start = () => {
-        if (running) return;
+        if (running) {
+            if (reduce) onFrame(0, t);
+            return;
+        }
         running = true;
-        last = 0;
-        warmFrames = 2;
-        raf = requestAnimationFrame(loop);
+        schedule();
+    };
+
+    const kick = () => {
+        if (!running) return;
+        if (shouldStopLoop()) onFrame(0, t);
+        else schedule();
     };
 
     const stop = () => {
@@ -66,15 +97,58 @@ export function useStage(onFrame: (dt: number, t: number) => void): StageHandle 
         raf = 0;
     };
 
+    const onVisibility = () => {
+        if (!running) return;
+        if (document.hidden) {
+            if (raf) {
+                cancelAnimationFrame(raf);
+                raf = 0;
+            }
+            last = 0;
+        } else {
+            schedule();
+        }
+    };
+
+    const onMotionChange = (e: MediaQueryListEvent) => {
+        reduce = e.matches;
+        if (!running) return;
+        if (reduce) {
+            if (raf) {
+                cancelAnimationFrame(raf);
+                raf = 0;
+            }
+            onFrame(0, t);
+        } else {
+            schedule();
+        }
+    };
+
+    if (typeof document !== 'undefined') {
+        document.addEventListener('visibilitychange', onVisibility);
+    }
+    mq?.addEventListener?.('change', onMotionChange);
+
+    const cleanup = () => {
+        stop();
+        if (typeof document !== 'undefined') {
+            document.removeEventListener('visibilitychange', onVisibility);
+        }
+        mq?.removeEventListener?.('change', onMotionChange);
+    };
+
     onDeactivated(stop);
-    onBeforeUnmount(stop);
+    onBeforeUnmount(cleanup);
 
     return {
         start,
         stop,
+        kick,
         get running() {
             return running;
         },
-        reduce,
+        get reduce() {
+            return reduce;
+        },
     };
 }

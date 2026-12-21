@@ -157,6 +157,9 @@ function applyPragmasAndSchema(conn: DatabaseSync): void {
             PRIMARY KEY (work_key, field_kind)
         );
 
+        CREATE INDEX IF NOT EXISTS idx_scrape_hits_kind_tombstone
+            ON scrape_hits (field_kind, tombstone, work_key);
+
         -- 类型归一（派生自 works.tags_json，见 libraryTags.ts）
         CREATE TABLE IF NOT EXISTS tags (
             tag_key TEXT PRIMARY KEY,

@@ -150,6 +150,7 @@ const onWheel = (e: WheelEvent) => {
 
 .chip {
     flex: 0 0 auto;
+    max-width: 240px;
     white-space: nowrap;
     display: inline-flex;
     align-items: center;
@@ -165,6 +166,13 @@ const onWheel = (e: WheelEvent) => {
     line-height: 1;
     cursor: pointer;
     transition: background-color var(--ff-dur-hover) ease;
+}
+
+.chip-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .chip:hover {

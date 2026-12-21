@@ -76,7 +76,7 @@
                          不给受控 prop 的话，外面的 `checkedRowKeysRef = []` 只是改了我自己的变量，
                          表格上的勾**原封不动**："清空选择"、关闭面板、删除后复位全都不生效，
                          界面会出现"提示说未选中、勾还打着"（自己 review 时抓到的）。 -->
-                    <n-data-table :columns="columns" :data="tableData" :row-key="rowKey" flex-height
+                    <n-data-table ref="tableRef" :columns="columns" :data="tableData" :row-key="rowKey" flex-height
                         :sorter="tableSorter" :checked-row-keys="checkedRowKeysRef"
                         @update:sorter="handleSorterChange"
                         @update:checked-row-keys="handleCheck">
@@ -154,7 +154,7 @@ import {
 } from 'naive-ui'
 import { usePanelHeader } from './usePanelHeader';
 import { useDataStamp } from '@/utils/dataFresh';
-import type { DataTableColumns, DataTableRowKey, DataTableSortState, InputInst } from 'naive-ui'
+import type { DataTableColumns, DataTableInst, DataTableRowKey, DataTableSortState, InputInst } from 'naive-ui'
 import { formatBytes, formatDiskDisplay, serialTail } from '@/utils';
 import { vTip } from '@/components/FluidTip/directive';
 import type { BrowseHistoryWithPagination } from '../../../shared/contracts';
@@ -331,6 +331,7 @@ const handleSorterChange = (sorter: DataTableSortState | DataTableSortState[] | 
     model.value.sort = nextSort;
     model.value.dir = nextDir;
     model.value.pageNo = 1;
+    tableRef.value?.scrollTo({ top: 0 });
     getHistrotyList();
 };
 
@@ -575,6 +576,7 @@ const onSearch = () => {
     // 去掉了原来的 `if (loading.value) return`：那是重入守卫，会连带把**用户刚敲的那个词**丢掉。
     // 并发正确性交给 getHistrotyList 的请求序号 —— 谁最后发谁说话，不需要调用方记得守卫。
     model.value.pageNo = 1;
+    tableRef.value?.scrollTo({ top: 0 });
     getHistrotyList();
 }
 
@@ -717,6 +719,7 @@ function rowKey(row: RowData) {
     return row._id || row.serial + '/' + row.relPath;
 }
 
+const tableRef = ref<DataTableInst | null>(null)
 const checkedRowKeysRef = ref<DataTableRowKey[]>([])
 
 /**
@@ -920,10 +923,10 @@ onUnmounted(() => {
     flex-direction: column;
 }
 
-/* 与另外两个面板同一条右边界：它们都留 6px 给滚动条（`.general-panel` / `.rules-main`），
-   这里跟着留 —— 否则切面板时表格的右缘会横向跳 6px。 */
+/* 三个设置面板统一起点：顶部与 .page 左侧缩进同值（--ff-content-inset），
+   左右 12px 给玻璃卡落影留位；底部不留（表格贴底可用面积优先）。 */
 .cache-panel {
-    padding-right: 6px;
+    padding: var(--ff-content-inset) var(--ff-sp-3) 0;
     box-sizing: border-box;
 }
 

@@ -169,7 +169,8 @@
             </button>
         </div>
 
-        <div v-if="managing || activeJobId !== ''" class="scrape-rail-foot">
+        <!-- 底部操作栏常驻：按 activeJobId 挂载/卸载会让上方列表高度跳一截 -->
+        <div class="scrape-rail-foot">
             <button
                 v-if="managing"
                 type="button"
@@ -184,6 +185,7 @@
                 v-else
                 type="button"
                 class="scrape-new-btn"
+                :disabled="activeJobId === ''"
                 @click="emit('select', '')"
             >
                 <n-icon :component="AddOutline" :size="15" />

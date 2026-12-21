@@ -1,4 +1,7 @@
 <template>
+    <!-- 场地恒为暗房（`engine.ts` 写死暗色），HUD 用 `--ff-tunnel-hud-*`：
+         浅色取"暗色磨砂的反向配方"（亮瓷白磨砂），不随界面浅色翻成白页媒体条。
+         空态/加载态在页面层，仍随界面主题。 -->
     <div
         ref="containerRef"
         class="tunnel-container"
@@ -355,9 +358,9 @@ onBeforeUnmount(() => {
 </script>
 
 <style scoped>
-/* 3D 舞台的房间跟着主题走（底色取 `--ff-canvas`，见 `engine.ts` 的 room 配色）。
-   浮在舞台上的这套 HUD **不是又一套玻璃**，用的是看图画廊那套工具条令牌
-   （`--ff-media-bar-*`，与 `WorkPreview` 同一材质）：压在照片上、只有一条发丝边、
+/* 3D 舞台恒为暗房（`engine.ts` 写死暗色），所以 HUD 用 `--ff-tunnel-hud-*` 而不是
+   `--ff-media-bar-*`：深色 = 原黑磨砂（别名）；浅色 = 同构造反向配方（亮瓷白磨砂 +
+   深墨字 + 白棱 + 深发丝 + 更深落影），两套都是同一块玻璃的明暗两面。
    圆角与控件高度跟全站一致（8px / 28px），不再有 999px 胶囊与紫色辉光。 */
 .tunnel-container {
     position: relative;
@@ -392,9 +395,9 @@ onBeforeUnmount(() => {
 .hud-fps,
 .hud-hint,
 .hud-bottom-card {
-    background-color: var(--ff-media-bar-bg);
-    backdrop-filter: var(--ff-tip-backdrop);
-    box-shadow: var(--ff-media-bar-shadow);
+    background: var(--ff-tunnel-hud-bg);
+    backdrop-filter: var(--ff-tunnel-hud-backdrop);
+    box-shadow: var(--ff-tunnel-hud-shadow);
     color: var(--ff-text-1);
     border: 1px solid transparent;
     border-radius: var(--ff-r-ctl);
@@ -450,6 +453,12 @@ onBeforeUnmount(() => {
     }
 }
 
+@media (prefers-reduced-motion: reduce) {
+    .hud-dot {
+        animation: none;
+    }
+}
+
 .hud-title {
     font-weight: 500;
     letter-spacing: 0.01em;
@@ -457,7 +466,7 @@ onBeforeUnmount(() => {
 }
 
 .hud-count {
-    color: var(--ff-text-2);
+    color: var(--ff-tunnel-hud-text-2);
     font-size: var(--ff-fs-meta);
     white-space: nowrap;
 }
@@ -490,7 +499,7 @@ onBeforeUnmount(() => {
     right: 8px;
     width: 12px;
     height: 12px;
-    color: var(--ff-text-2);
+    color: var(--ff-tunnel-hud-text-2);
     pointer-events: none;
 }
 
@@ -515,7 +524,7 @@ onBeforeUnmount(() => {
 }
 
 .hud-btn:hover {
-    background-color: var(--ff-media-bar-sel);
+    background-color: var(--ff-tunnel-hud-sel);
 }
 
 /* 开着的开关 = 选中态，全站唯一的彩色只出现在这里 */
@@ -538,7 +547,7 @@ onBeforeUnmount(() => {
     border-radius: var(--ff-r-pill);
     font-size: var(--ff-fs-eyebrow);
     font-variant-numeric: tabular-nums;
-    color: var(--ff-text-2);
+    color: var(--ff-tunnel-hud-text-2);
 }
 
 /* 居中指引 */
@@ -549,7 +558,7 @@ onBeforeUnmount(() => {
     transform: translateX(-50%);
     padding: 6px 12px;
     font-size: var(--ff-fs-meta);
-    color: var(--ff-text-2);
+    color: var(--ff-tunnel-hud-text-2);
     letter-spacing: 0.01em;
     pointer-events: none;
     z-index: 10;
@@ -621,7 +630,7 @@ onBeforeUnmount(() => {
     align-items: center;
     gap: 6px;
     font-size: var(--ff-fs-meta);
-    color: var(--ff-text-2);
+    color: var(--ff-tunnel-hud-text-2);
 }
 
 /* 压在玻璃上的小信息块 ⇒ 走 `--ff-tag-glass-*`（相对薄涂，不赌底色），

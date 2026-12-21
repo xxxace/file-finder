@@ -131,7 +131,9 @@ export function useFileListPopover(deps: FileListPopoverDeps) {
      * ⚠️ 到头**不环绕** —— 这是"选哪个文件"的短列表，环绕会点错。
      */
     const onFileListKeydown = (e: KeyboardEvent) => {
-        const n = popover.value.files.length;
+        // 必须与模板渲染的 `rows` 同源：原始 `files` 未经 playableVideosOf 过滤与自然序排序
+        const list = rows.value;
+        const n = list.length;
         if (!n) return;
         const prev = () => { e.preventDefault(); moveTo(Math.max(fileCursor.value - 1, 0), true); };
         const next = () => { e.preventDefault(); moveTo(Math.min(fileCursor.value + 1, n - 1), true); };
@@ -144,7 +146,7 @@ export function useFileListPopover(deps: FileListPopoverDeps) {
             // ⚠️ `e.repeat` 必须挡：长按回车会重复打开同一个文件（实测 1 秒 33 次 = 33 个播放器进程）。
             //    方向键相反，**要** repeat（长按连续选是想要的）。
             if (e.repeat) return;
-            const f = popover.value.files[fileCursor.value];
+            const f = list[fileCursor.value];
             if (f) {
                 playSfx('file-open');
                 deps.openFile(f.name);
