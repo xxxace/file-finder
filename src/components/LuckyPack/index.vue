@@ -905,6 +905,32 @@ function onResize() {
     if (tearP.x > 0) applyClips(Math.min(1, tearP.x));
 }
 
+let mountRaf = 0;
+let wakeAttached = false;
+const WAKE_EVENTS = ['pointerdown', 'pointerup', 'click', 'keydown'] as const;
+
+function attachWake() {
+    if (wakeAttached) return;
+    wakeAttached = true;
+    for (const type of WAKE_EVENTS) {
+        window.addEventListener(type, onWake, true);
+    }
+}
+
+function detachWake() {
+    if (!wakeAttached) return;
+    wakeAttached = false;
+    for (const type of WAKE_EVENTS) {
+        window.removeEventListener(type, onWake, true);
+    }
+}
+
+function cancelMountRaf() {
+    if (!mountRaf) return;
+    cancelAnimationFrame(mountRaf);
+    mountRaf = 0;
+}
+
 onMounted(() => {
     /**
      * 封包态只需要"没有撕痕"，不需要"先把撕痕算出来"。
@@ -953,16 +979,15 @@ onMounted(() => {
      * `measure()` 也挪到这里：它是强制布局（`offsetWidth` + 两次 `getBoundingClientRect`），
      * 挂载帧读了就要把整棵刚插进来的子树同步算一遍。
      */
-    requestAnimationFrame(() => {
+    mountRaf = requestAnimationFrame(() => {
+        mountRaf = 0;
         if (!packEl.value) return;  // 已经卸载（开包后 `v-if` 会把它摘掉）
         measure();
         stage.start();
     });
 
     // 浏览器只允许在用户手势里起 AudioContext ⇒ 和参考站一样，在第一次交互时把它唤醒
-    for (const type of ['pointerdown', 'pointerup', 'click', 'keydown'] as const) {
-        window.addEventListener(type, onWake, true);
-    }
+    attachWake();
     window.addEventListener('pointermove', onPointerTrack);
     window.addEventListener('resize', onResize);
     document.documentElement.addEventListener('pointerleave', onPointerLeave);
@@ -971,12 +996,15 @@ onMounted(() => {
 onActivated(() => {
     measure();
     stage.start();
+    attachWake();
     window.addEventListener('pointermove', onPointerTrack);
     window.addEventListener('resize', onResize);
     document.documentElement.addEventListener('pointerleave', onPointerLeave);
 });
 
 onDeactivated(() => {
+    cancelMountRaf();
+    detachWake();
     window.removeEventListener('pointermove', onPointerTrack);
     window.removeEventListener('resize', onResize);
     document.documentElement.removeEventListener('pointerleave', onPointerLeave);
@@ -986,9 +1014,8 @@ onDeactivated(() => {
 });
 
 onBeforeUnmount(() => {
-    for (const type of ['pointerdown', 'pointerup', 'click', 'keydown'] as const) {
-        window.removeEventListener(type, onWake, true);
-    }
+    cancelMountRaf();
+    detachWake();
     window.removeEventListener('pointermove', onPointerTrack);
     window.removeEventListener('resize', onResize);
     document.documentElement.removeEventListener('pointerleave', onPointerLeave);

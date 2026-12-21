@@ -45,7 +45,6 @@
 .n-modal-body-wrapper .n-modal.n-dialog {
     background: var(--ff-glass-cover-bg);
     backdrop-filter: var(--ff-glass-cover-backdrop);
-    border: 1px solid var(--ff-overlay-outline);
     box-shadow: var(--ff-overlay-shadow), var(--ff-glass-cover-shadow);
 }
 
@@ -73,13 +72,11 @@
     gap: 8px;
     align-items: flex-start;
     padding: 12px;
-    border: 1px solid var(--ff-overlay-outline);
     border-radius: var(--ff-r-card);
     background: var(--ff-glass-cover-bg);
     backdrop-filter: var(--ff-glass-cover-backdrop);
-    /* 浅色靠 1px 发丝撑边界 + 极轻投影；深色描边为 transparent，全靠大而虚的投影分层。
-       两主题各自的取值只在 tokens.css 里给一次。 */
-    box-shadow: var(--ff-overlay-shadow);
+    /* 边界（内白高光棱 + 1px 外发丝）由 glass-cover-shadow 承担，浮层抬升影由 overlay-shadow 承担。 */
+    box-shadow: var(--ff-overlay-shadow), var(--ff-glass-cover-shadow);
     color: var(--ff-text-1);
 }
 
@@ -232,11 +229,10 @@
     width: min(420px, calc(100vw - 48px));
     margin: 0;
     padding: 20px;
-    border: 1px solid var(--ff-overlay-outline);
     border-radius: var(--ff-r-card);
     background: var(--ff-glass-cover-bg);
     backdrop-filter: var(--ff-glass-cover-backdrop);
-    box-shadow: var(--ff-overlay-shadow);
+    box-shadow: var(--ff-overlay-shadow), var(--ff-glass-cover-shadow);
     color: var(--ff-text-1);
 }
 
@@ -319,11 +315,15 @@
     background: var(--ff-action-pressed);
 }
 
-/* ════ 动效：一拍（--ff-dur-move），拍内分带，退场比进场短 ════ */
+/* ════ 动效：使用独立 --ff-dur-overlay，不随换层 --ff-dur-move（40ms）压成瞬闪 ════ */
 
-.ffo-confirm-enter-active .ffo-mask,
+.ffo-confirm-enter-active .ffo-mask {
+    transition: opacity var(--ff-dur-overlay) var(--ff-ease-move);
+}
+
 .ffo-confirm-leave-active .ffo-mask {
-    transition: opacity var(--ff-dur-move) var(--ff-ease-move);
+    pointer-events: none;
+    transition: opacity var(--ff-dur-overlay-exit) var(--ff-ease-move);
 }
 
 .ffo-confirm-enter-from .ffo-mask,
@@ -333,13 +333,14 @@
 
 /* 面板保留过冲（有质量感）——tokens 里唯一允许过冲的地方就是弹层 */
 .ffo-confirm-enter-active .ffo-card {
-    transition: transform var(--ff-dur-move) var(--ff-ease-enter),
-                opacity var(--ff-fade-in) var(--ff-ease-move) var(--ff-fade-in-delay);
+    transition: transform var(--ff-dur-overlay) var(--ff-ease-enter),
+                opacity var(--ff-dur-overlay-exit) var(--ff-ease-move) 25ms;
 }
 
 .ffo-confirm-leave-active .ffo-card {
-    transition: transform var(--ff-dur-exit) var(--ff-ease-move),
-                opacity var(--ff-dur-exit) var(--ff-ease-move);
+    pointer-events: none;
+    transition: transform var(--ff-dur-overlay-exit) var(--ff-ease-move),
+                opacity var(--ff-dur-overlay-exit) var(--ff-ease-move);
 }
 
 .ffo-confirm-enter-from .ffo-card {
@@ -353,13 +354,14 @@
 }
 
 .ffo-toast-enter-active {
-    transition: transform var(--ff-dur-move) var(--ff-ease-enter),
-                opacity var(--ff-fade-in) var(--ff-ease-move) var(--ff-fade-in-delay);
+    transition: transform var(--ff-dur-overlay) var(--ff-ease-enter),
+                opacity var(--ff-dur-overlay-exit) var(--ff-ease-move) 20ms;
 }
 
 .ffo-toast-leave-active {
-    transition: transform var(--ff-dur-exit) var(--ff-ease-move),
-                opacity var(--ff-dur-exit) var(--ff-ease-move);
+    pointer-events: none;
+    transition: transform var(--ff-dur-overlay-exit) var(--ff-ease-move),
+                opacity var(--ff-dur-overlay-exit) var(--ff-ease-move);
     /* 退场时脱离文档流，让上面的 toast 平滑补位而不是跳一格 */
     position: absolute;
     right: 0;
@@ -377,7 +379,7 @@
 }
 
 .ffo-toast-move {
-    transition: transform var(--ff-dur-move) var(--ff-ease-move);
+    transition: transform var(--ff-dur-overlay) var(--ff-ease-move);
 }
 
 /* ════ banner（页内告警条，不是浮层） ════
@@ -472,5 +474,9 @@
     .ffo-toast-leave-active,
     .ffo-toast-move {
         transition-duration: 1ms;
+    }
+
+    .ffo-toast__pie-fill {
+        animation: none;
     }
 }

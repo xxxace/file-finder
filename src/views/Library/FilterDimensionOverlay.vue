@@ -72,25 +72,6 @@
                     <span v-if="query.trim()" class="fdo-match-count">匹配 {{ options.length }} 项</span>
                 </div>
 
-                <div v-if="draftSelected.length" class="fdo-picked">
-                    <div class="fdo-picked-list">
-                        <button
-                            v-for="item in pickedItems"
-                            :key="item.value"
-                            type="button"
-                            class="fdo-chip"
-                            :title="`移除 ${item.label}`"
-                            :aria-label="`移除筛选：${item.label}`"
-                            @click="toggleDraft(item.value)"
-                        >
-                            <span class="fdo-chip-label">{{ item.label }}</span>
-                        </button>
-                    </div>
-                    <button type="button" class="fdo-picked-clear" @click="draftSelected = []">
-                        清空已选
-                    </button>
-                </div>
-
                 <div ref="listRef" class="fdo-body">
                     <div v-if="visibleOptions.length" class="fdo-grid" :class="`is-cols-${columns}`">
                         <button
@@ -121,6 +102,26 @@
                     <p v-if="options.length > visibleOptions.length" class="fdo-more">
                         当前展示前 {{ visibleOptions.length }} 项，输入关键词可检索全部 {{ options.length }} 项
                     </p>
+                </div>
+
+                <!-- 已选条放在选项网格下方（底栏上方）：勾选第一项时选项列表不再在鼠标下方突然下跳 -->
+                <div v-if="draftSelected.length" class="fdo-picked">
+                    <div class="fdo-picked-list">
+                        <button
+                            v-for="item in pickedItems"
+                            :key="item.value"
+                            type="button"
+                            class="fdo-chip"
+                            :title="`移除 ${item.label}`"
+                            :aria-label="`移除筛选：${item.label}`"
+                            @click="toggleDraft(item.value)"
+                        >
+                            <span class="fdo-chip-label">{{ item.label }}</span>
+                        </button>
+                    </div>
+                    <button type="button" class="fdo-picked-clear" @click="draftSelected = []">
+                        清空已选
+                    </button>
                 </div>
 
                 <footer class="fdo-foot">
@@ -401,15 +402,26 @@ onBeforeUnmount(() => {
     width: 492px;
 }
 
-.fdo-pop-enter-active,
+.fdo-pop-enter-active {
+    transition: opacity var(--ff-dur-enter) var(--ff-ease-enter), transform var(--ff-dur-hover) var(--ff-ease-move);
+}
+
 .fdo-pop-leave-active {
-    transition: opacity 0.16s ease, transform 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+    pointer-events: none;
+    transition: opacity var(--ff-dur-enter) var(--ff-ease-exit), transform var(--ff-dur-enter) var(--ff-ease-exit);
 }
 
 .fdo-pop-enter-from,
 .fdo-pop-leave-to {
     opacity: 0;
     transform: translateX(-6px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .fdo-pop-enter-from,
+    .fdo-pop-leave-to {
+        transform: none;
+    }
 }
 
 .fdo-head {
@@ -419,7 +431,7 @@ onBeforeUnmount(() => {
     justify-content: space-between;
     gap: 10px;
     padding: 10px 12px 10px 14px;
-    border-bottom: 1px solid var(--ff-tag-glass-line);
+    border-bottom: 1px solid var(--ff-line);
 }
 
 .fdo-head-left {
@@ -585,7 +597,7 @@ onBeforeUnmount(() => {
 
 .fdo-picked-list::-webkit-scrollbar-thumb,
 .fdo-body::-webkit-scrollbar-thumb {
-    background: var(--ff-tag-glass-line);
+    background: var(--ff-scroll);
     border-radius: 999px;
 }
 
@@ -771,7 +783,7 @@ onBeforeUnmount(() => {
     justify-content: space-between;
     gap: 8px;
     padding: 10px 14px;
-    border-top: 1px solid var(--ff-tag-glass-line);
+    border-top: 1px solid var(--ff-line);
     background: transparent;
 }
 
@@ -823,6 +835,8 @@ onBeforeUnmount(() => {
 .fdo-btn-ok {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
+    min-width: 88px;
     gap: 4px;
     border: 0;
     background: var(--ff-highlight);

@@ -613,6 +613,16 @@ const loading = ref(true);
 
 const workQuery = ref('');
 const trimmedWorkQuery = computed(() => workQuery.value.trim().toLowerCase());
+watch(workQuery, () => {
+    const m = measureMorphBounds();
+    if (!m || !m.canSnap) return;
+    // 已越过吸顶阈值时只回到作品列表首行（snapTop），不弹回 Hero 区
+    if (m.body.scrollTop > m.snapTop) {
+        cancelSnap();
+        m.body.scrollTop = m.snapTop;
+        syncHeroMorph(false);
+    }
+});
 const filteredWorks = computed<ActorWorkRow[]>(() => {
     const works = actor.value?.works ?? [];
     const q = trimmedWorkQuery.value;
@@ -2441,17 +2451,7 @@ async function splitAlias(a: { aliasNorm: string; aliasRaw: string }) {
     transform: scale(1.02);
 }
 
-/* 描边环：盖在环境底与内容之上，圆角跟卡片一致（pointer-events 关掉，别抢点击） */
-.hero::after {
-    content: '';
-    position: absolute;
-    inset: 0;
-    z-index: 2;
-    border-radius: inherit;
-    box-shadow: inset 0 0 0 1px var(--ff-card-outline);
-    pointer-events: none;
-    transition: box-shadow 160ms var(--ff-ease-move);
-}
+/* 描边环已统一由 .hero 的 --ff-glass-shadow 唯一承担：这里不再叠 inset 内环，避免浅色下拼出 2px 双层粗脏边。 */
 
 .work-cover,
 .work-info {

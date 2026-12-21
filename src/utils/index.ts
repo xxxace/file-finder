@@ -12,66 +12,6 @@ export function formatBytes(bytes: number | undefined | null): string {
     return `${i <= 1 ? n.toFixed(0) : n.toFixed(2)} ${units[i]}`;
 }
 
-/**
- * ⚠️ 老的 `parseSize` 把 TB 截断了：`gb = bytes / 1G % 1024` 是**取模**，
- * 1.83 TB 会被渲染成 `850.xxGB`、2 TB 直接变 `0.00GB` —— 静默输出错误数字。
- * 它只被主界面的 `getSize` 用；`getSize` 已改成调用 `formatBytes`（支持 TB），
- * 所以这里**保留但不再使用**：留着是为了万一别处还引；真要用请用 `formatBytes`。
- * 先例与实测见 docs/DESIGN-CACHE-PANEL-2026-09-30.md §3.4。
- */
-export function parseSize(bytes: number) {
-    const s = {
-        gb: bytes / 1024 / 1024 / 1024 % 1024,
-        mb: bytes / 1024 / 1024 % 1024,
-        kb: bytes / 1024 % 1024,
-    }
-    return s
-}
-
-interface file {
-    name: string;
-    children?: file[];
-}
-
-
-function getSpace(length: number, tab: number) {
-    let space = ``;
-    for (let j = 0; j < tab; j++) {
-        space += ` `;
-    }
-
-    return space;
-}
-
-let level_stack: boolean[] = []
-export function printTree(tree: file[], level: number, tab: number = 2, treeStr: string) {
-
-    const length = tree.length - 1;
-    for (let i = 0; i < tree.length; i++) {
-        if (level === 0) level_stack = []
-        const isLast = i === length;
-        const sub = tree[i]
-
-        for (let t = 0; t < level; t++) {
-            let h_line = '│'
-            if (level_stack[t] === true) {
-                h_line = ` `
-            }
-            treeStr += `${h_line}${getSpace(level, tab)}`
-        }
-
-        treeStr += `${isLast ? '└──' : '├──'}${sub.name}\n`;
-
-        if (sub.children) {
-            level_stack.push(isLast)
-            treeStr = printTree(sub.children, level + 1, tab, treeStr)
-            level_stack.pop()
-        }
-    }
-
-    return treeStr;
-}
-
 /* ────────────────────────────────────────────────────────────────────────────
  * 路径 → 面包屑（纯函数，零查询、零读盘）
  *
@@ -99,10 +39,8 @@ export const ANCHOR_PREFIX = '#';
  */
 export const serialTail = (serial: string) => String(serial || '').slice(-4);
 
-/**
- * 离线盘的显示名（面包屑首段用）。
- */
-export const offlineLabel = (serial: string) => `离线(${serialTail(serial)})`;
+/** 离线盘的显示名（面包屑首段用）。 */
+const offlineLabel = (serial: string) => `离线(${serialTail(serial)})`;
 
 /** 面包屑的一段。`kind: 'root'` = 首段（盘符 / 离线锚点），**永远不可点** */
 export interface PathCrumb { name: string; path: string; kind: 'root' | 'dir' }
@@ -160,48 +98,7 @@ export function ancestorsOf(fullPath: string): PathCrumb[] {
     return out;
 }
 
-/**
- * 把长路径压成"首段 + … + 末 N 段"。给**单个字符串**用（根路径 chip）。
- *
- * ⚠️ 不用 CSS 的 `direction: rtl` 反向截断（那是"保尾部"的老技巧）——
- * 它会把 `E:/` 里的 `/` 排到错位置。算成字符串最稳，而且可单独验证。
- * 与 `foldCrumbList`（给**整条面包屑**用）是两件事，别混。
- */
-export function foldPath(fullPath: string, keepTail = 2): string {
-    const crumbs = ancestorsOf(fullPath);
-    if (!crumbs.length) return '';
-    if (crumbs.length <= keepTail + 1) return crumbs.map(c => c.name).join('/');
-    return [crumbs[0].name, '…', ...crumbs.slice(-keepTail).map(c => c.name)].join('/');
-}
-
 export interface CrumbFold { head: PathCrumb; hidden: PathCrumb[]; tail: PathCrumb[] }
-
-/**
- * 面包屑的折叠决策。返回 `null` = 全显。
- *
- * 规则：超过 `max` 段就折中间，**保首段 + `…` + 当前段**。
- *
- * 依据（两家官方规范说的都是"首 + 末"，**没有"父"这一格**）：
- * - Apple HIG：*"If the list is too long to fit within the control, it hides names
- *   between the first and last items."*
- * - Fluent 2：*"The first and last item (i.e current page) are shown by default."*
- *
- * ⚠️ 2026-10-01 实测修正：原实现是"首 + `…` + **父 + 当前**"（末 2 段）。
- * 真机截图显示，长中文名（`示例作品标题B也很难短下来`）下即使 **1280px** 窗口，
- * 4 格也正好把导航区吃到 100% ⇒ 末段被压到 22px（**连自己的 padding 都被裁掉，看起来像坏了**）。
- * 去掉「父」这一格后，1280px 下留出 ~160px 余量，每格都不再被挤压；
- * 被折掉的层级仍可通过 `…` 点开（能力不减）。
- */
-export function foldCrumbList(crumbs: PathCrumb[], max = 4): CrumbFold | null {
-    if (crumbs.length <= max) return null;
-    const head = crumbs[0];
-    const tail = crumbs.slice(-1);
-    const hidden = crumbs.slice(1, crumbs.length - 1);
-    // 防御性不变量：`…` 只代表 1 段就干脆别折（把它直接显示出来更划算）。
-    // ⚠️ 在默认 `max = 4` 下 `hidden` 恒 ≥ 3，所以这条**不可达**，别把它当成"修了一个活缺陷"。
-    if (hidden.length < 2) return null;
-    return { head, hidden, tail };
-}
 
 /**
  * 这次按键**不该**被网格的方向键 / 回车接管吗？判据：焦点所在元素会不会消费方向键（白名单，不是黑名单）。

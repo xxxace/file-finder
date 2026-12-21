@@ -22,7 +22,7 @@
  * `preloadSfx()` 在空闲时把常用音预渲染一遍。
  */
 import { reactive } from 'vue';
-import { playSound, preloadSound, setSoundMuted, setSoundVolume, type Recipe } from './engine';
+import { playSound, preloadSound, setSoundMuted, setSoundVolume, suspendSound, type Recipe } from './engine';
 import { SFX_RECIPES, type SfxRecipe } from './recipes';
 
 export type SfxEvent =
@@ -87,7 +87,10 @@ function loadPrefs(): SfxPrefs {
         const raw = localStorage.getItem(STORAGE_KEY);
         if (raw) {
             const v = JSON.parse(raw) as Partial<SfxPrefs>;
-            return { on: v.on !== false, vol: Math.min(1, Math.max(0, Number(v.vol) || 0.7)) };
+            const vol = typeof v.vol === 'number' && Number.isFinite(v.vol)
+                ? Math.min(1, Math.max(0, v.vol))
+                : 0.7;
+            return { on: v.on !== false, vol };
         }
     } catch { /* 坏数据当没配过 */ }
     return { on: true, vol: 0.7 };
@@ -141,8 +144,10 @@ export function playSfx(event: SfxEvent) {
 
 /** 空闲时把常用音预渲染进缓存（RAF 两拍后 ≈ 首屏已落稳） */
 export function preloadSfx() {
+    if (!sfxPrefs.on || sfxPrefs.vol <= 0) return;
     if (typeof requestAnimationFrame !== 'function') return;
     requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (!sfxPrefs.on || sfxPrefs.vol <= 0) return;
         // hover / menu-click 是频率最高的两个（左轨每进一个入口、每点一次菜单）——
         // 不预渲染的话**第一次**要等一次离线合成，手感会"虚"一下。
         // drive-in / drive-out 也进来：插盘是"一辈子只发生一次"的孤例，缓存永远冷 ⇒
@@ -156,4 +161,10 @@ export function preloadSfx() {
         ];
         common.forEach((event) => preloadSound(EVENT_RECIPE[event] as unknown as Recipe));
     }));
+}
+
+if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) suspendSound();
+    });
 }

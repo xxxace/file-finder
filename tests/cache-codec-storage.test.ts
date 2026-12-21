@@ -253,6 +253,130 @@ test('4. findSubtreeLeafItems and exportAllCacheDocs + collectTunnelCovers filte
         const leaves = await findSubtreeLeafItems('33333333', 'Root', 'cover');
         assert.deepEqual(leaves.map((x) => x.name), ['sub-img', 'root-vid']);
 
+        // 作品目录自身存在独立缓存记录时，flat 模式不得将其展开成散文件
+        await insertCache({
+            v: CACHE_VERSION,
+            serial: '33333333',
+            relPath: 'Root/Actor',
+            mode: 'cover',
+            count: 3,
+            data: [
+                {
+                    dir: 'Root/Actor/WORK-001',
+                    name: 'WORK-001-cover',
+                    ext: 'jpg',
+                    isDirectory: false,
+                    type: 'work',
+                    size: 1200,
+                    files: [{ name: 'WORK-001.mp4', size: 1000 }],
+                },
+                {
+                    dir: 'Root/Actor/OLD-002',
+                    name: 'cover',
+                    ext: 'jpg',
+                    isDirectory: false,
+                    type: 'image',
+                    size: 900,
+                    files: [{ name: 'OLD-002.mp4', size: 800 }],
+                },
+                {
+                    dir: 'Root/Actor',
+                    name: 'WORK-001-part2',
+                    isDirectory: true,
+                    type: 'folder',
+                    size: 0,
+                },
+            ],
+            create_at: '2026-11-26 10:03:00',
+        });
+        await insertCache({
+            v: CACHE_VERSION,
+            serial: '33333333',
+            relPath: 'Root/Actor/WORK-001',
+            mode: 'cover',
+            count: 3,
+            data: [
+                { dir: 'Root/Actor/WORK-001', name: 'WORK-001-cover', ext: 'jpg', isDirectory: false, type: 'image', size: 200 },
+                { dir: 'Root/Actor/WORK-001', name: 'WORK-001', ext: 'mp4', isDirectory: false, type: 'video', size: 1000 },
+                { dir: 'Root/Actor/WORK-001', name: 'WORK-001', ext: 'nfo', isDirectory: false, type: 'file', size: 50 },
+            ],
+            create_at: '2026-11-26 10:04:00',
+        });
+        await insertCache({
+            v: CACHE_VERSION,
+            serial: '33333333',
+            relPath: 'Root/Actor/WORK-001/extras',
+            mode: 'cover',
+            count: 1,
+            data: [
+                { dir: 'Root/Actor/WORK-001/extras', name: 'bonus', ext: 'mp4', isDirectory: false, type: 'video', size: 300 },
+            ],
+            create_at: '2026-11-26 10:04:30',
+        });
+        await insertCache({
+            v: CACHE_VERSION,
+            serial: '33333333',
+            relPath: 'Root/Actor/OLD-002',
+            mode: 'cover',
+            count: 1,
+            data: [
+                { dir: 'Root/Actor/OLD-002', name: 'OLD-002', ext: 'mp4', isDirectory: false, type: 'video', size: 800 },
+            ],
+            create_at: '2026-11-26 10:05:00',
+        });
+        await insertCache({
+            v: CACHE_VERSION,
+            serial: '33333333',
+            relPath: 'Root/Actor/WORK-001-part2',
+            mode: 'cover',
+            count: 1,
+            data: [
+                { dir: 'Root/Actor/WORK-001-part2', name: 'sibling-vid', ext: 'mp4', isDirectory: false, type: 'video', size: 600 },
+            ],
+            create_at: '2026-11-26 10:06:00',
+        });
+
+        // 父层未挂载到 Root 下时（兜底循环场景），同样不得展开 WORK-001 / OLD-002 / extras，且不影响同前缀目录
+        const flatWithWork = await findSubtreeLeafItems('33333333', 'Root', 'cover');
+        assert.deepEqual(
+            flatWithWork.map((x) => x.name),
+            ['sub-img', 'root-vid', 'WORK-001-cover', 'cover', 'sibling-vid'],
+        );
+
+        // 直接停留在作品目录本身执行平铺时，仍保留当前目录及其子目录自己的内容（不会把自己整层吞掉）
+        const insideWork = await findSubtreeLeafItems('33333333', 'Root/Actor/WORK-001', 'cover');
+        assert.deepEqual(
+            insideWork.map((x) => x.name),
+            ['WORK-001-cover', 'WORK-001', 'WORK-001', 'bonus'],
+        );
+
+        // 带点目录名按 diskName (name.ext) 递归，保全 DFS 原生顺序
+        await insertCache({
+            v: CACHE_VERSION,
+            serial: '33333333',
+            relPath: 'DotRoot',
+            mode: 'cover',
+            count: 2,
+            data: [
+                { dir: 'DotRoot', name: 'v1', ext: '0', isDirectory: true, type: 'folder', size: 0 },
+                { dir: 'DotRoot', name: 'tail', ext: 'mp4', isDirectory: false, type: 'video', size: 100 },
+            ],
+            create_at: '2026-11-26 10:07:00',
+        });
+        await insertCache({
+            v: CACHE_VERSION,
+            serial: '33333333',
+            relPath: 'DotRoot/v1.0',
+            mode: 'cover',
+            count: 1,
+            data: [
+                { dir: 'DotRoot/v1.0', name: 'inside-dot', ext: 'mp4', isDirectory: false, type: 'video', size: 100 },
+            ],
+            create_at: '2026-11-26 10:08:00',
+        });
+        const dotLeaves = await findSubtreeLeafItems('33333333', 'DotRoot', 'cover');
+        assert.deepEqual(dotLeaves.map((x) => x.name), ['inside-dot', 'tail']);
+
         const covers = collectTunnelCovers(
             await exportAllCacheDocs(),
             (name) => name === 't-deadbeef.enc',

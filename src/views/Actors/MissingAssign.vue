@@ -31,7 +31,8 @@
                         </svg>
                     </span>
                     <span class="mq-face">
-                        <img v-if="w.coverThumb" :src="thumbUrl(w.coverThumb)" alt="" loading="lazy" />
+                        <img v-if="w.coverThumb && !failedCovers.has(w.coverThumb)" :src="thumbUrl(w.coverThumb)" alt="" loading="lazy"
+                            @error="onCoverError(w.coverThumb)" />
                     </span>
                     <span class="mq-meta">
                         <span class="mq-code mono">{{ w.workKey }}</span>
@@ -58,7 +59,8 @@
                 </template>
                 <template v-else-if="current">
                     <span class="mq-face-lg">
-                        <img v-if="current.coverThumb" :src="thumbUrl(current.coverThumb)" alt="" />
+                        <img v-if="current.coverThumb && !failedCovers.has(current.coverThumb)" :src="thumbUrl(current.coverThumb)" alt=""
+                            @error="onCoverError(current.coverThumb)" />
                     </span>
                     <span class="mq-panel-title">
                         <span class="mq-code-row">
@@ -102,10 +104,11 @@
 
             <!-- 已选清单放在演员框下面、吃掉剩余全部空间（主人 2026-12-01：别用 max-height 掐死） -->
             <div v-if="batch" class="mq-chips">
-                <span v-for="k in [...selected]" :key="k" class="mq-chip mono">
-                    {{ k }}
+                <span v-for="k in shownSelectedChips" :key="k" class="mq-chip mono" :title="k">
+                    <span class="mq-chip-label">{{ k }}</span>
                     <button type="button" class="mq-chip-x" title="从本次批量中移除" @click="unselect(k)">×</button>
                 </span>
+                <span v-if="hiddenChipCount > 0" class="mq-chip-more">另有 {{ hiddenChipCount }} 部未逐一展开</span>
             </div>
 
             <footer class="mq-foot">
@@ -119,7 +122,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
 import { NSelect } from 'naive-ui';
 import CopyButton from '@/components/CopyButton.vue';
 import useNotify from '@/hooks/useNotify';
@@ -135,9 +138,14 @@ const emit = defineEmits<{ bound: [] }>();
 const notify = useNotify();
 
 const RENDER_STEP = 300;
+const MAX_CHIPS = 120;
 const query = ref('');
 const renderLimit = ref(RENDER_STEP);
 const listRef = ref<HTMLElement | null>(null);
+const failedCovers = reactive(new Set<string>());
+const onCoverError = (key: string) => {
+    failedCovers.add(key);
+};
 const failKeys = ref<ReadonlySet<string>>(new Set());
 const doneKeys = ref<ReadonlySet<string>>(new Set());
 const binding = ref(false);
@@ -156,10 +164,16 @@ const filtered = computed(() => {
 });
 const filteredKeys = computed(() => filtered.value.map(w => w.workKey));
 const shown = computed(() => filtered.value.slice(0, renderLimit.value));
+const shownSelectedChips = computed(() => Array.from(selected.value).slice(0, MAX_CHIPS));
+const hiddenChipCount = computed(() => Math.max(0, selected.value.size - MAX_CHIPS));
 const current = computed(() => props.works.find(w => w.workKey === currentKey.value) ?? null);
 const batch = computed(() => selected.value.size > 1);
 const canBind = computed(() => hasPicked.value && !!(batch.value || currentKey.value));
 
+watch(query, () => {
+    renderLimit.value = RENDER_STEP;
+    if (listRef.value) listRef.value.scrollTop = 0;
+});
 watch(filteredKeys, keys => ensureCurrent(keys));
 watch(() => props.works, () => {
     // reload 落地后清掉已消失行的 done/fail 标记
@@ -365,17 +379,22 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     height: 28px;
     padding: 0 4px;
     box-sizing: border-box;
-    border: 1px solid transparent;
+    border: 1px solid var(--ff-input-border);
     border-radius: var(--ff-radius-ctl);
-    background: var(--ff-field);
+    background: var(--ff-input-bg);
+    box-shadow: var(--ff-input-shadow);
     color: var(--ff-text-1);
     font-family: var(--ff-font);
     font-size: var(--ff-fs-meta);
     outline: 0;
-    transition: border-color 140ms var(--ff-ease-move);
+    transition: border-color 140ms var(--ff-ease-move), background-color 140ms var(--ff-ease-move), box-shadow 140ms var(--ff-ease-move);
 
     &::placeholder { color: var(--ff-placeholder); }
-    &:focus { border-color: var(--ff-highlight-line); }
+    &:focus {
+        background: var(--ff-input-focus-bg);
+        border-color: var(--ff-highlight);
+        box-shadow: var(--ff-input-focus-shadow);
+    }
 }
 
 /* 全选与搜索框**等高**（28 控件标准）：文字链样式在别处是矮的，唯独这里要顶天立地对齐 */
@@ -402,6 +421,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     flex: 1 1 auto;
     min-height: 0;
     overflow-y: auto;
+    scrollbar-gutter: stable;
     padding: var(--ff-sp-2);
     display: flex;
     flex-direction: column;
@@ -413,6 +433,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     display: flex;
     align-items: center;
     gap: var(--ff-sp-2);
+    min-width: 0;
     padding: var(--ff-sp-2) var(--ff-sp-2);
     border: 0;
     border-radius: var(--ff-radius-ctl);
@@ -477,6 +498,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     font-size: var(--ff-fs-eyebrow);
     color: var(--ff-text-1);
     font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .mq-title-row {
@@ -613,18 +637,35 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
     gap: 6px;
     padding: var(--ff-sp-3) var(--ff-sp-4);
     overflow-y: auto;
+    scrollbar-gutter: stable;
 }
 
 .mq-chip {
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    max-width: 100%;
     padding: 2px 4px 2px 8px;
     border-radius: var(--ff-radius-pill, 6px);
     background: var(--ff-tag-bg);
     border: 1px solid var(--ff-line);
     font-size: var(--ff-fs-eyebrow);
     color: var(--ff-text-1);
+}
+
+.mq-chip-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.mq-chip-more {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 6px;
+    font-size: var(--ff-fs-eyebrow);
+    color: var(--ff-text-2);
 }
 
 .mq-chip-x {

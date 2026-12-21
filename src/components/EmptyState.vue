@@ -95,12 +95,16 @@ withDefaults(defineProps<{
 }
 
 .empty-title {
+    max-width: 100%;
+    overflow-wrap: anywhere;
     font-size: var(--ff-fs-title);
     font-weight: 500;
     color: var(--ff-text-1);
 }
 
 .empty-desc {
+    max-width: 100%;
+    overflow-wrap: anywhere;
     font-size: var(--ff-fs-meta);
     line-height: 1.6;
     color: var(--ff-text-2);
@@ -130,6 +134,8 @@ withDefaults(defineProps<{
 
 /* 原位级也可以只放图标（不给 title）—— 那是"空文件夹"这类不需要一句话解释的情况。 */
 .es-inline-sub {
+    max-width: 100%;
+    overflow-wrap: anywhere;
     font-size: var(--ff-fs-meta);
 }
 </style>

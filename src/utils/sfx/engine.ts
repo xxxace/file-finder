@@ -1046,25 +1046,41 @@ const bufferFor = (recipe: Recipe, tune: Tune, rate: number, variant = 0) => {
   return pending;
 };
 
+export function suspendSound() {
+  if (sharedContext && sharedContext.state === 'running') {
+    void sharedContext.suspend().catch(() => undefined);
+  }
+}
+
 export function setSoundVolume(value: number) {
   masterVolume = clamp(value, 0, 1);
+  if (masterVolume <= 0) suspendSound();
 }
 
 export function setSoundMuted(value: boolean) {
   muted = value;
+  if (muted) suspendSound();
 }
 
 export function preloadSound(recipe: Recipe, tune: Tune = {}) {
-  if (typeof window === 'undefined') return;
+  if (typeof window === 'undefined' || muted || masterVolume <= 0) return;
+  // 预渲染不触发 live AudioContext 创建；已有上下文沿用其采样率，否则取常见 48000Hz
+  const rate = sharedContext?.sampleRate ?? 48000;
   for (let variant = 0; variant < variantsOf(recipe); variant += 1) {
-    bufferFor(recipe, tune, audio().sampleRate, variant).catch(() => undefined);
+    bufferFor(recipe, tune, rate, variant).catch(() => undefined);
   }
 }
 
 export async function playSound(recipe: Recipe, tune: Tune = {}) {
   if (typeof window === 'undefined' || muted || masterVolume <= 0) return;
   const context = audio();
-  if (context.state === 'suspended') await context.resume();
+  if (context.state === 'suspended') {
+    const active = typeof navigator !== 'undefined' && navigator.userActivation?.hasBeenActive;
+    if (!active) return;
+    await context.resume().catch(() => undefined);
+    // TS 控制流收窄不知道 resume() 会异步改写 state
+    if ((context.state as AudioContextState) !== 'running') return;
+  }
   const buffer = await bufferFor(recipe, tune, context.sampleRate, pickVariant(recipe));
   const source = context.createBufferSource();
   source.buffer = buffer;

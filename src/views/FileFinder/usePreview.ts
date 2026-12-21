@@ -213,6 +213,8 @@ export function usePreview(deps: {
         syncCursor(e.key);
         warmNeighbors(idx, 1);
         detailOpenState.value = true;
+        // 与 openPreview 同理：关闭或连翻中止高清升级后重开同一条，`watch(previewKey)` 不会重跑
+        scheduleSharpUpgrade();
         return true;
     };
 

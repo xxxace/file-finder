@@ -98,7 +98,8 @@ async function scanLeftoverFiles(dataDir: string): Promise<LeftoverFileItem[]> {
                 entry.name === 'searchCache-before-restore.db' ||
                 entry.name === 'cache-before-restore.sqlite' ||
                 entry.name === 'library-before-restore.sqlite' ||
-                /^searchCache-\d{8}\.db$/.test(entry.name);
+                /^searchCache-\d{8}\.db$/.test(entry.name) ||
+                /^(library|cache)-before-[a-z0-9._-]+\.sqlite(-wal|-shm)?$/i.test(entry.name);
             if (!isLeftover) continue;
             const st = await fsasync.stat(path.join(dataDir, entry.name)).catch(() => null);
             if (st) {

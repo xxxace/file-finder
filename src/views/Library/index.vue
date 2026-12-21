@@ -763,8 +763,15 @@ watch(() => filter.value.q ?? '', (val) => {
     if (queryInput.value !== val) queryInput.value = val;
 });
 watch(queryInput, (val) => {
-    if ((filter.value.q ?? '') === val.trim()) return;
+    if ((filter.value.q ?? '').trim() === val.trim()) return;
     setQuery(val);
+    if (tab.value === 'works') {
+        workGridRef.value?.scrollTo(0);
+        lastWorksScrollY = 0;
+    } else if (tab.value === 'actors') {
+        actorGridRef.value?.scrollTo(0);
+        lastActorsScrollY = 0;
+    }
 });
 
 const tabOptions = computed<FfSegmentOption[]>(() => [

@@ -91,7 +91,7 @@
                         <span class="count-text">{{ job.progress.processed }} / {{ job.progress.total }}</span>
                     </div>
                     <div class="bar-track">
-                        <div class="bar-fill" :style="{ width: `${percent}%` }" />
+                        <div class="bar-fill" :style="{ transform: `scaleX(${Math.max(0, Math.min(100, percent)) / 100})` }" />
                     </div>
                     <div class="stats-row">
                         <span>命中 <b>{{ job.progress.hits }}</b></span>
@@ -617,10 +617,12 @@ function onResearchWord(actorId: string) {
 }
 
 .bar-fill {
+    width: 100%;
     height: 100%;
     border-radius: 999px;
     background: var(--ff-highlight);
-    transition: width 200ms var(--ff-ease-move);
+    transform-origin: left center;
+    transition: transform var(--ff-dur-move) linear;
 }
 
 .stats-row {
@@ -629,7 +631,7 @@ function onResearchWord(actorId: string) {
     font-size: var(--ff-fs-meta);
     color: var(--ff-text-2);
 
-    b { color: var(--ff-text-1); font-weight: 500; }
+    b { color: var(--ff-text-1); font-weight: 500; font-variant-numeric: tabular-nums; }
 }
 
 .current-line,
@@ -672,6 +674,7 @@ function onResearchWord(actorId: string) {
     gap: var(--ff-sp-2);
     max-height: 360px;
     overflow-y: auto;
+    scrollbar-gutter: stable;
 }
 
 .ap-task-item {
@@ -797,6 +800,10 @@ function onResearchWord(actorId: string) {
 }
 
 .ap-link-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     padding: 0;
     border: 0;
     background: transparent;
@@ -827,6 +834,7 @@ function onResearchWord(actorId: string) {
     gap: var(--ff-sp-2);
     font-size: var(--ff-fs-eyebrow);
     color: var(--ff-text-2);
+    overflow-wrap: anywhere;
 }
 
 .ap-cand-list {
@@ -855,10 +863,23 @@ function onResearchWord(actorId: string) {
     display: inline-flex;
     align-items: center;
     gap: 4px;
+    max-width: 100%;
+    min-width: 0;
     font-size: var(--ff-fs-meta);
     font-weight: 500;
     color: var(--ff-text-1);
     text-decoration: none;
+
+    span {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+
+    :deep(svg) {
+        flex: 0 0 auto;
+    }
 
     &:hover {
         color: var(--ff-highlight);
@@ -896,12 +917,12 @@ function onResearchWord(actorId: string) {
     background: transparent;
     color: var(--ff-text-2);
     font-size: var(--ff-fs-eyebrow);
+    font-weight: 500;
     cursor: pointer;
 
     &.is-on {
         background: var(--ff-ctl-on);
         color: var(--ff-text-1);
-        font-weight: 500;
     }
 }
 

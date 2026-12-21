@@ -84,6 +84,8 @@ export interface ScreenDataDeps {
     isFlatView: { value: boolean };
     /** 后端核对返回该目录是否已写入永久缓存，供地址栏状态同步 */
     onCacheStateSync?: (path: string, mode: OpenMode, cached: boolean) => void;
+    /** 导航/历史恢复接管 searchText 时包裹赋值，让页面区分“接管旧词”与“用户搜新词” */
+    withSearchAdopt?: (fn: () => void) => void;
 }
 
 export function useScreenData(deps: ScreenDataDeps) {
@@ -115,7 +117,11 @@ export function useScreenData(deps: ScreenDataDeps) {
      */
     const commit = (data: WiredFileInfo[], search?: SearchAdopt) => {
         // 用户在这段等待里改过词 ⇒ 那是他对着**眼下这屏**打的，别覆盖
-        if (search && deps.searchText.value === search.from) deps.searchText.value = search.to;
+        if (search && deps.searchText.value === search.from) {
+            const write = () => { deps.searchText.value = search.to; };
+            if (deps.withSearchAdopt) deps.withSearchAdopt(write);
+            else write();
+        }
         deps.dataSource.value = data;
     };
 

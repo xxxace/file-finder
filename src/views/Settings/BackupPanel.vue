@@ -5,7 +5,7 @@
          ≤5 个动作不折叠（折叠是"高级区"的工种，原来折叠还让标题出现了两次）。
          逻辑与文案（后果说明）一字未动；对外接口仍是 `migrated` 事件。 -->
     <div class="mi-list" role="group" aria-label="备份与迁移">
-        <button type="button" class="mi-row" :disabled="backupLoading" @click="handleBackupToFile">
+        <button type="button" class="mi-row" :disabled="anyBusy" @click="handleBackupToFile">
             <span class="mi-icon" aria-hidden="true">
                 <n-spin v-if="backupLoading" :size="14" />
                 <n-icon v-else :size="16" :component="ArchiveOutline" />
@@ -18,17 +18,17 @@
 
         <div class="mi-opt-row">
             <span class="mi-opt-label">备份时包含预览大图</span>
-            <n-switch v-model:value="includePreviews" size="small" :disabled="backupLoading" />
+            <n-switch v-model:value="includePreviews" size="small" :disabled="anyBusy" />
         </div>
 
         <div class="mi-opt-row">
             <span class="mi-opt-label">备份时包含抓取档案（作品 / 演员原始资料）</span>
-            <n-switch v-model:value="includeScrapeArchives" size="small" :disabled="backupLoading" />
+            <n-switch v-model:value="includeScrapeArchives" size="small" :disabled="anyBusy" />
         </div>
 
-        <button type="button" class="mi-row mi-row-danger" :disabled="busy" @click="handleRestoreFromFile">
+        <button type="button" class="mi-row mi-row-danger" :disabled="anyBusy" @click="handleRestoreFromFile">
             <span class="mi-icon" aria-hidden="true">
-                <n-spin v-if="busy" :size="14" />
+                <n-spin v-if="restoreLoading" :size="14" />
                 <n-icon v-else :size="16" :component="CloudDownloadOutline" />
             </span>
             <span class="mi-text">
@@ -37,7 +37,7 @@
             </span>
         </button>
 
-        <button type="button" class="mi-row" :disabled="bulkLoading" @click="handleMergeCache">
+        <button type="button" class="mi-row" :disabled="anyBusy" @click="handleMergeCache">
             <span class="mi-icon" aria-hidden="true">
                 <n-spin v-if="bulkLoading" :size="14" />
                 <n-icon v-else :size="16" :component="GitMergeOutline" />
@@ -122,6 +122,9 @@ const includePreviews = ref(true);
 const includeScrapeArchives = ref(true);
 /** 还原/合并期间的本地忙碌位（原来点亮宿主页的整页 spin，抽离后自己管自己） */
 const busy = ref(false);
+const restoreLoading = computed(() => busy.value && !bulkLoading.value);
+/** 导出/还原/合并三者互斥：长导出期间禁止并发触发还原或合并 */
+const anyBusy = computed(() => backupLoading.value || busy.value || bulkLoading.value);
 
 /**
  * 导入进度。
@@ -212,6 +215,7 @@ const pickPath = async (channel: 'pickCacheSavePath' | 'pickCacheOpenPath') => {
  * 那一步进主进程，数据本身的操作留服务端**。
  */
 const handleBackupToFile = async () => {
+    if (anyBusy.value) return;
     const file = await pickPath('pickCacheSavePath');
     if (!file) return;
 
@@ -249,6 +253,7 @@ const handleBackupToFile = async () => {
  * 所以真正的代价不是"丢数据"，是**你花在读移动硬盘上的时间**。
  */
 const handleRestoreFromFile = async () => {
+    if (anyBusy.value) return;
     const file = await pickPath('pickCacheOpenPath');
     if (!file) return;
 
@@ -329,6 +334,7 @@ const onRestoreFromFile = async (file: string) => {
  * 不做二次确认：它只增不删（同主键冲突时取 `create_at` 新的），没有可撤销性可言。
  */
 const handleMergeCache = async () => {
+    if (anyBusy.value) return;
     const file = await pickPath('pickCacheOpenPath');
     if (!file) return;
 

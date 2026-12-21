@@ -91,8 +91,9 @@
                         :disabled="activeActorId === a.actorId"
                         :title="activeActorId === a.actorId ? `当前正在查看 ${a.canonicalName}` : `查看 ${a.canonicalName}`"
                         @click="emit('open-actor', a.actorId)">
-                        <img v-if="a.avatarThumb" :src="thumbUrl(a.avatarThumb)" alt="" />
-                        <span v-else class="chip-avatar-fallback">{{ a.canonicalName.slice(0, 1) }}</span>
+                        <img v-if="a.avatarThumb && !failedAvatars.has(a.avatarThumb)" :src="thumbUrl(a.avatarThumb)" alt=""
+                            @error="onAvatarError(a.avatarThumb)" />
+                        <span v-else class="chip-avatar-fallback">{{ avatarInitial(a.canonicalName) }}</span>
                         <span class="chip-name">{{ a.canonicalName }}</span>
                         <!-- 性别：站点只在 javdb 那几部给得出（读 ♀/♂ 符号），javbus 一律没有，
                              所以库里 97% 的演员是 `unknown`。这个库的"演员"绝大多数是女性，
@@ -144,7 +145,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, reactive } from 'vue';
 import { ipcRenderer } from 'electron';
 import { NIcon } from 'naive-ui';
 import { AddOutline, CreateOutline, FemaleOutline, LocateOutline, MaleOutline } from '@vicons/ionicons5';
@@ -177,6 +178,14 @@ const emit = defineEmits<{
 }>();
 
 const notify = useNotify();
+const failedAvatars = reactive(new Set<string>());
+
+const onAvatarError = (key: string) => {
+    failedAvatars.add(key);
+};
+
+// 用码点切分避免把 emoji / 代理对切成半个乱码字符
+const avatarInitial = (name: string) => Array.from((name ?? '').trim())[0] || '?';
 
 const releaseYear = computed(() => {
     const match = /^(\d{4})/.exec(props.work?.releaseDate ?? '');
@@ -335,6 +344,7 @@ async function openLocation(loc: WorkLocationRow) {
     -webkit-line-clamp: 5;
     -webkit-box-orient: vertical;
     overflow: hidden;
+    overflow-wrap: anywhere;
 }
 
 /* 资料卡上的编辑入口（演员区 ＋ / 标题区铅笔）：**静息不可见**，hover 或键盘 focus 才现。
@@ -423,6 +433,7 @@ async function openLocation(loc: WorkLocationRow) {
     display: inline-flex;
     align-items: center;
     gap: 6px;
+    max-width: 100%;
     padding: 3px 10px 3px 3px;
     /* 玻璃栏上的胶囊：相对薄涂 + 发丝边（判据见 tokens 的 `--ff-tag-glass-*`） */
     border: 1px solid var(--ff-tag-glass-line);
@@ -451,6 +462,13 @@ async function openLocation(loc: WorkLocationRow) {
     }
 
     img { object-fit: cover; }
+}
+
+.chip-name {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
 }
 
 .chip-avatar-fallback {
@@ -482,6 +500,10 @@ async function openLocation(loc: WorkLocationRow) {
 }
 
 .tag {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     padding: 2px 8px;
     border: 0;
     border-radius: var(--ff-r-pill);

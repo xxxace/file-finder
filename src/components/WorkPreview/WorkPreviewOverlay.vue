@@ -203,6 +203,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     transition: padding-bottom 260ms var(--ff-ease-enter);
     box-sizing: border-box;
     background: var(--ff-lightbox-scrim);
+    backdrop-filter: var(--ff-lightbox-backdrop);
 }
 
 /* 连翻时底部操作栏先收起，释放底部 52px 给封面顺势放大 */
@@ -310,6 +311,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     padding-left: 0;
     overflow: hidden;
     visibility: hidden;
+    pointer-events: none;
     transition:
         width 260ms var(--ff-ease-enter),
         padding-left 260ms var(--ff-ease-enter),
@@ -319,6 +321,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
         width: 360px;
         padding-left: var(--ff-sp-4);
         visibility: visible;
+        pointer-events: auto;
         transition:
             width 260ms var(--ff-ease-enter),
             padding-left 260ms var(--ff-ease-enter),
@@ -338,9 +341,11 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
  */
 /* 连翻收起：操作栏先收（0ms），资料卡紧随其后带微蓄力曲率弹性收出（70ms） */
 .wp-meta-slot.no-anim {
+    pointer-events: none;
     transition:
         width 180ms var(--ff-ease-exit) 70ms,
-        padding-left 180ms var(--ff-ease-exit) 70ms;
+        padding-left 180ms var(--ff-ease-exit) 70ms,
+        visibility 0s linear 250ms;
 }
 
 .wp-meta-slot.no-anim .wp-meta {
@@ -416,24 +421,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
 }
 
 /**
- * 底部栏跟着资料卡开合平移 —— 封面、卡片、栏共用一条中轴（与详情浮层同一套）。
- * 栏是整屏居中的，卡片一开，封面中心左移 (卡片宽 + 间距) / 2，栏不跟就会落在两者的缝上。
- * 位移量与槽的 260ms 同拍，看起来是"整块布局在呼吸"，不是两个东西各动各的。
- * ⚠️ 连翻时槽是 70ms 延迟 + 180ms 收起，栏必须**先**收（0ms），否则一个先一个后，露馅。
+ * 底部栏始终相对视口底部居中（与详情浮层一致）—— 不随右侧资料卡开合左右跳动，
+ * 确保在有资料作品、无资料作品、文件目录与演员图之间切换时，翻页等操作按钮始终钉在原地。
+ * 连翻时槽是 70ms 延迟 + 180ms 收起，栏必须**先**收（0ms）。
  */
 .wp .ptb-bar {
     translate: 0 0;
     scale: 1;
     opacity: 1;
     transition:
-        transform 260ms var(--ff-ease-enter),
         translate 300ms var(--ff-ease-spring) 95ms,
         scale 300ms var(--ff-ease-spring) 95ms,
         opacity 200ms var(--ff-ease-enter) 95ms;
-}
-
-.wp.with-info .ptb-bar {
-    transform: translateX(max(calc(12px - 50vw), calc(-50% - (360px + var(--ff-sp-4)) / 2)));
 }
 
 /* 连翻期间操作栏先于资料卡（0ms）带微蓄力曲率向下缩出，停手后再在资料卡弹出之后（95ms）由下向上 Q 弹冒出 */
@@ -443,7 +442,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     opacity: 0;
     pointer-events: none;
     transition:
-        transform 180ms var(--ff-ease-exit) 70ms,
         translate 170ms var(--ff-ease-anticipate),
         scale 170ms var(--ff-ease-anticipate),
         opacity 140ms var(--ff-ease-exit);

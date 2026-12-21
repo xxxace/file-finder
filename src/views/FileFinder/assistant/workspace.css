@@ -274,7 +274,7 @@
     --n-border-radius: var(--ff-r-ctl) !important;
     background-color: var(--ff-media-bar-bg);
     box-shadow: var(--ff-media-bar-shadow);
-    backdrop-filter: var(--ff-tip-backdrop);
+    backdrop-filter: var(--ff-media-bar-backdrop);
 }
 
 .n-base-select-menu.ffw-select-menu .n-base-select-option,
@@ -298,15 +298,13 @@
 
 /* ⚠️ 入场只做一次（元素插入时）。Vue 就地打补丁不会重插，所以状态更新不会让整表重播 —— 
    这也是"建一次 DOM + 打补丁"这条纪律的直接收益。 */
-@keyframes ffw-enter-up {
+@keyframes ffw-enter-fade {
     from {
         opacity: 0;
-        transform: translateY(6px);
     }
 
     to {
         opacity: 1;
-        transform: none;
     }
 }
 
@@ -399,23 +397,25 @@
     width: 100%;
     height: var(--ff-h-ctl);
     padding: 0 8px;
-    border: 1px solid transparent;
+    border: 1px solid var(--ff-input-border);
     border-radius: var(--ff-r-ctl);
-    background: var(--ff-field);
+    background: var(--ff-input-bg);
+    box-shadow: var(--ff-input-shadow);
     color: var(--ff-text-1);
     font-size: var(--ff-fs-meta);
-    transition: border-color var(--ff-dur-hover) ease;
+    transition: border-color var(--ff-dur-hover) ease, background-color var(--ff-dur-hover) ease, box-shadow var(--ff-dur-hover) ease;
 }
 
 .ffw-field:focus {
     outline: none;
     border-color: var(--ff-highlight);
-    background: var(--ff-raised-hover);
+    background: var(--ff-input-focus-bg);
+    box-shadow: var(--ff-input-focus-shadow);
 }
 
-/* 悬停只换底色、不描边：描边是"我正在编辑"的信号，不该被鼠标借走 */
+/* 悬停只加深发丝边，不把白输入框刷成灰块 */
 .ffw-field:hover:not(:focus) {
-    background: var(--ff-raised-hover);
+    border-color: var(--ff-line-strong);
 }
 
 /* ───────── 主区 ───────── */
@@ -481,7 +481,7 @@
         background var(--ff-dur-hover) ease,
         box-shadow var(--ff-dur-hover) ease,
         outline-color var(--ff-dur-hover) ease;
-    animation: ffw-enter-up var(--ff-dur-move) var(--ff-ease-move) both;
+    animation: ffw-enter-fade var(--ff-dur-enter) ease-out both;
 }
 
 .ffw-card:hover {
@@ -539,20 +539,15 @@
     height: 100%;
     object-fit: cover;
     opacity: 0;
-    filter: blur(8px);
-    transform: scale(1.03);
     transition:
-        opacity var(--ff-dur-move) var(--ff-fade-in-delay),
-        filter var(--ff-dur-move) var(--ff-ease-move),
-        transform var(--ff-dur-move) var(--ff-ease-move);
+        opacity var(--ff-dur-enter) ease-out,
+        transform var(--ff-dur-hover) var(--ff-ease-move);
 }
 
 .ffw-card[data-state='ok'] .ffw-card__art,
 .ffw-card[data-state='written'] .ffw-card__art,
 .ffw-card[data-has-art='1'] .ffw-card__art {
     opacity: 1;
-    filter: none;
-    transform: none;
 }
 
 .ffw-card:hover .ffw-card__art {
@@ -721,6 +716,7 @@
     border-radius: var(--ff-r-pill);
     border: 0;
     background: var(--ff-media-bar-bg);
+    backdrop-filter: var(--ff-media-bar-backdrop);
     box-shadow: var(--ff-media-bar-shadow);
     color: transparent;
     display: grid;
@@ -752,6 +748,7 @@
     border: 0;
     border-radius: var(--ff-r-pill);
     background: var(--ff-media-bar-bg);
+    backdrop-filter: var(--ff-media-bar-backdrop);
     box-shadow: var(--ff-media-bar-shadow);
     color: var(--ff-media-icon);
     display: grid;
@@ -920,7 +917,7 @@
     border-radius: var(--ff-r-ctl);
     background: var(--ff-panel);
     transition: background-color var(--ff-dur-hover) ease;
-    animation: ffw-enter-up var(--ff-dur-move) var(--ff-ease-move) both;
+    animation: ffw-enter-fade var(--ff-dur-enter) ease-out both;
 }
 
 .ffw-task-row:hover {
@@ -943,7 +940,7 @@
     background: var(--ff-panel);
     outline: 1px solid transparent;
     transition: background-color var(--ff-dur-hover) ease, outline-color var(--ff-dur-hover) ease;
-    animation: ffw-enter-up var(--ff-dur-move) var(--ff-ease-move) both;
+    animation: ffw-enter-fade var(--ff-dur-enter) ease-out both;
 }
 
 .ffw-row:hover,
@@ -1021,19 +1018,12 @@
     height: 100%;
     display: block;
     opacity: 0;
-    filter: blur(6px);
-    transform: scale(1.04);
-    transition:
-        opacity var(--ff-dur-move) var(--ff-fade-in-delay),
-        filter var(--ff-dur-move) var(--ff-ease-move),
-        transform var(--ff-dur-move) var(--ff-ease-move);
+    transition: opacity var(--ff-dur-enter) ease-out;
 }
 
 .ffw-row[data-state='matched'] .ffw-row__avatar,
 .ffw-row[data-state='written'] .ffw-row__avatar {
     opacity: 1;
-    filter: none;
-    transform: none;
 }
 
 .ffw-row__text {
@@ -1385,8 +1375,9 @@
         animation: none;
     }
 
-    /* 入场位移也去掉：留 opacity 就够表达"东西来了" */
+    /* 入场淡入也去掉：直接落位 */
     .ffw-card,
+    .ffw-task-row,
     .ffw-row {
         animation: none;
     }

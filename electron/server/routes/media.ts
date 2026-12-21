@@ -27,6 +27,8 @@ function imageCors(res: http.ServerResponse) {
 }
 
 export function createMediaRoutes(): RouteEntry[] {
+    const inflightPreviews = new Map<string, Promise<Buffer | null>>();
+
     async function thumbController(req: ReqLike, res: http.ServerResponse) {
         const name = req.params?.get('k') || '';
         if (!/^t-[0-9a-f]{40}\.enc$/.test(name)) {
@@ -85,19 +87,30 @@ export function createMediaRoutes(): RouteEntry[] {
         }
         const tooBig = stat.size > PREVIEW_SOURCE_MAX;
 
-        const buf = (await imageRenditions(filepath)).preview;
+        let pending = inflightPreviews.get(name);
+        if (!pending) {
+            pending = (async () => {
+                const built = (await imageRenditions(filepath)).preview;
+                if (!built) return null;
+                // 按请求的槽位名 `p-<sig>` 写盘，保证懒生成幂等；缓存写入失败不拦本次响应（只是下次再生成）
+                if (!tooBig) {
+                    try {
+                        await putBin(name, built);
+                    } catch (e) {
+                        console.error('[media] 预览图写入图片仓失败（本次仍返回图片）:', name, e);
+                    }
+                }
+                return built;
+            })().finally(() => {
+                inflightPreviews.delete(name);
+            });
+            inflightPreviews.set(name, pending);
+        }
+
+        const buf = await pending;
         if (!buf) {
             res.writeHead(404, { 'Content-Type': 'text/plain' });
             return res.end('cannot build preview');
-        }
-
-        // 按请求的槽位名 `p-<sig>` 写盘，保证懒生成幂等；缓存写入失败不拦本次响应（只是下次再生成）
-        if (!tooBig) {
-            try {
-                await putBin(name, buf);
-            } catch (e) {
-                console.error('[media] 预览图写入图片仓失败（本次仍返回图片）:', name, e);
-            }
         }
 
         imageCors(res);

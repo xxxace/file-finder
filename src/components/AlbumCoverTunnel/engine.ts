@@ -96,6 +96,13 @@ export function createAlbumCoverTunnel(
     const win = container.ownerDocument.defaultView || window;
     const doc = container.ownerDocument;
     const dpr = win.devicePixelRatio || 1;
+    const motionMq = win.matchMedia?.('(prefers-reduced-motion: reduce)') ?? null;
+    let reducedMotion = motionMq?.matches ?? false;
+    const onMotionChange = (e: MediaQueryListEvent) => {
+        reducedMotion = e.matches;
+        wake();
+    };
+    motionMq?.addEventListener?.('change', onMotionChange);
 
     /**
      * 房间**恒定为暗房**（主人 2026-12-04 定：浅色的 3D 漫游与暗色一模一样，别为它另做一套）。
@@ -832,7 +839,7 @@ export function createAlbumCoverTunnel(
         vel *= Math.pow(0.06, dt);
         travel += vel * (isPausedState ? 0.12 : dt) * 6;
 
-        if (options.autoTravel && !isPausedState && idleTime > 2.0 && goTo === null && (!hovered || mouseMoveIdle >= 3.0) && !isDragging) {
+        if (!reducedMotion && options.autoTravel && !isPausedState && idleTime > 2.0 && goTo === null && (!hovered || mouseMoveIdle >= 3.0) && !isDragging) {
             // 在当前焦点停留满 2.0 秒后（距离下次启程还有 2.5 秒），静默预拉取下一个中心专辑的高清大图
             if (!preloadedHeroTexture && !isPreloading) {
                 const fz = CAM0 - travel - FOCUS;
@@ -861,7 +868,7 @@ export function createAlbumCoverTunnel(
                 goTo = null;
                 idleTime = 0; // 成功到达目标层后，重置闲置计时，确保完整驻留欣赏
             }
-        } else if (options.autoTravel && !isPausedState && idleTime > 4.5 && (!hovered || mouseMoveIdle >= 3.0) && !isDragging) {
+        } else if (!reducedMotion && options.autoTravel && !isPausedState && idleTime > 4.5 && (!hovered || mouseMoveIdle >= 3.0) && !isDragging) {
             // 自动漫游展示节奏：在当前中心专辑驻留 4.5s 欣赏后，寻找隧道深处前方下一个拥有中心封面的层（严格向前，绝不后退）
             const fz = CAM0 - travel - FOCUS;
             let minAheadDist = 1e9;
@@ -898,8 +905,10 @@ export function createAlbumCoverTunnel(
         if (isInside) look.copy(pointer);
         else look.multiplyScalar(Math.pow(0.1, dt));
 
-        camera.position.x = damp(camera.position.x, Math.sin(t * 0.2) * 0.35 + look.x * 0.9, 2.5, dt);
-        camera.position.y = damp(camera.position.y, Math.cos(t * 0.17) * 0.25 + look.y * 0.55, 2.5, dt);
+        const swayX = reducedMotion ? 0 : Math.sin(t * 0.2) * 0.35;
+        const swayY = reducedMotion ? 0 : Math.cos(t * 0.17) * 0.25;
+        camera.position.x = damp(camera.position.x, swayX + look.x * 0.9, 2.5, dt);
+        camera.position.y = damp(camera.position.y, swayY + look.y * 0.55, 2.5, dt);
         camera.lookAt(camera.position.x * 0.4, camera.position.y * 0.4, camera.position.z - 20);
         camera.updateMatrixWorld();
 
@@ -1090,7 +1099,7 @@ export function createAlbumCoverTunnel(
 
         mat.uniforms.uTime.value = t;
         bgMat.uniforms.uTime.value = t;
-        dust.rotation.z = t * 0.01;
+        if (!reducedMotion) dust.rotation.z = t * 0.01;
     }
 
     /* ---------------- 渲染主循环与 FPS ---------------- */
@@ -1151,6 +1160,16 @@ export function createAlbumCoverTunnel(
         }
 
         render(now);
+        // 暂停或减少动态效果且画面已落稳时彻底停表，等待拖拽/滚轮/悬停/取消暂停通过 wake() 重启
+        const settled = goTo === null
+            && !isDragging
+            && Math.abs(vel) < 0.01
+            && heroBlendVal === heroBlendTarget
+            && !isInside;
+        if ((isPausedState || reducedMotion) && settled) {
+            lastTime = 0;
+            return;
+        }
         raf = win.requestAnimationFrame(loop);
     }
 
@@ -1297,6 +1316,7 @@ export function createAlbumCoverTunnel(
         io.disconnect();
         ro.disconnect();
         doc.removeEventListener('visibilitychange', syncVisibility);
+        motionMq?.removeEventListener?.('change', onMotionChange);
         el.removeEventListener('pointermove', onPointerMove);
         el.removeEventListener('pointerdown', onPointerDown);
         el.removeEventListener('pointerup', onPointerUp);

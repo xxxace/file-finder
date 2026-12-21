@@ -580,11 +580,11 @@ const onOutside = (e?: MouseEvent) => {
     align-items: center;
     gap: 12px;
     padding: 11px 13px;
-    border: 1px solid var(--ff-line);
+    border: 1px solid var(--ff-card-outline);
     border-radius: var(--ff-radius-card);
-    /* 玻璃板（与设置页卡片同一份材质）：这里保留 CSS 边框、不叠加 --ff-glass-shadow，
-       因为 hover/选中的边框颜色是语义态，换成内阴影就没地方放蓝框了。 */
+    /* 玻璃板（与设置页卡片同源）：保留 CSS border 承担 hover/选中蓝框过渡，仅叠无外环轻抬影。 */
     background: var(--ff-glass-bg);
+    box-shadow: var(--ff-glass-lift);
     color: var(--ff-text-1);
     font: inherit;
     text-align: left;

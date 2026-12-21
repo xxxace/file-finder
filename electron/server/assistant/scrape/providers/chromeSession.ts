@@ -256,6 +256,9 @@ class ChromeCdpSession {
             `--remote-debugging-port=${this.port}`,
             '--no-first-run',
             '--no-default-browser-check',
+            // 仅限制自身磁盘缓存上限并关闭 CRX 组件更新，避免 profile 无限膨胀，不碰 UA / Cookie / 反爬特征
+            '--disk-cache-size=20971520',
+            '--disable-component-update',
             ...(proxyArg ? [proxyArg] : []),
             `${MINNANO_BASE}/`,
         ];
