@@ -2,7 +2,7 @@
   "name": "file-finder",
   "version": "1.0.0",
   "main": "dist/electron/main/index.js",
-  "description": "Really simple Electron + Vue + Vite boilerplate.",
+  "description": "本地移动硬盘文件浏览器 —— 零读盘网格浏览、加密缓存、离线只读与封面管理助手（Electron + Vue 3 + TypeScript）",
   "author": "ace",
   "license": "MIT",
   "private": true,
@@ -13,8 +13,8 @@
     "docs:index": "node scripts/docs-index.mjs",
     "lint": "eslint src electron shared --ext .ts,.vue",
     "typecheck": "vue-tsc --noEmit && tsc -p tsconfig.electron.json",
-    "build": "npm run typecheck && vite build && electron-builder",
-    "build:fast": "vite build && electron-builder"
+    "build": "npm run typecheck && vite build && electron-builder --publish never",
+    "build:fast": "vite build && electron-builder --publish never"
   },
   "engines": {
     "node": ">=22.12.0"
@@ -50,10 +50,20 @@
   },
   "keywords": [
     "electron",
-    "rollup",
-    "vite",
     "vue3",
-    "vue"
+    "vue",
+    "typescript",
+    "vite",
+    "naive-ui",
+    "file-browser",
+    "file-manager",
+    "media-browser",
+    "local-first",
+    "offline-first",
+    "thumbnail-cache",
+    "windows",
+    "desktop-app",
+    "jav"
   ],
   "dependencies": {
     "@ffmpeg-installer/ffmpeg": "^1.1.0",

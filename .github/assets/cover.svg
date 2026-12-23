@@ -1,0 +1,174 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="440" viewBox="0 0 1280 440">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#23262c"/>
+      <stop offset="0.55" stop-color="#181a1e"/>
+      <stop offset="1" stop-color="#101113"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.84" cy="0.12" r="0.72">
+      <stop offset="0" stop-color="#049EFF" stop-opacity="0.26"/>
+      <stop offset="0.48" stop-color="#049EFF" stop-opacity="0.07"/>
+      <stop offset="1" stop-color="#049EFF" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="0.06" cy="1" r="0.6">
+      <stop offset="0" stop-color="#8a93a6" stop-opacity="0.12"/>
+      <stop offset="1" stop-color="#8a93a6" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M32 0H0V32" fill="none" stroke="#FFFFFF" stroke-opacity="0.032" stroke-width="1"/>
+    </pattern>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#525866"/>
+      <stop offset="0.55" stop-color="#3A3F49"/>
+      <stop offset="1" stop-color="#2E323A"/>
+    </linearGradient>
+    <linearGradient id="win" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#24272e"/>
+      <stop offset="1" stop-color="#1b1d22"/>
+    </linearGradient>
+    <linearGradient id="thumb1" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4a5160"/>
+      <stop offset="1" stop-color="#2a2e36"/>
+    </linearGradient>
+    <linearGradient id="thumb2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#33465e"/>
+      <stop offset="1" stop-color="#1f2a38"/>
+    </linearGradient>
+    <linearGradient id="thumb3" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#3c3f48"/>
+      <stop offset="1" stop-color="#24262b"/>
+    </linearGradient>
+    <linearGradient id="thumb4" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4d5565"/>
+      <stop offset="1" stop-color="#2b303a"/>
+    </linearGradient>
+    <linearGradient id="thumb5" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#2f3d4d"/>
+      <stop offset="1" stop-color="#1d252f"/>
+    </linearGradient>
+    <linearGradient id="thumb6" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#434650"/>
+      <stop offset="1" stop-color="#25272c"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="180%">
+      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#000000" flood-opacity="0.5"/>
+    </filter>
+    <filter id="tileShadow" x="-30%" y="-30%" width="160%" height="180%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#000000" flood-opacity="0.45"/>
+    </filter>
+    <filter id="blueGlow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="0" stdDeviation="8" flood-color="#049EFF" flood-opacity="0.55"/>
+    </filter>
+  </defs>
+
+  <rect width="1280" height="440" fill="url(#bg)"/>
+  <rect width="1280" height="440" fill="url(#grid)"/>
+  <rect width="1280" height="440" fill="url(#glow)"/>
+  <rect width="1280" height="440" fill="url(#glow2)"/>
+  <rect x="0.5" y="0.5" width="1279" height="439" fill="none" stroke="#FFFFFF" stroke-opacity="0.08"/>
+
+  <!-- Brand icon -->
+  <g transform="translate(72 82)" filter="url(#tileShadow)">
+    <g transform="scale(0.109375)">
+      <rect width="1024" height="1024" rx="250" fill="url(#tile)"/>
+      <rect x="1.5" y="1.5" width="1021" height="1021" rx="248.5" fill="none" stroke="#FFFFFF" stroke-opacity="0.15" stroke-width="3"/>
+      <g transform="translate(-100.6 -100.6) scale(1.2)">
+        <line x1="627" y1="627" x2="762" y2="762" stroke="#049EFF" stroke-width="83" stroke-linecap="round"/>
+        <g fill="#FFFFFF">
+          <rect x="362" y="362" width="96" height="96" rx="22"/>
+          <rect x="490" y="362" width="96" height="96" rx="22"/>
+          <rect x="362" y="490" width="96" height="96" rx="22"/>
+          <rect x="490" y="490" width="96" height="96" rx="22"/>
+        </g>
+        <circle cx="474" cy="474" r="218" fill="none" stroke="#FFFFFF" stroke-width="77"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- Title & copy -->
+  <text x="208" y="147" font-family="'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif" font-size="58" font-weight="700" fill="#FFFFFF" letter-spacing="-1">File Finder</text>
+  <text x="210" y="194" font-family="'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif" font-size="23" font-weight="400" fill="#B4B8C0">本地移动硬盘文件浏览器</text>
+
+  <!-- Feature chips -->
+  <g font-family="'Segoe UI', 'Microsoft YaHei', 'PingFang SC', sans-serif" font-size="15.5" fill="#E8EAEE">
+    <rect x="210" y="228" width="122" height="38" rx="10" fill="#FFFFFF" fill-opacity="0.055" stroke="#FFFFFF" stroke-opacity="0.13"/>
+    <text x="232" y="253">零读盘浏览</text>
+
+    <rect x="342" y="228" width="106" height="38" rx="10" fill="#FFFFFF" fill-opacity="0.055" stroke="#FFFFFF" stroke-opacity="0.13"/>
+    <text x="364" y="253">加密缓存</text>
+
+    <rect x="458" y="228" width="106" height="38" rx="10" fill="#FFFFFF" fill-opacity="0.055" stroke="#FFFFFF" stroke-opacity="0.13"/>
+    <text x="480" y="253">离线只读</text>
+
+    <rect x="574" y="228" width="138" height="38" rx="10" fill="#FFFFFF" fill-opacity="0.055" stroke="#FFFFFF" stroke-opacity="0.13"/>
+    <text x="596" y="253">封面管理助手</text>
+  </g>
+
+  <text x="72" y="394" font-family="'Segoe UI', 'Microsoft YaHei', sans-serif" font-size="13" font-weight="600" fill="#878D97" letter-spacing="2.2">ELECTRON · VUE 3 · TYPESCRIPT · NAIVE UI</text>
+
+  <!-- App window illustration -->
+  <g filter="url(#shadow)">
+    <rect x="790" y="86" width="418" height="282" rx="18" fill="url(#win)" stroke="#FFFFFF" stroke-opacity="0.11"/>
+    <path d="M808 123H1190" stroke="#FFFFFF" stroke-opacity="0.07"/>
+    <circle cx="812" cy="104" r="4" fill="#3D424B"/>
+    <circle cx="826" cy="104" r="4" fill="#3D424B"/>
+    <circle cx="840" cy="104" r="4" fill="#3D424B"/>
+
+    <rect x="858" y="92" width="170" height="24" rx="12" fill="#FFFFFF" fill-opacity="0.055" stroke="#FFFFFF" stroke-opacity="0.08"/>
+    <text x="870" y="108" font-family="Consolas, 'Cascadia Mono', monospace" font-size="11.5" fill="#A9AEB8">sample/videos</text>
+
+    <rect x="1082" y="92" width="106" height="24" rx="12" fill="#049EFF" fill-opacity="0.13" stroke="#049EFF" stroke-opacity="0.36"/>
+    <text x="1100" y="108" font-family="'Segoe UI', sans-serif" font-size="11" font-weight="600" fill="#66C2FF">AES-256</text>
+
+    <!-- Thumbnail grid: row 1 -->
+    <g>
+      <rect x="810" y="138" width="118" height="68" rx="9" fill="url(#thumb1)"/>
+      <circle cx="886" cy="162" r="7" fill="#FFFFFF" fill-opacity="0.28"/>
+      <path d="M812 194 L848 164 L876 184 L898 170 L926 194 Z" fill="#FFFFFF" fill-opacity="0.16"/>
+      <rect x="810" y="214" width="62" height="5" rx="2.5" fill="#FFFFFF" fill-opacity="0.24"/>
+      <rect x="810" y="225" width="38" height="4" rx="2" fill="#FFFFFF" fill-opacity="0.10"/>
+    </g>
+
+    <!-- Selected card -->
+    <g filter="url(#blueGlow)">
+      <rect x="940" y="138" width="118" height="68" rx="9" fill="url(#thumb2)" stroke="#049EFF" stroke-width="1.6"/>
+    </g>
+    <circle cx="999" cy="172" r="13" fill="#FFFFFF" fill-opacity="0.14"/>
+    <path d="M995 165 L1007 172 L995 179 Z" fill="#FFFFFF" fill-opacity="0.85"/>
+    <rect x="940" y="214" width="72" height="5" rx="2.5" fill="#FFFFFF" fill-opacity="0.30"/>
+    <rect x="940" y="225" width="44" height="4" rx="2" fill="#049EFF" fill-opacity="0.55"/>
+
+    <g>
+      <rect x="1070" y="138" width="118" height="68" rx="9" fill="url(#thumb3)"/>
+      <circle cx="1104" cy="160" r="10" fill="#FFFFFF" fill-opacity="0.10"/>
+      <circle cx="1142" cy="174" r="16" fill="#FFFFFF" fill-opacity="0.08"/>
+      <circle cx="1168" cy="154" r="7" fill="#FFFFFF" fill-opacity="0.12"/>
+      <rect x="1070" y="214" width="54" height="5" rx="2.5" fill="#FFFFFF" fill-opacity="0.24"/>
+      <rect x="1070" y="225" width="34" height="4" rx="2" fill="#FFFFFF" fill-opacity="0.10"/>
+    </g>
+
+    <!-- Thumbnail grid: row 2 -->
+    <g>
+      <rect x="810" y="258" width="118" height="68" rx="9" fill="url(#thumb4)"/>
+      <path d="M836 284 L854 272 L872 284 L890 276 L908 288 L908 306 L836 306 Z" fill="#FFFFFF" fill-opacity="0.14"/>
+      <rect x="810" y="334" width="68" height="5" rx="2.5" fill="#FFFFFF" fill-opacity="0.24"/>
+      <rect x="810" y="345" width="40" height="4" rx="2" fill="#FFFFFF" fill-opacity="0.10"/>
+    </g>
+
+    <g>
+      <rect x="940" y="258" width="118" height="68" rx="9" fill="url(#thumb5)"/>
+      <circle cx="984" cy="296" r="18" fill="#FFFFFF" fill-opacity="0.08"/>
+      <circle cx="1018" cy="280" r="10" fill="#FFFFFF" fill-opacity="0.12"/>
+      <rect x="940" y="334" width="58" height="5" rx="2.5" fill="#FFFFFF" fill-opacity="0.24"/>
+      <rect x="940" y="345" width="36" height="4" rx="2" fill="#FFFFFF" fill-opacity="0.10"/>
+    </g>
+
+    <g>
+      <rect x="1070" y="258" width="118" height="68" rx="9" fill="url(#thumb6)"/>
+      <path d="M1070 306 L1098 282 L1122 300 L1146 272 L1188 308 L1188 326 L1070 326 Z" fill="#FFFFFF" fill-opacity="0.12"/>
+      <circle cx="1158" cy="276" r="6" fill="#FFFFFF" fill-opacity="0.26"/>
+      <rect x="1070" y="334" width="64" height="5" rx="2.5" fill="#FFFFFF" fill-opacity="0.24"/>
+      <rect x="1070" y="345" width="42" height="4" rx="2" fill="#FFFFFF" fill-opacity="0.10"/>
+    </g>
+  </g>
+</svg>
