@@ -10,6 +10,8 @@
             type="button"
             class="ffw-row__check"
             :disabled="locked || !row.avatarUrl"
+            :aria-label="!row.avatarUrl ? '没有匹配到图，不能选择' : '选择'"
+            :aria-pressed="row.selected"
             v-tip="checkTitle"
             @click="emit('toggle')"
         >

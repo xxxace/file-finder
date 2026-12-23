@@ -12,12 +12,15 @@
                 <div class="field-head">
                     <span class="lbl">{{ TITLE_FIELD.label }}</span>
                     <button v-if="isLocked(TITLE_FIELD.key)" type="button" class="lock" :class="{ off: unlocked.has(TITLE_FIELD.key) }"
+                        :aria-label="'保存后解除标题锁定'"
+                        :aria-pressed="unlocked.has(TITLE_FIELD.key)"
                         v-tip="unlocked.has(TITLE_FIELD.key) ? '保存后解除锁定，下次补资料会重新抓' : '你改过，补资料时不会被覆盖（点一下解除）'"
                         @click="toggleLock(TITLE_FIELD.key)">
                         <n-icon :component="unlocked.has(TITLE_FIELD.key) ? LockOpenOutline : LockClosedOutline" :size="11" />
                     </button>
                 </div>
-                <n-input v-model:value="draft[TITLE_FIELD.key]" size="small" :placeholder="TITLE_FIELD.hint" />
+                <n-input v-model:value="draft[TITLE_FIELD.key]" size="small" :placeholder="TITLE_FIELD.hint"
+                    :input-props="{ 'aria-label': TITLE_FIELD.label }" />
             </div>
 
             <div class="grid">
@@ -25,12 +28,15 @@
                     <div class="field-head">
                         <span class="lbl">{{ f.label }}</span>
                         <button v-if="isLocked(f.key)" type="button" class="lock" :class="{ off: unlocked.has(f.key) }"
+                            :aria-label="`保存后解除${f.label}锁定`"
+                            :aria-pressed="unlocked.has(f.key)"
                             v-tip="unlocked.has(f.key) ? '保存后解除锁定，下次补资料会重新抓' : '你改过，补资料时不会被覆盖（点一下解除）'"
                             @click="toggleLock(f.key)">
                             <n-icon :component="unlocked.has(f.key) ? LockOpenOutline : LockClosedOutline" :size="11" />
                         </button>
                     </div>
-                    <n-input v-model:value="draft[f.key]" size="small" :placeholder="f.hint" />
+                    <n-input v-model:value="draft[f.key]" size="small" :placeholder="f.hint"
+                        :input-props="{ 'aria-label': f.label }" />
                 </div>
             </div>
 
@@ -38,24 +44,30 @@
                 <div class="field-head">
                     <span class="lbl">类型</span>
                     <button v-if="isLocked('tags')" type="button" class="lock" :class="{ off: unlocked.has('tags') }"
+                        :aria-label="'保存后解除类型锁定'"
+                        :aria-pressed="unlocked.has('tags')"
                         v-tip="unlocked.has('tags') ? '保存后解除锁定，下次补资料会重新抓' : '你改过，补资料时不会被覆盖（点一下解除）'"
                         @click="toggleLock('tags')">
                         <n-icon :component="unlocked.has('tags') ? LockOpenOutline : LockClosedOutline" :size="11" />
                     </button>
                 </div>
-                <n-input v-model:value="tagsDraft" size="small" placeholder="多个用逗号分隔，如：独占, 单体" />
+                <n-input v-model:value="tagsDraft" size="small" placeholder="多个用逗号分隔，如：独占, 单体"
+                    :input-props="{ 'aria-label': '类型' }" />
             </div>
 
             <div class="field">
                 <div class="field-head">
                     <span class="lbl">简介</span>
                     <button v-if="isLocked('summary')" type="button" class="lock" :class="{ off: unlocked.has('summary') }"
+                        :aria-label="'保存后解除简介锁定'"
+                        :aria-pressed="unlocked.has('summary')"
                         v-tip="unlocked.has('summary') ? '保存后解除锁定，下次补资料会重新抓' : '你改过，补资料时不会被覆盖（点一下解除）'"
                         @click="toggleLock('summary')">
                         <n-icon :component="unlocked.has('summary') ? LockOpenOutline : LockClosedOutline" :size="11" />
                     </button>
                 </div>
                 <n-input v-model:value="draft.summary" type="textarea" size="small"
+                    :input-props="{ 'aria-label': '简介' }"
                     :autosize="{ minRows: 3, maxRows: 6 }" placeholder="留空表示不写" />
             </div>
         </div>

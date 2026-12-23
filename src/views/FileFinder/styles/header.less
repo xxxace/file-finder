@@ -97,6 +97,11 @@
         min-width: 0;
         cursor: pointer;
 
+        &:focus-visible {
+            outline: 2px solid var(--ff-focus-ring);
+            outline-offset: 2px;
+        }
+
         /* ⚠️ 2026-11-08 重设计：**去掉方块，只留文字**。
            它原来是 n-tag 的默认描边胶囊 —— 一排方框挤在一起，既像按钮又像标签，
            而它本质是"路径文字"（Windows 资源管理器 / GitHub / Linear 都是纯文字 + 分隔符）。

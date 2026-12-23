@@ -34,7 +34,7 @@
         <!-- 选材与策略控制卡片 -->
         <section class="scrape-card scrape-pick-controls" aria-label="选材范围与抓取策略">
             <div class="scrape-pick-row">
-                <FfSegment v-model="sourceModel" :options="sourceOptions" />
+                <FfSegment v-model="sourceModel" :options="sourceOptions" aria-label="选材来源" />
 
                 <template v-if="pickSource === 'cache'">
                     <n-select
@@ -42,6 +42,7 @@
                         class="scrape-disk-select"
                         size="small"
                         :options="diskSelectOptions"
+                        :input-props="{ 'aria-label': '选择磁盘范围' }"
                         :loading="disksLoading"
                         placeholder="选择磁盘范围"
                     />

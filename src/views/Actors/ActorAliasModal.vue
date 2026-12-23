@@ -8,6 +8,15 @@
         :content-style="META_MODAL_CHROME.contentStyle" @update:show="(v: boolean) => !v && close()">
         <div class="body">
             <n-input ref="inputRef" v-model:value="q" clearable :placeholder="PLACEHOLDER"
+                :input-props="{
+                    'aria-label': '搜索演员或输入新别名',
+                    role: 'combobox',
+                    'aria-controls': 'alias-actor-listbox',
+                    'aria-expanded': 'true',
+                    'aria-autocomplete': 'list',
+                    'aria-activedescendant': selIndex >= 0 && shown[selIndex]
+                        ? `alias-opt-${shown[selIndex].actorId}` : undefined,
+                }"
                 @keydown.down.prevent="move(1)" @keydown.up.prevent="move(-1)" @keydown.home.prevent="jump(0)"
                 @keydown.end.prevent="jump(visible.length - 1)" @keydown.page-down.prevent="jump(selIndex + 8)"
                 @keydown.page-up.prevent="jump(selIndex - 8)" @keydown.enter.prevent="onEnter">
@@ -20,7 +29,8 @@
             </n-input>
 
             <!-- 过滤按"有没有作品"切：0 部作品的那批多是空壳/废记录，混在真人里只会挡路 -->
-            <FfSegment :options="segOptions" :model-value="filter" @update:model-value="setFilter" />
+            <FfSegment :options="segOptions" :model-value="filter" aria-label="按作品数筛选"
+                @update:model-value="setFilter" />
 
             <div class="merge-dir">
                 <template v-if="picked">
@@ -32,8 +42,10 @@
             </div>
 
             <!-- 全量列表 + 渐进渲染：只给前几条会逼人输全名，而"0 部作品"的那些恰好排在最后 -->
-            <div ref="listRef" class="actor-list" role="listbox" :aria-label="`可并入 ${actorName} 的演员`">
-                <div v-for="(r, i) in shown" :key="r.actorId" class="actor-row" :class="{ cur: i === selIndex }"
+            <div id="alias-actor-listbox" ref="listRef" class="actor-list" role="listbox"
+                :aria-label="`可并入 ${actorName} 的演员`">
+                <div v-for="(r, i) in shown" :key="r.actorId" :id="`alias-opt-${r.actorId}`"
+                    class="actor-row" :class="{ cur: i === selIndex }"
                     role="option" :aria-selected="i === selIndex" @click="selIndex = i">
                     <img v-if="faceOf(r)" class="actor-face" :src="faceOf(r)" alt="" loading="lazy" decoding="async" />
                     <span v-else class="actor-face face-txt">{{ r.canonicalName.slice(0, 1) }}</span>

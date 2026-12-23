@@ -163,7 +163,8 @@
                                     <n-popconfirm v-if="editing" positive-text="移除" negative-text="取消"
                                         @positive-click="removeAlias(a.aliasNorm)">
                                         <template #trigger>
-                                            <button type="button" class="chip-del" v-tip="'移除此别名'">×</button>
+                                            <button type="button" class="chip-del" v-tip="'移除此别名'"
+                                                :aria-label="`移除别名 ${a.aliasRaw}`">×</button>
                                         </template>
                                         确定移除别名「{{ a.aliasRaw }}」吗？
                                     </n-popconfirm>
@@ -410,7 +411,9 @@
                     <div class="cand-row">
                         <button v-for="c in avatarCandidates" :key="c.sig" type="button" class="cand"
                             :class="{ cur: c.sig === actor?.avatarSig }" :disabled="savingAvatar"
-                            :title="c.sig === actor?.avatarSig ? '当前头像' : '换成这张'" @click="useAvatar(c.sig)">
+                            :title="c.sig === actor?.avatarSig ? '当前头像' : '换成这张'"
+                            :aria-label="c.sig === actor?.avatarSig ? '当前头像' : '换成这张头像'"
+                            :aria-pressed="c.sig === actor?.avatarSig" @click="useAvatar(c.sig)">
                             <img v-if="c.avatarThumb" :src="thumbUrl(c.avatarThumb)" alt="" loading="lazy"
                                 decoding="async" />
                         </button>
@@ -436,7 +439,8 @@
                 <div class="field-row">
                     <label class="field-lbl">输入图片网址</label>
                     <div class="url-row">
-                        <n-input v-model:value="avatarUrlInput" size="small" placeholder="https://..." />
+                        <n-input v-model:value="avatarUrlInput" size="small" placeholder="https://..."
+                            :input-props="{ 'aria-label': '头像图片地址' }" />
                         <n-button size="small" type="primary" :loading="savingAvatar" :disabled="!avatarUrlInput.trim()"
                             @click="saveAvatarUrl">确定</n-button>
                     </div>

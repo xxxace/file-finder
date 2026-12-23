@@ -19,6 +19,10 @@
                     }"
                     :title="crumbLayout.head.path === HOME_PATH ? undefined : crumbLayout.head.path"
                     :data-count="crumbLayout.headCurrent ? crumbCount : null"
+                    :role="crumbLayout.headCurrent ? undefined : 'button'"
+                    :tabindex="crumbLayout.headCurrent ? undefined : 0"
+                    @keydown.enter.prevent="crumbLayout.headCurrent || onCrumbClick(crumbLayout.head)"
+                    @keydown.space.prevent="crumbLayout.headCurrent || onCrumbClick(crumbLayout.head)"
                     @click="onCrumbClick(crumbLayout.head)"
                     @contextmenu.prevent="onCrumbContextMenu($event, crumbLayout.head)">
                     <n-icon v-if="crumbLayout.head.path === HOME_PATH" class="crumb-home-icon" :size="14"
@@ -28,6 +32,10 @@
                 <n-tag v-for="(row, i) in crumbLayout.tail" :key="row.key" class="crumb"
                     :class="{ 'crumb-root': row.kind === 'root', 'crumb-current': i === crumbLayout.tail.length - 1 }"
                     :title="row.path" :data-count="i === crumbLayout.tail.length - 1 ? crumbCount : null"
+                    :role="i === crumbLayout.tail.length - 1 ? undefined : 'button'"
+                    :tabindex="i === crumbLayout.tail.length - 1 ? undefined : 0"
+                    @keydown.enter.prevent="i === crumbLayout.tail.length - 1 || onCrumbClick(row)"
+                    @keydown.space.prevent="i === crumbLayout.tail.length - 1 || onCrumbClick(row)"
                     @click="onCrumbClick(row)"
                     @contextmenu.prevent="onCrumbContextMenu($event, row)">
                     <span class="crumb-text">{{ row.name }}</span>
@@ -59,6 +67,7 @@
             <div class="toolbar">
                 <div ref="searchSlot" class="search-slot" :class="{ 'is-open': searchOpen }">
                     <n-input ref="searchInput" v-model:value="searchText"
+                        :input-props="{ 'aria-label': inGlobalSearch || atHome ? '全盘搜索' : '搜索当前目录' }"
                         :placeholder="inGlobalSearch || atHome ? '全盘搜索' : '搜索'" size="small" clearable
                         @keydown.esc="blurSearch" @blur="onSearchBlur" @focus="onSearchFocus"
                         @compositionstart="onSearchCompositionStart" @compositionend="onSearchCompositionEnd">
@@ -75,6 +84,7 @@
                 </div>
                 <button v-if="!atHome && !playlistLevel && searchOpen" type="button"
                     class="search-scope-pill" :class="{ 'is-global': globalSearchScope }"
+                    :aria-label="globalSearchScope ? '搜索范围：全盘缓存，点击切回当前目录' : '搜索范围：当前目录，点击切换全盘搜索'"
                     @mousedown.prevent @click="toggleGlobalSearchScope"
                     v-tip="{ text: globalSearchScope ? '当前：全盘缓存搜索（点击切回当前目录）' : '当前：仅过滤当前目录（点击切换全盘搜索）' }">
                     {{ globalSearchScope ? '全盘' : '当前' }}
@@ -83,6 +93,8 @@
                     :disabled="scanning || (atHome && !inGlobalSearch)" :menu-props="moreMenuProps" />
                 <GridDensityMenu v-model="density" :menu-props="moreMenuProps" />
                 <n-button class="icon-lg" size="small" :class="{ 'is-on': isFlatView }"
+                    aria-label="平铺视图"
+                    :aria-pressed="isFlatView"
                     :disabled="scanning || !canToggleFlat" @click="toggleFlatView"
                     v-tip="isFlatView ? { text: '平铺视图' } : (canToggleFlat ? { text: '平铺这一层' } : { text: '清单不支持平铺' })">
                     <template #icon>
@@ -331,9 +343,12 @@
                 收不到事件，两个选择器不打架；不给焦点的话方向键会穿透进来。两条都是必做项。 -->
         <PointMenu :show="popover.visible" :x="popover.x" :y="popover.y" variant="list" @close="closeFileList">
             <!-- 裸 flex（不是 n-space / .hstack）：这里 v-for 的是文件列表，个数天生会变 -->
-            <div class="file-list" tabindex="-1" ref="fileListBox" @keydown.stop="onFileListKeydown">
+            <div class="file-list" tabindex="-1" ref="fileListBox" role="listbox" aria-label="这个封面下的文件"
+                :aria-activedescendant="fileCursor >= 0 ? `file-opt-${fileCursor}` : undefined"
+                @keydown.stop="onFileListKeydown">
                 <div v-for="(f, i) in rows" class="file-item" :class="{ 'file-cursor': i === fileCursor }"
-                    :key="f.name" @dblclick="openFile(f.name)" @mouseenter="hoverFile(i)"
+                    :key="f.name" :id="`file-opt-${i}`" role="option" :aria-selected="i === fileCursor"
+                    @dblclick="openFile(f.name)" @mouseenter="hoverFile(i)"
                     :title="f.name + ` ${getSize(f.size) || ''}`">
                     <!-- 线条图标（与右键菜单同族），**不用** `fiv-icon-*` 那套系统大图标；
                          整层都是同一部片的文件，图标只负责"这是视频还是图片"，不负责好看。 -->
@@ -470,6 +485,7 @@
             :bordered="false" style="width: 400px" @keydown.stop>
             <div class="ff-rename-body">
                 <n-input ref="renameInputRef" v-model:value="renameModal.draft" placeholder="输入新名称"
+                    :input-props="{ 'aria-label': '新名称' }"
                     :disabled="renameModal.saving" clearable @keydown.enter.prevent="submitRename" />
                 <n-checkbox v-if="renameModal.kind === 'bundle'" v-model:checked="renameModal.syncInner"
                     :disabled="renameModal.saving">

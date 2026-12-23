@@ -23,7 +23,9 @@
                     :class="{
                         cur: w.workKey === currentKey, sel: selected.has(w.workKey),
                         fail: failKeys.has(w.workKey), gone: doneKeys.has(w.workKey),
-                    }" @click="onRowClick(w, i, $event)">
+                    }" :aria-pressed="selected.has(w.workKey)"
+                    :aria-current="w.workKey === currentKey ? 'true' : undefined"
+                    @click="onRowClick(w, i, $event)">
                     <span class="mq-check" :class="{ on: selected.has(w.workKey) }">
                         <svg v-if="selected.has(w.workKey)" viewBox="0 0 12 12" class="mq-tick">
                             <path d="M2.5 6.2 5 8.7l4.5-5.4" fill="none" stroke="currentColor" stroke-width="1.8"
@@ -94,6 +96,7 @@
             <div class="mq-actors">
                 <div class="mq-lbl">演员{{ batch ? '（同一次绑定应用到全部已选）' : '' }} · 搜不到直接 Enter 新建</div>
                 <n-select v-model:value="picked" size="small" multiple filterable clearable remote tag :options="options"
+                    :input-props="{ 'aria-label': '选择或新建演员' }"
                     :loading="searching" placeholder="搜演员名或别名" :render-label="renderActorOption"
                     @search="search" @update:value="search('')" />
                 <div v-if="lastOp" class="mq-last">
@@ -106,7 +109,8 @@
             <div v-if="batch" class="mq-chips">
                 <span v-for="k in shownSelectedChips" :key="k" class="mq-chip mono" :title="k">
                     <span class="mq-chip-label">{{ k }}</span>
-                    <button type="button" class="mq-chip-x" title="从本次批量中移除" @click="unselect(k)">×</button>
+                    <button type="button" class="mq-chip-x" title="从本次批量中移除"
+                        :aria-label="`从本次批量移除 ${k}`" @click="unselect(k)">×</button>
                 </span>
                 <span v-if="hiddenChipCount > 0" class="mq-chip-more">另有 {{ hiddenChipCount }} 部未逐一展开</span>
             </div>

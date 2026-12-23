@@ -22,7 +22,7 @@
                     v-if="diskOptions.length > 1"
                     class="fc__disk"
                     size="small"
-                    :value="disk"
+                    :value="disk" :input-props="{ 'aria-label': '选择磁盘' }"
                     :options="diskOptions"
                     @update:value="v => (disk = v)"
                 />
@@ -61,7 +61,8 @@
             <summary class="fc__sum">查看无引用的抽帧 {{ shown.length }} 张</summary>
             <div class="fc__grid">
                 <label v-for="o in shown" :key="o.file" class="fc__item" :class="{ 'is-sel': sel.has(o.file) }">
-                    <input type="checkbox" :checked="sel.has(o.file)" @change="toggle(o.file)" />
+                    <input type="checkbox" :checked="sel.has(o.file)" :aria-label="`选择抽帧 ${o.file}`"
+                        @change="toggle(o.file)" />
                     <img class="fc__img" :src="srcOf(o)" alt="" loading="lazy" />
                     <span class="fc__meta">{{ o.pct }}% · {{ day(o.mtime) }} · {{ mb(o.bytes) }}</span>
                 </label>
@@ -98,7 +99,8 @@
             </summary>
             <div class="fc__grid">
                 <label v-for="o in storageInv.orphanBins" :key="o.name" class="fc__item" :class="{ 'is-sel': selBins.has(o.name) }">
-                    <input type="checkbox" :checked="selBins.has(o.name)" @change="toggleSet(selBins, o.name, v => (selBins = v))" />
+                    <input type="checkbox" :checked="selBins.has(o.name)" :aria-label="`选择冗余图片 ${o.name}`"
+                        @change="toggleSet(selBins, o.name, v => (selBins = v))" />
                     <img class="fc__img" :src="binAssetUrl(o.name)" alt="" loading="lazy" />
                     <span class="fc__meta">{{ o.kind === 't' ? '缩略图' : '预览大图' }} · {{ mb(o.bytes) }}</span>
                 </label>
@@ -117,7 +119,8 @@
             <summary class="fc__sum">旧封面与头像替换备份 {{ storageInv.coverBackups.length }} 张</summary>
             <div class="fc__grid">
                 <label v-for="b in storageInv.coverBackups" :key="b.key" class="fc__item" :class="{ 'is-sel': selBackups.has(b.key) }">
-                    <input type="checkbox" :checked="selBackups.has(b.key)" @change="toggleSet(selBackups, b.key, v => (selBackups = v))" />
+                    <input type="checkbox" :checked="selBackups.has(b.key)" :aria-label="`选择旧封面备份 ${b.label}`"
+                        @change="toggleSet(selBackups, b.key, v => (selBackups = v))" />
                     <img class="fc__img" :src="backupAssetUrl(b.key)" alt="" loading="lazy" />
                     <span class="fc__meta" :title="b.key">{{ b.label }} · {{ mb(b.bytes) }}</span>
                 </label>
@@ -136,7 +139,8 @@
             <summary class="fc__sum">旧版迁移与还原残留 {{ storageInv.leftovers.length }} 项</summary>
             <div class="fc__list">
                 <label v-for="l in storageInv.leftovers" :key="l.name" class="fc__row">
-                    <input type="checkbox" :checked="selLeftovers.has(l.name)" @change="toggleSet(selLeftovers, l.name, v => (selLeftovers = v))" />
+                    <input type="checkbox" :checked="selLeftovers.has(l.name)" :aria-label="`选择残留项 ${l.name}`"
+                        @change="toggleSet(selLeftovers, l.name, v => (selLeftovers = v))" />
                     <span class="fc__row-name">{{ l.name }}</span>
                     <span class="fc__hint">{{ l.kind === 'dir' ? '空目录' : mb(l.bytes) }}</span>
                 </label>

@@ -10,6 +10,7 @@
         :content-style="META_MODAL_CHROME.contentStyle" @update:show="onShow">
         <div class="body">
             <n-select v-model:value="picked" multiple filterable remote tag :options="options"
+                :input-props="{ 'aria-label': '搜索或新建演员' }"
                 :loading="loading" :render-label="renderActorOption"
                 placeholder="搜名字、别名或拼音；搜不到就回车新建" @search="search" @update:value="search('')" />
 

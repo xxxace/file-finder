@@ -134,53 +134,35 @@
     align-self: center;
 }
 
-.ffo-toast__countdown {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
+.ffo-toast__close {
+    flex: 0 0 auto;
+    width: 24px;
+    height: 24px;
+    display: grid;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: var(--ff-r-pill);
+    background: transparent;
     color: var(--ff-text-2);
-    font-size: var(--ff-fs-meta);
-    font-variant-numeric: tabular-nums;
-    user-select: none;
+    cursor: pointer;
+    transition: background-color var(--ff-dur-hover) var(--ff-ease-move),
+        color var(--ff-dur-hover) var(--ff-ease-move);
 }
 
-.ffo-toast__pie {
-    width: 16px;
-    height: 16px;
-    transform: rotate(-90deg);
+.ffo-toast__close svg {
+    width: 14px;
+    height: 14px;
 }
 
-.ffo-toast__pie-track {
-    fill: none;
-    stroke: var(--ff-line);
-    stroke-width: 1.5;
+.ffo-toast__close:hover {
+    background: var(--ff-ctl-hover);
+    color: var(--ff-text-1);
 }
 
-.ffo-toast__pie-fill {
-    fill: none;
-    stroke: var(--ff-text-2);
-    stroke-width: 9;
-    /* 2 * pi * 4.5 ≈ 28.274：随倒计时把扇形面积逐渐收窄到 0 */
-    stroke-dasharray: 28.274;
-    stroke-dashoffset: 0;
-    animation-name: ffo-pie-drain;
-    animation-timing-function: linear;
-    animation-fill-mode: forwards;
-}
-
-.ffo-toast:hover .ffo-toast__pie-fill,
-.ffo-toast:focus-within .ffo-toast__pie-fill {
-    animation-play-state: paused;
-}
-
-@keyframes ffo-pie-drain {
-    from { stroke-dashoffset: 0; }
-    to   { stroke-dashoffset: 28.274; }
-}
-
-.ffo-toast__sec {
-    min-width: 16px;
-    text-align: right;
+.ffo-toast__close:focus-visible {
+    outline: 2px solid var(--ff-focus-ring);
+    outline-offset: 2px;
 }
 
 .ffo-toast__action {

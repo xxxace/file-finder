@@ -8,29 +8,30 @@
             </n-button>
         </div>
         <div class="side-list">
-            <div v-for="(r, idx) in rules" :key="r.id" class="rule-row" :class="{ 'is-active': r.id === activeId }"
-                @click="emit('select', r)">
-                <n-checkbox :checked="r.enabled" @update:checked="(v: boolean) => emit('toggle', r, v)"
-                    @click.stop />
-                <div class="rule-info">
-                    <div class="rule-top">
+            <div v-for="(r, idx) in rules" :key="r.id" class="rule-row" :class="{ 'is-active': r.id === activeId }">
+                <n-checkbox :checked="r.enabled" :aria-label="`启用站点 ${r.name || r.id}`"
+                    @update:checked="(v: boolean) => emit('toggle', r, v)" @click.stop />
+                <button type="button" class="rule-info" :aria-pressed="r.id === activeId"
+                    @click.stop="emit('select', r)">
+                    <span class="rule-top">
                         <span class="rule-name">{{ r.name || r.id }}</span>
                         <span v-if="r.verified" class="rule-badge ok">已验</span>
-                    </div>
+                    </span>
                     <span class="rule-host">{{ hostOf(r.detailUrl) }}</span>
-                </div>
+                </button>
                 <span class="row-ops" @click.stop>
                     <n-button size="small" quaternary :disabled="idx === 0" title="上移（提高优先级）"
-                        @click="emit('move', idx, -1)">
+                        :aria-label="`上移站点 ${r.name || r.id}`" @click="emit('move', idx, -1)">
                         <template #icon><n-icon><ArrowUpOutline /></n-icon></template>
                     </n-button>
                     <n-button size="small" quaternary :disabled="idx === rules.length - 1" title="下移（降低优先级）"
-                        @click="emit('move', idx, 1)">
+                        :aria-label="`下移站点 ${r.name || r.id}`" @click="emit('move', idx, 1)">
                         <template #icon><n-icon><ArrowDownOutline /></n-icon></template>
                     </n-button>
                     <n-popconfirm positive-text="确认删除" negative-text="取消" @positive-click="emit('remove', r)">
                         <template #trigger>
-                            <n-button size="small" quaternary class="del-btn" title="删除该站点规则">
+                            <n-button size="small" quaternary class="del-btn" title="删除该站点规则"
+                                :aria-label="`删除站点 ${r.name || r.id}`">
                                 <template #icon><n-icon><TrashOutline /></n-icon></template>
                             </n-button>
                         </template>
@@ -99,7 +100,6 @@ const emit = defineEmits<{
     gap: 8px;
     padding: 8px;
     border-radius: var(--ff-r-ctl);
-    cursor: pointer;
 
     &:hover { background: var(--ff-ctl-hover); }
 
@@ -115,7 +115,20 @@ const emit = defineEmits<{
     min-width: 0;
     display: flex;
     flex-direction: column;
+    align-items: stretch;
     gap: 2px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+
+.rule-info:focus-visible {
+    outline: 2px solid var(--ff-focus-ring);
+    outline-offset: 2px;
 }
 
 .rule-top {

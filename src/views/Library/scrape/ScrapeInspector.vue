@@ -10,6 +10,7 @@
                     type="button"
                     class="insp-tab-btn"
                     :class="{ 'is-on': tab === 'compare' }"
+                    :aria-pressed="tab === 'compare'"
                     @click="emit('update:tab', 'compare')"
                 >
                     对照
@@ -18,6 +19,7 @@
                     type="button"
                     class="insp-tab-btn"
                     :class="{ 'is-on': tab === 'events' }"
+                    :aria-pressed="tab === 'events'"
                     @click="emit('update:tab', 'events')"
                 >
                     日志
@@ -122,6 +124,7 @@
                             type="button"
                             class="insp-chip"
                             :class="{ 'is-on': eventsScope === 'job' }"
+                            :aria-pressed="eventsScope === 'job'"
                             @click="emit('update:eventsScope', 'job')"
                         >
                             全任务流
@@ -130,6 +133,7 @@
                             type="button"
                             class="insp-chip"
                             :class="{ 'is-on': eventsScope === 'work' }"
+                            :aria-pressed="eventsScope === 'work'"
                             :disabled="!workKey"
                             @click="emit('update:eventsScope', 'work')"
                         >
@@ -141,6 +145,7 @@
                             type="button"
                             class="insp-chip"
                             :class="{ 'is-on': eventsLevel === 'all' }"
+                            :aria-pressed="eventsLevel === 'all'"
                             @click="emit('update:eventsLevel', 'all')"
                         >
                             全部
@@ -149,6 +154,7 @@
                             type="button"
                             class="insp-chip"
                             :class="{ 'is-on': eventsLevel === 'warn_err' }"
+                            :aria-pressed="eventsLevel === 'warn_err'"
                             @click="emit('update:eventsLevel', 'warn_err')"
                         >
                             仅警告与错误

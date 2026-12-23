@@ -1,5 +1,5 @@
 <template>
-    <canvas ref="canvasEl" class="dot-field" :class="{ 'is-active': active }" />
+    <canvas ref="canvasEl" class="dot-field" :class="{ 'is-active': active }" aria-hidden="true" />
 </template>
 
 <script setup lang="ts">

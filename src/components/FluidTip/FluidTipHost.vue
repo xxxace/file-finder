@@ -144,7 +144,9 @@ onBeforeUnmount(() => {
     font-weight: var(--ff-tooltip-weight);
     line-height: 1.2;
     letter-spacing: -0.01em;
-    white-space: nowrap;
+    max-width: calc(100vw - 24px);
+    white-space: normal;
+    overflow-wrap: anywhere;
     pointer-events: none;
     opacity: 0;
     will-change: transform, opacity;
@@ -225,5 +227,12 @@ onBeforeUnmount(() => {
     font-weight: 500;
     letter-spacing: 0.02em;
     font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ftip,
+    .ftip.is-snap {
+        transition: opacity 0.15s ease-out;
+    }
 }
 </style>

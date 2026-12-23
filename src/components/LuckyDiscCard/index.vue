@@ -10,6 +10,7 @@
         @dblclick="emit('open', card)"
         @focus="emit('focus', index)"
         @keydown.enter.prevent="emit('select', card, index)"
+        @keydown.space.prevent="emit('select', card, index)"
     >
         <span class="slab" aria-hidden="true" />
         <span class="slab" aria-hidden="true" />

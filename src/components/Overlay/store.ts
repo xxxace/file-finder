@@ -24,7 +24,7 @@ export interface ToastItem {
     body: string;
     /** 停留时长（ms），默认由宿主统一控制 */
     duration?: number;
-    /** 可选操作按钮（如“撤销”），带倒计时圆环 */
+    /** 可选操作按钮（如“撤销”） */
     action?: ToastAction;
 }
 

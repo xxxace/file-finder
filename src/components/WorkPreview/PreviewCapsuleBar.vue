@@ -50,7 +50,9 @@
             <template v-if="showInfoToggle">
                 <span class="ptb-sep" />
                 <button type="button" class="ptb-cell" :class="{ 'is-active': infoVisible }"
-                    v-tip="infoVisible ? { text: '隐藏影片资料', keys: 'I' } : { text: '显示影片资料', keys: 'I' }" aria-label="切换影片资料"
+                    :aria-pressed="Boolean(infoVisible)"
+                    v-tip="infoVisible ? { text: '隐藏影片资料', keys: 'I' } : { text: '显示影片资料', keys: 'I' }"
+                    aria-label="影片资料"
                     @pointerenter="onCellEnter" @click="emit('toggle-info')">
                     <n-icon :component="InformationCircleOutline" />
                 </button>

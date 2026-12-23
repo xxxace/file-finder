@@ -8,13 +8,14 @@
                     <span class="set-title">界面音效</span>
                     <span class="set-desc">切换 / 完成 / 提示时轻响一声；悬停与方向键刻意不配声</span>
                 </div>
-                <n-switch :value="sfxPrefs.on" @update:value="setSfxEnabled" />
+                <n-switch :value="sfxPrefs.on" aria-label="界面音效" @update:value="setSfxEnabled" />
             </div>
             <div class="set-row">
                 <div class="set-text">
                     <span class="set-title">音量</span>
                 </div>
                 <n-slider class="sfx-vol" :value="sfxPrefs.vol" :min="0" :max="1" :step="0.05"
+                    aria-label="界面音效音量"
                     :disabled="!sfxPrefs.on" @update:value="setSfxVolume" />
                 <n-button size="small" :disabled="!sfxPrefs.on" @click="playSfx('success')">试听</n-button>
             </div>
@@ -27,7 +28,7 @@
                     <span class="set-title">文字选区开花</span>
                     <span class="set-desc">选中文字时沿字边长出小花小草，松手缩回；不影响复制和拖拽</span>
                 </div>
-                <n-switch :value="bloomPrefs.on" @update:value="setBloomEnabled" />
+                <n-switch :value="bloomPrefs.on" aria-label="文字选区开花" @update:value="setBloomEnabled" />
             </div>
         </section>
 
@@ -87,8 +88,8 @@
                     :disabled="proxySaving || proxyLoadFailed" @click="runProxyTest">
                     测试
                 </n-button>
-                <n-radio-group :value="proxyDraft.mode" size="small" :disabled="proxySaving || proxyLoadFailed"
-                    @update:value="onChangeProxyMode">
+                <n-radio-group :value="proxyDraft.mode" size="small" aria-label="代理模式"
+                    :disabled="proxySaving || proxyLoadFailed" @update:value="onChangeProxyMode">
                     <n-radio-button value="system">跟随系统</n-radio-button>
                     <n-radio-button value="custom">自定义</n-radio-button>
                     <n-radio-button value="direct">直连</n-radio-button>
@@ -101,11 +102,14 @@
                 </div>
                 <div class="proxy-fields">
                     <n-select v-model:value="proxyDraft.protocol" class="proxy-proto-select" size="small"
+                        :input-props="{ 'aria-label': '代理协议' }"
                         :options="proxyProtocolOptions" :disabled="proxySaving" />
                     <n-input :value="proxyDraft.host" class="proxy-host-input" size="small"
-                        placeholder="127.0.0.1" :disabled="proxySaving" @update:value="onProxyHostInput"
+                        placeholder="127.0.0.1" :input-props="{ 'aria-label': '代理主机' }"
+                        :disabled="proxySaving" @update:value="onProxyHostInput"
                         @keydown.enter="saveCustomProxy" />
                     <n-input-number v-model:value="proxyDraft.port" class="proxy-port-input" size="small"
+                        :input-props="{ 'aria-label': '代理端口' }"
                         :min="1" :max="65535" :precision="0" :show-button="false" placeholder="端口"
                         :disabled="proxySaving" @keydown.enter="saveCustomProxy" />
                     <n-button size="small" secondary :loading="proxyTesting" :disabled="!canTestProxy || proxySaving"
@@ -136,7 +140,8 @@
                 </div>
                 <n-button v-if="restartNeeded && !portLoadFailed" size="small" secondary @click="relaunchApp">立即重启</n-button>
                 <span class="port-mode-label">自动空闲</span>
-                <n-switch :value="autoPort" :disabled="portSaving || portLoadFailed" @update:value="onToggleAutoPort" />
+                <n-switch :value="autoPort" aria-label="自动分配空闲端口"
+                    :disabled="portSaving || portLoadFailed" @update:value="onToggleAutoPort" />
             </div>
             <div v-if="!autoPort && !portLoadFailed" class="set-row">
                 <div class="set-text">
@@ -144,6 +149,7 @@
                     <span class="set-desc">1024 ~ 65535；若启动时被占用会自动回退到空闲端口</span>
                 </div>
                 <n-input-number v-model:value="customPort" class="port-input" size="small" :min="1024" :max="65535"
+                    :input-props="{ 'aria-label': '指定端口号' }"
                     :precision="0" :show-button="false" placeholder="如 3060" />
                 <n-button size="small" :loading="portSaving" :disabled="!canSaveCustomPort" @click="saveCustomPort">
                     保存

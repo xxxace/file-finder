@@ -1,27 +1,33 @@
 <template>
     <div>
         <div v-for="(c, i) in candidates" :key="i" class="step-row">
-            <n-select v-model:value="c.kind" :options="KIND_OPTIONS" style="width: 92px; flex: 0 0 92px" />
-            <n-input v-model:value="c.selector" :placeholder="placeholderOf(c.kind, i)" />
+            <n-select v-model:value="c.kind" :options="KIND_OPTIONS"
+                :input-props="{ 'aria-label': `候选 ${i + 1} 类型` }" style="width: 92px; flex: 0 0 92px" />
+            <n-input v-model:value="c.selector" :placeholder="placeholderOf(c.kind, i)"
+                :input-props="{ 'aria-label': `候选 ${i + 1} 选择器` }" />
             <n-input v-if="c.kind === 'css' || c.kind === 'xpath'" v-model:value="c.attr"
-                :placeholder="attrPh" style="width: 180px; flex: 0 0 180px">
+                :placeholder="attrPh" :input-props="{ 'aria-label': `候选 ${i + 1} 属性名` }"
+                style="width: 180px; flex: 0 0 180px">
                 <template #prefix><span class="in-lbl">属性</span></template>
             </n-input>
             <!-- 成对字段（演员）：名字与链接取自**同一个节点**，所以链接也要在这里配 -->
             <n-input v-if="props.mode === 'multi' && (c.kind === 'css' || c.kind === 'xpath')"
-                v-model:value="c.linkAttr" placeholder="默认 href" style="width: 130px; flex: 0 0 130px">
+                v-model:value="c.linkAttr" placeholder="默认 href"
+                :input-props="{ 'aria-label': `候选 ${i + 1} 链接属性` }"
+                style="width: 130px; flex: 0 0 130px">
                 <template #prefix><span class="in-lbl">链接</span></template>
             </n-input>
             <div class="row-btns">
-                <n-button size="small" quaternary :disabled="i === 0" title="上移（提高优先级）" @click="move(i, -1)">
+                <n-button size="small" quaternary :disabled="i === 0" title="上移（提高优先级）"
+                    :aria-label="`上移候选 ${i + 1}`" @click="move(i, -1)">
                     <template #icon><n-icon><ArrowUpOutline /></n-icon></template>
                 </n-button>
                 <n-button size="small" quaternary :disabled="i === candidates.length - 1" title="下移（降低优先级）"
-                    @click="move(i, 1)">
+                    :aria-label="`下移候选 ${i + 1}`" @click="move(i, 1)">
                     <template #icon><n-icon><ArrowDownOutline /></n-icon></template>
                 </n-button>
                 <n-button size="small" quaternary class="del-btn" title="删除此选择器"
-                    @click="candidates.splice(i, 1)">
+                    :aria-label="`删除候选 ${i + 1}`" @click="candidates.splice(i, 1)">
                     <template #icon><n-icon><TrashOutline /></n-icon></template>
                 </n-button>
             </div>

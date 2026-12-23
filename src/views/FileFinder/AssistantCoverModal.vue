@@ -61,6 +61,7 @@
                     :options="siteOptions"
                     :theme-overrides="TOOLBAR_SELECT"
                     :menu-props="TOOLBAR_SELECT_MENU"
+                    :input-props="{ 'aria-label': '抓取站点' }"
                     size="small"
                     :disabled="busy"
                     style="width: 132px"
@@ -73,6 +74,7 @@
                     :options="diskSelectOptions"
                     :theme-overrides="TOOLBAR_SELECT"
                     :menu-props="TOOLBAR_SELECT_MENU"
+                    :input-props="{ 'aria-label': '目标磁盘' }"
                     size="small"
                     :disabled="busy"
                     style="width: 216px"
@@ -95,6 +97,7 @@
                             type="button"
                             class="ffc-pill"
                             :class="{ 'is-on': filterMode === 'all' }"
+                            :aria-pressed="filterMode === 'all'"
                             @click="filterMode = 'all'"
                         >
                             <span>全部</span>
@@ -105,6 +108,7 @@
                             type="button"
                             class="ffc-pill"
                             :class="{ 'is-on': filterMode === 'pending' }"
+                            :aria-pressed="filterMode === 'pending'"
                             @click="filterMode = 'pending'"
                         >
                             <span>待处理</span>
@@ -115,6 +119,7 @@
                             type="button"
                             class="ffc-pill"
                             :class="{ 'is-on': filterMode === 'ready' }"
+                            :aria-pressed="filterMode === 'ready'"
                             @click="filterMode = 'ready'"
                         >
                             <span>待写入</span>
@@ -125,6 +130,7 @@
                             type="button"
                             class="ffc-pill"
                             :class="{ 'is-on': filterMode === 'blocked' }"
+                            :aria-pressed="filterMode === 'blocked'"
                             @click="filterMode = 'blocked'"
                         >
                             <i class="ffc-pill__dot is-warn" aria-hidden="true" />
@@ -136,6 +142,7 @@
                             type="button"
                             class="ffc-pill"
                             :class="{ 'is-on': filterMode === 'fail' }"
+                            :aria-pressed="filterMode === 'fail'"
                             @click="filterMode = 'fail'"
                         >
                             <i class="ffc-pill__dot is-err" aria-hidden="true" />
@@ -147,6 +154,7 @@
                             type="button"
                             class="ffc-pill"
                             :class="{ 'is-on': filterMode === 'written' }"
+                            :aria-pressed="filterMode === 'written'"
                             @click="filterMode = 'written'"
                         >
                             <i class="ffc-pill__dot is-ok" aria-hidden="true" />
@@ -265,6 +273,8 @@
                             type="button"
                             class="ffw-check"
                             :class="{ 'is-on': counts.selected > 0 }"
+                            :aria-label="allSelected ? '取消全选' : '全选'"
+                            :aria-pressed="allSelected ? true : (counts.selected ? 'mixed' : false)"
                             v-tip="allSelected ? '取消全选' : '全选'"
                             @click="toggleAll"
                         >
@@ -1488,6 +1498,9 @@ defineExpose({ setShowModal });
         box-shadow: var(--ff-glass-hi-shadow);
         color: var(--ff-text-1);
         font-weight: 500;
+        text-decoration: underline;
+        text-decoration-thickness: 1.5px;
+        text-underline-offset: 3px;
     }
 }
 

@@ -20,27 +20,25 @@
                         <div v-if="t.title" class="ffo-toast__title">{{ t.title }}</div>
                         <div v-if="t.body" class="ffo-toast__body">{{ t.body }}</div>
                     </div>
-                    <div v-if="t.action" class="ffo-toast__side">
-                        <span class="ffo-toast__countdown" :title="`剩余 ${secondsLeft(t)} 秒`">
-                            <svg class="ffo-toast__pie" viewBox="0 0 18 18" aria-hidden="true">
-                                <circle class="ffo-toast__pie-track" cx="9" cy="9" r="7.5" />
-                                <circle
-                                    class="ffo-toast__pie-fill"
-                                    cx="9"
-                                    cy="9"
-                                    r="4.5"
-                                    :style="{ animationDuration: `${durationOf(t)}ms` }"
-                                />
-                            </svg>
-                            <span class="ffo-toast__sec">{{ secondsLeft(t) }}s</span>
-                        </span>
+                    <div class="ffo-toast__side">
                         <button
+                            v-if="t.action"
                             type="button"
                             class="ffo-toast__action"
                             :disabled="actingId === t.id"
                             @click="runAction(t)"
                         >
                             {{ t.action.label }}
+                        </button>
+                        <button
+                            type="button"
+                            class="ffo-toast__close"
+                            aria-label="关闭提示"
+                            @click="dismissToast(t.id)"
+                        >
+                            <svg viewBox="0 0 14 14" aria-hidden="true">
+                                <path d="M3 3l8 8M11 3l-8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                            </svg>
                         </button>
                     </div>
                 </div>
@@ -57,9 +55,10 @@
                     role="dialog"
                     aria-modal="true"
                     :aria-label="current.title"
+                    :aria-describedby="current.content ? 'ffo-confirm-desc' : undefined"
                 >
                     <h2 class="ffo-card__title">{{ current.title }}</h2>
-                    <p v-if="current.content" class="ffo-card__content">{{ current.content }}</p>
+                    <p v-if="current.content" id="ffo-confirm-desc" class="ffo-card__content">{{ current.content }}</p>
                     <div class="ffo-card__actions">
                         <button
                             v-if="current.negativeText"
@@ -98,16 +97,23 @@
  * ⚠️ 滚动锁不用写：浮层 teleport 到 body，页面的滚动容器在遮罩**下面但不是 DOM 祖先**，
  *   滚轮事件到了 body 就没了 —— 这是结构给的保证，不是漏了。
  */
-import { computed, nextTick, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { CheckmarkCircleOutline, InformationCircleOutline, WarningOutline, CloseCircleOutline } from '@vicons/ionicons5';
 import { overlayState, popConfirm, removeToast } from './store';
 import type { OverlayKind, ToastItem } from './store';
 import './overlay.css';
 
 const TOAST_MS = 4000;
-/** 带 action 的 toast 默认给足 7s：撤销入口不能和普通回声同寿（调用方显式 duration 仍优先） */
 const TOAST_ACTION_MS = 7000;
-const durationOf = (t: Pick<ToastItem, 'duration' | 'action'>) => t.duration ?? (t.action ? TOAST_ACTION_MS : TOAST_MS);
+
+/**
+ * 错误 toast 必须由用户关闭（不自动消失）；带操作的给足 7s 自动收起，普通 4s。
+ * 返回 0 表示不设定时器，由关闭按钮或操作结束移除。
+ */
+const autoDismissMs = (t: Pick<ToastItem, 'duration' | 'action' | 'kind'>) => {
+    if (t.kind === 'error') return 0;
+    return t.duration ?? (t.action ? TOAST_ACTION_MS : TOAST_MS);
+};
 
 const current = computed(() => overlayState.confirms[0] ?? null);
 const pending = ref(false);
@@ -139,32 +145,7 @@ interface TimerRec {
 }
 
 const timers = new Map<number, TimerRec>();
-const leftSec = reactive<Record<number, number>>({});
 const actingId = ref<number | null>(null);
-let tickHandle: ReturnType<typeof setInterval> | null = null;
-
-function syncTick() {
-    const hasActionToast = overlayState.toasts.some(t => t.action);
-    if (hasActionToast && !tickHandle) {
-        tickHandle = setInterval(() => {
-            const now = Date.now();
-            for (const t of overlayState.toasts) {
-                if (!t.action) continue;
-                const rec = timers.get(t.id);
-                if (!rec) continue;
-                const rem = rec.handle ? Math.max(0, rec.left - (now - rec.at)) : rec.left;
-                leftSec[t.id] = Math.max(1, Math.ceil(rem / 1000));
-            }
-        }, 200);
-    } else if (!hasActionToast && tickHandle) {
-        clearInterval(tickHandle);
-        tickHandle = null;
-    }
-}
-
-function secondsLeft(t: ToastItem): number {
-    return leftSec[t.id] ?? Math.max(1, Math.ceil(durationOf(t) / 1000));
-}
 
 async function runAction(t: ToastItem) {
     if (!t.action || actingId.value === t.id) return;
@@ -173,18 +154,25 @@ async function runAction(t: ToastItem) {
         await t.action.onClick();
     } finally {
         if (actingId.value === t.id) actingId.value = null;
-        removeToast(t.id);
+        dismissToast(t.id);
     }
 }
 
 function arm(id: number, ms: number) {
     const handle = setTimeout(() => {
         timers.delete(id);
-        delete leftSec[id];
         removeToast(id);
     }, ms);
     timers.set(id, { handle, left: ms, at: Date.now(), holds: new Set() });
-    leftSec[id] = Math.max(1, Math.ceil(ms / 1000));
+}
+
+function dismissToast(id: number) {
+    const rec = timers.get(id);
+    if (rec) {
+        if (rec.handle) clearTimeout(rec.handle);
+        timers.delete(id);
+    }
+    removeToast(id);
 }
 
 function hold(id: number, reason: HoldReason) {
@@ -195,7 +183,6 @@ function hold(id: number, reason: HoldReason) {
     clearTimeout(rec.handle);
     rec.left = Math.max(0, rec.left - (Date.now() - rec.at));
     rec.handle = null;
-    leftSec[id] = Math.max(1, Math.ceil(rec.left / 1000));
 }
 
 function release(id: number, reason: HoldReason) {
@@ -225,12 +212,11 @@ watch(
             if (live.has(id)) continue;
             if (rec.handle) clearTimeout(rec.handle);
             timers.delete(id);
-            delete leftSec[id];
         }
         for (const t of overlayState.toasts) {
-            if (!timers.has(t.id)) arm(t.id, durationOf(t));
+            const ms = autoDismissMs(t);
+            if (ms > 0 && !timers.has(t.id)) arm(t.id, ms);
         }
-        syncTick();
     },
 );
 
@@ -344,10 +330,6 @@ async function ok() {
 onBeforeUnmount(() => {
     window.removeEventListener('keydown', onKeydown, true);
     window.removeEventListener('keyup', onKeyup, true);
-    if (tickHandle) {
-        clearInterval(tickHandle);
-        tickHandle = null;
-    }
     for (const rec of timers.values()) {
         if (rec.handle) clearTimeout(rec.handle);
     }

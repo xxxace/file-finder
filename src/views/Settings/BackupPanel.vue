@@ -18,12 +18,14 @@
 
         <div class="mi-opt-row">
             <span class="mi-opt-label">备份时包含预览大图</span>
-            <n-switch v-model:value="includePreviews" size="small" :disabled="anyBusy" />
+            <n-switch v-model:value="includePreviews" size="small" aria-label="备份时包含预览大图"
+                :disabled="anyBusy" />
         </div>
 
         <div class="mi-opt-row">
             <span class="mi-opt-label">备份时包含抓取档案（作品 / 演员原始资料）</span>
-            <n-switch v-model:value="includeScrapeArchives" size="small" :disabled="anyBusy" />
+            <n-switch v-model:value="includeScrapeArchives" size="small" aria-label="备份时包含抓取档案"
+                :disabled="anyBusy" />
         </div>
 
         <button type="button" class="mi-row mi-row-danger" :disabled="anyBusy" @click="handleRestoreFromFile">

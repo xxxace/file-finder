@@ -44,6 +44,7 @@
                             <span>每批上限</span>
                             <n-input-number v-model:value="limitDraft" size="small" :min="0" :max="500"
                                 :step="5" :precision="0" button-placement="both" placeholder="0不限"
+                                :input-props="{ 'aria-label': '每批最多处理的演员数' }"
                                 class="ap-num-box" />
                         </div>
                         <n-checkbox v-model:checked="refreshMode" size="small">刷新已有</n-checkbox>
@@ -121,7 +122,8 @@
 
                     <div v-if="job.rows.length" class="ffw-filter-bar ap-filter-wrap">
                         <button v-for="tabOpt in filterTabs" :key="tabOpt.key" type="button" class="ffw-filter-chip"
-                            :class="{ 'is-on': rowFilter === tabOpt.key }" @click="rowFilter = tabOpt.key">
+                            :class="{ 'is-on': rowFilter === tabOpt.key }" :aria-pressed="rowFilter === tabOpt.key"
+                            @click="rowFilter = tabOpt.key">
                             <span>{{ tabOpt.label }}</span>
                             <b v-if="tabOpt.count">{{ tabOpt.count }}</b>
                         </button>
@@ -133,7 +135,8 @@
                                 <div class="at-row__main" role="button" tabindex="0"
                                     :title="`${r.canonicalName} · 打开演员主页`"
                                     @click="emit('open-actor', r.actorId)"
-                                    @keydown.enter="emit('open-actor', r.actorId)">
+                                    @keydown.enter.prevent="emit('open-actor', r.actorId)"
+                                    @keydown.space.prevent="emit('open-actor', r.actorId)">
                                     <div class="at-row__name">
                                         <span>{{ r.canonicalName }}</span>
                                         <span v-if="r.minnanoId" class="ap-id-tag">#{{ r.minnanoId }}</span>

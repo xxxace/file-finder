@@ -358,12 +358,12 @@
 }
 
 .ffw-btn--danger {
-    background: transparent;
+    background: var(--ff-raised);
     color: var(--ff-danger);
 }
 
 .ffw-btn--danger:hover {
-    background: var(--ff-raised);
+    background: var(--ff-raised-hover);
 }
 
 .ffw-icon-btn {
@@ -816,6 +816,9 @@
     background: var(--ff-ctl-on);
     color: var(--ff-text-1);
     border-color: var(--ff-text-2);
+    text-decoration: underline;
+    text-decoration-thickness: 1.5px;
+    text-underline-offset: 3px;
 }
 
 /**

@@ -9,7 +9,7 @@
         @closed="emit('closed')"
     >
         <template #default="{ elapsed }">
-            <div class="scan-glow__panel">
+            <div class="scan-glow__panel" @keydown.tab.prevent>
                 <div class="scan-glow__title">{{ title }}</div>
                 <div class="scan-glow__status">
                     <Transition name="scan-glow-announce">
@@ -24,6 +24,7 @@
                     <Transition name="scan-glow-action">
                         <button
                             v-if="running"
+                            ref="stopBtn"
                             type="button"
                             class="scan-glow__stop"
                             :disabled="cancelling"
@@ -39,7 +40,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { DistortionWaveOverlay } from '@/components/DistortionWaves';
 
 /**
@@ -64,6 +65,29 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{ cancel: []; closed: []; swept: [] }>();
+
+const stopBtn = ref<HTMLButtonElement | null>(null);
+let returnFocus: HTMLElement | null = null;
+
+function onWindowKeydown(e: KeyboardEvent) {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (props.running && !props.cancelling) emit('cancel');
+}
+
+onMounted(async () => {
+    returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    await nextTick();
+    stopBtn.value?.focus({ preventScroll: true });
+    window.addEventListener('keydown', onWindowKeydown, true);
+});
+
+onBeforeUnmount(() => {
+    window.removeEventListener('keydown', onWindowKeydown, true);
+    returnFocus?.focus?.({ preventScroll: true });
+    returnFocus = null;
+});
 
 const title = computed(() => (props.kind === 'fill' ? '补全这一片' : '重读这一片'));
 

@@ -80,6 +80,7 @@
                 <span>序列号 {{ aliasModal.disk?.serial }}</span>
             </div>
             <n-input ref="aliasInputEl" v-model:value="aliasModal.draft" placeholder="输入硬盘别名（留空则恢复默认）"
+                :input-props="{ 'aria-label': '硬盘别名' }"
                 :maxlength="40" clearable @keydown.enter.prevent="saveAlias" />
         </div>
         <template #footer>

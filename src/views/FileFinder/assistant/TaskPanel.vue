@@ -12,6 +12,7 @@
                 type="button"
                 class="ffw-filter-chip"
                 :class="{ 'is-on': filter === f.key }"
+                :aria-pressed="filter === f.key"
                 @click="filter = f.key"
             >
                 {{ f.label }}

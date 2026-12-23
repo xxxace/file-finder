@@ -2,7 +2,9 @@
     <Transition name="cpm-fade">
         <div
             v-if="item"
+            ref="dialogRef"
             class="cpm-backdrop"
+            tabindex="-1"
             role="dialog"
             aria-modal="true"
             :aria-label="item.title"
@@ -60,6 +62,7 @@
                     type="button"
                     class="cpm-bar-btn"
                     :disabled="index <= 0"
+                    aria-label="上一张"
                     v-tip="'上一张 (←)'"
                     @click="emit('prev')"
                 >
@@ -70,6 +73,7 @@
                     type="button"
                     class="cpm-bar-btn"
                     :disabled="index >= total - 1"
+                    aria-label="下一张"
                     v-tip="'下一张 (→)'"
                     @click="emit('next')"
                 >
@@ -83,6 +87,7 @@
                     class="cpm-bar-pill"
                     :class="{ 'is-sel': selected }"
                     :disabled="locked"
+                    :aria-pressed="selected"
                     v-tip="locked ? '任务进行中，不可修改勾选' : '切换勾选状态 (Space)'"
                     @click="emit('toggle')"
                 >
@@ -118,7 +123,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { useModalOverlay } from '@/hooks/useModalOverlay';
 import { NIcon } from 'naive-ui';
 import {
     CameraOutline,
@@ -154,6 +160,13 @@ const emit = defineEmits<{
 }>();
 
 const canCompare = computed(() => Boolean(props.oldSrc && props.newSrc));
+const dialogRef = ref<HTMLElement | null>(null);
+
+// 与其它预览/筛选浮层共用同一份焦点陷阱、关后归还与 Backspace 隔离。
+useModalOverlay({
+    open: () => Boolean(props.item),
+    containerRef: dialogRef,
+});
 
 const tone = computed<'ok' | 'warn' | 'err' | 'mute' | ''>(() => {
     switch (props.item?.state) {

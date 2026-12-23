@@ -32,6 +32,8 @@
                     type="button"
                     class="ffw-card__tool"
                     :class="{ 'is-on': peekingOld }"
+                    aria-label="查看原封面"
+                    :aria-pressed="peekingOld"
                     v-tip="peekingOld ? '切回新封面' : '切换查看原封面'"
                     @click.stop="peekingOld = !peekingOld"
                 >
@@ -41,6 +43,7 @@
                     v-if="displayedSrc"
                     type="button"
                     class="ffw-card__tool is-hover-only"
+                    :aria-label="canCompare ? '放大对比新旧封面' : '查看大图'"
                     v-tip="canCompare ? '放大对比新旧封面' : '查看大图'"
                     @click.stop="emit('preview')"
                 >
@@ -51,6 +54,7 @@
                     type="button"
                     class="ffw-card__tool"
                     :class="{ 'is-hover-only': item.state === 'ok' || item.state === 'idle' }"
+                    aria-label="仅重抓这一张的站点封面"
                     v-tip="'仅重抓这一张的站点封面'"
                     @click.stop="emit('grab')"
                 >
@@ -61,6 +65,9 @@
                     type="button"
                     class="ffw-card__tool"
                     :disabled="actionDisabled"
+                    :aria-label="actionDisabled
+                        ? '已经到中段了，再往后信息量不比这里高'
+                        : (action === 'reframe' ? '换一帧（往后走一档）' : '抽一帧当封面')"
                     v-tip="actionDisabled
                         ? '已经到中段了，再往后信息量不比这里高'
                         : (action === 'reframe' ? '换一帧（往后走一档）' : '抽一帧当封面')"
@@ -74,6 +81,8 @@
                 type="button"
                 class="ffw-card__check"
                 :disabled="locked"
+                :aria-label="locked ? '任务进行中，先暂停或终止' : '选择'"
+                :aria-pressed="selected"
                 v-tip="locked ? '任务进行中，先暂停或终止' : selected ? '取消选择' : '选择'"
                 @click.stop="emit('toggle')"
             >

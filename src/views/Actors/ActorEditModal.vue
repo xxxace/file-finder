@@ -11,11 +11,13 @@
             <div class="grid">
                 <div class="field">
                     <span class="lbl">主名 <b class="req">*</b></span>
-                    <n-input v-model:value="nameDraft" size="small" :maxlength="60" placeholder="演员主名" />
+                    <n-input v-model:value="nameDraft" size="small" :maxlength="60" placeholder="演员主名"
+                        :input-props="{ 'aria-label': '演员主名' }" />
                 </div>
                 <div class="field">
                     <span class="lbl">性别</span>
-                    <FfSegment :options="genderOptions" :model-value="gender" @update:model-value="gender = $event as ActorGender" />
+                    <FfSegment :options="genderOptions" :model-value="gender" aria-label="性别"
+                        @update:model-value="gender = $event as ActorGender" />
                 </div>
             </div>
 
@@ -25,12 +27,15 @@
                     <div class="field-head">
                         <span class="lbl">{{ f.label }}</span>
                         <button v-if="isLocked(f.key)" type="button" class="lock" :class="{ off: unlocked.has(f.key) }"
+                            :aria-label="`保存后解除${f.label}锁定`"
+                            :aria-pressed="unlocked.has(f.key)"
                             v-tip="unlocked.has(f.key) ? '保存后解除锁定，下次补资料会重新抓' : '你改过，补资料时不会被覆盖（点一下解除）'"
                             @click="toggleLock(f.key)">
                             <n-icon :component="unlocked.has(f.key) ? LockOpenOutline : LockClosedOutline" :size="11" />
                         </button>
                     </div>
-                    <n-input v-model:value="bioDraft[f.key]" size="small" :placeholder="f.hint" />
+                    <n-input v-model:value="bioDraft[f.key]" size="small" :placeholder="f.hint"
+                        :input-props="{ 'aria-label': f.label }" />
                 </div>
             </div>
 
@@ -40,12 +45,15 @@
                     <div class="field-head">
                         <span class="lbl">{{ f.label }}</span>
                         <button v-if="isLocked(f.key)" type="button" class="lock" :class="{ off: unlocked.has(f.key) }"
+                            :aria-label="`保存后解除${f.label}锁定`"
+                            :aria-pressed="unlocked.has(f.key)"
                             v-tip="unlocked.has(f.key) ? '保存后解除锁定，下次补资料会重新抓' : '你改过，补资料时不会被覆盖（点一下解除）'"
                             @click="toggleLock(f.key)">
                             <n-icon :component="unlocked.has(f.key) ? LockOpenOutline : LockClosedOutline" :size="11" />
                         </button>
                     </div>
-                    <n-input v-model:value="bioDraft[f.key]" size="small" :placeholder="f.hint" />
+                    <n-input v-model:value="bioDraft[f.key]" size="small" :placeholder="f.hint"
+                        :input-props="{ 'aria-label': f.label }" />
                 </div>
             </div>
 
@@ -53,23 +61,28 @@
                 <div class="field-head">
                     <span class="lbl">标签</span>
                     <button v-if="isLocked('tags')" type="button" class="lock" :class="{ off: unlocked.has('tags') }"
+                        :aria-label="'保存后解除标签锁定'"
+                        :aria-pressed="unlocked.has('tags')"
                         v-tip="unlocked.has('tags') ? '保存后解除锁定，下次补资料会重新抓' : '你改过，补资料时不会被覆盖（点一下解除）'"
                         @click="toggleLock('tags')">
                         <n-icon :component="unlocked.has('tags') ? LockOpenOutline : LockClosedOutline" :size="11" />
                     </button>
                 </div>
-                <n-input v-model:value="tagsDraft" size="small" placeholder="多个用逗号分隔，如：巨乳, 人妻" />
+                <n-input v-model:value="tagsDraft" size="small" placeholder="多个用逗号分隔，如：巨乳, 人妻"
+                    :input-props="{ 'aria-label': '标签' }" />
             </div>
 
             <div class="field">
                 <span class="lbl">别名</span>
-                <n-input v-model:value="aliasesDraft" size="small" placeholder="多个用逗号分隔；没有就空着" />
+                <n-input v-model:value="aliasesDraft" size="small" placeholder="多个用逗号分隔；没有就空着"
+                    :input-props="{ 'aria-label': '别名' }" />
             </div>
 
             <!-- 头像网址只在新建时出现：本地图片与已有演员换头像走主页 → 更换头像 -->
             <div v-if="!actor" class="field">
                 <span class="lbl">头像网址</span>
-                <n-input v-model:value="avatarUrlDraft" size="small" placeholder="https://...（本地图片创建后再上传）" />
+                <n-input v-model:value="avatarUrlDraft" size="small" placeholder="https://...（本地图片创建后再上传）"
+                    :input-props="{ 'aria-label': '头像网址' }" />
             </div>
         </div>
 

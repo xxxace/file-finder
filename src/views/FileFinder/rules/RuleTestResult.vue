@@ -2,7 +2,7 @@
     <div v-if="last && last.kind === 'error'" class="result err">
         <div class="result-head">
             <span>{{ last.message }}</span>
-            <n-button size="tiny" quaternary title="关闭结果" @click="emit('close')">
+            <n-button size="tiny" quaternary title="关闭结果" aria-label="关闭试跑结果" @click="emit('close')">
                 <template #icon><n-icon><CloseOutline /></n-icon></template>
             </n-button>
         </div>
@@ -10,7 +10,7 @@
     <div v-else-if="last" class="result">
         <div class="result-head">
             <span class="result-title">试跑结果</span>
-            <n-button size="tiny" quaternary title="收起试跑结果" @click="emit('close')">
+            <n-button size="tiny" quaternary title="收起试跑结果" aria-label="收起试跑结果" @click="emit('close')">
                 <template #icon><n-icon><CloseOutline /></n-icon></template>
             </n-button>
         </div>

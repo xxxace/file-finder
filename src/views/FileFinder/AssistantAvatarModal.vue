@@ -27,6 +27,7 @@
                     :options="sourceOptions"
                     :theme-overrides="TOOLBAR_SELECT"
                     :menu-props="TOOLBAR_SELECT_MENU"
+                    :input-props="{ 'aria-label': '头像匹配来源' }"
                     size="small"
                     style="width: 168px"
                     :disabled="busy"

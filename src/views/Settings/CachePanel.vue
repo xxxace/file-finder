@@ -12,6 +12,7 @@
             <div class="cache-search" @compositionstart="onCompositionStart"
                 @compositionend="onCompositionEnd">
                 <n-input ref="searchRef" v-model:value="model.path" placeholder="搜索目录名（也可以直接输盘符）"
+                    :input-props="{ 'aria-label': '搜索目录名或盘符' }"
                     clearable size="small" @keyup.enter="onSearch">
                     <template #prefix>
                         <n-icon :component="Search" />

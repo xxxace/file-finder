@@ -26,7 +26,7 @@
                 <div class="debug-bar">
                     <span class="debug-lbl">调试番号</span>
                         <n-input ref="queryInputRef" v-model:value="testQuery" class="query-input"
-                            placeholder="如 TST-001" />
+                            :input-props="{ 'aria-label': '调试番号' }" placeholder="如 TST-001" />
                     <n-button v-if="running" size="small" type="warning" @click="cancelTest">取消试跑</n-button>
                     <n-button v-else size="small" secondary :disabled="!draft.detailUrl || !testQuery"
                         @click="runTest">
@@ -60,12 +60,14 @@
                 <div class="field-grid">
                     <div class="field-col">
                         <label class="field-lbl">站点 ID（唯一标识）</label>
-                        <n-input v-if="isNew" v-model:value="draft.id" placeholder="英文标识，如 mysite（保存后不可改）" />
-                        <n-input v-else :value="draft.id" readonly />
+                        <n-input v-if="isNew" v-model:value="draft.id" placeholder="英文标识，如 mysite（保存后不可改）"
+                            :input-props="{ 'aria-label': '站点 ID' }" />
+                        <n-input v-else :value="draft.id" readonly :input-props="{ 'aria-label': '站点 ID' }" />
                     </div>
                     <div class="field-col">
                         <label class="field-lbl">显示名称</label>
-                        <n-input v-model:value="draft.name" placeholder="列表里看到的名字，如 JavBus" />
+                        <n-input v-model:value="draft.name" placeholder="列表里看到的名字，如 JavBus"
+                            :input-props="{ 'aria-label': '显示名称' }" />
                     </div>
                 </div>
 
@@ -73,9 +75,11 @@
                     <label class="field-lbl">地址模板（用 {q} 表示番号位置）</label>
                     <div class="row">
                         <n-input v-model:value="draft.detailUrl"
+                            :input-props="{ 'aria-label': '地址模板' }"
                             placeholder="例如 https://www.javbus.com/{q}（若要先站内搜索，填首页地址即可）"
                             @blur="autoFillId" />
                         <n-select v-model:value="inserting" :options="VAR_OPTIONS" placeholder="插入变量"
+                            :input-props="{ 'aria-label': '插入变量' }"
                             style="width: 176px; flex: 0 0 176px" @update:value="insertVar" />
                     </div>
                     <div v-if="urlPreview" class="url-preview">
@@ -86,6 +90,7 @@
                 <div class="row mt">
                     <span class="lbl">默认番号格式</span>
                     <n-select v-model:value="draft.queryTransform" :options="TRANSFORM_OPTIONS"
+                        :input-props="{ 'aria-label': '默认番号格式' }"
                         style="width: 150px; flex: 0 0 150px" />
                     <span class="note">仅对普通 {q} 生效；若地址中已使用 {q|...} 变体，则按该变体处理</span>
                 </div>
@@ -127,8 +132,10 @@
                             <span class="gate-on" :class="g.on === 'auto' ? 'is-auto' : 'is-human'">
                                 {{ g.on === 'auto' ? '自动过' : '交给人' }}
                             </span>
-                            <n-switch :value="g.on === 'auto'" size="small" @update:value="setGateOn(g, $event)" />
-                            <n-button size="tiny" quaternary @click="removeGate(g)">删</n-button>
+                            <n-switch :value="g.on === 'auto'" size="small" :aria-label="`${g.name}：自动通过门槛`"
+                                @update:value="setGateOn(g, $event)" />
+                            <n-button size="tiny" quaternary :aria-label="`删除门槛 ${g.name}`"
+                                @click="removeGate(g)">删</n-button>
                         </div>
                     </div>
                 </div>
@@ -197,29 +204,36 @@
                 <div class="field-grid">
                     <div class="field-col">
                         <label class="field-lbl">列表项容器</label>
-                        <n-input v-model:value="draft.actorSearch.listSelector" placeholder="如 .avatar-box" />
+                        <n-input v-model:value="draft.actorSearch.listSelector" placeholder="如 .avatar-box"
+                            :input-props="{ 'aria-label': '列表项容器选择器' }" />
                     </div>
                     <div class="field-col">
                         <label class="field-lbl">项内名字</label>
                         <div class="row">
-                            <n-input v-model:value="draft.actorSearch.nameSelector" placeholder="如 span" />
+                            <n-input v-model:value="draft.actorSearch.nameSelector" placeholder="如 span"
+                                :input-props="{ 'aria-label': '项内名字选择器' }" />
                             <n-input v-model:value="draft.actorSearch.nameAttr" placeholder="属性（空=文本）"
+                                :input-props="{ 'aria-label': '项内名字属性' }"
                                 style="width: 140px; flex: 0 0 140px" />
                         </div>
                     </div>
                     <div class="field-col">
                         <label class="field-lbl">项内头像</label>
                         <div class="row">
-                            <n-input v-model:value="draft.actorSearch.avatarSelector" placeholder="如 img" />
+                            <n-input v-model:value="draft.actorSearch.avatarSelector" placeholder="如 img"
+                                :input-props="{ 'aria-label': '项内头像选择器' }" />
                             <n-input v-model:value="draft.actorSearch.avatarAttr" placeholder="src|data-src"
+                                :input-props="{ 'aria-label': '项内头像属性' }"
                                 style="width: 140px; flex: 0 0 140px" />
                         </div>
                     </div>
                     <div class="field-col">
                         <label class="field-lbl">项内链接（可空 = 容器自己）</label>
                         <div class="row">
-                            <n-input v-model:value="draft.actorSearch.linkSelector" placeholder="留空则取容器节点" />
+                            <n-input v-model:value="draft.actorSearch.linkSelector" placeholder="留空则取容器节点"
+                                :input-props="{ 'aria-label': '项内链接选择器' }" />
                             <n-input v-model:value="draft.actorSearch.linkAttr" placeholder="href"
+                                :input-props="{ 'aria-label': '项内链接属性' }"
                                 style="width: 140px; flex: 0 0 140px" />
                         </div>
                     </div>

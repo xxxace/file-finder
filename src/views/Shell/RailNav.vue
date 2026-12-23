@@ -1,8 +1,9 @@
 <template>
-    <aside ref="railRef" class="rail">
+    <nav ref="railRef" class="rail" aria-label="主导航">
         <div class="rail-group">
             <button v-for="(it, i) in RAIL_ITEMS" :key="it.key" :ref="(el) => setButton(i, el)" type="button"
                 class="rail-item" :class="{ 'is-active': active === it.key }" :aria-label="it.label"
+                :aria-current="active === it.key ? 'page' : undefined"
                 @click="$emit('select', it.key)" @pointerenter="onEnter($event, i)" @pointerleave="leave"
                 @focus="onEnter($event, i)" @blur="leave">
                 <n-icon :size="20" :component="it.icon" />
@@ -11,7 +12,8 @@
 
         <div class="rail-group">
             <button :ref="(el) => setButton(SETTINGS_INDEX, el)" type="button" class="rail-item"
-                :class="{ 'is-active': active === 'settings' }" aria-label="设置" @click="$emit('select', 'settings')"
+                :class="{ 'is-active': active === 'settings' }" aria-label="设置"
+                :aria-current="active === 'settings' ? 'page' : undefined" @click="$emit('select', 'settings')"
                 @pointerenter="onEnter($event, SETTINGS_INDEX)" @pointerleave="leave"
                 @focus="onEnter($event, SETTINGS_INDEX)" @blur="leave">
                 <n-icon :size="20" :component="SettingsOutline" />
@@ -26,7 +28,7 @@
         </div>
 
         <RailTip :labels="TIP_LABELS" :y="tipY" :width="tipWidth" :shown="tipOn" :snap="tipSnap" :mark-row="setRow" />
-    </aside>
+    </nav>
 </template>
 
 <script setup lang="ts">

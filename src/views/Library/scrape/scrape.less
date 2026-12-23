@@ -199,10 +199,10 @@
     width: 100%;
     height: 30px;
     padding: 0 10px;
-    border: 1px solid var(--ff-danger);
+    border: 1px solid var(--ff-line);
     border-radius: var(--ff-r-ctl);
-    background: var(--ff-danger-weak);
-    color: var(--ff-danger);
+    background: var(--ff-raised);
+    color: var(--ff-text-1);
     font-family: var(--ff-font);
     font-size: var(--ff-fs-meta);
     font-weight: 500;
@@ -211,16 +211,32 @@
     justify-content: center;
     gap: 6px;
     cursor: pointer;
-    transition: opacity var(--ff-dur-hover) ease, background-color var(--ff-dur-hover) ease;
+    transition: background-color var(--ff-dur-hover) ease,
+        border-color var(--ff-dur-hover) ease,
+        color var(--ff-dur-hover) ease;
+
+    /* 中性实心块只把图标染危险色：破坏性靠文案与图标提示，不铺整块红 */
+    .n-icon {
+        color: var(--ff-danger);
+        transition: color var(--ff-dur-hover) ease;
+    }
 
     &:hover:not(:disabled) {
-        background: var(--ff-danger-weak);
-        opacity: .9;
+        border-color: var(--ff-line-strong);
+        background: var(--ff-raised-hover);
+        color: var(--ff-danger);
     }
 
     &:disabled {
-        opacity: .42;
+        opacity: 1;
+        border-color: var(--ff-line);
+        background: var(--ff-raised);
+        color: var(--ff-text-2);
         cursor: default;
+
+        .n-icon {
+            color: var(--ff-text-2);
+        }
     }
 }
 
@@ -659,12 +675,13 @@
     }
 
     &--danger {
-        background: transparent;
-        border-color: var(--ff-danger);
+        border-color: var(--ff-line);
+        background: var(--ff-raised);
         color: var(--ff-danger);
 
         &:hover:not(:disabled) {
-            background: var(--ff-danger-weak);
+            border-color: var(--ff-line-strong);
+            background: var(--ff-raised-hover);
         }
     }
 }
@@ -983,6 +1000,11 @@
 
     &.is-muted {
         opacity: 0.65;
+    }
+
+    &:focus-visible {
+        outline: 2px solid var(--ff-focus-ring);
+        outline-offset: -2px;
     }
 }
 
@@ -1648,6 +1670,9 @@ td.col-jact {
     &.is-on {
         background: var(--ff-ctl-on);
         color: var(--ff-text-1);
+        text-decoration: underline;
+        text-decoration-thickness: 1.5px;
+        text-underline-offset: 3px;
     }
 }
 

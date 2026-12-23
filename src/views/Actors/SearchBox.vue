@@ -102,6 +102,7 @@ function onBlurKey(e: KeyboardEvent) {
 }
 
 .search-clear {
+    position: relative;
     flex: 0 0 auto;
     display: inline-flex;
     align-items: center;
@@ -114,6 +115,12 @@ function onBlurKey(e: KeyboardEvent) {
     background: transparent;
     color: var(--ff-text-2);
     cursor: pointer;
+}
+
+.search-clear::before {
+    content: '';
+    position: absolute;
+    inset: -3px;
 }
 
 .search-clear:hover {

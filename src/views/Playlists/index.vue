@@ -16,7 +16,7 @@
             <div v-for="pl in index.playlists" :key="pl.id" class="pl-card"
                 role="button" tabindex="0" :aria-label="`${pl.system ? '打开收藏' : '打开收藏夹'}：${pl.name}`"
                 @click="open(pl)" @keydown.enter.self="open(pl)" @keydown.space.self.prevent="open(pl)"
-                @contextmenu.prevent="openMenu($event, pl)">
+                @keydown="onCardKeydown($event, pl)" @contextmenu.prevent="openMenu($event, pl)">
                 <!-- 封面拼格：前 4 个有条目的缩略图（bin 仓取，零读盘）。
                      按张数换版式（1 张铺满 / 2 张并排 / 3 张左大右二 / 4 张田字）。 -->
                 <div class="pl-cover" :class="`c${Math.min(pl.covers.length, 4)}`">
@@ -24,7 +24,8 @@
                     <n-icon v-if="!pl.covers.length" :component="BookmarkOutline" :size="26" class="pl-cover-empty" />
                 </div>
                 <n-input v-if="editing && editing.id === pl.id" v-model:value="editing.name" size="small" autofocus
-                    class="pl-name-input" @keyup.enter="commitEdit(pl.id)" @keyup.esc="editing = null" @click.stop
+                    class="pl-name-input" :input-props="{ 'aria-label': '收藏夹名称' }"
+                    @keyup.enter="commitEdit(pl.id)" @keyup.esc="editing = null" @click.stop
                     @blur="commitEdit(pl.id)" />
                 <div v-else class="pl-name" :title="pl.name">{{ pl.name }}</div>
                 <div class="pl-count">{{ pl.count }} 个条目<span v-if="pl.system" class="pl-sys">默认</span></div>
@@ -39,7 +40,8 @@
                     <n-icon :component="AddOutline" :size="24" />
                 </div>
                 <n-input v-if="editing && editing.id === 'new'" v-model:value="editing.name" size="small" autofocus
-                    class="pl-name-input" placeholder="名称" @keyup.enter="commitEdit('new')" @keyup.esc="editing = null"
+                    class="pl-name-input" placeholder="名称" :input-props="{ 'aria-label': '新收藏夹名称' }"
+                    @keyup.enter="commitEdit('new')" @keyup.esc="editing = null"
                     @click.stop @blur="commitEdit('new')" />
                 <template v-else>
                     <div class="pl-name">新建收藏夹</div>
@@ -137,9 +139,20 @@ const open = (pl: { id: string; name: string }) => {
 };
 
 // ── 右键菜单 ────────────────────────────────────────────────────────────────
-const openMenu = (e: MouseEvent, pl: { id: string; name: string; system: boolean; count: number }) => {
+const openMenuAt = (pl: { id: string; name: string; system: boolean; count: number }, x: number, y: number) => {
     if (pl.system) return;        // 默认清单不可删不可改，不出菜单（通过才改）
-    menu.value = { visible: true, x: e.clientX, y: e.clientY, id: pl.id, name: pl.name, count: pl.count };
+    menu.value = { visible: true, x, y, id: pl.id, name: pl.name, count: pl.count };
+};
+const openMenu = (e: MouseEvent, pl: { id: string; name: string; system: boolean; count: number }) => {
+    openMenuAt(pl, e.clientX, e.clientY);
+};
+/** 键盘等价入口：ContextMenu 键 / Shift+F10 在卡片下方打开同一份右键菜单 */
+const onCardKeydown = (e: KeyboardEvent, pl: { id: string; name: string; system: boolean; count: number }) => {
+    if (e.key !== 'ContextMenu' && !(e.shiftKey && e.key === 'F10')) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    openMenuAt(pl, Math.round(r.left + 16), Math.round(r.bottom));
 };
 const closeMenu = () => {
     if (!menu.value.visible) return;

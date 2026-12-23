@@ -15,7 +15,8 @@
             <span v-if="pl.keys.includes(itemKey)" class="pl-row-check" aria-hidden="true">✓</span>
         </button>
         <div class="pl-new">
-            <n-input v-model:value="newName" size="small" placeholder="新收藏夹名称" clearable @keyup.enter="createAndAdd" />
+            <n-input v-model:value="newName" size="small" placeholder="新收藏夹名称"
+                :input-props="{ 'aria-label': '新收藏夹名称' }" clearable @keyup.enter="createAndAdd" />
             <n-button size="small" type="primary" :disabled="!newName.trim()" @click="createAndAdd">新建并加入</n-button>
         </div>
     </div>

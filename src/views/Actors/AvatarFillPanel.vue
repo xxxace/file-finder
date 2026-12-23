@@ -43,7 +43,8 @@
                             <div class="at-row__main" role="button" tabindex="0"
                                 :title="`${row.name || row.actorId} · 打开演员主页`"
                                 @click="emit('open-actor', row.actorId)"
-                                @keydown.enter="emit('open-actor', row.actorId)">
+                                @keydown.enter.prevent="emit('open-actor', row.actorId)"
+                                @keydown.space.prevent="emit('open-actor', row.actorId)">
                                 <div class="at-row__name">{{ row.name || row.actorId }}</div>
                                 <div class="at-row__msg" :title="row.message">{{ row.message }}</div>
                             </div>

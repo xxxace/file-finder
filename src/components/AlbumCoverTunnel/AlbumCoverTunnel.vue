@@ -13,6 +13,9 @@
     >
         <!-- 3D WebGL 画布宿主容器 -->
         <div ref="stageRef" class="tunnel-stage"></div>
+        <div class="tunnel-sr-only" role="status" aria-live="polite" aria-atomic="true">
+            {{ activeCover ? `当前封面：${activeCover.title}` : '' }}
+        </div>
 
         <!-- 顶部 HUD 工具栏 -->
         <div class="hud-top">
@@ -734,5 +737,17 @@ onBeforeUnmount(() => {
     opacity: 0;
     transform: translate(-50%, 12px);
     pointer-events: none;
+}
+
+.tunnel-sr-only {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    margin: -1px;
+    padding: 0;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+    border: 0;
 }
 </style>

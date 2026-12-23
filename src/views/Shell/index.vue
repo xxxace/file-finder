@@ -83,6 +83,11 @@ provideShellHeader({ activeRoute: active, defaultTitles: RAIL_TITLES });
  */
 watch(active, (next) => globalHistory.switchRoute(next), { flush: 'sync' });
 
+// 路由切换同步窗口标题；否则所有页面都只叫 File Finder（WCAG 2.4.2）。
+watch(active, (next) => {
+    document.title = `${RAIL_TITLES[next]} · File Finder`;
+}, { immediate: true });
+
 const go = (key: RailKey) => {
     // 已在当前页 = 空点击，不响（路由也不推）。这里是全部菜单点击的唯一出口。
     if (active.value === key) return;

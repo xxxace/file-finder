@@ -91,7 +91,7 @@
                 @pointerup.stop="onUp"
                 @pointercancel.stop="onUp"
                 @lostpointercapture.stop="onUp"
-                @click.stop
+                @click.stop="onHitClick"
             />
         </div>
     </div>
@@ -723,6 +723,11 @@ const hitTip = computed(() =>
             anchorEl: stageEl.value,
         },
 );
+
+/** 读屏/键盘触发的合成 click（detail=0）没有 pointer 序列，补走一次 tearAll */
+function onHitClick(ev: MouseEvent) {
+    if (ev.detail === 0) tearAll();
+}
 
 function onDown(ev: PointerEvent) {
     wakeVoices();

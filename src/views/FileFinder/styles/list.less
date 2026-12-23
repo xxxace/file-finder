@@ -404,7 +404,7 @@
         }
     }
 
-    /* hover：图轻微放大 + 标题变蓝，**不加边框不加底色** */
+    /* hover：图轻微放大 + 标题变蓝并补到 550（蓝字光学偏细），不加边框不加底色 */
     &:hover {
         .card-img {
             transform: scale(1.03);
@@ -424,6 +424,7 @@
 
         .card-title {
             color: var(--ff-highlight);
+            font-weight: 550;
         }
     }
 

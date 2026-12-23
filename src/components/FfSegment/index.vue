@@ -8,7 +8,7 @@
             ③ 换成下划线 tab → 越权改形态，被打回。
          滑块 = 绝对定位层，`translateX(index · 100%)`——百分比基于滑块自身宽度，
          而滑块宽 = (100% − 2·槽内边距) / 段数 ⇒ 任意段数、徽标数字变化都不破位。 -->
-    <div class="ff-seg">
+    <div class="ff-seg" role="group">
         <span class="ff-seg-thumb" :style="{
             width: `calc((100% - 4px) / ${options.length})`,
             transform: `translateX(${activeIndex * 100}%)`,
@@ -157,6 +157,12 @@ const activeIndex = computed(() => {
 
     &.is-ok {
         background: var(--ff-status-ok);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .ff-seg-thumb {
+        transition: none;
     }
 }
 </style>

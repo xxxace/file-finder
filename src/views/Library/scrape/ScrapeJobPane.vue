@@ -207,7 +207,10 @@
                                 'is-inflight': row.isInflight,
                                 'is-selected': inspectorOpen && selectedWorkKey === row.workKey && row.workKey !== '',
                             }"
+                            :tabindex="row.workKey ? 0 : undefined"
                             @click="row.workKey && emit('inspect-row', row)"
+                            @keydown.enter.self="row.workKey && emit('inspect-row', row)"
+                            @keydown.space.prevent.self="row.workKey && emit('inspect-row', row)"
                         >
                             <td class="col-jstatus">
                                 <span class="status-badge" :class="`is-${statusInfo(row).tone}`">

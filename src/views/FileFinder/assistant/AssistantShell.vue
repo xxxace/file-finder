@@ -2,7 +2,8 @@
     <div class="ffw-shell" :style="topHeight ? { '--ff-top-h': `${topHeight}px` } : undefined">
         <div ref="topRef" class="ffw-top">
             <header class="ffw-bar">
-                <button type="button" class="ffw-icon-btn" :disabled="busy" v-tip="{ text: '返回' }" @click="emit('close')">
+                <button type="button" class="ffw-icon-btn" :disabled="busy" aria-label="返回"
+                    v-tip="{ text: '返回' }" @click="emit('close')">
                     <n-icon :component="ChevronBackOutline" :size="16" />
                 </button>
                 <span class="ffw-title">{{ title }}</span>

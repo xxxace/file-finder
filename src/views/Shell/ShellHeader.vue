@@ -4,19 +4,22 @@
          所以"没有顶栏"这件事只能靠 display:none 表达。 -->
     <header v-show="!isImmersive" class="shell-header">
         <div class="shell-nav-btns">
-            <n-button size="small" :disabled="!canBack" aria-label="后退"
+            <n-button size="small" :disabled="!canBack"
+                :aria-label="canBack ? '后退' : '后退，没有可后退的记录'"
                 v-tip="canBack ? { text: '后退', keys: 'Backspace' } : { text: '没有可后退的记录了' }" @click="onStep(-1)">
                 <template #icon>
                     <n-icon class="icon-lg" :component="ArrowBackOutline" />
                 </template>
             </n-button>
-            <n-button size="small" :disabled="!canForward" aria-label="前进"
+            <n-button size="small" :disabled="!canForward"
+                :aria-label="canForward ? '前进' : '前进，没有可前进的记录'"
                 v-tip="canForward ? { text: '前进', keys: 'Alt+→' } : { text: '没有可前进的记录了' }" @click="onStep(1)">
                 <template #icon>
                     <n-icon class="icon-lg" :component="ArrowForwardOutline" />
                 </template>
             </n-button>
-            <n-button size="small" :disabled="!refreshAllowed || showRefreshing" :loading="showRefreshing" aria-label="刷新"
+            <n-button size="small" :disabled="!refreshAllowed || showRefreshing" :loading="showRefreshing"
+                :aria-label="refreshing || showRefreshing ? '正在刷新' : refreshAllowed ? '刷新' : (hasRefresh ? '刷新，当前视图暂不支持' : '刷新，这一页没有可刷新的内容')"
                 v-tip="refreshTip" @click="triggerRefresh()">
                 <template #icon>
                     <n-icon class="icon-lg" :component="RefreshOutline" />

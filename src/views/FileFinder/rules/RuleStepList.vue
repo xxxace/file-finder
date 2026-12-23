@@ -2,33 +2,42 @@
     <div>
         <div v-if="!steps.length" class="empty-hint">若填入「入口地址」即可直达详情页，这里留空即可。</div>
         <div v-for="(s, i) in steps" :key="i" class="step-row">
-            <n-select v-model:value="s.act" :options="ACT_OPTIONS" style="width: 92px; flex: 0 0 92px" />
+            <n-select v-model:value="s.act" :options="ACT_OPTIONS"
+                :input-props="{ 'aria-label': `第 ${i + 1} 步类型` }" style="width: 92px; flex: 0 0 92px" />
             <n-input v-if="s.act === 'goto'" v-model:value="s.url"
+                :input-props="{ 'aria-label': `第 ${i + 1} 步跳转地址模板` }"
                 placeholder="跳转地址模板，如 https://站点/search?q={q}" />
             <template v-else>
                 <n-input v-model:value="s.selector"
+                    :input-props="{ 'aria-label': `第 ${i + 1} 步选择器` }"
                     :placeholder="s.act === 'wait' ? '等待元素选择器（留空则按毫秒等待）' : '目标元素选择器，如 #search-input'" />
                 <n-input v-if="s.act === 'type'" v-model:value="s.value" placeholder="输入内容，写 {q} 代表番号"
+                    :input-props="{ 'aria-label': `第 ${i + 1} 步输入内容` }"
                     style="width: 210px; flex: 0 0 210px">
                     <template #prefix><span class="in-lbl">输入</span></template>
                 </n-input>
                 <n-input v-else-if="s.act === 'press'" v-model:value="s.key" placeholder="Enter"
+                    :input-props="{ 'aria-label': `第 ${i + 1} 步按键` }"
                     style="width: 136px; flex: 0 0 136px">
                     <template #prefix><span class="in-lbl">按键</span></template>
                 </n-input>
                 <n-input v-else-if="s.act === 'wait'" v-model:value="s.ms" placeholder="留空=等元素"
+                    :input-props="{ 'aria-label': `第 ${i + 1} 步等待毫秒` }"
                     style="width: 156px; flex: 0 0 156px">
                     <template #prefix><span class="in-lbl">毫秒</span></template>
                 </n-input>
             </template>
             <div class="row-btns">
-                <n-button size="small" quaternary :disabled="i === 0" title="上移" @click="move(i, -1)">
+                <n-button size="small" quaternary :disabled="i === 0" title="上移"
+                    :aria-label="`上移第 ${i + 1} 步`" @click="move(i, -1)">
                     <template #icon><n-icon><ArrowUpOutline /></n-icon></template>
                 </n-button>
-                <n-button size="small" quaternary :disabled="i === steps.length - 1" title="下移" @click="move(i, 1)">
+                <n-button size="small" quaternary :disabled="i === steps.length - 1" title="下移"
+                    :aria-label="`下移第 ${i + 1} 步`" @click="move(i, 1)">
                     <template #icon><n-icon><ArrowDownOutline /></n-icon></template>
                 </n-button>
-                <n-button size="small" quaternary class="del-btn" title="删除此步骤" @click="steps.splice(i, 1)">
+                <n-button size="small" quaternary class="del-btn" title="删除此步骤"
+                    :aria-label="`删除第 ${i + 1} 步`" @click="steps.splice(i, 1)">
                     <template #icon><n-icon><TrashOutline /></n-icon></template>
                 </n-button>
             </div>

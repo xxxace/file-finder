@@ -135,6 +135,7 @@ function useLoading() {
   oStyle.id = 'app-loading-style'
   oStyle.innerHTML = styleContent
   oDiv.className = 'app-loading-wrap'
+  oDiv.setAttribute('aria-hidden', 'true')
   // 与 build/icon.svg 同源同结构（gradient id 改成 ff-tile 防与页面内 SVG 撞 id）
   oDiv.innerHTML = `
 <div class="app-loading-inner">

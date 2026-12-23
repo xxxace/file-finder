@@ -59,7 +59,8 @@
 
                 <!-- 居中放大详情卡片（固定 5:7 黄金比例，标准 3:2 封面窗，实体卡纸三层叠片与全息/清漆质感） -->
                 <transition name="inspect-zoom">
-                    <div v-if="inspectingCard" class="inspect-overlay" role="dialog" aria-modal="true"
+                    <div v-if="inspectingCard" ref="inspectOverlayRef" class="inspect-overlay" role="dialog"
+                        aria-modal="true" tabindex="-1"
                         :aria-label="inspectingCard.title" @click.self="closeInspect">
                         <button v-if="cards.length > 1" class="inspect-nav-btn inspect-nav-btn--prev"
                             aria-label="查看上一张卡片" title="上一张 (←)" @click.stop="prevInspectCard">
@@ -201,6 +202,7 @@ import { useRouter } from 'vue-router';
 import { NButton, NCheckbox, NIcon, NSpin } from 'naive-ui';
 import { CloudOfflineOutline, ImagesOutline } from '@vicons/ionicons5';
 import EmptyState from '@/components/EmptyState.vue';
+import { useModalOverlay } from '@/hooks/useModalOverlay';
 import LuckyDiscCard from '@/components/LuckyDiscCard/index.vue';
 import LuckyPack from '@/components/LuckyPack/index.vue';
 import { burst } from './confetti';
@@ -391,7 +393,14 @@ const inspectingLivePath = ref('');
 const isResolvingPath = ref(false);
 const copiedFeedback = ref(false);
 const inspectingPaperStyle = ref<PaperStyle | null>(null);
+const inspectOverlayRef = ref<HTMLElement | null>(null);
 let copyFeedbackTimer: number | null = null;
+
+// 与其它预览浮层共用焦点陷阱、背景隔离与关后归还。
+useModalOverlay({
+    open: () => inspectingCard.value !== null,
+    containerRef: inspectOverlayRef,
+});
 
 /** 卡片在视觉排布中从左到右的视觉 slot 序号（0 ~ count-1，左侧 slot 0，右侧 count - 1） */
 function getVisualSlot(cardIndex: number, total: number = cards.value.length): number {

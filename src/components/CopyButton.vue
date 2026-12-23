@@ -79,6 +79,7 @@ async function copy() {
 
 <style scoped>
 .copy-btn {
+    position: relative;
     flex: none;
     width: 18px;
     height: 18px;
@@ -94,6 +95,12 @@ async function copy() {
     opacity: 0;
     transition: opacity 140ms var(--ff-ease-move), color 140ms var(--ff-ease-move),
         background-color 140ms var(--ff-ease-move);
+}
+
+.copy-btn::before {
+    content: '';
+    position: absolute;
+    inset: -3px;
 }
 
 .copy-btn:hover {
