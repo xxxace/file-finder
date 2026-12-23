@@ -21,13 +21,12 @@
     overflow-y: auto;
     overscroll-behavior: contain;
 
-    /* 弹窗里的滚动条收细一档：8px 的全身滚动条在这个盒子里太抢 */
-    scrollbar-width: thin;
-
+    /* 弹窗里的滚动条收细一档：8px 的全身滚动条在这个盒子里太抢（只能靠下面的 webkit 规则收细，
+       不要写 scrollbar-width: thin —— 会把整组 webkit 样式顶掉、退回原生条） */
     &::-webkit-scrollbar { width: 6px; }
     &::-webkit-scrollbar-track { background: transparent; }
     &::-webkit-scrollbar-thumb {
-        background: var(--ff-line);
+        background: var(--ff-scroll);
         border-radius: 3px;
 
         &:hover { background: var(--ff-text-2); }

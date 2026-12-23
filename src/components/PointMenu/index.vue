@@ -226,7 +226,6 @@ onBeforeUnmount(() => {
 .ff-point-menu__scroll {
     overflow-y: auto;
     overflow-x: hidden;
-    scrollbar-width: thin;
 }
 
 .ff-point-menu__scroll::-webkit-scrollbar {

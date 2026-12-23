@@ -139,6 +139,18 @@ export function useNaiveOverrides(): ComputedRef<GlobalThemeOverrides> {
                 heightSmall: '28px',
             },
 
+            /* naive 自带的 Scrollbar（NModal 外层 / Select 菜单 / 虚拟列表等）：
+               与 tokens.css 的全局 `::-webkit-scrollbar` 共用同一组 token（宽 8px / 同 thumb 色 / 圆头），
+               否则 naive 默认 5px 自成一套，和自绘容器并排时宽窄不一。 */
+            Scrollbar: {
+                width: v('--ff-scrollbar-w'),
+                height: v('--ff-scrollbar-w'),
+                borderRadius: '4px',
+                color: v('--ff-scroll'),
+                colorHover: v('--ff-text-2'),
+                railColor: 'transparent',
+            },
+
             /* 小气泡提示。
                ⚠️ 故意**不读** `--ff-tip-*`：那组是左轨自绘浮标专用（白底 + 发丝 + 磨砂），
                而 naive 的 tooltip 没有描边这个键，白底压在白色顶栏/面板上就没有边界了。

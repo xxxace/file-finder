@@ -40,6 +40,10 @@
   --ff-raw-sp-4: 16px;
   --ff-raw-sp-6: 24px;
 
+  /* 滚动条宽（全局伪元素 + 页头右缘对齐共用）。⚠️ 必须挂在 :root 而不是 #app：
+     Teleport 到 body 的弹窗/菜单不在 #app 子树内，取不到 var() 会静默回退浏览器默认粗条。 */
+  --ff-scrollbar-w: 8px;
+
   /* ════════ L1 原始值 · 颜色（浅色主题 · 暗色的中性镜像） ════════
      暗色中性灰 C=0 ⇒ 浅色同为零彩度，不带蓝紫偏；白面(100)托灰画布(93.8)，
      面板/画布对比 1.17 = 暗色 1.17 —— 明度带宽对齐，不得挤在近白区间。 */
@@ -1023,15 +1027,11 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   color: var(--ff-text-1);
-
-  /* 滚动条宽（tokens 纪律：页头这类"滚动容器外的右缘对齐"要按它补 padding，
-     消费点：Actors 页头 + 下面的 ::-webkit-scrollbar）。
-     ⚠️ 必须写在 :root 里——裸声明在所有选择器之外会被静默丢弃，
-     var() 解析失败 ⇒ 滚动条回退浏览器默认宽（2026-12-01 踩过）。 */
-  --ff-scrollbar-w: 8px;
 }
 
-/* 滚动条（B 站是 6px 细条；这里留 8px，鼠标更好抓） */
+/* 滚动条（B 站是 6px 细条；这里留 8px，鼠标更好抓）。
+   ⚠️ 自定义滚动条只走本组伪元素：给容器加 `scrollbar-width: thin` 会让 Chromium 忽略本组样式、
+   改用原生条（只有隐藏才用 `scrollbar-width: none`）。 */
 ::-webkit-scrollbar {
   width: var(--ff-scrollbar-w);
   height: var(--ff-scrollbar-w);
