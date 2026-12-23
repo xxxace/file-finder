@@ -125,8 +125,8 @@
             </div>
         </section>
 
-        <!-- 候选明细清单 -->
-        <section class="scrape-card scrape-table-card">
+        <!-- 候选明细清单（无工具条，表头直贴卡片四边 ⇒ 单独留 1px 描边槽，见 scrape.less） -->
+        <section class="scrape-card scrape-table-card scrape-table-card--no-toolbar">
             <div v-if="scanError" class="scrape-empty-box">
                 <EmptyState title="扫描未能完成" :desc="scanError">
                     <template #icon><n-icon :component="AlertCircleOutline" :size="24" /></template>

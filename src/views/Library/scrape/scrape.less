@@ -864,6 +864,18 @@
     overflow: hidden;
 }
 
+/* 无工具条时滚动区直接贴卡片四边，不透明表头底（--ff-panel）会盖掉卡片的 1px 内描边/顶高光。
+   留 2px 内缩 + 同心圆角（r-2，inset 与半径之和 = r）：滚动区裁切边与描边内缘之间留 1px 空隙，
+   描边（含圆角弧线）完全不被子元素及其抗锯齿吃掉；直边/顶角看起来与其它卡片同径。 */
+.scrape-table-card--no-toolbar {
+    padding: 2px;
+
+    .scrape-table-scroll {
+        padding: 0;
+        border-radius: calc(var(--ff-r-card) - 2px);
+    }
+}
+
 .scrape-toolbar {
     flex: 0 0 auto;
     display: flex;
