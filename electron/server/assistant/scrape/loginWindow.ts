@@ -2,6 +2,7 @@ import { BrowserWindow, session, type Cookie } from 'electron';
 import { ensureScrapeProxyApplied } from '../../services/proxyConfig';
 import { sleep, trackWindow, untrackWindow } from '../browser/queue';
 import { adoptSameOriginPopups, attachStealth, PARTITION } from '../browser/siteFetch';
+import { attachPopupGuide, guardPopupClose, popupWindowOptions } from '../browser/popupGuide';
 import { resumeJob, type Job } from '../stores/jobs';
 import type { ScrapeEvent } from '../../../../shared/contracts';
 import type { LoginWallError } from './types';
@@ -133,10 +134,10 @@ async function openRealElectronLoginWindow(
 ): Promise<LoginWindowAdapter> {
     await ensureScrapeProxyApplied();
     const win = new BrowserWindow({
+        ...popupWindowOptions('login'),
         width: 1_000,
         height: 720,
         show: true,
-        title: '请登录 JavDB（登录完成后窗口将自动关闭）',
         autoHideMenuBar: true,
         webPreferences: {
             partition: PARTITION,
@@ -145,6 +146,8 @@ async function openRealElectronLoginWindow(
             sandbox: true,
         },
     });
+    attachPopupGuide(win, 'login');
+    const closeGuard = guardPopupClose(win, 'login');
     activeLoginWin = win;
     trackWindow(win);
 
@@ -155,6 +158,7 @@ async function openRealElectronLoginWindow(
     win.once('closed', cleanup);
 
     const onAbort = () => {
+        closeGuard.allowClose();
         try {
             if (!win.isDestroyed()) win.destroy();
         } catch {
@@ -194,6 +198,7 @@ async function openRealElectronLoginWindow(
             }
         },
         close: () => {
+            closeGuard.allowClose();
             try {
                 if (!win.isDestroyed()) win.close();
             } catch {
@@ -201,6 +206,7 @@ async function openRealElectronLoginWindow(
             }
         },
         destroy: () => {
+            closeGuard.allowClose();
             try {
                 if (!win.isDestroyed()) win.destroy();
             } catch {

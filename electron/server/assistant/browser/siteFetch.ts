@@ -22,6 +22,7 @@
  */
 import { BrowserWindow, session, type Session } from 'electron';
 import { ASSISTANT_PARTITION, ensureScrapeProxyApplied } from '../../services/proxyConfig';
+import { attachPopupGuide, guardPopupClose, popupWindowOptions, type PopupCloseGuard } from './popupGuide';
 import { sleep, trackWindow, untrackWindow } from './queue';
 
 export const PARTITION = ASSISTANT_PARTITION;
@@ -377,11 +378,11 @@ export async function runExtract<T>(
 
     await ensureScrapeProxyApplied();
     const win = new BrowserWindow({
+        ...(opts.show ? popupWindowOptions('show') : {}),
         show: !!opts.show,
         width: 1_000,
         height: 720,
         autoHideMenuBar: true,
-        title: opts.show ? '正在抓取（结束会自动关闭）' : undefined,
         webPreferences: {
             partition: PARTITION,
             nodeIntegration: false,
@@ -390,6 +391,11 @@ export async function runExtract<T>(
         },
     });
     trackWindow(win);
+    let closeGuard: PopupCloseGuard | null = null;
+    if (opts.show) {
+        attachPopupGuide(win, 'show');
+        closeGuard = guardPopupClose(win, 'show');
+    }
     // 这个窗口进来的图片/字体/媒体一律不发（见 SKIP_RESOURCE_TYPES）。
     // 人工过验证窗**不登记**：那是给用户看的，页面得完整。
     const wid = win.webContents.id;
@@ -416,6 +422,7 @@ export async function runExtract<T>(
 
     // 取消 = 立刻销毁窗口。之后所有 webContents 调用都会抛，统一归到 'aborted'。
     const onAbort = () => {
+        closeGuard?.allowClose();
         try {
             if (!win.isDestroyed()) win.destroy();
         } catch {
@@ -572,6 +579,7 @@ export async function runExtract<T>(
         signal?.removeEventListener('abort', onAbort);
         untrackWindow(win);
         fetchWindowIds.delete(wid);
+        closeGuard?.allowClose();
         try {
             if (!win.isDestroyed()) win.destroy();
         } catch {
@@ -601,10 +609,10 @@ export interface ChallengeResult {
 export async function passChallenge(url: string, signal?: AbortSignal): Promise<ChallengeResult> {
     await ensureScrapeProxyApplied();
     const win = new BrowserWindow({
+        ...popupWindowOptions('challenge'),
         width: 1_000,
         height: 720,
         show: true,
-        title: '请完成站点验证（完成后窗口会自动关闭）',
         autoHideMenuBar: true,
         webPreferences: {
             partition: PARTITION,
@@ -614,6 +622,8 @@ export async function passChallenge(url: string, signal?: AbortSignal): Promise<
         },
     });
     trackWindow(win);
+    attachPopupGuide(win, 'challenge');
+    const closeGuard = guardPopupClose(win, 'challenge');
 
     let abandoned = false;
     win.on('closed', () => {
@@ -622,6 +632,7 @@ export async function passChallenge(url: string, signal?: AbortSignal): Promise<
 
     // 取消 = 关掉那个验证窗。用户点了"取消任务"还留着一个窗口杵在那儿会很怪。
     const onAbort = () => {
+        closeGuard.allowClose();
         try {
             if (!win.isDestroyed()) win.destroy();
         } catch {
@@ -660,6 +671,7 @@ export async function passChallenge(url: string, signal?: AbortSignal): Promise<
         return { ok: false, timeout: false, abandoned: true };
     } finally {
         signal?.removeEventListener('abort', onAbort);
+        closeGuard.allowClose();
         try {
             if (!win.isDestroyed()) win.destroy();
         } catch {

@@ -16,6 +16,7 @@
  */
 import { BrowserWindow } from 'electron';
 import { ensureScrapeProxyApplied } from '../../services/proxyConfig';
+import { attachPopupGuide, guardPopupClose, popupWindowOptions } from './popupGuide';
 import { sleep, trackWindow, untrackWindow } from './queue';
 import { adoptSameOriginPopups, attachStealth, NAV_TIMEOUT, PARTITION } from './siteFetch';
 import { buildClearScript, buildReadScript, buildTakeoverScript, TAKE_KEY } from './pageScripts';
@@ -59,10 +60,10 @@ export async function runTakeover(url: string, signal?: AbortSignal, plan?: Prep
 
     await ensureScrapeProxyApplied();
     const win = new BrowserWindow({
+        ...popupWindowOptions('takeover'),
         width: 1_100,
         height: 800,
         show: true,
-        title: '遇到拦截：在这里点一下要按的按钮（看完请关闭本窗口）',
         autoHideMenuBar: true,
         webPreferences: {
             partition: PARTITION,
@@ -72,10 +73,13 @@ export async function runTakeover(url: string, signal?: AbortSignal, plan?: Prep
         },
     });
     trackWindow(win);
+    attachPopupGuide(win, 'takeover');
+    const closeGuard = guardPopupClose(win, 'takeover');
     let closed = false;
     win.on('closed', () => { closed = true; });
 
     const onAbort = () => {
+        closeGuard.allowClose();
         try {
             if (!win.isDestroyed()) win.destroy();
         } catch {
@@ -141,6 +145,7 @@ export async function runTakeover(url: string, signal?: AbortSignal, plan?: Prep
         return { ok: false, err: String(e) };
     } finally {
         signal?.removeEventListener('abort', onAbort);
+        closeGuard.allowClose();
         try {
             if (!win.isDestroyed()) win.destroy();
         } catch {

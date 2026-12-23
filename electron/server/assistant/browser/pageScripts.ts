@@ -80,6 +80,10 @@ function xpathFor(el){
 function put(key, val){
   try { sessionStorage.setItem(key, JSON.stringify(val)); sessionStorage.setItem('${DONE_KEY}', '1'); } catch (e) {}
 }
+/* 顶部引导条宿主（id 与 popupGuide.ts 的 GUIDE_HOST_ID 一致）：它不是页面内容，不能被点选/录制 */
+function isGuide(el){
+  try { return !!el && (el.id === '__ff_guide' || (el.closest && !!el.closest('#__ff_guide'))); } catch (e) { return false; }
+}
 `;
 }
 
@@ -119,7 +123,8 @@ ${helperSource()}
     ? '点选封面图（支持背景图/穿透遮罩，↑↓微调层级，Esc 取消）'
     : MODE === 'link' ? '点选链接元素（Esc 取消）' : '点选文本元素（Esc 取消）';
   var tip = document.createElement('div');
-  tip.setAttribute('style', 'position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:2147483647;pointer-events:none;background:#111;color:#fff;font:12px/1.6 system-ui,sans-serif;padding:6px 12px;border-radius:8px;max-width:85vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 14px rgba(0,0,0,.4)');
+  // top 让开顶部引导条（约 60px 高），避免提示被压在引导条下面
+  tip.setAttribute('style', 'position:fixed;left:50%;top:74px;transform:translateX(-50%);z-index:2147483647;pointer-events:none;background:#111;color:#fff;font:12px/1.6 system-ui,sans-serif;padding:6px 12px;border-radius:8px;max-width:85vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:0 4px 14px rgba(0,0,0,.4)');
   document.body.appendChild(tip);
 
   // 「浏览 / 拾取」切换条。存在的理由：要抓的东西常常在下一页，而拾取模式把点击全吃掉，
@@ -138,7 +143,7 @@ ${helperSource()}
   bar.appendChild(stateTxt); bar.appendChild(bPick); bar.appendChild(bBrowse);
   document.body.appendChild(bar);
 
-  function isChrome(el){ return !!el && (el === tip || tip.contains(el) || el === bar || bar.contains(el)); }
+  function isChrome(el){ return !!el && (el === tip || tip.contains(el) || el === bar || bar.contains(el) || isGuide(el)); }
   function clearHot(){
     if (hot && hot.style) { try { hot.style.outline = hot.__ffOld || ''; } catch (e) {} }
     hot = null;
@@ -310,7 +315,7 @@ ${helperSource()}
 
   document.addEventListener('click', function(ev){
     var el = ev.target;
-    if (!el || el.nodeType !== 1 || bar.contains(el)) return;
+    if (!el || el.nodeType !== 1 || bar.contains(el) || isGuide(el)) return;
     var s = best(el);
     if (!s || s === 'body' || s === 'html') return;
     steps.push({ act: 'click', selector: s });
@@ -377,7 +382,8 @@ ${helperSource()}
   }
   var cap = false, hot = null;
   var tip = document.createElement('div');
-  tip.setAttribute('style', 'position:fixed;left:50%;top:12px;transform:translateX(-50%);z-index:2147483647;pointer-events:none;background:#111;color:#fff;font:12px/1.6 system-ui,sans-serif;padding:6px 12px;border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.4)');
+  // top 让开顶部引导条（约 60px 高），避免提示被压在引导条下面
+  tip.setAttribute('style', 'position:fixed;left:50%;top:74px;transform:translateX(-50%);z-index:2147483647;pointer-events:none;background:#111;color:#fff;font:12px/1.6 system-ui,sans-serif;padding:6px 12px;border-radius:8px;box-shadow:0 4px 14px rgba(0,0,0,.4)');
   var bar = document.createElement('div');
   bar.setAttribute('style', 'position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:2147483647;pointer-events:auto;display:flex;align-items:center;gap:8px;background:#111;color:#fff;font:12px/1.5 system-ui,sans-serif;padding:6px 10px;border-radius:999px;box-shadow:0 4px 16px rgba(0,0,0,.5)');
   var bPick = document.createElement('button');
@@ -388,7 +394,7 @@ ${helperSource()}
   bar.appendChild(bPick); bar.appendChild(bStop);
   document.body.appendChild(tip);
   document.body.appendChild(bar);
-  function isChrome(el){ return !!el && (el === tip || el === bar || bar.contains(el)); }
+  function isChrome(el){ return !!el && (el === tip || el === bar || bar.contains(el) || isGuide(el)); }
   function clearHot(){ if (hot) { try { hot.style.outline = hot.__ffOld || ''; } catch (e) {} hot = null; } }
   function render(){
     styleBtn(bPick, cap ? '#e24b4a' : 'rgba(255,255,255,.14)');

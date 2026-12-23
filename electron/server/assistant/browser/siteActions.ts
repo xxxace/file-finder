@@ -9,6 +9,7 @@
  */
 import { BrowserWindow } from 'electron';
 import { ensureScrapeProxyApplied } from '../../services/proxyConfig';
+import { attachPopupGuide, guardPopupClose, popupWindowOptions, type PopupCloseGuard } from './popupGuide';
 import { sleep, trackWindow, untrackWindow } from './queue';
 import {
     adoptSameOriginPopups, attachStealth, CF_DETECT, lazyNudge, NAV_TIMEOUT, PARTITION, POLL_INTERVAL,
@@ -94,11 +95,11 @@ export async function runSteps<T = unknown>(
 
     await ensureScrapeProxyApplied();
     const win = new BrowserWindow({
+        ...(opts.show ? popupWindowOptions('show') : {}),
         show: !!opts.show,
         width: 1_000,
         height: 720,
         autoHideMenuBar: true,
-        title: opts.show ? '正在试跑（结束会自动关闭）' : undefined,
         webPreferences: {
             partition: PARTITION,
             nodeIntegration: false,
@@ -107,6 +108,11 @@ export async function runSteps<T = unknown>(
         },
     });
     trackWindow(win);
+    let closeGuard: PopupCloseGuard | null = null;
+    if (opts.show) {
+        attachPopupGuide(win, 'show');
+        closeGuard = guardPopupClose(win, 'show');
+    }
 
     let httpStatus = 0;
     win.webContents.on('did-navigate', (_e, _u, code) => {
@@ -117,6 +123,7 @@ export async function runSteps<T = unknown>(
     adoptSameOriginPopups(win);
 
     const onAbort = () => {
+        closeGuard?.allowClose();
         try {
             if (!win.isDestroyed()) win.destroy();
         } catch {
@@ -377,6 +384,7 @@ export async function runSteps<T = unknown>(
         return signal?.aborted ? aborted : { ok: false, cf: false, err: 'timeout', steps };
     } finally {
         signal?.removeEventListener('abort', onAbort);
+        closeGuard?.allowClose();
         try {
             if (!win.isDestroyed()) win.destroy();
         } catch {
@@ -452,10 +460,10 @@ export async function openVisiblePage(url: string): Promise<{ ok: boolean; id?: 
 
     await ensureScrapeProxyApplied();
     const win = new BrowserWindow({
+        ...popupWindowOptions('preview'),
         width: 1_000,
         height: 760,
         show: true,
-        title: '目标站点（看完请关闭本窗口）',
         autoHideMenuBar: true,
         webPreferences: {
             partition: PARTITION,
@@ -465,6 +473,7 @@ export async function openVisiblePage(url: string): Promise<{ ok: boolean; id?: 
         },
     });
     trackWindow(win);
+    attachPopupGuide(win, 'preview');
     const id = `p${++pageSeq}`;
     PAGES.set(id, win);
     win.on('closed', () => {

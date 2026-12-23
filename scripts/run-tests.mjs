@@ -61,7 +61,7 @@ try {
             setup(build) {
                 build.onResolve({ filter: /^electron$/ }, () => ({ path: 'electron', namespace: 'stub-electron' }));
                 build.onLoad({ filter: /.*/, namespace: 'stub-electron' }, () => ({
-                    contents: 'export const app = {}; export const net = {}; export const nativeImage = {}; export const session = {}; export const BrowserWindow = function() {}; export default {};',
+                    contents: 'export const app = {}; export const net = {}; export const nativeImage = {}; export const session = {}; export const dialog = {}; export const BrowserWindow = function() {}; export default {};',
                     loader: 'js',
                 }));
                 build.onResolve({ filter: /^[^./]/ }, (args) => {

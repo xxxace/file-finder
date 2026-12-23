@@ -7,6 +7,7 @@
  * 每次轮询都**重注入**一次脚本（幂等，页面内用 `window.__ffXxx` 守卫）—— 顺便把跳转后丢掉的脚本补回来。
  */
 import { BrowserWindow } from 'electron';
+import { attachPopupGuide, guardPopupClose, popupWindowOptions, type PopupKind } from './popupGuide';
 import { sleep, trackWindow, untrackWindow } from './queue';
 import { adoptSameOriginPopups, attachStealth, CF_DETECT, NAV_TIMEOUT, PARTITION, POLL_INTERVAL } from './siteFetch';
 import {
@@ -42,13 +43,14 @@ async function runInteractive(
         landed = t.url;
     }
 
+    const kind: PopupKind = mode === 'pick'
+        ? (pickKind === 'cover' ? 'pick-cover' : pickKind === 'link' ? 'pick-link' : 'pick-text')
+        : 'record';
     const win = new BrowserWindow({
+        ...popupWindowOptions(kind),
         width: 1_100,
         height: 800,
         show: true,
-        title: mode === 'pick'
-            ? (pickKind === 'cover' ? '点选你要抓的那张图' : pickKind === 'link' ? '点选要提取链接的元素' : '点选要提取文本的元素')
-            : '录制：像平时那样操作一遍',
         autoHideMenuBar: true,
         webPreferences: {
             partition: PARTITION,
@@ -58,10 +60,13 @@ async function runInteractive(
         },
     });
     trackWindow(win);
+    attachPopupGuide(win, kind);
+    const closeGuard = guardPopupClose(win, kind);
     let closed = false;
     win.on('closed', () => { closed = true; });
 
     const onAbort = () => {
+        closeGuard.allowClose();
         try {
             if (!win.isDestroyed()) win.destroy();
         } catch {
@@ -124,6 +129,7 @@ async function runInteractive(
         return { ok: false, value: null, err: 'timeout' };
     } finally {
         signal?.removeEventListener('abort', onAbort);
+        closeGuard.allowClose();
         try {
             if (!win.isDestroyed()) win.destroy();
         } catch {
