@@ -79,16 +79,16 @@ export function useHomeDisks() {
     /** 同一个响应可能因为连点被重取两次，只认最后一次 */
     let seq = 0;
     /**
-     * 在飞闸门。
-     * ⚠️ KeepAlive 的首次挂载会**先后触发** `onMounted` 与 `onActivated` ⇒ 两个调用点各发一次
-     * `/getDisks`。`seq` 只保证"结果写对"，不省请求（2026-11-11 code review 抓到）。
-     * 并发重取本来也没有意义（同一份内存快照），所以直接丢弃第二次。
+     * 在飞串行化。
+     * ⚠️ 不能在飞期间直接丢弃后来的 `reload()`：`ff-disks-changed` 到来时若恰好有一次
+     * `/getDisks` 在飞，被丢掉的这次可能就是"盘已经插上"的唯一刷新机会，而那次在飞的
+     * 请求拿到的还是旧快照 ⇒ 只读视图永远停在旧状态。改为"飞行中再来一次 → 追加一轮"，
+     * 保证调用方 `await reload()` 返回时拿到的是发起之后的新快照。
      */
-    let inFlight = false;
+    let inFlight: Promise<void> | null = null;
+    let queued = false;
 
-    const reload = async () => {
-        if (inFlight) return;
-        inFlight = true;
+    const fetchOnce = async () => {
         const my = ++seq;
         try {
             const data = await fetchDisks();
@@ -130,9 +130,26 @@ export function useHomeDisks() {
             // 而且此时界面上还有"还没选文件夹"那条灰字兜底，弹窗只会更吵。
             if (my === seq) console.warn('[home-disks] 取盘列表失败', e);
         } finally {
-            inFlight = false;
             if (my === seq) ready.value = true;
         }
+    };
+
+    const reload = async (): Promise<void> => {
+        if (inFlight) {
+            queued = true;
+            return inFlight;
+        }
+        inFlight = (async () => {
+            try {
+                do {
+                    queued = false;
+                    await fetchOnce();
+                } while (queued);
+            } finally {
+                inFlight = null;
+            }
+        })();
+        return inFlight;
     };
 
     /** 有没有可点的东西 —— 首页空态（一行灰字）据此决定要不要让位 */

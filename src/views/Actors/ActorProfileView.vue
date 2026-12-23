@@ -341,7 +341,7 @@
                                     <div class="work-code-row">
                                         <span class="work-code-wrap">
                                             <span class="code-text mono">{{ w.workKey }}</span>
-                                            <CopyButton v-if="w.workKey" class="work-copy" :text="w.workKey" label="复制番号" />
+                                            <CopyButton v-if="w.workKey" class="work-copy" :text="originalWorkCode(w.workKey, w.locations)" label="复制番号" />
                                         </span>
                                         <!-- 提示同样用盘别名（有录的话）：serial 是一串没人认得的数字 -->
                                         <span v-if="!lightweight && !hasOnlineLoc(w)" class="off-pill"
@@ -539,7 +539,7 @@
 <script setup lang="ts">
 import SearchBox from './SearchBox.vue';
 import EmptyState from '@/components/EmptyState.vue';
-import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, ref, watch } from 'vue';
+import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { ipcRenderer, webUtils } from 'electron';
 import { NButton, NDropdown, NIcon, NInput, NModal, NPopconfirm } from 'naive-ui';
@@ -557,6 +557,7 @@ import type { VirtualGridExpose, VirtualRangePayload } from '@/utils/virtualGrid
 import { previewUrl, thumbUrl } from '@/utils/thumb';
 import { clearThumbPrefetch, handleThumbError, handleThumbLoad, mountThumbImg, prefetchPayloadThumbs } from '@/utils/thumbPipeline';
 import { normalizeActorName } from '@/utils/actorName';
+import { originalWorkCode } from '@/utils/workCode';
 import { menuIcon } from '@/utils/dropdown';
 import { openInFiles } from '@/views/FileFinder/target';
 import WorkDetailOverlay from '@/components/WorkPreview/WorkDetailOverlay.vue';
@@ -743,11 +744,18 @@ const { bursting, burstChain, burstDir, stepSeq, noteStep, resetBurst } = useBur
 let burstWorkDirty = false;
 const {
     sharpKey,
+    sharpUrl,
     sharpSrc,
     schedule: scheduleSharp,
     cancel: cancelSharp,
     reset: resetSharp,
 } = useSharpLoader(() => previewKey.value);
+
+/** 当前预览条目的大图地址；同一条目刷新后封面指纹变了，旧 blob 必须作废 */
+const previewBigUrl = computed(() => {
+    const item = previewItem.value;
+    return item ? previewUrl(item.coverPreview ?? undefined) : '';
+});
 
 function scheduleSharpUpgrade(item: ActorWorkRow) {
     scheduleSharp(item.workKey, previewUrl(item.coverPreview ?? undefined));
@@ -757,8 +765,18 @@ const previewSrc = computed(() => {
     const item = previewItem.value;
     if (!item) return '';
     // 高清版是加载器下的 blob（一张图只请求一次），见 `useSharpLoader` 文件头
-    if (item.coverPreview && sharpKey.value === item.workKey && sharpSrc.value) return sharpSrc.value;
+    if (item.coverPreview && sharpKey.value === item.workKey && sharpUrl.value === previewBigUrl.value && sharpSrc.value) {
+        return sharpSrc.value;
+    }
     return thumbUrl(item.coverThumb ?? undefined);
+});
+
+// 浮层开着时同一条目被刷新（封面变了）：大图地址变了就重新取清晰版，别一直贴旧 blob
+watch(previewBigUrl, () => {
+    if (!previewVisible.value) return;
+    const item = previewItem.value;
+    if (item) scheduleSharpUpgrade(item);
+    else resetSharp();
 });
 
 const {
@@ -786,7 +804,7 @@ watch(bursting, (b) => {
         void loadPreviewWorkByKey(previewKey.value);
     }
     const item = previewItem.value;
-    if (item && sharpKey.value !== item.workKey) scheduleSharpUpgrade(item);
+    if (item) scheduleSharpUpgrade(item);
 });
 
 function openWorkDetail(w: ActorWorkRow) {
@@ -1083,7 +1101,13 @@ onDeactivated(() => {
     releasePointerDrag();
     cancelSnap();
 });
+/** 插拔盘：打开着的作品详情浮层持有一份独立的 locations 快照，需单独重取 */
+const onDisksChangedIpc = () => {
+    if (pageActive.value && previewOpen.value) void reloadPreviewDetail();
+};
+onMounted(() => ipcRenderer.on('ff-disks-changed', onDisksChangedIpc));
 onBeforeUnmount(() => {
+    ipcRenderer.off('ff-disks-changed', onDisksChangedIpc);
     clearThumbPrefetch('actor-works');
     layoutObserver?.disconnect();
     layoutObserver = null;

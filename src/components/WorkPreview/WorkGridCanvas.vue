@@ -128,7 +128,7 @@
                         <div class="wgc-code-row">
                             <span class="wgc-code-wrap">
                                 <span class="wgc-code-text mono" :title="w.workKey">{{ w.workKey }}</span>
-                                <CopyButton v-if="w.workKey" class="wgc-copy" :text="w.workKey" label="复制番号" />
+                                <CopyButton v-if="w.workKey" class="wgc-copy" :text="originalWorkCode(w.workKey, w.locations)" label="复制番号" />
                             </span>
                             <span
                                 v-if="!lightweight && !isWorkOnline(w)"
@@ -234,7 +234,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { ipcRenderer } from 'electron';
 import type { ActorGender, WorkDetailRow, WorkLocationRow } from '../../../shared/contracts';
 import { fetchWorkDetail } from '@/api/library';
@@ -250,6 +250,7 @@ import { useZoomScale } from './useZoomScale';
 import { useVirtualGridCursor } from '@/hooks/useVirtualGridCursor';
 import useNotify from '@/hooks/useNotify';
 import { previewUrl, thumbUrl } from '@/utils/thumb';
+import { originalWorkCode } from '@/utils/workCode';
 import { clearThumbPrefetch, handleThumbError, handleThumbLoad, mountThumbImg, prefetchPayloadThumbs } from '@/utils/thumbPipeline';
 import type { VirtualGridExpose, VirtualRangePayload } from '@/utils/virtualGrid';
 import { locateInFiles } from './locationTarget';
@@ -385,11 +386,18 @@ const { bursting, burstChain, burstDir, stepSeq, noteStep, resetBurst } = useBur
 let burstWorkDirty = false;
 const {
     sharpKey,
+    sharpUrl,
     sharpSrc,
     schedule: scheduleSharp,
     cancel: cancelSharp,
     reset: resetSharp,
 } = useSharpLoader(() => detailKey.value);
+
+/** 当前详情条目的大图地址；同一条目刷新后封面指纹变了，旧 blob 必须作废 */
+const detailBigUrl = computed(() => {
+    const item = detailItem.value;
+    return item ? previewUrl(item.coverPreview ?? undefined) : '';
+});
 
 function scheduleSharpUpgrade(item: WorkGridItem) {
     scheduleSharp(item.workKey, previewUrl(item.coverPreview ?? undefined));
@@ -398,8 +406,19 @@ function scheduleSharpUpgrade(item: WorkGridItem) {
 const detailSrc = computed(() => {
     const item = detailItem.value;
     if (!item) return '';
-    if (item.coverPreview && sharpKey.value === item.workKey && sharpSrc.value) return sharpSrc.value;
+    if (item.coverPreview && sharpKey.value === item.workKey && sharpUrl.value === detailBigUrl.value && sharpSrc.value) {
+        return sharpSrc.value;
+    }
     return thumbUrl(item.coverThumb ?? undefined);
+});
+
+// 详情开着时同一条目被刷新（换封面 / updated 回写）：大图地址变了就重新取清晰版，
+// 否则会一直显示旧 blob，直到左右切换换掉 workKey。
+watch(detailBigUrl, () => {
+    if (!detailVisible.value) return;
+    const item = detailItem.value;
+    if (item) scheduleSharpUpgrade(item);
+    else resetSharp();
 });
 
 const {
@@ -439,7 +458,7 @@ watch(bursting, (b) => {
         burstWorkDirty = false;
         void loadDetailByKey(item.workKey);
     }
-    if (sharpKey.value !== item.workKey) scheduleSharpUpgrade(item);
+    scheduleSharpUpgrade(item);
 });
 
 function openDetailByItem(w: WorkGridItem, indexHint?: number) {
@@ -473,7 +492,13 @@ watch(() => props.active, (on) => {
     }
 });
 
+/** 详情浮层自己持有一份作品详情快照（locations[].online）；插拔盘后不重取就会一直显示旧在线状态 */
+const onDisksChangedIpc = () => {
+    if (detailOpen.value) void reloadDetail();
+};
+onMounted(() => ipcRenderer.on('ff-disks-changed', onDisksChangedIpc));
 onBeforeUnmount(() => {
+    ipcRenderer.off('ff-disks-changed', onDisksChangedIpc);
     clearThumbPrefetch('work-grid');
 });
 

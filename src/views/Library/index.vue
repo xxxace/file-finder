@@ -606,6 +606,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch, type Component } from 'vue';
 import { onBeforeRouteLeave, useRoute, useRouter } from 'vue-router';
+import { ipcRenderer } from 'electron';
 import { NDrawer, NDrawerContent, NDropdown, NIcon, type DropdownOption } from 'naive-ui';
 import {
     AddOutline,
@@ -1835,12 +1836,19 @@ const {
 let scrapeBurstWorkDirty = false;
 const {
     sharpKey: scrapeSharpKey,
+    sharpUrl: scrapeSharpUrl,
     sharpSrc: scrapeSharpSrc,
     schedule: scheduleScrapeSharp,
     cancel: cancelScrapeSharp,
     reset: resetScrapeSharp,
 } = useSharpLoader(() => scrapeDetailKey.value);
 const { warm: warmScrapePreload, clear: clearScrapePreload } = useImagePreload();
+
+/** 当前抓取预览条目的大图地址；同一条目换封面后 URL 变了，旧 blob 必须作废 */
+const scrapeDetailBigUrl = computed(() => {
+    const entry = scrapeCurrentEntry.value;
+    return entry?.coverPreview ? previewUrl(entry.coverPreview) : '';
+});
 
 function scrapePreviewBaseSrc(entry: ScrapePreviewEntry): string {
     if (entry.coverThumb) return thumbUrl(entry.coverThumb);
@@ -1859,7 +1867,8 @@ function scheduleScrapeSharpUpgrade(entry: ScrapePreviewEntry) {
 const scrapeDetailSrc = computed(() => {
     const entry = scrapeCurrentEntry.value;
     if (!entry) return '';
-    if (entry.coverPreview && scrapeSharpKey.value === entry.workKey && scrapeSharpSrc.value) {
+    if (entry.coverPreview && scrapeSharpKey.value === entry.workKey
+        && scrapeSharpUrl.value === scrapeDetailBigUrl.value && scrapeSharpSrc.value) {
         return scrapeSharpSrc.value;
     }
     if (scrapeResolvedKey.value === entry.workKey && scrapeResolvedSrc.value) {
@@ -1925,6 +1934,13 @@ function warmScrapeNeighbors(index: number) {
     warmScrapePreload(urls);
 }
 
+watch(scrapeDetailBigUrl, () => {
+    if (!scrapeDetailOpen.value) return;
+    const entry = scrapeCurrentEntry.value;
+    if (entry) scheduleScrapeSharpUpgrade(entry);
+    else resetScrapeSharp();
+});
+
 watch(scrapeBursting, (b) => {
     if (b || !scrapeDetailOpen.value) return;
     const entry = scrapeCurrentEntry.value;
@@ -1934,9 +1950,7 @@ watch(scrapeBursting, (b) => {
         void loadScrapeDetailByKey(entry.workKey);
         void hydrateScrapeCoverFallback(entry);
     }
-    if (scrapeSharpKey.value !== entry.workKey) {
-        scheduleScrapeSharpUpgrade(entry);
-    }
+    scheduleScrapeSharpUpgrade(entry);
 });
 
 async function openScrapeWorkDetail(workKey: string, coverUrl: string | null, itemKey?: string) {
@@ -2159,9 +2173,33 @@ function openFromQuery() {
 /** KeepAlive 首挂时 onMounted 与 onActivated 同拍都触发：首次激活跳过（那一轮由 onMounted 负责） */
 let skipFirstActivation = false;
 
+/**
+ * 插拔盘：片库在线徽标、"仅看当前在线硬盘"筛选、演员主页里的离线标记与打开能力
+ * 都来自服务端按当前盘表算出的结果快照。页面在前台时重取当前屏（后台切回来另有 onActivated）。
+ */
+const onDisksChangedIpc = () => {
+    if (!pageActive.value) return;
+    if (activeId.value) {
+        profileRefreshTick.value += 1;
+        void reloadActorProfileState();
+        if (governanceOpen.value) void reloadGovernance();
+        return;
+    }
+    if (tab.value === 'scrape') {
+        // 抓取台自己订阅并刷新盘表；这里的作品详情浮层要自己重取
+        if (scrapeDetailOpen.value) void reloadScrapeDetail();
+        return;
+    }
+    state.invalidateAllCaches();
+    void loadFacets();
+    void refreshCurrentTab({ force: true });
+    if (governanceOpen.value) void reloadGovernance();
+};
+
 onMounted(async () => {
     skipFirstActivation = true;
     pageActive.value = true;
+    ipcRenderer.on('ff-disks-changed', onDisksChangedIpc);
     void loadFacets();
     void reloadGovernance();
     void reloadActorProfileState();
@@ -2221,6 +2259,7 @@ onDeactivated(() => {
 });
 
 onBeforeUnmount(() => {
+    ipcRenderer.off('ff-disks-changed', onDisksChangedIpc);
     stopJobPoll();
     state.clearQueryTimer();
     clearThumbPrefetch('library-actors');

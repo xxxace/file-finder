@@ -26,7 +26,7 @@
                 <div class="mp-sub">
                     <span class="code-wrap">
                         <span class="mono code-text">{{ work.workKey }}</span>
-                        <CopyButton v-if="work.workKey" class="mp-copy" :text="work.workKey" label="复制番号" />
+                        <CopyButton v-if="work.workKey" class="mp-copy" :text="originalWorkCode(work.workKey, work.locations)" label="复制番号" />
                     </span>
                     <template v-if="work.releaseDate">
                         <span class="dot">·</span>
@@ -151,6 +151,7 @@ import { NIcon } from 'naive-ui';
 import { AddOutline, CreateOutline, FemaleOutline, LocateOutline, MaleOutline } from '@vicons/ionicons5';
 import useNotify from '@/hooks/useNotify';
 import { thumbUrl } from '@/utils/thumb';
+import { originalWorkCode } from '@/utils/workCode';
 import { durationLabel } from './durationLabel';
 import CopyButton from '@/components/CopyButton.vue';
 import type { WorkDetailRow, WorkLocationRow } from '@/api/library';

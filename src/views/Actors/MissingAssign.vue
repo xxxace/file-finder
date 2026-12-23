@@ -67,7 +67,7 @@
                     <span class="mq-panel-title">
                         <span class="mq-code-row">
                             <span class="mq-code mono">{{ current.workKey }}</span>
-                            <CopyButton v-if="current.workKey" class="mq-copy" :text="current.workKey" label="复制番号" />
+                            <CopyButton v-if="current.workKey" class="mq-copy" :text="originalWorkCode(current.workKey, current.locations)" label="复制番号" />
                         </span>
                         <span class="mq-title-row">
                             <span class="mq-panel-sub" :title="current.title || current.workKey">
@@ -131,6 +131,7 @@ import { NSelect } from 'naive-ui';
 import CopyButton from '@/components/CopyButton.vue';
 import useNotify from '@/hooks/useNotify';
 import { thumbUrl } from '@/utils/thumb';
+import { originalWorkCode } from '@/utils/workCode';
 import {
     assignWorkActors, unlinkWorkActorApi, type MissingActorWorkRow,
 } from '@/api/library';

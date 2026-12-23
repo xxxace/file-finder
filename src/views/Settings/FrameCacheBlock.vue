@@ -155,7 +155,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref } from 'vue';
+import { ipcRenderer } from 'electron';
 import { NSelect } from 'naive-ui';
 import { formatDiskDisplay } from '@/utils';
 import { API_BASE, apiUrl } from '@/utils/request';
@@ -299,7 +300,7 @@ async function purge() {
     }
 }
 
-onMounted(async () => {
+const loadDisks = async () => {
     try {
         const { disks: rows } = await fetchDisks();
         disks.value = rows.map((d) => ({
@@ -317,8 +318,31 @@ onMounted(async () => {
     } catch {
         disks.value = [];
     }
+};
+
+/** 插拔盘：下拉里的「离线 · 」前缀与「核实」按钮可用性都看本页盘表快照 */
+let active = false;
+let disksDirty = false;
+const onDisksChangedIpc = () => {
+    if (active) void loadDisks();
+    else disksDirty = true;
+};
+
+onMounted(async () => {
+    active = true;
+    ipcRenderer.on('ff-disks-changed', onDisksChangedIpc);
+    await loadDisks();
     await Promise.all([load(false), loadStorage()]);
 });
+onActivated(() => {
+    active = true;
+    if (disksDirty) {
+        disksDirty = false;
+        void loadDisks();
+    }
+});
+onDeactivated(() => { active = false; });
+onBeforeUnmount(() => ipcRenderer.off('ff-disks-changed', onDisksChangedIpc));
 
 const binAssetUrl = (name: string) =>
     apiUrl(`${API_BASE}/storage/asset?cat=bin&k=${encodeURIComponent(name)}`);

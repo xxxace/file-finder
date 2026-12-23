@@ -11,8 +11,8 @@
  *   · 一次插拔会来**一簇**消息：插入 5~8 条、移除 2~3 条，全挤在 ~100ms 内 ⇒ 必须去抖。
  *
  *   · 更要紧的一条：**消息比"盘真正挂好"来得早**。实测消息到了之后立刻复核
- *     `scanDrives()` 仍是旧的盘数，约 **1.2 秒**后才 stat 得到新盘。
- *     ⇒ 所以"没变化"不等于"没事发生"，要**再确认几次**（见 `MAX_RETRY`）。
+ *     `scanDrives()` 仍是旧的盘数，约 **1.2 秒**后才 stat 得到新盘；机械盘上电/分配盘符
+ *     还可能拖到数秒。⇒ 所以"没变化"不等于"没事发生"，要**再确认几次**（见 `RETRY_DELAYS_MS`）。
  *
  * 本文件**唯一**的读盘：确认到设备真的变化时跑一次 `getDrives(true)` ——
  * 26 个盘符各一次 `stat`（实测 2 ms）；不存在的盘符立即 ENOENT、不产生硬件 IO。
@@ -34,8 +34,12 @@ const CLUSTER_MS = 1200;
 /** 去抖窗口：滤掉一簇消息，同时给系统留出"开始挂卷"的时间 */
 const DEBOUNCE_MS = 400;
 
-/** 没变化时最多再确认几次。3 次 × 400ms = 1.2s，正好覆盖实测的"挂载延迟" */
-const MAX_RETRY = 2;
+/**
+ * 没变化时的复查间隔。消息后的第一次复核在 DEBOUNCE_MS(400ms)，之后按这张表继续，
+ * 合计约 14.6s —— 只卡在 1.2s 时，挂载稍慢（尤其机械盘上电/分配盘符）就错过
+ * `ff-disks-changed`，表现为"音效/系统提示响了但界面不刷新"。快照一变立即停止，不多做无谓扫描。
+ */
+const RETRY_DELAYS_MS = [400, 600, 800, 1200, 1600, 2400, 3200, 4000];
 
 /** 盘列表的**身份快照**：序列号是身份，盘符只是当前挂载点 —— 两个都要，因为换了盘符也算变化 */
 const snapshot = (ds: DriveInfo[]) => ds.map((d) => `${d.serial}@${d.drive}`).sort().join('|');
@@ -68,8 +72,9 @@ export function watchDiskChanges(win: BrowserWindow): void {
         }
 
         // 没变化 —— 很可能是"消息比盘挂好来得早"，再等一轮确认
-        if (attempt < MAX_RETRY) {
-            timer = setTimeout(() => { timer = null; void check(attempt + 1); }, DEBOUNCE_MS);
+        const delay = RETRY_DELAYS_MS[attempt];
+        if (delay !== undefined) {
+            timer = setTimeout(() => { timer = null; void check(attempt + 1); }, delay);
         }
     };
 

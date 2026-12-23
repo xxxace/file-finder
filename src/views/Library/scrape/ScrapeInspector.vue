@@ -3,7 +3,7 @@
         <div class="scrape-insp-head">
             <div class="scrape-insp-title">
                 <span class="mono insp-key">{{ workKey || '未选择作品' }}</span>
-                <CopyButton v-if="workKey" class="insp-copy" :text="workKey" label="复制番号" />
+                <CopyButton v-if="workKey" class="insp-copy" :text="copyWorkKey" label="复制番号" />
             </div>
             <div class="scrape-insp-tabs">
                 <button
@@ -192,6 +192,7 @@ import { computed } from 'vue';
 import { NIcon } from 'naive-ui';
 import { CloseOutline, LockClosedOutline } from '@vicons/ionicons5';
 import CopyButton from '@/components/CopyButton.vue';
+import { originalWorkCode } from '@/utils/workCode';
 import type {
     ScrapeArchiveRecord,
     ScrapeEventRecord,
@@ -228,6 +229,12 @@ const rawObj = computed<Record<string, unknown>>(() => {
     const r = props.archive?.raw;
     return r && typeof r === 'object' ? (r as Record<string, unknown>) : {};
 });
+
+const copyWorkKey = computed(() => originalWorkCode(
+    props.workKey,
+    props.libraryDetail?.locations,
+    [props.selectedRow?.target.name, props.selectedRow?.target.workRel, props.selectedRow?.row?.name],
+));
 
 const durationText = computed(() => {
     const d = (props.archive?.durations ?? props.selectedRow?.row?.durations) as

@@ -151,7 +151,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { ipcRenderer } from 'electron';
 import { NModal, NSelect, NIcon } from 'naive-ui';
 import useConfirm from '@/hooks/useConfirm';
 import {
@@ -451,4 +452,24 @@ watch(
         // 这一步会联网，不该在他只是看一眼的时候偷偷跑。
     },
 );
+
+/** 面板开着时插拔盘：离线横幅/写按钮禁用都看打开那一刻的上下文，需重解析（只读本地盘表，不联网） */
+const onDisksChangedIpc = () => {
+    if (!props.show) return;
+    const my = openSeq;
+    void (async () => {
+        const ctx = await resolveDriveContext({
+            serial: props.serial || undefined,
+            relPath: props.relPath,
+            isOnline: props.isOnline,
+            currentPath: props.currentPath,
+        });
+        if (my !== openSeq || !props.show) return;
+        activeSerial.value = ctx.serial;
+        activeRelPath.value = ctx.relPath;
+        activeIsOnline.value = ctx.online;
+    })();
+};
+onMounted(() => ipcRenderer.on('ff-disks-changed', onDisksChangedIpc));
+onBeforeUnmount(() => ipcRenderer.off('ff-disks-changed', onDisksChangedIpc));
 </script>

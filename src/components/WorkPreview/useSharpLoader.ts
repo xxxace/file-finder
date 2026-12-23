@@ -23,6 +23,8 @@ export const SHARP_DELAY_BUILD_MS = 300;
 export function useSharpLoader(currentKey: () => string) {
     /** 已经升级完成的条目身份；空串 = 还在用缩略图 */
     const sharpKey = ref('');
+    /** 已升级完成那张图的 URL —— 同一条目刷新后封面/大图指纹会变，只比 key 会把旧 blob 锁死 */
+    const sharpUrl = ref('');
     /** 大图的本地 `blob:` 地址。空串 = 还没有可显示的高清版 */
     const sharpSrc = ref('');
 
@@ -33,6 +35,7 @@ export function useSharpLoader(currentKey: () => string) {
     /** 正在下载的那张是谁。用它挡住"对同一张重复排期"——重排会 abort 在飞请求，
      *  DevTools 里就多一条被取消、响应空白（假象），而且那一张白下一次 */
     let loadingKey = '';
+    let loadingUrl = '';
 
     function cancel() {
         window.clearTimeout(sharpTimer);
@@ -41,6 +44,7 @@ export function useSharpLoader(currentKey: () => string) {
 
     function abortInFlight() {
         loadingKey = '';
+        loadingUrl = '';
         if (ctl) {
             ctl.abort();
             ctl = null;
@@ -53,12 +57,14 @@ export function useSharpLoader(currentKey: () => string) {
         URL.revokeObjectURL(objectUrl);
         objectUrl = '';
         sharpSrc.value = '';
+        sharpUrl.value = '';
     }
 
     function reset() {
         cancel();
         sharpSeq += 1;
         sharpKey.value = '';
+        sharpUrl.value = '';
         abortInFlight();
         revokeObjectUrl();
     }
@@ -68,6 +74,7 @@ export function useSharpLoader(currentKey: () => string) {
         const c = new AbortController();
         ctl = c;
         loadingKey = key;
+        loadingUrl = url;
         try {
             const res = await fetch(url, { signal: c.signal });
             if (!res.ok) throw new Error(`preview ${res.status}`);
@@ -86,19 +93,24 @@ export function useSharpLoader(currentKey: () => string) {
             revokeObjectUrl();
             objectUrl = objUrl;
             sharpSrc.value = objUrl;
+            sharpUrl.value = url;
             sharpKey.value = key;
         } catch {
             // 失败就让缩略图继续顶着（连翻太快被 abort 也走这里）
         } finally {
             if (ctl === c) ctl = null;
-            if (my === sharpSeq) loadingKey = '';
+            if (my === sharpSeq) {
+                loadingKey = '';
+                loadingUrl = '';
+            }
         }
     }
 
     function schedule(key: string, bigUrl: string, delay = SHARP_DELAY_READY_MS) {
         // 同一张：已经在路上、或已经升级好了 ⇒ 一次都不要再排
         // （重排会 abort 掉在飞的那次：DevTools 里看到一条"响应空白"的取消请求，还白下一次）
-        if (key && (key === loadingKey || (key === sharpKey.value && sharpSrc.value))) return;
+        if (key && ((key === loadingKey && bigUrl === loadingUrl)
+            || (key === sharpKey.value && bigUrl === sharpUrl.value && sharpSrc.value))) return;
         reset();
         if (!key || !bigUrl) return;
         sharpTimer = window.setTimeout(() => {
@@ -116,7 +128,7 @@ export function useSharpLoader(currentKey: () => string) {
 
     onBeforeUnmount(dispose);
 
-    return { sharpKey, sharpSrc, schedule, cancel, abort: abortInFlight, reset, dispose };
+    return { sharpKey, sharpUrl, sharpSrc, schedule, cancel, abort: abortInFlight, reset, dispose };
 }
 
 export default useSharpLoader;

@@ -3218,7 +3218,8 @@ onActivated(async () => {
     }
     nav.unfreeze();
     nav.markShown();
-    if (atHome.value) {
+    if (atHome.value || readOnlyLevel.value) {
+        // 只读层也要重取：若离开期间盘已插上，homeDisks 变化会触发 syncAnchoredLevel 自动升回实时
         void reloadHome();
     } else if (!playlistLevel.value && !readOnlyLevel.value && !isFlatView.value) {
         const modeNow = currentMode.value;
@@ -3324,6 +3325,7 @@ const onDisksChanged = async (disks: { serial: string; drive: string }[]) => {
         // await 期间可能已切走 / 换了清单：旧闭包不得把新屏顶回这张清单
         if (nav.current.value?.pl?.id !== topPl.id) return;
         await fetchPlaylistItems(topPl.id);
+        if (previewOpen.value || detailOpen.value) void reloadPreviewDetail();
         return;
     }
 
@@ -3332,6 +3334,9 @@ const onDisksChanged = async (disks: { serial: string; drive: string }[]) => {
      * 首页靠这一步换卡片，只读层靠它拿到"盘已经回来了"这个事实。
      */
     await reloadHome();
+    // 打开着的详情/预览浮层自带一份 work 快照（`locations[].online`），不重取的话
+    // 底下的列表已经刷新、浮层里的"离线"标记和打开/定位按钮却还是旧的
+    if (previewOpen.value || detailOpen.value) void reloadPreviewDetail();
 
     // 首页：卡片已经随上面那次重取换新，没有"当前这一屏"要处理。
     // ⚠️ 判据必须是 `atHome`：首页现在**也有** `nav.current`（常驻第 0 条），

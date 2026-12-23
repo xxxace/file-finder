@@ -8,10 +8,12 @@ import {
 import { findAllCachedCovers, findCache, findSubtreeLeafItems, insertCache, removeCache } from '../repos/cacheRepo';
 import {
     haveFileItemsChanged,
+    layerSourceChanged,
     mergeFreshRenditions,
     queueCacheWrite,
     readFolder,
     readFolderChecked,
+    refreshCachedSubtree,
     scanAndCache,
     toAnchor,
     toWire,
@@ -115,7 +117,9 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
                 out.push({ rel, changed: false, missing: true });
                 continue;
             }
-            const changed = !doc || doc.dirMtime === undefined || doc.dirMtime !== st.mtimeMs;
+            let changed = !doc || doc.dirMtime === undefined || doc.dirMtime !== st.mtimeMs;
+            // 目录 mtime 不反映覆盖同名文件：目录没变时再核对条目源文件/封面，避免"更新读取"跳过改过封面的层
+            if (!changed && doc) changed = await layerSourceChanged(drive.drive, doc.data);
             out.push({
                 rel, changed, missing: false,
                 dirs: changed ? undefined : doc!.data.filter(i => i.isDirectory).map(i => i.name),
@@ -216,6 +220,9 @@ export function createBrowseRoutes(deps: RouteDeps): RouteEntry[] {
         const relPath = parts.relPath;
 
         if (flat) {
+            // 平铺把子树多份文档合成一屏：F5 / 显式重读必须按盘上实况刷新这些文档，
+            // 否则改过的封面/文件在平铺里永远读的是旧缓存（旧实现直接忽略 noCache）
+            if (noCache) await refreshCachedSubtree(serial, drive, relPath, mode);
             const items = await findSubtreeLeafItems(serial, relPath, mode);
             // 平铺把多层文档合在一起：有待补条目时按条目反推所在文档续补（见 renditionQueue）
             if (!deferRender) resumeFromItems(serial, drive, mode, items);

@@ -1,4 +1,5 @@
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { ipcRenderer } from 'electron';
 import type {
     MetadataHttpJobSnapshot,
     MetadataHttpTarget,
@@ -912,6 +913,11 @@ export function useScrapeWorkbench(options: {
         void syncLiveJobsFromServer();
     }
 
+    /** 抓取台在前台时插拔盘：选盘条/任务摘要里的在线状态跟着刷新 */
+    const onDisksChangedIpc = () => {
+        if (options.isTabActive()) void reloadDisks();
+    };
+
     function onWorkbenchRefresh() {
         void reloadDisks(true);
         void loadHistory();
@@ -954,7 +960,9 @@ export function useScrapeWorkbench(options: {
         }, 250);
     });
 
+    onMounted(() => ipcRenderer.on('ff-disks-changed', onDisksChangedIpc));
     onBeforeUnmount(() => {
+        ipcRenderer.off('ff-disks-changed', onDisksChangedIpc);
         stopPoll();
         stopClock();
         if (manualTimer !== null) clearTimeout(manualTimer);

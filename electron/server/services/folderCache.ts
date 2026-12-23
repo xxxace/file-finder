@@ -608,6 +608,93 @@ export async function scanAndCache(
     return doc;
 }
 
+/**
+ * 已有缓存层的条目源文件/封面是否在盘上变了。
+ * ⚠️ 覆盖同名文件不改父目录 mtime，只看目录 mtime 会把就地换封面/改文件永远判成"没变"；
+ *    逐条 stat 才能让刷新、更新读取真正读到新文件（媒体/work/folder 比 srcMtime+srcBytes，
+ *    普通 file 条目缓存里只有 size ⇒ 比 size）。
+ */
+export async function layerSourceChanged(drive: string, items: FileInfo[]): Promise<boolean> {
+    for (const it of items) {
+        if (it.type === 'folder') {
+            // 没有封面的目录：目录 mtime 未变 ⇒ 不可能新增封面文件，无须逐个探测（4 次失败 stat）
+            if (!it.sig) continue;
+            const folderFull = toFullPath(drive, joinRel(it.dir, diskNameOf(it)));
+            let found = false;
+            for (const name of DIR_COVER_FILES) {
+                const st = await fsasync.stat(`${folderFull}/${name}`).catch(() => null);
+                if (!st) continue;
+                found = true;
+                if (it.srcMtime !== st.mtimeMs || it.srcBytes !== st.size) return true;
+                break;
+            }
+            if (!found) return true;
+            continue;
+        }
+        const sourceFull = `${toFullPath(drive, it.dir)}/${diskNameOf(it)}`;
+        const st = await fsasync.stat(sourceFull).catch(() => null);
+        if (!st) return true;
+        if (it.srcMtime !== undefined && it.srcBytes !== undefined) {
+            if (it.srcMtime !== st.mtimeMs || it.srcBytes !== st.size) return true;
+        } else if (it.type === 'file') {
+            // 普通文件（nfo/txt 等）在缓存里只有 size、没有 srcMtime ⇒ 只比大小，不能按"无源信息"恒判变了
+            if (it.size !== st.size) return true;
+        } else {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * 平铺视图 F5 / 显式重读：把子树内已缓存文档按盘上实况核对一遍，有变的才重扫。
+ * 平铺把多份文档合成一屏，单重读根层覆盖不到子层里被就地覆盖的封面/文件。
+ */
+export async function refreshCachedSubtree(
+    serial: string,
+    drive: string,
+    baseRel: string,
+    mode: OpenMode,
+): Promise<number> {
+    const metas = await loadMeta({
+        serial,
+        ...(baseRel ? { relPrefix: baseRel } : {}),
+    });
+    const workDirs = new Set<string>();
+    const worksDirOf = (relLower: string): boolean => {
+        let cur = relLower;
+        while (cur) {
+            if (workDirs.has(cur)) return true;
+            const cut = cur.lastIndexOf('/');
+            if (cut === -1) break;
+            cur = cur.slice(0, cut);
+        }
+        return false;
+    };
+    const sorted = [...metas].sort((a, b) => a.relPath.length - b.relPath.length);
+    let rescanned = 0;
+    for (const meta of sorted) {
+        if (meta.serial !== serial || meta.mode !== mode || (meta.v !== undefined && meta.v !== CACHE_VERSION)) continue;
+        const relLower = meta.relPath.toLowerCase().replace(/\/+$/, '');
+        if (worksDirOf(relLower)) continue;
+        const doc = await findCache(serial, meta.relPath, mode);
+        if (!doc) continue;
+        for (const it of doc.data) {
+            if (it.type !== 'work' || !it.dir) continue;
+            const workLower = it.dir.toLowerCase().replace(/\/+$/, '');
+            if (workLower && workLower !== relLower) workDirs.add(workLower);
+        }
+        const st = await fsasync.stat(toFullPath(drive, meta.relPath)).catch(() => null);
+        if (!st || !st.isDirectory()) continue;
+        let changed = meta.dirMtime === undefined || meta.dirMtime !== st.mtimeMs;
+        if (!changed) changed = await layerSourceChanged(drive, doc.data);
+        if (!changed) continue;
+        await scanAndCache(serial, drive, meta.relPath, mode, { lazyRenditions: true, retryFailed: true });
+        rescanned += 1;
+    }
+    return rescanned;
+}
+
 const fileIdentityKey = (it: FileInfo) => `${it.type}\u0000${it.dir}\u0000${it.name}\u0000${it.ext || ''}`;
 
 function filesEqual(a?: FileInfoFiles[], b?: FileInfoFiles[]): boolean {

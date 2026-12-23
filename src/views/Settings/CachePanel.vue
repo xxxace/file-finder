@@ -872,10 +872,14 @@ onDeactivated(() => {
  */
 const stamp = useDataStamp();
 let loadedStamp = stamp.value;
+/** 面板不在前台时收到插拔事件 ⇒ 记脏，等切回来再补一次（否则离线/在线的行状态会停在旧值） */
+let disksDirty = false;
 
 onActivated(() => {
-    if (stamp.value === loadedStamp) return;
-    loadedStamp = stamp.value;
+    const stampChanged = stamp.value !== loadedStamp;
+    if (stampChanged) loadedStamp = stamp.value;
+    if (!stampChanged && !disksDirty) return;
+    disksDirty = false;
     void refreshList();
 });
 
@@ -894,7 +898,12 @@ onMounted(() => {
  * ⚠️ 必须连表格一起刷：插拔会改每一行的"在线/离线"列，只刷盘条会让两处状态打架。
  */
 const onDisksChangedIpc = () => {
-    if (panelActive.value) refreshList();
+    if (panelActive.value) {
+        disksDirty = false;
+        refreshList();
+    } else {
+        disksDirty = true;
+    }
 };
 onMounted(() => ipcRenderer.on('ff-disks-changed', onDisksChangedIpc));
 onUnmounted(() => {

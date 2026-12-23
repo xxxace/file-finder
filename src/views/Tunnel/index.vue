@@ -70,6 +70,7 @@
 <script setup lang="ts">
 import { computed, ref, onMounted, onActivated, onDeactivated, onBeforeUnmount } from 'vue';
 import { useRouter } from 'vue-router';
+import { ipcRenderer } from 'electron';
 import { NSpin } from 'naive-ui';
 import AlbumCoverTunnel from '@/components/AlbumCoverTunnel/AlbumCoverTunnel.vue';
 import EmptyState from '@/components/EmptyState.vue';
@@ -237,7 +238,15 @@ function disposeIdle() {
     loading.value = true;   // 回来时先显示"正在汇聚"，不闪那张空状态卡
 }
 
+/** 插拔盘：页首盘下拉的「离线 · 」前缀来自本页 `disks` 快照，只在前台时刷新 */
+let pageActive = false;
+const onDisksChangedIpc = () => {
+    if (pageActive) void loadDisks();
+};
+
 onMounted(() => {
+    pageActive = true;
+    ipcRenderer.on('ff-disks-changed', onDisksChangedIpc);
     void loadDisks();
     void loadAllCovers();
     // 首次加载拿到的就是当时最新的数据 ⇒ 游标对齐，避免切页回来白重拉一次
@@ -246,11 +255,13 @@ onMounted(() => {
 });
 
 onDeactivated(() => {
+    pageActive = false;
     if (idleTimer) clearTimeout(idleTimer);
     idleTimer = setTimeout(disposeIdle, IDLE_DISPOSE_MS);
 });
 
 onActivated(() => {
+    pageActive = true;
     if (idleTimer) {
         clearTimeout(idleTimer);
         idleTimer = null;
@@ -276,6 +287,7 @@ onActivated(() => {
 });
 
 onBeforeUnmount(() => {
+    ipcRenderer.off('ff-disks-changed', onDisksChangedIpc);
     if (idleTimer) clearTimeout(idleTimer);
     idleTimer = null;
 });

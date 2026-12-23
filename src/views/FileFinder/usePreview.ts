@@ -59,6 +59,7 @@ export function usePreview(deps: {
     const previewKey = ref('');
     const {
         sharpKey,
+        sharpUrl,
         sharpSrc,
         schedule: scheduleSharp,
         cancel: cancelSharpTimer,
@@ -77,6 +78,11 @@ export function usePreview(deps: {
     const previewIndex = computed(() => previewEntries.value.findIndex(e => e.key === previewKey.value));
     const previewEntry = computed(() => previewEntries.value[previewIndex.value]);
     const previewFile = computed(() => previewEntry.value?.file);
+    /** 当前条目的大图地址。刷新后同一条目的封面指纹会变 ⇒ 它变才需要换清晰版 */
+    const previewBigUrl = computed(() => {
+        const f = previewFile.value;
+        return f ? previewUrlOf(f) : '';
+    });
     const total = computed(() => previewEntries.value.length);
     const canStep = computed(() => total.value > 1);
 
@@ -159,8 +165,16 @@ export function usePreview(deps: {
     const currentSrc = computed(() => {
         const f = previewFile.value;
         if (!f) return '';
-        if (keyOf(f) === sharpKey.value && sharpSrc.value) return sharpSrc.value;
+        if (keyOf(f) === sharpKey.value && sharpUrl.value === previewBigUrl.value && sharpSrc.value) {
+            return sharpSrc.value;
+        }
         return displaySrcOf(f);
+    });
+
+    // 同一条目被刷新（换过封面 / 重扫）后大图地址变了：旧的 blob 必须作废重取，
+    // 否则浮层会一直贴着旧图，直到翻页换 key 才更新。
+    watch(previewBigUrl, () => {
+        if (previewOpen.value || detailOpen.value) scheduleSharpUpgrade();
     });
 
     // ── 缩放 ────────────────────────────────────────────────────────────────

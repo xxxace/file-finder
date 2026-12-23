@@ -487,8 +487,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
+import { ipcRenderer } from 'electron';
 import { NModal, NSelect, NIcon } from 'naive-ui';
 import useConfirm from '@/hooks/useConfirm';
 import {
@@ -568,7 +569,10 @@ const challengeRunning = ref(false);
 const celebrate = ref(false);
 /** 完成光雾那个 680ms 定时器。不清的话：连续两次写入会叠多个，面板关了它还在写 ref */
 let celebrateTimer: ReturnType<typeof setTimeout> | undefined;
-onBeforeUnmount(() => { if (celebrateTimer) clearTimeout(celebrateTimer); });
+onBeforeUnmount(() => {
+    if (celebrateTimer) clearTimeout(celebrateTimer);
+    ipcRenderer.off('ff-disks-changed', onDisksChangedIpc);
+});
 
 const selectedSerial = ref<string | null>(null);
 /**
@@ -1092,6 +1096,12 @@ const loadDisks = async () => {
         notify('error', '取盘列表失败', String(e));
     }
 };
+
+/** 面板开着时插拔盘：`canOperate`/离线横幅/盘下拉都读本页自己的 `disks` 快照，必须跟着刷新 */
+const onDisksChangedIpc = () => {
+    if (visible.value) void loadDisks();
+};
+onMounted(() => ipcRenderer.on('ff-disks-changed', onDisksChangedIpc));
 
 const applyScanResult = (result: ScanResult) => {
     scan.value = result;

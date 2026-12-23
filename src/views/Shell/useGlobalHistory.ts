@@ -589,7 +589,16 @@ export function createGlobalHistory(
         const track = tracks.get(route);
         const cur = currentNodeOf(track);
         if (!cur) return;
-        Object.assign(cur.target.payload, patch);
+        /**
+         * ⚠️ 必须先克隆出**新的 target 对象**再挂回去，不能原地 `Object.assign(cur.target.payload, patch)`。
+         * `nav.current` / `currentOf()` 这类 computed 靠 `version` 失效重算，但它们返回的是同一个
+         * payload 引用；原地改字段后重算结果 `===` 旧值，Vue 不会向下游传播 ⇒ `currentPath`、
+         * `readOnlyLevel`、面包屑、`watch(currentPath)` 全部停留在旧值（只读锚点升实时时地址栏/
+         * 横幅不变就是这条）。换新引用才能真正触发下游。
+         */
+        const next = cloneTarget(cur.target);
+        Object.assign(next.payload, patch);
+        cur.target = next;
         touch();
     };
 
