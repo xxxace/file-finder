@@ -150,9 +150,7 @@ function refreshPosterRect() {
     const el = canvasRef.value;
     const root = el?.parentElement;
     if (!el || !root || size.w <= 1 || size.h <= 1) return;
-    const img = root.querySelector<HTMLImageElement>(
-        '.wd-poster:not(.img-swap-leave-active), .wp-img:not(.img-swap-leave-active)',
-    );
+    const img = root.querySelector<HTMLImageElement>('.cover-layer.is-top');
     if (!img) return;
     const cr = el.getBoundingClientRect();
     const ir = img.getBoundingClientRect();

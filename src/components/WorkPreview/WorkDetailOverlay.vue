@@ -26,20 +26,10 @@
                     @click.self="onBackdropClick" @dblclick.prevent="emit('zoom', 0)"
                     @pointerdown="onPointerDown" @pointermove="onPointerMove"
                     @pointerup="onPointerUp" @pointercancel="onPointerUp">
-                    <!-- 换图（缩略图→清晰版 / 翻页）不硬切：旧图留在**上面**淡出，见 `.img-swap-*` -->
-                    <!-- ⚠️ 点封面**不退出**（11-30 主人："点封面渲染的区域也触发取消，不对"）。
-                         但 `.wd-poster` 的盒子铺满舞台、竖图两侧黑边也在它身上 ⇒ 交给 `hitContent` 分：
-                         落在画面里 = 看（不做事），落在黑边上 = 空白（退出）
-                         ⚠️ `:key` 必须是 `src`（**不是**条目 key）：同一元素换 `src` 时浏览器会先清帧，
-                         换的那一帧没有图可画、又没有任何旧图盖着 ⇒ 裸闪。换成"新元素入场 + 旧图
-                         淡出兜底"就不会露空 —— 前提是新元素挂上时位图已解好，见 `useSharpLoader`
-                         的 `decode()`。 -->
-                    <transition name="img-swap">
-                        <img v-if="src" :key="src" ref="imgRef" class="wd-poster" :src="src" :alt="name"
-                            draggable="false"
-                            :style="{ transform: `translate(${tx}px, ${ty}px) scale(${zoom})` }"
-                            @load="onPosterLoad" @click="onPosterClick" />
-                    </transition>
+                    <!-- 换图（缩略图→高清 / 翻页共用）：新图解码完成后同一帧替换旧图，不叠影不淡入
+                         （见 `WorkCover.vue`）。点封面黑边仍走舞台 `onBackdropClick`，画面内点击交给 `hitContent` 分。 -->
+                    <WorkCover :src="src" :alt="name" :tx="tx" :ty="ty" :zoom="zoom" :panning="panning"
+                        @active="onCoverActive" @load="onPosterLoad" @click="onPosterClick" />
                 </div>
 
                 <!-- 资料栏：**不用 v-if、用宽度过渡**（原因见样式里那段注释）。
@@ -50,12 +40,14 @@
                         :style="sheetHeight ? { height: `${sheetHeight}px` } : undefined"
                         @click.stop @wheel.stop>
                         <div ref="sheetInner" class="wd-info-inner">
-                            <!-- `:key` 换片即重建 ⇒ 新内容淡入（`.wd-info-body` 的动画）。
-                                 高度变化交给外层（`useSheetHeight` 量内层），两者一起看才像"换了一页" -->
-                            <div :key="bodyKey" class="wd-info-body">
-                                <WorkMetaPanel :work="work" :loading="loading" :active-actor-id="activeActorId"
-                                    v-bind="metaBindings" />
-                            </div>
+                            <!-- 换片用 `<Transition>`：新内容立刻入位，旧内容叠在上层淡出（`.meta-swap-*`）。
+                                 高度变化仍由外层 `useSheetHeight` 负责，两者一起看才是"换了一页"而不是闪一下。 -->
+                            <Transition :name="swapping ? 'meta-swap' : 'meta-none'">
+                                <div :key="bodyKey" class="wd-info-body">
+                                    <WorkMetaPanel :work="displayWork" :loading="loading" :active-actor-id="activeActorId"
+                                        v-bind="metaBindings" />
+                                </div>
+                            </Transition>
                         </div>
                     </aside>
                 </div>
@@ -80,10 +72,12 @@ import { useModalOverlay } from '@/hooks/useModalOverlay';
 import PreviewCapsuleBar from './PreviewCapsuleBar.vue';
 import { metaPanelBindings, type MetaPanelEmits } from './metaPanelBridge';
 import PreviewSpeedAura from './PreviewSpeedAura.vue';
+import WorkCover from './WorkCover.vue';
 import WorkMetaPanel from './WorkMetaPanel.vue';
 import { useImagePan } from './useImagePan';
 import { usePosterAspect } from './usePosterAspect';
 import { useSheetHeight } from './useSheetHeight';
+import { useMetaSwap } from './useMetaSwap';
 
 const props = withDefaults(defineProps<{
     show: boolean;
@@ -133,21 +127,14 @@ const metaBindings = metaPanelBindings(emit);
 
 const infoVisible = ref(true);
 /**
- * 「这一层曾经有资料栏」的粘性标记。
- *
- * 为什么需要它：换片时父级会先把 `work` 置空再重新查（那是防"串台"的既有裁决，不动它），
- * 单看 `!!work` 就会**每翻一页都收起再展开一次**。有了这个标记，翻页期间资料栏原地挂着
- * （里面显示骨架），只有"查完了确实没资料"才真的收起。
+ * 资料卡显示的是「上一份资料」直到新资料回来（`useMetaSwap`）：
+ * 换片请求期间保留旧内容，查完一次性交叉换页；确实没资料才清空 ⇒ 资料栏按原判据收起。
  */
-const everShown = ref(false);
-watch(() => props.work, (w) => { if (w) everShown.value = true; });
-watch(() => props.loading, (l) => { if (!l && !props.work) everShown.value = false; });
-
-/**
- * 这张有没有东西可看（与用户的开关无关）。
- * 换片期间仍然算"有"（上一条有资料、新的还在查）⇒ 原地等，别收起再展开。
- */
-const hasInfo = computed(() => !!props.work || (props.loading === true && everShown.value));
+const { displayWork, bodyKey, hasInfo, swapping } = useMetaSwap({
+    work: () => props.work,
+    loading: () => props.loading,
+    active: () => props.show,
+});
 
 /**
  * 资料栏要不要占位。
@@ -163,12 +150,9 @@ const showInfo = computed(() => !props.bursting && infoVisible.value && hasInfo.
 
 // ── 资料卡：贴合内容 + 高度过渡（实现见 `useSheetHeight`） ──────────────
 const { inner: sheetInner, height: sheetHeight, anim: sheetAnim } = useSheetHeight(
-    // 换片先置空、渲染骨架的那几十毫秒里**冻住高度**，别让卡片"缩下去再长回来"
-    () => props.loading && !props.work,
+    // 首份资料还没回来时冻住高度：骨架不算「这一页」的高度
+    () => props.loading && !displayWork.value,
 );
-
-/** 内容版本键：换片即换 DOM ⇒ 新内容淡入；骨架与空态各算一版 */
-const bodyKey = computed(() => props.work?.workKey ?? (props.loading ? '@loading' : '@empty'));
 
 /**
  * 收起 / 展开资料栏。**没东西可看时不动**：
@@ -193,6 +177,7 @@ useModalOverlay({
 // ── 放大后拖动（含"以指针为锚"的缩放） ─────────────────────────────────
 const stageRef = ref<HTMLElement | null>(null);
 const imgRef = ref<HTMLImageElement | null>(null);
+const onCoverActive = (el: HTMLImageElement) => { imgRef.value = el; };
 const { tx, ty, panning, reset: resetPan, noteWheel, hitContent, onPointerDown, onPointerMove, onPointerUp } =
     useImagePan({ zoom: () => props.zoom, stage: stageRef, img: imgRef });
 
@@ -314,16 +299,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     &.is-panning { cursor: grabbing; }
 }
 
-/* 缩略图与高清大图统一以舞台全尺寸 contain 铺开，0.3s 升级时比例尺寸完全一致、零跳变 */
-.wd-poster {
-    width: 100%;
-    height: 100%;
-    object-fit: contain;
-    transform-origin: center center;
-    transition: transform 140ms var(--ff-ease-move);
-    user-select: none;
-}
-
 /* 已知图片比例后：舞台收成图片大小（`aspect-ratio` 决定宽高，见下面的收缩规则）。
    ⚠️ 不这么做的话舞台吃掉整行，图片居中留黑边，卡片被顶到最右，中间空出几百像素。 */
 .wd-stage.is-sized {
@@ -334,12 +309,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     min-width: 0;
     max-width: 100%;
     max-height: 100%;
-}
-
-/* 拖动中必须掐掉过渡：140ms 的追赶在跟手拖动里就是"拖影/发飘"。
-   ⚠️ 全路径写，不用 `.is-panning &` 嵌套（Less 化后代选择器在本项目踩过静默失效） */
-.wd-stage.is-panning .wd-poster {
-    transition: none;
 }
 
 /**
@@ -455,74 +424,35 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
         height 200ms var(--ff-ease-enter);
 }
 
-/* 内边距放在内层：外层量的是内层的 `offsetHeight`，外层再带 padding 就要补算 */
+/* 内边距放在内层：外层量的是内层的 `offsetHeight`，外层再带 padding 就要补算。
+   `position: relative` 给换页离场层做定位上下文。 */
 .wd-info-inner {
+    position: relative;
     padding: var(--ff-sp-4);
 }
 
-/* 换片：新内容淡入 160ms，配合外层的高度过渡 ⇒ 看到的是"换了一页"，不是"文字闪了一下" */
-.wd-info-body {
-    animation: wd-body-in 160ms var(--ff-ease-enter) both;
+/**
+ * 换片交叉淡出：新内容立刻占据文档流（高度由它决定 → 外层高度过渡跟着新内容走），
+ * 旧内容绝对定位叠在**上层**淡出 150ms。这样每一帧都有内容可画，不存在"先透明再淡入"的空白帧。
+ * 旧层必须与内层 padding 对齐（top/left/right = --ff-sp-4），否则文字会偏 16px。
+ */
+.meta-swap-leave-active {
+    position: absolute;
+    top: var(--ff-sp-4);
+    left: var(--ff-sp-4);
+    right: var(--ff-sp-4);
+    z-index: 1;
+    pointer-events: none;
+    transition: opacity 150ms var(--ff-ease-exit);
 }
 
-@keyframes wd-body-in {
-    from { opacity: 0; }
-    to { opacity: 1; }
+.meta-swap-leave-to {
+    opacity: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
     .wd-info-sheet.is-anim { transition: transform 220ms var(--ff-ease-enter); }
-    .wd-info-body { animation: none; }
-}
-
-/**
- * 换图交叉淡入（2026-11-30 主人："模糊转高清跨度太大" → "尽可能让人眼看得舒服"）。
- * 只让**离场**那张做动画：它 absolute 叠在新图**上面**，淡出 + **同时虚化**；进场那张不动、直接完整显示。
- *
- * 三个数各有依据：
- * - **时长 = `--ff-dur-enter`**（**不要在这里写死数字**：2026-11-30 定 300ms → 12-01 收至 30ms
- *   → 12-02 主人调到 100ms，同一天改了两次。要调就调那个 token，两层一起变）：
- *   越长"对焦"的感觉越慢、越像电影，但糊的那层停留也越久 —— 觉得"先糊后清"明显就往回调
- * - **`--ff-ease-exit`**：前 1/3 时间就消失一半，尾巴缓 —— 起步不闪、收尾不拖。
- *   （`--ff-ease-move` 是给位置迁移的，前 20ms 掉一半，用在这里会像闪一下。）
- * - **虚化到 10px**：这是最关键的一条。纯 opacity 时有几十毫秒能同时看见"清晰图的一条边 +
- *   半透明糊图的同一条边"，人眼对**同一条边出现两次**极敏感。离场层边淡边糊，它的细节先没了，
- *   看到的就是"画面在对焦"，而不是"两张图叠在一起"。
- * ⚠️ 两张都做 opacity 会叠出"发暗"的谷（两张各半透明叠在深底上）—— 那正是最丑的一帧。
- * ⚠️ 进场不闪白的前提是**新图挂上时位图已可画**：`useSharpLoader` 在置位前先 `decode()`。
- *    只等 `onload`（字节到齐）是不够的 —— 那正是"缩略图换高清闪一下"的根因。
- * GPU：离场层只在这段交叉淡入里存在，`will-change` 也只挂在这个类上，不留常驻层。
- */
-.img-swap-leave-active {
-    position: absolute;
-    inset: 0;
-    z-index: 1;
-    pointer-events: none;
-    will-change: opacity, filter;
-    transition:
-        opacity var(--ff-dur-enter) var(--ff-ease-exit),
-        filter var(--ff-dur-enter) var(--ff-ease-exit);
-}
-
-.img-swap-leave-to {
-    opacity: 0;
-    filter: blur(10px);
-}
-
-/* 连翻期间关闭离场模糊层并缩短淡出，避免合成器每 100ms 分配离屏高斯模糊 */
-/* 仅在连翻进入第三阶段（chain >= 3）时才降级掉离场模糊，兼顾前两阶段柔和过渡与极限连翻性能 */
-.wd.is-burst-peak .img-swap-leave-active {
-    will-change: opacity;
-    transition: opacity 60ms ease-out;
-}
-
-.wd.is-burst-peak .img-swap-leave-to {
-    filter: none;
-}
-
-/* 减少动效：直接切，不留任何过渡 */
-@media (prefers-reduced-motion: reduce) {
-    .img-swap-leave-active { transition: none; }
+    .meta-swap-leave-active { transition: none; }
 }
 
 /**

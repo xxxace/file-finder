@@ -12,9 +12,8 @@
  * 三件事必须一起对，否则拖起来会"飘"：
  *  1. **平移写在 scale 左边**（`translate(t) scale(z)`）—— CSS 从右往左算，
  *     这样 t 是屏幕像素，不会被缩放放大；
- *  2. **边界用"内容真实尺寸"算**，不是元素盒子：两种图元素的尺寸策略不同
- *     （`.wp-img` 用 `max-width/height` 贴合图像；`.wd-poster` 是 `width/height:100%` + `contain`，
- *     盒子等于整个舞台）⇒ 统一用 `naturalWidth/Height` 乘 contain 因子反推实际画出来的那块。
+ *  2. **边界用"内容真实尺寸"算**，不是元素盒子：封面层 `width/height:100%` 铺满舞台 + `contain`
+ *     ⇒ 用 `naturalWidth/Height` 乘 contain 因子反推实际画出来的那块。
  *  3. **缩放时以指针为锚**：对着哪儿放大就放大哪儿，否则放大后还得再找一遍位置。
  */
 import { ref, watch } from 'vue';
@@ -28,7 +27,7 @@ export function useImagePan(deps: {
     zoom: () => number;
     /** 裁切舞台：拖动只能在这个盒子里 */
     stage: Ref<HTMLElement | null>;
-    /** 正在显示的那张图（`<transition>` + `:key` 换图 ⇒ ref 每次指向新元素） */
+    /** 当前顶层封面元素（换图时由 `WorkCover` 的 `active` 事件更新） */
     img: Ref<HTMLImageElement | null>;
 }) {
     const tx = ref(0);
@@ -144,7 +143,7 @@ export function useImagePan(deps: {
     /**
      * 屏幕坐标是否落在这张图**真正画出来的那块**里（含当前缩放与平移）。
      *
-     * 为什么需要它：`.wd-poster` 是 `width/height:100% + contain`，盒子铺满整个舞台，
+     * 为什么需要它：`.cover-layer` 是 `width/height:100% + contain`，盒子铺满整个舞台，
      * 竖图两侧的黑边**也在 img 上** ⇒ 只靠 `@click.self` 分不开"点在图上"和"点在黑边上"。
      * 详情浮层拿它决定：点图不退出，点黑边（= 空白）退出。
      */

@@ -15,19 +15,11 @@
                 @click.self="onStageClick" @wheel.prevent="onWheel" @dblclick.prevent
                 @pointerdown="onPointerDown" @pointermove="onPointerMove"
                 @pointerup="onPointerUp" @pointercancel="onPointerUp">
-                <!-- 换图不硬切：旧图留在上面淡出（同详情浮层，理由见那里的 `.img-swap-*`）
-                     ⚠️ 图上**不挂** `@click.self`（11-30 主人："点封面也触发取消，不对"）：
-                     图是内容，点它是"看"，不是"退出"；退出只认舞台空白 / 工具条 / Esc
-                     ⚠️ `:key` 必须是 `src`（**不是**条目 key）：同一元素换 `src` 时浏览器会先清帧，
-                     换的那一帧没有图可画、又没有任何旧图盖着 ⇒ 裸闪。换成"新元素入场 + 旧图
-                     淡出兜底"就不会露空 —— 前提是新元素挂上时位图已解好，见 `useSharpLoader`
-                     的 `decode()`。
-                     ⚠️ **不要加 `decoding="async"`**：它允许浏览器跳过还没解好的图直接绘制。 -->
-                <transition name="img-swap">
-                    <img :key="src" ref="imgRef" class="wp-img" :src="src" :alt="name" draggable="false"
-                        :style="{ transform: `translate(${tx}px, ${ty}px) scale(${zoom})` }"
-                        @load="onPosterLoad" />
-                </transition>
+                <!-- 换图：新图解码完成后同一帧替换旧图，不叠影不淡入（与详情浮层共用 `WorkCover`）。
+                     ⚠️ 图**不挂** `@click.self`（11-30 主人："点封面也触发取消，不对"）：
+                     图是内容，点它是"看"，不是"退出"；退出只认舞台空白 / 工具条 / Esc -->
+                <WorkCover :src="src" :alt="name" :tx="tx" :ty="ty" :zoom="zoom" :panning="panning"
+                    @active="onCoverActive" @load="onPosterLoad" />
             </div>
 
             <!-- `@click.self`：槽的上下空白（资料卡垂直居中留出来的）也算外面，点了照样退出。
@@ -38,10 +30,13 @@
                     :style="sheetHeight ? { height: `${sheetHeight}px` } : undefined" @click.stop>
                     <!-- `loading` 必须传：换片期间 work 是空的，不传就会把"暂无入库资料"闪一下 -->
                     <div ref="sheetInner" class="wp-meta-inner">
-                        <div :key="bodyKey" class="wp-meta-body">
-                            <WorkMetaPanel :work="work" :loading="loading" :active-actor-id="activeActorId"
-                                v-bind="metaBindings" />
-                        </div>
+                        <!-- 换片同详情浮层：新内容立刻入位，旧内容上层淡出（见 `useMetaSwap`） -->
+                        <Transition :name="swapping ? 'meta-swap' : 'meta-none'">
+                            <div :key="bodyKey" class="wp-meta-body">
+                                <WorkMetaPanel :work="displayWork" :loading="loading" :active-actor-id="activeActorId"
+                                    v-bind="metaBindings" />
+                            </div>
+                        </Transition>
                     </div>
                 </aside>
             </div>
@@ -61,10 +56,12 @@ import { useModalOverlay } from '@/hooks/useModalOverlay';
 import PreviewCapsuleBar from './PreviewCapsuleBar.vue';
 import { metaPanelBindings, type MetaPanelEmits } from './metaPanelBridge';
 import PreviewSpeedAura from './PreviewSpeedAura.vue';
+import WorkCover from './WorkCover.vue';
 import WorkMetaPanel from './WorkMetaPanel.vue';
 import { useImagePan } from './useImagePan';
 import { usePosterAspect } from './usePosterAspect';
 import { useSheetHeight } from './useSheetHeight';
+import { useMetaSwap } from './useMetaSwap';
 
 const props = defineProps<{
     show: boolean;
@@ -95,20 +92,18 @@ const props = defineProps<{
  * ⚠️ 连翻时**必须一起收掉内容**（不是只把槽宽打到 0）：`<aside>` 常驻、`WorkMetaPanel`
  *    照渲染，光收槽一点资源都不省。真正省的是 `index.vue` 那边不查、这里不换内容。
  */
-const everShown = ref(false);
-watch(() => props.work, (w) => { if (w) everShown.value = true; });
-watch(() => props.loading, (l) => { if (!l && !props.work) everShown.value = false; });
-const showMeta = computed(() => !props.bursting
-    && (!!props.work || (props.loading === true && everShown.value)));
+const { displayWork, bodyKey, hasInfo, swapping } = useMetaSwap({
+    work: () => props.work,
+    loading: () => props.loading === true,
+    active: () => props.show,
+});
+const showMeta = computed(() => !props.bursting && hasInfo.value);
 
 // ── 资料卡：贴合内容 + 高度过渡（与详情浮层同一份实现） ────────────────
 const { inner: sheetInner, height: sheetHeight, anim: sheetAnim } = useSheetHeight(
-    // 骨架期间冻住高度，别让卡片"缩下去再长回来"
-    () => props.loading === true && !props.work,
+    // 首份资料还没回来时冻住高度：骨架不算「这一页」的高度
+    () => props.loading === true && !displayWork.value,
 );
-
-/** 内容版本键：换片即换 DOM ⇒ 新内容淡入；骨架与空态各算一版 */
-const bodyKey = computed(() => props.work?.workKey ?? (props.loading ? '@loading' : '@empty'));
 
 
 const emit = defineEmits<{
@@ -135,6 +130,7 @@ useModalOverlay({
 // ── 放大后拖动（含"以指针为锚"的缩放） ─────────────────────────────────
 const stageRef = ref<HTMLElement | null>(null);
 const imgRef = ref<HTMLImageElement | null>(null);
+const onCoverActive = (el: HTMLImageElement) => { imgRef.value = el; };
 const { tx, ty, panning, reset: resetPan, noteWheel, onPointerDown, onPointerMove, onPointerUp } =
     useImagePan({ zoom: () => props.zoom, stage: stageRef, img: imgRef });
 
@@ -236,15 +232,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     &.is-panning { cursor: grabbing; }
 }
 
-.wp-img {
-    max-width: 100%;
-    max-height: 100%;
-    object-fit: contain;
-    transform-origin: center center;
-    transition: transform 140ms var(--ff-ease-move);
-    user-select: none;
-}
-
 /* 已知比例后舞台收成图片大小：卡片才贴得上来，中间不会空出一大块 */
 .wp-stage.is-sized {
     /* `flex: 0 1 auto` 而不是 `0 0 auto`：横图时高度吃满会算出超宽的宽度，
@@ -254,49 +241,6 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
     min-width: 0;
     max-width: 100%;
     max-height: 100%;
-}
-
-/* 拖动中必须掐掉过渡：140ms 的追赶在跟手拖动里就是"拖影/发飘"。
-   ⚠️ 全路径写，不用 `.is-panning &` 嵌套（Less 化后代选择器在本项目踩过静默失效） */
-.wp-stage.is-panning .wp-img {
-    transition: none;
-}
-
-/* 换图交叉淡入：只有离场那张做动画（叠在新图上面，淡出 + 同时虚化），进场不动。
-   时长/曲线/虚化的依据与 `.wd-*` 那份完全相同（300ms · ease-exit · blur 10px），别只改一处。
-   `margin: auto` + `inset: 0`：这张图是按自身尺寸居中的，absolute 后要保持同一几何。 */
-.img-swap-leave-active {
-    position: absolute;
-    inset: 0;
-    margin: auto;
-    max-width: 100%;
-    max-height: 100%;
-    z-index: 1;
-    pointer-events: none;
-    will-change: opacity, filter;
-    transition:
-        opacity var(--ff-dur-enter) var(--ff-ease-exit),
-        filter var(--ff-dur-enter) var(--ff-ease-exit);
-}
-
-.img-swap-leave-to {
-    opacity: 0;
-    filter: blur(10px);
-}
-
-/* 连翻期间关闭离场模糊层并缩短淡出，避免合成器每 100ms 分配离屏高斯模糊 */
-/* 仅在连翻进入第三阶段（chain >= 3）时才降级掉离场模糊，兼顾前两阶段柔和过渡与极限连翻性能 */
-.wp.is-burst-peak .img-swap-leave-active {
-    will-change: opacity;
-    transition: opacity 60ms ease-out;
-}
-
-.wp.is-burst-peak .img-swap-leave-to {
-    filter: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-    .img-swap-leave-active { transition: none; }
 }
 
 /* 资料栏的槽：只动画宽度（0 ↔ 360+16）。理由与详情浮层同一份，见 `WorkDetailOverlay.vue` ——
@@ -403,21 +347,30 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown, true));
         height 200ms var(--ff-ease-enter);
 }
 
-.wp-meta-inner { padding: var(--ff-sp-4); }
-
-/* 换片：新内容淡入 160ms，配合高度过渡 ⇒ 像"换了一页"，不是"文字闪一下" */
-.wp-meta-body {
-    animation: wp-body-in 160ms var(--ff-ease-enter) both;
+/* 内边距与定位上下文：换页离场层要按同样的内边距对齐（与详情浮层同一份实现） */
+.wp-meta-inner {
+    position: relative;
+    padding: var(--ff-sp-4);
 }
 
-@keyframes wp-body-in {
-    from { opacity: 0; }
-    to { opacity: 1; }
+/* 换片交叉淡出：新内容立刻定义高度，旧内容在上层淡出（详见 WorkDetailOverlay 同名样式） */
+.meta-swap-leave-active {
+    position: absolute;
+    top: var(--ff-sp-4);
+    left: var(--ff-sp-4);
+    right: var(--ff-sp-4);
+    z-index: 1;
+    pointer-events: none;
+    transition: opacity 150ms var(--ff-ease-exit);
+}
+
+.meta-swap-leave-to {
+    opacity: 0;
 }
 
 @media (prefers-reduced-motion: reduce) {
     .wp-meta.is-anim { transition: transform 220ms var(--ff-ease-enter); }
-    .wp-meta-body { animation: none; }
+    .meta-swap-leave-active { transition: none; }
 }
 
 /**
