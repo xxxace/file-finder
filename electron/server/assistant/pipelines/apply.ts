@@ -439,6 +439,11 @@ export async function runApply(
             // 文件形态：视频搬走 + 新文件夹长脸，都发生在**层目录**的缓存文档里；
             // 目录/人物形态：目标目录自己多了脸，父目录的缓存里它长了脸 —— 两边都要失效。
             const targetDir = g.kind === 'file' ? g.layerDir : dirOf(g.layerDir);
+            // 目录形态写入的是目标文件夹内部的文件（`<目录>/<目录>.jpg`）：父文档会重建/失效，
+            // 但该文件夹自己的旧缓存文档不会 ⇒ 立即失效，避免残留"只有视频没封面"的过期快照。
+            if (g.kind === 'dir') {
+                removeCache(serial, g.layerDir, 'cover').catch(() => {});
+            }
             if (scanAndCache) {
                 affectedDirs.add(targetDir);
                 /**

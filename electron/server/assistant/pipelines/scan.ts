@@ -177,9 +177,44 @@ export function evaluateDocs(
         targets.push({ kind: 'dir', dir: parentOf(folderRel), name: folderName, writeRel, hasVideo });
     }
 
+    const normDir = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+    const entryDiskName = (e: FileInfo) => (e.ext ? `${e.name}.${e.ext}` : e.name);
+
+    // 先跨文档收集"父层已经认过脸"的目录：
+    //   - 收敛成作品卡（work / 旧 image+files）的目录：它自己残留的子目录文档可能是过期快照
+    //     （封面补上之前缓存的，只有视频没有图），不能拿来反报"这个目录没封面"；
+    //   - 带 sig 的 folder 条目：它自己算有脸，只有它内部的子目录仍要继续找缺封面。
+    const coveredWorkDirs = new Set<string>();
+    const facedDirs = new Set<string>();
     for (const [dir, entries] of docs) {
+        const docDirNorm = normDir(dir);
+        for (const e of entries) {
+            if (e.type === 'work' || (e.type === 'image' && Array.isArray(e.files) && e.files.length > 0)) {
+                const workDir = e.dir ? normDir(e.dir) : '';
+                // 防御历史/异常缓存把作品条的 dir 写成文档自身（正常应指向子目录）：
+                // 不能因此把整层文档都当成"已收敛作品"而跳过。
+                if (workDir && workDir !== docDirNorm) coveredWorkDirs.add(workDir);
+            } else if (e.type === 'folder' && e.sig) {
+                facedDirs.add(normDir(joinRel(dir, entryDiskName(e))));
+            }
+        }
+    }
+    const isUnderWorkCard = (rel: string) => {
+        const norm = normDir(rel);
+        if (!norm) return false;
+        for (const workDir of coveredWorkDirs) {
+            if (norm === workDir || norm.startsWith(`${workDir}/`)) return true;
+        }
+        return false;
+    };
+
+    for (const [dir, entries] of docs) {
+        // 父层已有作品卡 ⇒ 这份子目录旧文档不再产出目标（详见上面 coveredWorkDirs 的说明）
+        if (isUnderWorkCard(dir)) continue;
+
         // 同层已经"有脸"的名字集合（收敛出来的封面卡）—— 用来判断裸视频是不是真的没脸
         const faced = new Set(entries.filter(e => e.type === 'work' || e.type === 'image').map(e => e.name));
+        const selfFaced = facedDirs.has(normDir(dir));
         // 这一层自己是不是"影片目录"（目录名里带番号）。是的话它里面的裸视频要汇成它的 cover.jpg。
         const selfName = baseName(dir);
         const selfIsMovieDir = !!parseTitle(selfName).id;
@@ -207,7 +242,7 @@ export function evaluateDocs(
                 // 原理：这一层是不是"影片目录"，是**容器**的属性；
                 // 容器一旦确定，里面的条目就不需要（也不该）再拿自己的名字去解析。
                 if (selfIsMovieDir) {
-                    if (hasImage) continue; // 已有脸：什么都不报（这张脸正是我们写的/自带的）
+                    if (hasImage || selfFaced) continue; // 已有脸：什么都不报（这张脸正是我们写的/自带的）
                     addFolderFace(dir, selfName, true);
                     continue;
                 }
