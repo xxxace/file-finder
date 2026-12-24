@@ -22,8 +22,53 @@
  */
 import { BrowserWindow, session, type Session } from 'electron';
 import { ASSISTANT_PARTITION, ensureScrapeProxyApplied } from '../../services/proxyConfig';
+import {
+    CHALLENGE_TIMEOUT,
+    FATAL_NAV_ERRORS,
+    formatChallengeDiagnostic,
+    isChallengePassReady,
+    LAZY_NUDGE_AT,
+    LAZY_SCROLL_SCRIPT,
+    NAV_TIMEOUT,
+    POLL_INTERVAL,
+    POLL_TIMEOUT,
+    REQUIRED_CHALLENGE_PASS_STREAK,
+    siblingOriginsOf,
+    SNAPSHOT_SCRIPT,
+    WAF_DETECT,
+    WAF_GIVE_UP_MS,
+    WAF_INTERACTIVE_GIVE_UP_MS,
+    WAF_STATUS,
+    type ChallengeResult,
+    type FetchResult,
+    type PageSnapshot,
+    type WafProbeState,
+} from './challengeState';
 import { attachPopupGuide, guardPopupClose, popupWindowOptions, type PopupCloseGuard } from './popupGuide';
 import { sleep, trackWindow, untrackWindow } from './queue';
+import {
+    clearRealChromeSiteCookies,
+    extractViaRealChrome,
+    isRealChromeAvailable,
+    isRealChromeEnabledForUrl,
+    passChallengeViaRealChrome,
+} from './realChrome';
+
+export {
+    FATAL_NAV_ERRORS,
+    LAZY_SCROLL_SCRIPT,
+    NAV_TIMEOUT,
+    POLL_INTERVAL,
+    POLL_TIMEOUT,
+    SNAPSHOT_SCRIPT,
+    WAF_DETECT,
+    WAF_GIVE_UP_MS,
+    WAF_INTERACTIVE_GIVE_UP_MS,
+    WAF_STATUS,
+    type ChallengeResult,
+    type FetchResult,
+    type PageSnapshot,
+};
 
 export const PARTITION = ASSISTANT_PARTITION;
 const CHROME_VER = process.versions.chrome || '144.0.0.0';
@@ -31,47 +76,41 @@ export const CHROME_UA =
     `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 ` +
     `(KHTML, like Gecko) Chrome/${CHROME_VER} Safari/537.36`;
 
-/**
- * 注入轻量反检测补丁：擦除 navigator.webdriver，并补全合理的语言/插件特征，
- * 与 Chromium 真实内核版本保持一致（避免 UA 与 TLS/userAgentData 指纹撕裂）。
- */
-const STEALTH_SCRIPT = `(function(){
-  try {
-    if (navigator.webdriver !== undefined) {
-      Object.defineProperty(navigator, 'webdriver', { get: function(){ return undefined; }, configurable: true });
-    }
-    if (!navigator.languages || !navigator.languages.length) {
-      Object.defineProperty(navigator, 'languages', { get: function(){ return ['zh-CN', 'zh', 'en-US', 'en']; }, configurable: true });
-    }
-  } catch(e) {}
-})()`;
+let sessionUaApplied = false;
 
+/**
+ * 统一 window 与 session 级 UA（避免 Worker/ServiceWorker 漏出 Electron 标记）。
+ * ⚠️ 不改写 `navigator.webdriver`：Electron 默认已是继承态 `false`，与真实 Chrome 一致；
+ * 强行 defineProperty 成 `undefined` 反而会制造反常的 own property。
+ */
 export function attachStealth(win: BrowserWindow): void {
     win.webContents.setUserAgent(CHROME_UA);
-    win.webContents.on('dom-ready', () => {
-        if (!win.isDestroyed()) {
-            void win.webContents.executeJavaScript(STEALTH_SCRIPT).catch(() => undefined);
+    if (!sessionUaApplied) {
+        try {
+            const ses = session.fromPartition(PARTITION);
+            if (typeof ses?.setUserAgent === 'function') {
+                ses.setUserAgent(CHROME_UA);
+                sessionUaApplied = true;
+            }
+        } catch {
+            // 某些环境/单测下 session 不可用时不阻断窗口启动
         }
-    });
+    }
 }
 
-/** 清理指定域名在 persist:assistant 下的站点缓存（Cookie / Storage），用于解决脏 Cookie 死循环 */
+/** 清理指定域名（含 `www.` / 裸域兄弟域）在 Electron 与真实 Chrome 会话下的缓存与 Cookie */
 export async function clearSiteSession(targetUrl: string): Promise<boolean> {
     try {
-        const origin = new URL(targetUrl).origin;
+        const origins = siblingOriginsOf(targetUrl);
+        if (!origins.length) return false;
         const ses = session.fromPartition(PARTITION);
-        await ses.clearStorageData({ origin });
+        await Promise.all(origins.map((origin) => ses.clearStorageData({ origin })));
+        await clearRealChromeSiteCookies(targetUrl);
         return true;
     } catch {
         return false;
     }
 }
-
-export const NAV_TIMEOUT = 25_000;
-export const POLL_INTERVAL = 500;
-export const POLL_TIMEOUT = 20_000;
-/** 人工过验证最多等多久。CF 的交互式挑战由用户自己掌控节奏，给足 5 分钟 */
-const CHALLENGE_TIMEOUT = 300_000;
 
 /**
  * **一个抓取目标（一张卡）的总预算**，2026-11-23 主人定：「一个任务长时间没反馈要超时，默认 45s」。
@@ -86,47 +125,6 @@ const CHALLENGE_TIMEOUT = 300_000;
 export const TARGET_BUDGET_MS = 45_000;
 /** 单站抓取上限（防止第一个站点卡死而饿死后续备用站点） */
 export const SITE_BUDGET_MS = 16_000;
-
-/**
- * 连续判定"卡在挑战页"多久就直接放弃这个站。
- *
- * 为什么敢放弃：通过 Turnstile 这类**交互式**挑战需要真人点击，隐藏窗永远过不去；
- * 而纯 JS 的自动挑战通常 1~2 秒内自己就跳走了。所以「连续 4 秒还在挑战页」的期望收益
- * 是"再等 16 秒也大概率过不去"，成本是"白占一个渲染进程 + 这张卡的超时预算"
- * —— 主人 2026-11-23 的原话：「无法通过也可以直接放弃，没必要强行等待」。
- *
- * 放弃后仍返回 `err:'cloudflare'`：留给「人工过验证」再重抓，不是把这条路堵死。
- */
-/**
- * 连续判定"卡在挑战页"多久就直接放弃这个站。
- * - 自动 JS 盾通常 3~6 秒内跳走，给足 6.5 秒；
- * - 明确检测到交互式 Turnstile / Captcha 时 3 秒快速放弃，留给人工过验证。
- */
-export const WAF_GIVE_UP_MS = 6_500;
-export const WAF_INTERACTIVE_GIVE_UP_MS = 3_000;
-
-/** 这些状态码本身就是"被挡在门外"，不靠 DOM 特征也能判（有些 WAF 直接回 403 空页） */
-export const WAF_STATUS = new Set([403, 429, 503]);
-
-/**
- * 主框架"注定打不开"的错误码：**立刻收工**，不要接着轮询。
- *
- * 主人 2026-11-23 贴的日志就是这一类：`SSL handshake failed … net_error -100`
- * （ERR_CONNECTION_CLOSED）—— 站点/中间设备直接掐断 TLS，重连一百次也一样。
- * 原来这里完全不看 `did-fail-load`，于是一个连不上的页面还要被轮询到预算耗尽，
- * 日志刷满屏、进度一动不动。
- */
-export const FATAL_NAV_ERRORS = new Set([
-    -100, // ERR_CONNECTION_CLOSED
-    -101, // ERR_CONNECTION_RESET
-    -102, // ERR_CONNECTION_REFUSED
-    -105, // ERR_NAME_NOT_RESOLVED
-    -107, // ERR_SSL_PROTOCOL_ERROR
-    -113, // ERR_SSL_VERSION_OR_CIPHER_MISMATCH
-    -118, // ERR_CONNECTION_TIMED_OUT
-    -200, // ERR_CERT_COMMON_NAME_INVALID
-    -202, // ERR_CERT_AUTHORITY_INVALID
-]);
 
 /**
  * 盯主框架加载失败。返回一个 getter：非 null ⇒ 这一页注定打不开。
@@ -179,31 +177,9 @@ function ensureRequestBlocker(ses: Session): void {
 }
 
 /**
- * 懒加载触发：把页面滚到底，下一次再滚回顶。
- *
- * **为什么必须有**：抓取窗是 1000×720 的隐藏窗，**从不滚动** ⇒ 首屏之外的图永远不进视口 ⇒
- * 懒加载脚本不执行 ⇒ `lazyloaded` 这类"加载完成"的类名一直不加、`src` 一直停在占位图、
- * 真地址还躺在 `data-src` 里。用户在 F12 里能看到，是因为他自己滚过（2026-10-22 现场）。
- *
- * **为什么分两拍**：一次跳到底再立刻跳回，IntersectionObserver 的回调还没跑就离开了。
- * 借 `runExtract` / `runSteps` 的轮询天然分成两次执行，中间隔 `POLL_INTERVAL`。
- * 只在**抽不到时**才调用 —— 正常站点第一轮就命中，一上来就滚会平白改变页面状态。
- */
-export const LAZY_SCROLL_SCRIPT = `(function(){
-  try {
-    var st = window.__ffLazyStage || 0;
-    var H = Math.max(document.body.scrollHeight, document.documentElement.scrollHeight) || 0;
-    if (st === 0) { window.__ffLazyStage = 1; window.scrollTo(0, H); return 'down'; }
-    if (st === 1) { window.__ffLazyStage = 2; window.scrollTo(0, 0); return 'up'; }
-    return 'idle';
-  } catch (e) { return 'err'; }
-})()`;
-
-/** 第几轮开始补滚：给正常页面 3 轮（约 1.5s）先自己命中 */
-const LAZY_NUDGE_AT = 3;
-
-/**
- * 抽不到时的补救：滚到底 → 滚回顶，各一次。`tries` 从 1 开始数。
+ * 懒加载触发补救：滚到底 → 滚回顶，各一次（`tries` 从 1 开始数，只在抽不到时调用）。
+ * 隐藏抓取窗不滚动会导致首屏外图片不进视口、`IntersectionObserver` 不触发；
+ * 分两拍（中间隔 `POLL_INTERVAL`）是为了给懒加载回调留出执行窗口。
  * 失败（页面正在跳转 / 窗口已销毁）直接咽掉 —— 它只是补救，不是必经步骤。
  */
 export async function lazyNudge(win: BrowserWindow, tries: number): Promise<void> {
@@ -215,62 +191,8 @@ export async function lazyNudge(win: BrowserWindow, tries: number): Promise<void
     }
 }
 
-/**
- * 页面内判断是否卡在 **Web 防火墙挑战页**（Cloudflare / DDoS-Guard / Imperva / PerimeterX …）。
- *
- * 为什么从"只认 Cloudflare"扩到"认这一类"（2026-11-23 主人问「是否能识别 cf 这类 web 防火墙」）：
- * 封面站里被拦的不止 CF 一家，而**任何**挑战页的表现都一样 —— 页面打得开、目标 DOM 不存在、
- * 抽取脚本永远返回空。只认 CF 的三个信号，其余 WAF 会被当成"规则过期"并**白等到超时**。
- *
- * ⚠️ 判据仍然**宁可漏判也不能误判**：误判的代价是抽取脚本一次都不执行（正常页面被判成挑战，
- * 界面永远"被拦 + 0 张图"），而漏判只是退回"抽不到" —— 由超时兜底。
- * 所以这里只认**挑战页专有**的标题 / 专用容器 / 专用端点，绝不拿 "captcha"/"turnstile"
- * 这种正常站点登录组件也爱用的字样当判据（2026-10-22 踩过）。
- */
-export const WAF_DETECT = `(function(){
-  try {
-    var t = (document.title || '').toLowerCase();
-    var u = (location.href || '').toLowerCase();
-    var titleHit = /just a moment|checking your browser|verify you are (a )?human|attention required|one more step|ddos-guard|pardon our interruption|checking if the site connection is secure|请稍候|正在验证|人机验证|安全验证/.test(t);
-    var interactiveDom = !!document.querySelector('iframe[src*="challenges.cloudflare.com"], #px-captcha, #sec-if-cpt-container');
-    var domHit = interactiveDom || !!document.querySelector('#cf-challenge-running, .cf-challenge, #challenge-form, form[action*="__cf_chl"], #ddos-guard, #challenge-body-text');
-    var cfOpt = !!window._cf_chl_opt;
-    var urlHit = /\\/cdn-cgi\\/challenge-platform|\\/__cf_chl/.test(u);
-    /**
-     * 登录页：站点把未登录/过期会话导向登录页 ⇒ 内容永远抽不出来。
-     * 2026-11-30 实测：javdb 未登录时搜索页标题是 "Sign in | JavDB"，列表节点不存在，
-     * 抽取脚本每轮 return null，于是白等满 48 秒预算才报超时。这条判据就是为它加的。
-     * ⚠️ 只在"抽不到"时采信（见 runExtract 调用点）—— 正常页面也有登录入口，标题才是可靠信号。
-     */
-    var loginHit = /\\/login|\\/signin|\\/sign-in/.test(u)
-      || /(^|[^a-z])(sign in|signin|log ?in|登入|登录)([^a-z]|$)/.test(t);
-    return { cf: titleHit || domHit || cfOpt || urlHit, interactive: interactiveDom, login: loginHit, url: location.href, title: document.title };
-  } catch (e) { return { cf: false, interactive: false, login: false, url: '', title: '' }; }
-})()`;
-
 /** 旧名保留给"只关心 CF"的调用点（人工过验证）。判据是同一份，不要再抄第二份 */
 export const CF_DETECT = WAF_DETECT;
-
-/**
- * 把当前页面拍下来（URL / 标题 / HTML），**只在抓不到时**用。
- * 界面上一句"被拦住了"没法判断真假，得让用户能看见页面到底是什么 ——
- * 挑战页有挑战页的样子，正常页面有正常页面的样子，一眼就能分开。
- */
-export const SNAPSHOT_SCRIPT = `(function(){
-  try {
-    return {
-      url: location.href,
-      title: document.title || '',
-      html: ((document.documentElement ? document.documentElement.outerHTML : '') || '').slice(0, 800000)
-    };
-  } catch (e) { return null; }
-})()`;
-
-export interface PageSnapshot {
-    url: string;
-    title: string;
-    html: string;
-}
 
 /** 拍快照。窗口已销毁 / 页面正在跳转 → null（调用方按"没有证据"处理，不报错） */
 export async function snapshotOf(win: BrowserWindow): Promise<PageSnapshot | null> {
@@ -285,11 +207,10 @@ export async function snapshotOf(win: BrowserWindow): Promise<PageSnapshot | nul
 }
 
 /**
- * `_blank` 接管：**只**把**同源**的弹窗导航进当前窗，异源一律拦掉。
+ * `_blank` 接管：**只**把**同源**的弹窗导航进当前窗，异源一律拦掉并记录日志。
  *
  * ⚠️ 为什么不能无条件接管：站点广告/统计脚本经常自己调 `window.open` —— 无条件 `loadURL`
- * 会把当前窗导航到广告页，后续动作与抽取全落错页面。同源判断挡掉绝大多数外部弹窗，
- * 而「点搜索结果开新窗」（本来就要接管的场景）基本都是同站。
+ * 会把当前窗导航到广告页，后续动作与抽取全落错页面。
  * ⚠️ 为什么必须设：不设 handler 时 `window.open` 会创建**未登记**的新窗口 ⇒
  * `window-all-closed` 永不触发、应用退不掉。
  */
@@ -299,33 +220,14 @@ export function adoptSameOriginPopups(win: BrowserWindow): void {
             const cur = win.webContents.getURL();
             if (/^https?:/i.test(target) && cur && new URL(target).origin === new URL(cur).origin) {
                 void win.loadURL(target);
+            } else if (/^https?:/i.test(target)) {
+                console.info(`[popup] blocked cross-origin window.open: ${target} (from ${cur})`);
             }
         } catch {
             /* ignore */
         }
         return { action: 'deny' };
     });
-}
-
-export interface FetchResult<T> {
-    ok: boolean;
-    cf: boolean;
-    data?: T;
-    /**
-     * 'cloudflare' = 被挑战拦下（该走 `passChallenge` 人工过）
-     * 'http'       = 主框架返回 404/410/5xx 等明确错误状态（快失败，不重试）
-     * 'timeout'    = 超时/取不到
-     * 'login'      = 落到登录页（会话失效 / 站点要求登录）⇒ 抽不出内容，应提示登录，**不要等满预算**
-     * 'net'        = 主框架根本连不上（DNS / 连接被掐断 / SSL 握手失败）⇒ **不值得重试**
-     * 'aborted'    = 用户取消了（**控制流**，不是失败原因）
-     */
-    err?: 'cloudflare' | 'http' | 'timeout' | 'login' | 'net' | 'aborted';
-    httpStatus?: number;
-    finalUrl?: string;
-    /** `err:'net'` 时的底层原因（Chromium 的描述），直接给用户看 */
-    netErr?: string;
-    /** 失败时的现场快照 —— 让用户能看见"被拦"是真是假，而不是只信一句文案 */
-    snapshot?: PageSnapshot;
 }
 
 export interface RunExtractOptions<T = unknown> {
@@ -366,6 +268,12 @@ export async function runExtract<T>(
     script: string,
     opts: RunExtractOptions<T> = {},
 ): Promise<FetchResult<T>> {
+    // 已经通过真实 Chrome/Edge 过验证的站点，继续走同一真实浏览器会话抓取，
+    // 确保 TLS / Client Hints / Cookie / 代理出口完全一致，不跨环境搬运 Cookie。
+    if (isRealChromeEnabledForUrl(url) && isRealChromeAvailable()) {
+        return extractViaRealChrome<T>(url, script, opts);
+    }
+
     const { timeoutMs = POLL_TIMEOUT, signal, captureSnapshot = true } = opts;
     /**
      * 整次尝试的硬截止。给了 `deadline` 就认它（导航也吃这份预算）。
@@ -562,6 +470,9 @@ export async function runExtract<T>(
         let endUrl = url;
         try { if (!win.isDestroyed()) endUrl = win.webContents.getURL() || url; } catch { /* ignore */ }
         const blockedNow = lastCf || WAF_STATUS.has(httpStatus);
+        if (blockedNow) {
+            console.info(`[waf] electron blocked url=${endUrl} status=${httpStatus || 0}; use passChallenge/openPage to switch to real Chrome/Edge`);
+        }
         const isHttpErr = !blockedNow && httpStatus >= 400;
         return {
             ok: false,
@@ -588,25 +499,17 @@ export async function runExtract<T>(
     }
 }
 
-export interface ChallengeResult {
-    /** 挑战已通过（页面脱离 CF） */
-    ok: boolean;
-    /** 等太久仍未通过 */
-    timeout: boolean;
-    /** 用户自己把窗口关了（= 放弃，不算超时） */
-    abandoned: boolean;
-}
-
 /**
- * 人工过验证：开一个**可见窗**让用户自己点 CF 的交互式挑战。
- *
- * 为什么必须人工：Turnstile 这类挑战就是设计来区分人和自动化的，
- * 隐藏窗过不去。我们能做的只有"把窗口摆到用户面前 + 过完自动收工 + 复用 session"。
- *
- * 为什么过完就销毁窗口：cookie 已经落到 `persist:assistant`，
- * 窗口留着只会多一个进程 —— 复用靠 partition，不靠窗口常驻（Phase 1 的结论）。
+ * 人工过验证：
+ * - 优先使用本机真实 Chrome/Edge（独立 profile + 跟随应用代理配置），过完后标记该站点
+ *   后续抓取也走同一真实浏览器会话，彻底规避 Electron 环境不一致导致的循环；
+ * - 若本机未安装 Chrome/Edge，则回退到 Electron 可见窗，并用连续稳定非挑战判定防止误关窗。
  */
 export async function passChallenge(url: string, signal?: AbortSignal): Promise<ChallengeResult> {
+    if (isRealChromeAvailable()) {
+        return passChallengeViaRealChrome(url, signal);
+    }
+
     await ensureScrapeProxyApplied();
     const win = new BrowserWindow({
         ...popupWindowOptions('challenge'),
@@ -630,6 +533,11 @@ export async function passChallenge(url: string, signal?: AbortSignal): Promise<
         abandoned = true;
     });
 
+    let httpStatus = 0;
+    win.webContents.on('did-navigate', (_e, _u, code: number) => {
+        if (code) httpStatus = code;
+    });
+
     // 取消 = 关掉那个验证窗。用户点了"取消任务"还留着一个窗口杵在那儿会很怪。
     const onAbort = () => {
         closeGuard.allowClose();
@@ -641,31 +549,75 @@ export async function passChallenge(url: string, signal?: AbortSignal): Promise<
     };
     signal?.addEventListener('abort', onAbort, { once: true });
 
+    const cookieNamesOf = async (target: string): Promise<string[]> => {
+        try {
+            const list = await win.webContents.session.cookies.get({ url: target });
+            return list.map((c) => c.name).filter(Boolean);
+        } catch {
+            return [];
+        }
+    };
+
     try {
         attachStealth(win);
-        // 验证窗同样要设：不设的话 window.open 会开出未登记窗口，应用关不掉
         adoptSameOriginPopups(win);
-        // ⚠️ 这一等也要能被取消：不带 `signal` 时，用户点「终止」还要白等到 25 秒导航超时
         await Promise.race([
             win.loadURL(url).catch(() => undefined),
             sleep(NAV_TIMEOUT, signal).catch(() => undefined),
         ]);
 
         const deadline = Date.now() + CHALLENGE_TIMEOUT;
+        let passStreak = 0;
+        let lastProbe: WafProbeState | null = null;
         while (Date.now() < deadline) {
-            if (abandoned || win.isDestroyed()) return { ok: false, timeout: false, abandoned: true };
+            if (abandoned || win.isDestroyed() || signal?.aborted) {
+                console.info(formatChallengeDiagnostic({
+                    engine: 'electron',
+                    outcome: 'abandoned',
+                    finalUrl: lastProbe?.url || url,
+                    httpStatus,
+                    title: lastProbe?.title,
+                }));
+                return { ok: false, timeout: false, abandoned: true };
+            }
 
-            let stuck = true;
+            let probe: WafProbeState | null = null;
             try {
-                stuck = !!(await win.webContents.executeJavaScript(CF_DETECT)).cf;
+                probe = (await win.webContents.executeJavaScript(CF_DETECT)) as WafProbeState;
+                lastProbe = probe;
             } catch {
                 // 页面正在跳转（挑战通过后常有整页跳转）→ 当作"还没好"，继续轮询
-                stuck = true;
+                probe = null;
             }
-            if (!stuck) return { ok: true, timeout: false, abandoned: false };
+            if (isChallengePassReady(probe, httpStatus)) {
+                passStreak += 1;
+                if (passStreak >= REQUIRED_CHALLENGE_PASS_STREAK) {
+                    const finalUrl = probe?.url || url;
+                    console.info(formatChallengeDiagnostic({
+                        engine: 'electron',
+                        outcome: 'ok',
+                        finalUrl,
+                        httpStatus,
+                        title: probe?.title,
+                        cookieNames: await cookieNamesOf(finalUrl),
+                    }));
+                    return { ok: true, timeout: false, abandoned: false };
+                }
+            } else {
+                passStreak = 0;
+            }
 
             await sleep(POLL_INTERVAL, signal);
         }
+        const finalUrl = lastProbe?.url || url;
+        console.info(formatChallengeDiagnostic({
+            engine: 'electron',
+            outcome: 'timeout',
+            finalUrl,
+            httpStatus,
+            title: lastProbe?.title,
+            cookieNames: await cookieNamesOf(finalUrl),
+        }));
         return { ok: false, timeout: true, abandoned: false };
     } catch {
         return { ok: false, timeout: false, abandoned: true };

@@ -331,7 +331,7 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             sendJson(res, { code: 400, error: '缺少 id' });
             return;
         }
-        const url = visiblePageUrl(body.id);
+        const url = await visiblePageUrl(body.id);
         if (!url) {
             sendJson(res, { code: 404, error: '那个窗口已经关掉了' });
             return;

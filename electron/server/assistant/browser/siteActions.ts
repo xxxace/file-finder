@@ -16,6 +16,11 @@ import {
     POLL_TIMEOUT, snapshotOf, WAF_GIVE_UP_MS, WAF_INTERACTIVE_GIVE_UP_MS, WAF_STATUS, watchNavFailure,
     type PageSnapshot, type RunExtractOptions,
 } from './siteFetch';
+import {
+    isRealChromeAvailable,
+    openVisiblePageViaRealChrome,
+    visiblePageUrlViaRealChrome,
+} from './realChrome';
 import { buildScanScript, type PlannedGate, type PlannedStep, type PreparedRun } from './gateScan';
 
 /** 计划里的「一步」—— 定义搬到 gateScan（纯逻辑层），这里只转出去 */
@@ -444,9 +449,8 @@ export async function travelTo(
 /**
  * 打开一个**可见窗**让用户自己浏览目标站点（研究页面结构用）。
  *
- * 存在的理由：用户反馈「必须打开自己的浏览器去研究站点」—— 那件事应该由我们代劳，
- * 因为它还顺带解决两件事：① 同一个 `persist:assistant` ⇒ 在这里过掉的验证后续抓取直接复用；
- * ② 用户看到的就是我们抓到的（同一条 Chromium 网络栈），不会出现"我浏览器能看、它抓不到"。
+ * 存在的理由：① 优先复用本机真实 Chrome/Edge 独立会话（未安装时回退 `persist:assistant`），
+ * 在这里过掉的验证会被后续同引擎抓取复用；② 用户看到的就是我们抓到的同一网络栈。
  *
  * 与 `passChallenge` 的区别：不等任何条件、**不自动关闭** —— 用户看完自己关。
  * ⚠️ 窗口登记在 `openWindows` 里：主窗关闭时会一起销毁，否则 `window-all-closed` 永不触发。
@@ -457,6 +461,12 @@ let pageSeq = 0;
 
 export async function openVisiblePage(url: string): Promise<{ ok: boolean; id?: string; err?: string }> {
     if (!/^https?:/i.test(url)) return { ok: false, err: 'bad-url' };
+
+    // 调试「打开页面」优先走本机真实 Chrome/Edge（独立 profile + 跟随应用代理）：
+    // 用户在真实窗口里过完验证后，该站点自动切到同一真实会话，避免在 Electron 里反复撞挑战。
+    if (isRealChromeAvailable()) {
+        return openVisiblePageViaRealChrome(url);
+    }
 
     await ensureScrapeProxyApplied();
     const win = new BrowserWindow({
@@ -517,7 +527,10 @@ export async function openVisiblePage(url: string): Promise<{ ok: boolean; id?: 
 }
 
 /** 读某个浏览窗**当前停在哪一页**（窗口已关 ⇒ null）。反推入口模板就靠它。 */
-export function visiblePageUrl(id: string): string | null {
+export async function visiblePageUrl(id: string): Promise<string | null> {
+    if (id.startsWith('rc-')) {
+        return visiblePageUrlViaRealChrome(id);
+    }
     const win = PAGES.get(id);
     if (!win || win.isDestroyed()) return null;
     try {

@@ -43,7 +43,7 @@
                             新封面
                             <span v-if="item.site" class="cpm-pane__sub">· {{ item.site }}</span>
                         </figcaption>
-                        <div class="cpm-frame is-new">
+                        <div class="cpm-frame">
                             <img :src="newSrc" alt="新封面" />
                         </div>
                     </figure>
@@ -228,14 +228,19 @@ onBeforeUnmount(() => {
     flex-direction: column;
     align-items: center;
     justify-content: space-between;
-    padding: 18px 24px 22px;
+    padding: 16px 20px 20px;
     background: var(--ff-lightbox-scrim);
     backdrop-filter: var(--ff-lightbox-backdrop);
+    outline: none;
+
+    &:focus,
+    &:focus-visible {
+        outline: none;
+    }
 }
 
 .cpm-head {
     width: 100%;
-    max-width: 1120px;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -310,35 +315,40 @@ onBeforeUnmount(() => {
 .cpm-stage {
     flex: 1;
     width: 100%;
-    max-width: 1180px;
+    min-width: 0;
     min-height: 0;
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 16px 0;
+    padding: 12px 0;
 }
 
 .cpm-compare {
     width: 100%;
     height: 100%;
+    min-width: 0;
+    min-height: 0;
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 20px;
-    align-items: center;
+    gap: 16px;
+    align-items: stretch;
 }
 
 .cpm-pane {
     margin: 0;
+    width: 100%;
     height: 100%;
+    min-width: 0;
     min-height: 0;
     display: flex;
     flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 10px;
+    gap: 8px;
 }
 
 .cpm-pane__cap {
+    flex: none;
     height: 24px;
     padding: 0 11px;
     border-radius: 999px;
@@ -364,31 +374,30 @@ onBeforeUnmount(() => {
 .cpm-single {
     width: 100%;
     height: 100%;
+    min-width: 0;
+    min-height: 0;
     display: flex;
     align-items: center;
     justify-content: center;
 }
 
 .cpm-frame {
-    max-width: 100%;
-    max-height: calc(100vh - 180px);
-    border-radius: var(--ff-r-card);
-    overflow: hidden;
-    background: var(--ff-panel);
-    box-shadow: var(--ff-glass-cover-shadow);
+    flex: 1;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
     display: flex;
     align-items: center;
     justify-content: center;
-
-    &.is-new {
-        box-shadow: 0 0 0 1.5px var(--ff-highlight-line), var(--ff-glass-cover-shadow);
-    }
+    overflow: hidden;
 
     img {
         display: block;
-        max-width: 100%;
-        max-height: calc(100vh - 180px);
+        width: 100%;
+        height: 100%;
         object-fit: contain;
+        border-radius: var(--ff-r-card);
     }
 }
 

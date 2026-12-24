@@ -12,12 +12,13 @@
  *   · 10 分钟没动静 → 超时收工
  *
  * ⚠️ 与 `siteRecord.ts` 的分工：那边是"配规则时抓字段"，这边是"撞墙时抓过墙动作"。
- * 共用同一个 `persist:assistant` 分区 ⇒ 在这里登过的录，后续抓取直接复用。
+ * 优先复用本机真实 Chrome/Edge 独立会话，未安装时回退到 `persist:assistant` 分区。
  */
 import { BrowserWindow } from 'electron';
 import { ensureScrapeProxyApplied } from '../../services/proxyConfig';
-import { attachPopupGuide, guardPopupClose, popupWindowOptions } from './popupGuide';
+import { attachPopupGuide, buildGuideBannerScript, guardPopupClose, popupWindowOptions } from './popupGuide';
 import { sleep, trackWindow, untrackWindow } from './queue';
+import { isRealChromeAvailable, runInteractiveViaRealChrome } from './realChrome';
 import { adoptSameOriginPopups, attachStealth, NAV_TIMEOUT, PARTITION } from './siteFetch';
 import { buildClearScript, buildReadScript, buildTakeoverScript, TAKE_KEY } from './pageScripts';
 import { travelTo } from './siteActions';
@@ -56,6 +57,38 @@ export async function runTakeover(url: string, signal?: AbortSignal, plan?: Prep
         const t = await travelTo(plan, { signal });
         if (signal?.aborted) return { ok: false, cancelled: true };
         landed = t.url;
+    }
+
+    if (isRealChromeAvailable()) {
+        const r = await runInteractiveViaRealChrome({
+            url: landed,
+            guideScript: buildGuideBannerScript('takeover'),
+            injectScript: buildTakeoverScript(),
+            readScript: buildReadScript(TAKE_KEY),
+            clearScript: buildClearScript(),
+            maxWaitMs: MAX_WAIT_MS,
+            pollMs: POLL_MS,
+            signal,
+        });
+        if (r.cancelled) return { ok: false, cancelled: true };
+        if (!r.ok || !r.value) return { ok: false, err: r.err || 'timeout' };
+        const v = r.value as RawPick;
+        if (v.a === 'cancel') return { ok: false, cancelled: true };
+        if (v.a === 'pick' && v.when && v.do) {
+            return {
+                ok: true,
+                gate: {
+                    name: (v.text || '门槛').slice(0, 20),
+                    when: [{ css: v.when }],
+                    on: v.pw ? 'human' : 'auto',
+                    act: 'click',
+                    do: v.do,
+                },
+                finalUrl: r.finalUrl,
+                title: r.title,
+            };
+        }
+        return { ok: false, err: 'no-pick' };
     }
 
     await ensureScrapeProxyApplied();

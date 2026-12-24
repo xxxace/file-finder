@@ -176,6 +176,8 @@ export function popupWindowOptions(kind: PopupKind): { title: string; icon?: str
 /** 窗内顶部引导条的注入脚本：幂等，可反复执行（导航后重新注入） */
 export function buildGuideBannerScript(kind: PopupKind): string {
     const copy = POPUP_GUIDES[kind];
+    // 人机验证窗默认收起成右上角小胶囊，避免顶部 40-60px 横条遮挡站点顶部控件
+    const startCollapsed = kind === 'challenge';
     return `(function(){
   try {
     var HOST_ID = ${JSON.stringify(GUIDE_HOST_ID)};
@@ -201,7 +203,7 @@ export function buildGuideBannerScript(kind: PopupKind): string {
     var style = document.createElement('style');
     style.textContent = css;
     var bar = document.createElement('div');
-    bar.className = 'bar';
+    bar.className = ${startCollapsed ? "'bar collapsed'" : "'bar'"};
     bar.setAttribute('role', 'region');
     bar.setAttribute('aria-label', '抓取助手说明');
     var badge = document.createElement('span');
@@ -222,8 +224,8 @@ export function buildGuideBannerScript(kind: PopupKind): string {
     var toggle = document.createElement('button');
     toggle.type = 'button';
     toggle.className = 'toggle';
-    toggle.textContent = '收起';
-    toggle.setAttribute('aria-expanded', 'true');
+    toggle.textContent = ${startCollapsed ? "'展开'" : "'收起'"};
+    toggle.setAttribute('aria-expanded', ${startCollapsed ? "'false'" : "'true'"});
     toggle.addEventListener('click', function(ev){
       ev.stopPropagation();
       var collapsed = bar.classList.toggle('collapsed');

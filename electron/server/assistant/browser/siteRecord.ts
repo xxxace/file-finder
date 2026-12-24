@@ -7,8 +7,9 @@
  * 每次轮询都**重注入**一次脚本（幂等，页面内用 `window.__ffXxx` 守卫）—— 顺便把跳转后丢掉的脚本补回来。
  */
 import { BrowserWindow } from 'electron';
-import { attachPopupGuide, guardPopupClose, popupWindowOptions, type PopupKind } from './popupGuide';
+import { attachPopupGuide, buildGuideBannerScript, guardPopupClose, popupWindowOptions, type PopupKind } from './popupGuide';
 import { sleep, trackWindow, untrackWindow } from './queue';
+import { isRealChromeAvailable, runInteractiveViaRealChrome } from './realChrome';
 import { adoptSameOriginPopups, attachStealth, CF_DETECT, NAV_TIMEOUT, PARTITION, POLL_INTERVAL } from './siteFetch';
 import {
     buildClearScript, buildPickerScript, buildReadScript, buildRecorderScript, PICK_KEY, REC_KEY,
@@ -46,6 +47,24 @@ async function runInteractive(
     const kind: PopupKind = mode === 'pick'
         ? (pickKind === 'cover' ? 'pick-cover' : pickKind === 'link' ? 'pick-link' : 'pick-text')
         : 'record';
+    const key = mode === 'pick' ? PICK_KEY : REC_KEY;
+    const inject = mode === 'pick' ? buildPickerScript(pickKind) : buildRecorderScript();
+    const read = buildReadScript(key);
+
+    if (isRealChromeAvailable()) {
+        return runInteractiveViaRealChrome({
+            url: landed,
+            guideScript: buildGuideBannerScript(kind),
+            injectScript: inject,
+            readScript: read,
+            clearScript: buildClearScript(),
+            challengeWaitMs: CHALLENGE_WAIT_MS,
+            maxWaitMs: MAX_WAIT_MS,
+            pollMs: POLL_MS,
+            signal,
+        });
+    }
+
     const win = new BrowserWindow({
         ...popupWindowOptions(kind),
         width: 1_100,
@@ -75,9 +94,6 @@ async function runInteractive(
     };
     signal?.addEventListener('abort', onAbort, { once: true });
 
-    const key = mode === 'pick' ? PICK_KEY : REC_KEY;
-    const inject = mode === 'pick' ? buildPickerScript(pickKind) : buildRecorderScript();
-    const read = buildReadScript(key);
     const gone = () => closed || !!signal?.aborted || win.isDestroyed();
 
     try {

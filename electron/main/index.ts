@@ -9,6 +9,7 @@ import '../server';
 import { getServerPort, whenServerReady } from '../server';
 import { LOCAL_TOKEN } from '../server/token';
 import { destroyTrackedWindows } from '../server/assistant/browser/queue';
+import { closeAssistantChromeSession } from '../server/assistant/browser/realChrome';
 import { closeMinnanoChromeSession } from '../server/assistant/scrape/providers/chromeSession';
 import { ensureScrapeProxyApplied } from '../server/services/proxyConfig';
 import { stopActiveFolderWatch } from '../server/services/activeFolderWatch';
@@ -120,6 +121,7 @@ async function createWindow() {
   win.on('closed', () => {
     stopActiveFolderWatch()
     destroyTrackedWindows()
+    void closeAssistantChromeSession()
     void closeMinnanoChromeSession()
   })
 
@@ -167,6 +169,11 @@ app.whenReady().then(() => createWindow().catch(reportFatalStartupError))
 app.on('window-all-closed', () => {
   win = null
   if (process.platform !== 'darwin') app.quit()
+})
+
+app.on('before-quit', () => {
+  void closeAssistantChromeSession()
+  void closeMinnanoChromeSession()
 })
 
 app.on('second-instance', () => {

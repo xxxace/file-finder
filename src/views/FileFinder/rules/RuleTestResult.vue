@@ -20,7 +20,7 @@
                  被拦结果之后才出现，照做会扑空。正解就在旁边：同一个 partition，
                  在那个窗口里过完验证，cookie 就落下来了。 -->
             <span v-if="last.cf" class="bad">
-                被站点验证拦住了
+                被站点验证拦住了（点击后会用本机 Chrome/Edge 打开并自动切换会话）
                 <n-button size="tiny" type="primary" style="margin-left: 8px" :loading="challenging"
                     @click="emit('challenge')">过验证并重试</n-button>
                 <n-button size="tiny" quaternary style="margin-left: 4px"
