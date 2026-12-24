@@ -190,6 +190,9 @@ export function isChallengePassReady(probe: WafProbeState | null | undefined, ht
     return true;
 }
 
+export const FATAL_CHROME_NAV_ERROR_RE =
+    /ERR_CONNECTION_CLOSED|ERR_CONNECTION_RESET|ERR_CONNECTION_REFUSED|ERR_NAME_NOT_RESOLVED|ERR_SSL_|ERR_CERT_|ERR_CONNECTION_TIMED_OUT/;
+
 export function isMainFrameDocumentEvent(
     params: Record<string, unknown>,
     mainFrameId: string,
@@ -199,6 +202,18 @@ export function isMainFrameDocumentEvent(
         return false;
     }
     return true;
+}
+
+/**
+ * 仅允许把同源 http(s) 弹窗接管进当前页，避免广告/统计脚本把抓取窗带偏。
+ */
+export function isSameOriginHttpUrl(candidateUrl: string, currentUrl: string): boolean {
+    if (!/^https?:/i.test(candidateUrl) || !/^https?:/i.test(currentUrl)) return false;
+    try {
+        return new URL(candidateUrl).origin === new URL(currentUrl).origin;
+    } catch {
+        return false;
+    }
 }
 
 export function formatChallengeDiagnostic(info: {

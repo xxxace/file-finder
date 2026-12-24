@@ -5,7 +5,7 @@
  *   - `siteFetch.ts`：**幂等**的窗口操作 —— 抽取（可反复轮询）、人工过验证（等用户点）。
  *   - 本文件：**有副作用**的窗口操作 —— 动作序列（每步只执行一次）、
  *     以及一个**不自动关闭**的浏览窗（给用户自己研究目标站点）。
- * 两者共用同一套窗口常量与 `persist:assistant` ⇒ cookie / 过验证状态互通。
+ * 两者均优先复用本机真实 Chrome/Edge 独立会话，未安装时回退 `persist:assistant` ⇒ 会话与过验证状态互通。
  */
 import { BrowserWindow } from 'electron';
 import { ensureScrapeProxyApplied } from '../../services/proxyConfig';
@@ -19,6 +19,7 @@ import {
 import {
     isRealChromeAvailable,
     openVisiblePageViaRealChrome,
+    runStepsViaRealChrome,
     visiblePageUrlViaRealChrome,
 } from './realChrome';
 import { buildScanScript, type PlannedGate, type PlannedStep, type PreparedRun } from './gateScan';
@@ -90,6 +91,20 @@ export async function runSteps<T = unknown>(
     opts: RunFlowOptions<T> = {},
     gates: PlannedGate[] = [],
 ): Promise<StepsResult> {
+    if (isRealChromeAvailable()) {
+        return runStepsViaRealChrome<T>(
+            url,
+            planned,
+            extractScript,
+            {
+                ...opts,
+                stepSettleMs: STEP_SETTLE_MS,
+                gateMaxRounds: GATE_MAX_ROUNDS,
+            },
+            gates,
+        );
+    }
+
     const { timeoutMs = POLL_TIMEOUT, signal, captureSnapshot = true } = opts;
     /**
      * 整次尝试（导航 + 等挑战 + 走动作 + 抽取）共享的硬截止，口径同 `runExtract`。

@@ -50,7 +50,6 @@ import {
     clearRealChromeSiteCookies,
     extractViaRealChrome,
     isRealChromeAvailable,
-    isRealChromeEnabledForUrl,
     passChallengeViaRealChrome,
 } from './realChrome';
 
@@ -268,9 +267,9 @@ export async function runExtract<T>(
     script: string,
     opts: RunExtractOptions<T> = {},
 ): Promise<FetchResult<T>> {
-    // 已经通过真实 Chrome/Edge 过验证的站点，继续走同一真实浏览器会话抓取，
-    // 确保 TLS / Client Hints / Cookie / 代理出口完全一致，不跨环境搬运 Cookie。
-    if (isRealChromeEnabledForUrl(url) && isRealChromeAvailable()) {
+    // 优先使用本机真实 Chrome/Edge 独立会话，与过验证/打开页面/点选/录制/接管/流程
+    // 共用同一套 TLS / Client Hints / Cookie / 代理出口；仅在未安装 Chrome/Edge 时回退 Electron。
+    if (isRealChromeAvailable()) {
         return extractViaRealChrome<T>(url, script, opts);
     }
 
@@ -471,7 +470,7 @@ export async function runExtract<T>(
         try { if (!win.isDestroyed()) endUrl = win.webContents.getURL() || url; } catch { /* ignore */ }
         const blockedNow = lastCf || WAF_STATUS.has(httpStatus);
         if (blockedNow) {
-            console.info(`[waf] electron blocked url=${endUrl} status=${httpStatus || 0}; use passChallenge/openPage to switch to real Chrome/Edge`);
+            console.info(`[waf] electron fallback blocked url=${endUrl} status=${httpStatus || 0}; Chrome/Edge not detected on this machine`);
         }
         const isHttpErr = !blockedNow && httpStatus >= 400;
         return {

@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
     cookieMatchesHost,
+    FATAL_CHROME_NAV_ERROR_RE,
     formatChallengeDiagnostic,
     isChallengePassReady,
     isMainFrameDocumentEvent,
+    isSameOriginHttpUrl,
     normalizeHostKey,
     siblingOriginsOf,
 } from '../electron/server/assistant/browser/challengeState';
@@ -68,6 +70,21 @@ test('isMainFrameDocumentEvent filters out subframes and non-document events', (
     assert.equal(isMainFrameDocumentEvent({ type: 'XHR', frameId: 'main-1' }, 'main-1'), false);
     assert.equal(isMainFrameDocumentEvent({ type: 'Document', frameId: 'any-1' }, ''), true);
     assert.equal(isMainFrameDocumentEvent({ type: 'Document' }, 'main-1'), true);
+});
+
+test('isSameOriginHttpUrl adopts only same-origin http(s) popups', () => {
+    assert.equal(isSameOriginHttpUrl('https://example.com/item/1', 'https://example.com/search?q=a'), true);
+    assert.equal(isSameOriginHttpUrl('https://other.com/ad', 'https://example.com/search?q=a'), false);
+    assert.equal(isSameOriginHttpUrl('http://example.com/item/1', 'https://example.com/search?q=a'), false);
+    assert.equal(isSameOriginHttpUrl('javascript:void(0)', 'https://example.com/'), false);
+    assert.equal(isSameOriginHttpUrl('not-a-url', 'https://example.com/'), false);
+});
+
+test('FATAL_CHROME_NAV_ERROR_RE matches unrecoverable network errors only', () => {
+    assert.equal(FATAL_CHROME_NAV_ERROR_RE.test('net::ERR_CONNECTION_CLOSED'), true);
+    assert.equal(FATAL_CHROME_NAV_ERROR_RE.test('net::ERR_SSL_PROTOCOL_ERROR'), true);
+    assert.equal(FATAL_CHROME_NAV_ERROR_RE.test('net::ERR_CERT_AUTHORITY_INVALID'), true);
+    assert.equal(FATAL_CHROME_NAV_ERROR_RE.test('net::ERR_ABORTED'), false);
 });
 
 test('resolveChromeProxyArgsForConfig respects app proxy mode without assuming user setup', () => {

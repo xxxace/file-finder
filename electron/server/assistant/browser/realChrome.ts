@@ -22,7 +22,6 @@ import net from 'node:net';
 import path from 'node:path';
 import type { ScrapeProxyConfig } from '../../../../shared/contracts';
 import config from '../../../config';
-import { atomicWrite } from '../../../utils/fileAtomic';
 import {
     getProxySignature,
     onScrapeProxyChange,
@@ -32,9 +31,11 @@ import {
 import {
     CHALLENGE_TIMEOUT,
     cookieMatchesHost,
+    FATAL_CHROME_NAV_ERROR_RE,
     formatChallengeDiagnostic,
     isChallengePassReady,
     isMainFrameDocumentEvent,
+    isSameOriginHttpUrl,
     LAZY_NUDGE_AT,
     LAZY_SCROLL_SCRIPT,
     NAV_TIMEOUT,
@@ -53,7 +54,9 @@ import {
     type PageSnapshot,
     type WafProbeState,
 } from './challengeState';
+import { buildScanScript, type PlannedGate, type PlannedStep } from './gateScan';
 import { CancelledError, sleep } from './queue';
+import type { StepOutcome, StepsResult } from './siteActions';
 
 const MAX_CONCURRENT_EXTRACT_TABS = 3;
 /** 空闲多久后自动退出后台 Chrome/Edge 进程，避免任务结束后任务栏一直挂着窗口 */
@@ -121,52 +124,6 @@ export function buildChromeLaunchArgs(opts: {
         ...opts.proxyArgs,
         `--app=${opts.initialUrl || APP_BLANK_URL}`,
     ];
-}
-
-function realBrowserHostsFile(): string {
-    return path.join(config.userBasePath, 'assistant', 'real-browser-hosts.json');
-}
-
-let realBrowserHostsCache: Set<string> | null = null;
-
-function loadRealBrowserHosts(): Set<string> {
-    if (realBrowserHostsCache) return realBrowserHostsCache;
-    const next = new Set<string>();
-    try {
-        const raw = fs.readFileSync(realBrowserHostsFile(), 'utf8');
-        const parsed = JSON.parse(raw) as unknown;
-        if (Array.isArray(parsed)) {
-            for (const item of parsed) {
-                if (typeof item === 'string' && item.trim()) {
-                    next.add(item.trim().toLowerCase().replace(/^www\./, ''));
-                }
-            }
-        }
-    } catch {
-        // 首次使用或文件损坏时视为空集合，不阻断抓取
-    }
-    realBrowserHostsCache = next;
-    return next;
-}
-
-async function persistRealBrowserHosts(hosts: Set<string>): Promise<void> {
-    const list = [...hosts].sort();
-    await atomicWrite(realBrowserHostsFile(), JSON.stringify(list, null, 2)).catch(() => undefined);
-}
-
-export function isRealChromeEnabledForUrl(url: string): boolean {
-    const host = normalizeHostKey(url);
-    if (!host) return false;
-    return loadRealBrowserHosts().has(host);
-}
-
-export async function markRealChromeHost(url: string): Promise<void> {
-    const host = normalizeHostKey(url);
-    if (!host) return;
-    const hosts = loadRealBrowserHosts();
-    if (hosts.has(host)) return;
-    hosts.add(host);
-    await persistRealBrowserHosts(hosts);
 }
 
 async function getFreePort(): Promise<number> {
@@ -359,6 +316,12 @@ interface ExtractOptions<T> {
     isReady?: (data: T) => boolean;
     captureSnapshot?: boolean;
     show?: boolean;
+}
+
+interface RealChromeFlowOptions<T> extends ExtractOptions<T> {
+    stopAfterSteps?: boolean;
+    stepSettleMs?: number;
+    gateMaxRounds?: number;
 }
 
 export interface RealChromeInteractiveOptions {
@@ -815,8 +778,6 @@ class AssistantChromeSession {
                     if (passStreak >= REQUIRED_CHALLENGE_PASS_STREAK) {
                         const finalUrl = probe?.url || url;
                         const cookieNames = await this.getCookieNamesForUrl(pageCdp, finalUrl);
-                        await markRealChromeHost(finalUrl);
-                        await markRealChromeHost(url);
                         console.info(formatChallengeDiagnostic({
                             engine: 'chrome',
                             outcome: 'ok',
@@ -908,8 +869,6 @@ class AssistantChromeSession {
                 if (probe && !probe.cf && /^https?:\/\//i.test(probe.url || '')) {
                     lastUrl = probe.url || lastUrl;
                     lastTitle = probe.title || lastTitle;
-                    await markRealChromeHost(lastUrl);
-                    await markRealChromeHost(opts.url);
                     break;
                 }
                 await sleep(POLL_INTERVAL, opts.signal);
@@ -995,7 +954,6 @@ class AssistantChromeSession {
             const { targetId, pageCdp, alreadyNavigated } = lease;
             id = `rc-${++this.visiblePageSeq}`;
             this.visiblePages.set(id, targetId);
-            await markRealChromeHost(url);
             if (!alreadyNavigated) {
                 await pageCdp.send('Page.navigate', { url }).catch(() => undefined);
             }
@@ -1075,7 +1033,7 @@ class AssistantChromeSession {
             pageCdp.on('Network.loadingFailed', (params) => {
                 if (!isMainFrameDocumentEvent(params, mainFrameId)) return;
                 const errText = String(params.errorText || '');
-                if (/ERR_CONNECTION_CLOSED|ERR_CONNECTION_RESET|ERR_CONNECTION_REFUSED|ERR_NAME_NOT_RESOLVED|ERR_SSL_|ERR_CERT_|ERR_CONNECTION_TIMED_OUT/.test(errText)) {
+                if (FATAL_CHROME_NAV_ERROR_RE.test(errText)) {
                     navErrText = errText;
                 }
             });
@@ -1207,6 +1165,395 @@ class AssistantChromeSession {
             this.scheduleIdleClose();
         }
     }
+
+    async runSteps<T>(
+        url: string,
+        planned: PlannedStep[],
+        extractScript: string,
+        opts: RealChromeFlowOptions<T> = {},
+        gates: PlannedGate[] = [],
+    ): Promise<StepsResult> {
+        const {
+            timeoutMs = POLL_TIMEOUT,
+            signal,
+            captureSnapshot = true,
+            show = false,
+            stopAfterSteps = false,
+            stepSettleMs = 600,
+            gateMaxRounds = 3,
+        } = opts;
+        const deadline = opts.deadline ?? Date.now() + NAV_TIMEOUT + timeoutMs;
+        const steps: StepOutcome[] = [];
+        const aborted: StepsResult = { ok: false, cf: false, err: 'aborted', steps };
+
+        const acquired = await this.extractSemaphore.acquire(signal);
+        if (!acquired || signal?.aborted) return aborted;
+
+        this.cancelIdleClose();
+        this.activeExtracts += 1;
+        let targetId = '';
+        let pageCdp: CdpClient | null = null;
+        let offDestroyed: (() => void) | null = null;
+        let offPopupCreated: (() => void) | null = null;
+        let offPopupChanged: (() => void) | null = null;
+        let targetGone = false;
+        const pendingPopups = new Map<string, ReturnType<typeof setTimeout>>();
+
+        const clearPendingPopup = (id: string) => {
+            const timer = pendingPopups.get(id);
+            if (timer) {
+                clearTimeout(timer);
+                pendingPopups.delete(id);
+            }
+        };
+
+        try {
+            await this.ensureReady({ signal });
+            if (signal?.aborted) return aborted;
+
+            const opened = await this.openTab('about:blank', !show, show);
+            targetId = opened.targetId;
+            pageCdp = opened.pageCdp;
+
+            offDestroyed = this.browserCdp!.on('Target.targetDestroyed', (params) => {
+                const destroyedId = typeof params.targetId === 'string' ? params.targetId : '';
+                if (destroyedId === targetId) targetGone = true;
+                if (destroyedId) clearPendingPopup(destroyedId);
+            });
+
+            if (show) {
+                await this.setWindowStateForTarget(pageCdp, 'normal');
+                await pageCdp.send('Page.bringToFront').catch(() => undefined);
+            }
+
+            let httpStatus = 0;
+            let mainFrameId = await this.getMainFrameId(pageCdp);
+            let mainLoading = false;
+            let navErrText = '';
+            let curUrl = url;
+            const adoptedPopupUrls = new Set<string>();
+
+            const urlNow = async (): Promise<string> => {
+                if (!pageCdp?.isOpen()) return curUrl;
+                try {
+                    const live = await pageCdp.evalJs<string>('location.href');
+                    if (typeof live === 'string' && live && live !== 'about:blank') curUrl = live;
+                } catch {
+                    // 页面正在跳转时沿用最近一次已知 URL
+                }
+                return curUrl;
+            };
+
+            const titleNow = async (): Promise<string> => {
+                if (!pageCdp?.isOpen()) return '';
+                try {
+                    const live = await pageCdp.evalJs<string>('document.title || ""');
+                    return typeof live === 'string' ? live : '';
+                } catch {
+                    return '';
+                }
+            };
+
+            const snapOf = async (): Promise<PageSnapshot | undefined> => {
+                if (!captureSnapshot || !pageCdp?.isOpen()) return undefined;
+                try {
+                    const snap = await pageCdp.evalJs<PageSnapshot | null>(SNAPSHOT_SCRIPT);
+                    if (!snap || typeof snap.html !== 'string') return undefined;
+                    return { url: String(snap.url || ''), title: String(snap.title || ''), html: snap.html };
+                } catch {
+                    return undefined;
+                }
+            };
+
+            const settleLoading = async (maxMs: number): Promise<boolean> => {
+                const end = Math.min(deadline, Date.now() + maxMs);
+                while (mainLoading && Date.now() < end) {
+                    if (signal?.aborted || targetGone || !pageCdp?.isOpen()) return false;
+                    await sleep(200, signal);
+                }
+                return !signal?.aborted && !targetGone && !!pageCdp?.isOpen();
+            };
+
+            const adoptPopupIfSameOrigin = (popupUrl: string) => {
+                if (!popupUrl || popupUrl === 'about:blank' || adoptedPopupUrls.has(popupUrl)) return;
+                if (isSameOriginHttpUrl(popupUrl, curUrl)) {
+                    adoptedPopupUrls.add(popupUrl);
+                    void pageCdp?.send('Page.navigate', { url: popupUrl }).catch(() => undefined);
+                } else if (/^https?:/i.test(popupUrl)) {
+                    console.info(`[realChrome][popup] blocked cross-origin window.open: ${popupUrl} (from ${curUrl})`);
+                }
+            };
+
+            const closePopupTarget = (popupId: string) => {
+                clearPendingPopup(popupId);
+                void this.browserCdp?.send('Target.closeTarget', { targetId: popupId }).catch(() => undefined);
+            };
+
+            pageCdp.on('Page.frameStartedLoading', (params) => {
+                if (!mainFrameId || params.frameId === mainFrameId) mainLoading = true;
+            });
+            pageCdp.on('Page.frameStoppedLoading', (params) => {
+                if (!mainFrameId || params.frameId === mainFrameId) mainLoading = false;
+            });
+            pageCdp.on('Page.frameNavigated', (params) => {
+                const frame = params.frame as { id?: string; parentId?: string; url?: string } | undefined;
+                if (!frame || frame.parentId) return;
+                if (frame.id) mainFrameId = frame.id;
+                if (frame.url && frame.url !== 'about:blank') curUrl = frame.url;
+            });
+            pageCdp.on('Page.windowOpen', (params) => {
+                adoptPopupIfSameOrigin(typeof params.url === 'string' ? params.url : '');
+            });
+            offPopupCreated = this.browserCdp!.on('Target.targetCreated', (params) => {
+                const info = params.targetInfo as { targetId?: string; openerId?: string; url?: string } | undefined;
+                if (!info?.targetId || info.targetId === targetId || info.openerId !== targetId) return;
+                const popupUrl = info.url || '';
+                if (popupUrl && popupUrl !== 'about:blank') {
+                    adoptPopupIfSameOrigin(popupUrl);
+                    closePopupTarget(info.targetId);
+                    return;
+                }
+                const timer = setTimeout(() => closePopupTarget(info.targetId!), 1_500);
+                timer.unref();
+                pendingPopups.set(info.targetId, timer);
+            });
+            offPopupChanged = this.browserCdp!.on('Target.targetInfoChanged', (params) => {
+                const info = params.targetInfo as { targetId?: string; url?: string } | undefined;
+                if (!info?.targetId || !pendingPopups.has(info.targetId)) return;
+                const popupUrl = info.url || '';
+                if (!popupUrl || popupUrl === 'about:blank') return;
+                adoptPopupIfSameOrigin(popupUrl);
+                closePopupTarget(info.targetId);
+            });
+            pageCdp.on('Network.responseReceived', (params) => {
+                if (!isMainFrameDocumentEvent(params, mainFrameId)) return;
+                const resp = params.response as { status?: number } | undefined;
+                if (typeof resp?.status === 'number' && resp.status > 0) httpStatus = resp.status;
+            });
+            pageCdp.on('Network.loadingFailed', (params) => {
+                if (!isMainFrameDocumentEvent(params, mainFrameId)) return;
+                const errText = String(params.errorText || '');
+                if (FATAL_CHROME_NAV_ERROR_RE.test(errText)) {
+                    navErrText = errText;
+                }
+            });
+
+            const deadOnNav = (): StepsResult | null => {
+                if (!navErrText) return null;
+                return { ok: false, cf: false, err: 'net', steps, httpStatus, netErr: navErrText };
+            };
+
+            const scanScript = gates.length ? buildScanScript(gates) : '';
+            const gateLog: string[] = [];
+            const gateSeen = new Map<string, string>();
+            const gatePass = async (label: string): Promise<StepsResult | null> => {
+                if (!gates.length) return null;
+                for (let round = 0; round < gateMaxRounds; round++) {
+                    if (!(await settleLoading(10_000))) return aborted;
+                    let snap: { hit?: string[]; url?: string } | null = null;
+                    try {
+                        snap = await pageCdp!.evalJs<{ hit?: string[]; url?: string }>(scanScript);
+                    } catch {
+                        return null;
+                    }
+                    const ids = snap?.hit ?? [];
+                    if (!ids.length) return null;
+                    const g = gates.find((p) => ids.indexOf(p.id) >= 0 && p.on === 'auto')
+                        ?? gates.find((p) => ids.indexOf(p.id) >= 0);
+                    if (!g) return null;
+                    if (g.on === 'human') {
+                        return {
+                            ok: false, cf: false, err: 'gate', steps, httpStatus, gateLog, finalUrl: await urlNow(),
+                            gate: { id: g.id, name: g.name, hint: g.hint, reason: 'human' },
+                        };
+                    }
+                    const fp = `${snap?.url || ''}|${ids.slice().sort().join(',')}`;
+                    if (gateSeen.get(`${label}:${g.id}`) === fp) {
+                        return {
+                            ok: false, cf: false, err: 'gate', steps, httpStatus, gateLog, finalUrl: await urlNow(),
+                            gate: { id: g.id, name: g.name, reason: 'stuck' },
+                        };
+                    }
+                    gateSeen.set(`${label}:${g.id}`, fp);
+                    if (g.script) {
+                        await pageCdp!.evalJs(g.script).catch(() => undefined);
+                    }
+                    gateLog.push(`${g.name} → 已自动过`);
+                    await sleep(stepSettleMs, signal);
+                }
+                return {
+                    ok: false, cf: false, err: 'gate', steps, httpStatus, gateLog,
+                    gate: { id: 'loop', name: '卡口反复命中', reason: 'stuck' },
+                };
+            };
+
+            const initialNavWait = Math.min(8_000, NAV_TIMEOUT, Math.max(deadline - Date.now(), 0));
+            await Promise.race([
+                pageCdp.send('Page.navigate', { url }).catch(() => undefined),
+                sleep(initialNavWait, signal).catch(() => undefined),
+            ]);
+
+            // ① 等脱离挑战
+            const wafDeadline = Math.min(deadline, Date.now() + WAF_GIVE_UP_MS);
+            let lastCf = false;
+            let lastInteractive = false;
+            let lastLogin = false;
+            let wafSince = 0;
+            while (Date.now() < wafDeadline) {
+                if (signal?.aborted || targetGone || !pageCdp.isOpen()) return aborted;
+                const dead = deadOnNav();
+                if (dead) return dead;
+                try {
+                    const cfInfo = await pageCdp.evalJs<WafProbeState>(WAF_DETECT);
+                    lastCf = !!cfInfo?.cf;
+                    lastInteractive = !!cfInfo?.interactive;
+                    lastLogin = !!cfInfo?.login;
+                    if (cfInfo?.url) curUrl = cfInfo.url;
+                } catch {
+                    lastCf = true;
+                }
+                if (!lastCf) break;
+                wafSince = wafSince || Date.now();
+                if (lastInteractive && Date.now() - wafSince >= WAF_INTERACTIVE_GIVE_UP_MS) break;
+                await sleep(POLL_INTERVAL, signal);
+            }
+            if (lastLogin && !lastCf) {
+                return {
+                    ok: false, cf: false, err: 'login', steps,
+                    httpStatus: httpStatus || undefined, finalUrl: await urlNow(),
+                };
+            }
+
+            // ② 逐步执行
+            const gOpen = await gatePass('open');
+            if (gOpen) return gOpen;
+
+            for (let i = 0; i < planned.length; i++) {
+                if (signal?.aborted || targetGone || !pageCdp.isOpen()) return aborted;
+                const dead = deadOnNav();
+                if (dead) return dead;
+
+                const step = planned[i];
+                if (step.act === 'goto') {
+                    let targetUrl = '';
+                    try { targetUrl = JSON.parse(step.script) as string; } catch { targetUrl = step.script; }
+                    await Promise.race([
+                        pageCdp.send('Page.navigate', { url: targetUrl }).catch(() => undefined),
+                        sleep(Math.min(NAV_TIMEOUT, Math.max(deadline - Date.now(), 0)), signal).catch(() => undefined),
+                    ]);
+                    steps.push({ index: i, act: 'goto', ok: true });
+                    await sleep(stepSettleMs, signal);
+                    continue;
+                }
+
+                const gStep = await gatePass(`s${i}`);
+                if (gStep) return gStep;
+
+                if (step.waitSelector) {
+                    const waitEnd = Math.min(deadline, Date.now() + 8_000);
+                    const selJson = JSON.stringify(step.waitSelector);
+                    while (Date.now() < waitEnd) {
+                        if (signal?.aborted || targetGone || !pageCdp.isOpen()) return aborted;
+                        try {
+                            const found = await pageCdp.evalJs<boolean>(`!!document.querySelector(${selJson})`);
+                            if (found) break;
+                        } catch {
+                            // 正在导航，继续等
+                        }
+                        await sleep(250, signal);
+                    }
+                }
+
+                let r: { ok?: boolean; why?: string } | undefined;
+                try {
+                    r = await pageCdp.evalJs<{ ok?: boolean; why?: string }>(step.script);
+                } catch {
+                    r = { ok: true, why: 'navigated' };
+                }
+                const rec: StepOutcome = { index: i, act: step.act, ok: r?.ok !== false, why: r?.why };
+                steps.push(rec);
+                if (!rec.ok) {
+                    const blockedNow = lastCf || WAF_STATUS.has(httpStatus);
+                    return {
+                        ok: false, cf: blockedNow, err: blockedNow ? 'cloudflare' : 'timeout', steps, httpStatus,
+                        finalUrl: await urlNow(), snapshot: await snapOf(),
+                    };
+                }
+                await sleep(stepSettleMs, signal);
+                if (!(await settleLoading(10_000))) return aborted;
+            }
+
+            if (stopAfterSteps) {
+                return {
+                    ok: true, cf: false, steps, httpStatus,
+                    finalUrl: await urlNow(), pageTitle: await titleNow(), gateLog,
+                };
+            }
+
+            // ③ 抽取
+            const gExtract = await gatePass('extract');
+            if (gExtract) return gExtract;
+
+            let data: unknown;
+            let lastData: unknown;
+            let ok = false;
+            let tries = 0;
+            while (Date.now() < deadline) {
+                if (signal?.aborted || targetGone || !pageCdp.isOpen()) return aborted;
+                const dead = deadOnNav();
+                if (dead) return dead;
+                try {
+                    data = await pageCdp.evalJs<unknown>(extractScript);
+                } catch {
+                    data = undefined;
+                }
+                if (data !== undefined && data !== null) lastData = data;
+                const ready = opts.isReady ? (data !== undefined && data !== null && opts.isReady(data as T)) : !!data;
+                if (ready) {
+                    ok = true;
+                    break;
+                }
+                if (httpStatus >= 400 && !WAF_STATUS.has(httpStatus) && !lastCf && tries >= 1) {
+                    break;
+                }
+                tries += 1;
+                if (tries === LAZY_NUDGE_AT || tries === LAZY_NUDGE_AT + 1) {
+                    await pageCdp.evalJs(LAZY_SCROLL_SCRIPT).catch(() => undefined);
+                }
+                await sleep(POLL_INTERVAL, signal);
+            }
+            if (signal?.aborted || targetGone || !pageCdp.isOpen()) return aborted;
+            const finalUrl = await urlNow();
+            const pageTitle = await titleNow();
+            const blockedNow = lastCf || WAF_STATUS.has(httpStatus);
+            const isHttpErr = !ok && !blockedNow && httpStatus >= 400;
+            return {
+                ok,
+                cf: ok ? false : blockedNow,
+                err: ok ? undefined : (blockedNow ? 'cloudflare' : isHttpErr ? 'http' : 'timeout'),
+                steps,
+                data: ok ? data : lastData,
+                httpStatus,
+                finalUrl,
+                pageTitle,
+                snapshot: ok ? undefined : await snapOf(),
+                gateLog,
+            };
+        } catch (err) {
+            if (signal?.aborted || err instanceof CancelledError) return aborted;
+            console.error('[realChrome] runSteps failed:', err);
+            return { ok: false, cf: false, err: 'timeout', steps };
+        } finally {
+            offDestroyed?.();
+            offPopupCreated?.();
+            offPopupChanged?.();
+            for (const id of [...pendingPopups.keys()]) clearPendingPopup(id);
+            if (targetId) await this.closeTab(targetId, pageCdp);
+            this.activeExtracts = Math.max(0, this.activeExtracts - 1);
+            this.extractSemaphore.release();
+            this.scheduleIdleClose();
+        }
+    }
 }
 
 const singleton = new AssistantChromeSession();
@@ -1224,6 +1571,16 @@ export async function extractViaRealChrome<T>(
     opts?: ExtractOptions<T>,
 ): Promise<FetchResult<T>> {
     return singleton.extract<T>(url, script, opts);
+}
+
+export async function runStepsViaRealChrome<T>(
+    url: string,
+    planned: PlannedStep[],
+    extractScript: string,
+    opts?: RealChromeFlowOptions<T>,
+    gates?: PlannedGate[],
+): Promise<StepsResult> {
+    return singleton.runSteps<T>(url, planned, extractScript, opts, gates);
 }
 
 export async function clearRealChromeSiteCookies(targetUrl: string): Promise<boolean> {
