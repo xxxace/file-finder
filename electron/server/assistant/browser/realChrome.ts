@@ -1393,28 +1393,45 @@ class AssistantChromeSession {
                 sleep(initialNavWait, signal).catch(() => undefined),
             ]);
 
-            // ① 等脱离挑战
-            const wafDeadline = Math.min(deadline, Date.now() + WAF_GIVE_UP_MS);
             let lastCf = false;
             let lastInteractive = false;
             let lastLogin = false;
             let wafSince = 0;
+
+            const probeCfNow = async (): Promise<boolean> => {
+                if (!pageCdp?.isOpen()) return lastCf;
+                try {
+                    const info = await pageCdp.evalJs<WafProbeState>(WAF_DETECT);
+                    lastCf = !!info?.cf;
+                    if (info?.url && /^https?:\/\//i.test(info.url)) curUrl = info.url;
+                } catch {
+                    // 页面正在跳转时沿用最近一次已知状态
+                }
+                return lastCf;
+            };
+
+            // ① 等脱离挑战（排除仍停在 about:blank 的瞬时未提交状态，避免提前退出）
+            const wafDeadline = Math.min(deadline, Date.now() + WAF_GIVE_UP_MS);
             while (Date.now() < wafDeadline) {
                 if (signal?.aborted || targetGone || !pageCdp.isOpen()) return aborted;
                 const dead = deadOnNav();
                 if (dead) return dead;
+                let onHttp = false;
                 try {
                     const cfInfo = await pageCdp.evalJs<WafProbeState>(WAF_DETECT);
                     lastCf = !!cfInfo?.cf;
                     lastInteractive = !!cfInfo?.interactive;
                     lastLogin = !!cfInfo?.login;
-                    if (cfInfo?.url) curUrl = cfInfo.url;
+                    if (cfInfo?.url && /^https?:\/\//i.test(cfInfo.url)) {
+                        curUrl = cfInfo.url;
+                        onHttp = true;
+                    }
                 } catch {
                     lastCf = true;
                 }
-                if (!lastCf) break;
-                wafSince = wafSince || Date.now();
-                if (lastInteractive && Date.now() - wafSince >= WAF_INTERACTIVE_GIVE_UP_MS) break;
+                if (!lastCf && onHttp) break;
+                wafSince = lastCf ? (wafSince || Date.now()) : 0;
+                if (lastCf && lastInteractive && Date.now() - wafSince >= WAF_INTERACTIVE_GIVE_UP_MS) break;
                 await sleep(POLL_INTERVAL, signal);
             }
             if (lastLogin && !lastCf) {
@@ -1473,7 +1490,7 @@ class AssistantChromeSession {
                 const rec: StepOutcome = { index: i, act: step.act, ok: r?.ok !== false, why: r?.why };
                 steps.push(rec);
                 if (!rec.ok) {
-                    const blockedNow = lastCf || WAF_STATUS.has(httpStatus);
+                    const blockedNow = (await probeCfNow()) || WAF_STATUS.has(httpStatus);
                     return {
                         ok: false, cf: blockedNow, err: blockedNow ? 'cloudflare' : 'timeout', steps, httpStatus,
                         finalUrl: await urlNow(), snapshot: await snapOf(),
@@ -1525,7 +1542,7 @@ class AssistantChromeSession {
             if (signal?.aborted || targetGone || !pageCdp.isOpen()) return aborted;
             const finalUrl = await urlNow();
             const pageTitle = await titleNow();
-            const blockedNow = lastCf || WAF_STATUS.has(httpStatus);
+            const blockedNow = ok ? false : ((await probeCfNow()) || WAF_STATUS.has(httpStatus));
             const isHttpErr = !ok && !blockedNow && httpStatus >= 400;
             return {
                 ok,
