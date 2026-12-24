@@ -4,6 +4,7 @@ import type {
     MetadataHttpOptions,
     MetadataHttpRow,
     MetadataHttpTarget,
+    OpenMode,
     ScrapeEvent,
     ScrapeJobRecord,
 } from '../../../../shared/contracts';
@@ -18,6 +19,8 @@ import {
 import { parseTitle } from '../lib/match';
 import { scanMissingMetadata } from '../pipelines/scan';
 import { createJob, finishJob, type Job, type JobProgress } from '../stores/jobs';
+import type { CoverRenditionRefresher } from '../pipelines/apply';
+import { createWorkCoverSync } from './coverSync';
 import { createFilePacerStore, DEFAULT_JAVDB_RATE_POLICY, PaceState } from './pacing';
 import { resolveScrapeProviders } from './providers';
 import { runScrapeQueue, type ScrapeRunnerDeps } from './runner';
@@ -157,7 +160,32 @@ export interface LaunchFreshMetadataHttpInput {
     options: MetadataHttpOptions;
     providers?: readonly ScrapeProvider[];
     runnerDeps?: ScrapeRunnerDeps;
+    scanAndCache?: (
+        serial: string, drive: string, relPath: string, mode: OpenMode, opts?: { lazyRenditions?: boolean },
+    ) => Promise<unknown>;
+    refreshCoverRendition?: CoverRenditionRefresher;
     onQueueDone?: (job: Job<MetadataHttpRow>) => void;
+}
+
+function withDefaultCoverSync(
+    runnerDeps: ScrapeRunnerDeps | undefined,
+    opts: {
+        dataDir?: string;
+        serial?: string | null;
+        scanAndCache?: LaunchFreshMetadataHttpInput['scanAndCache'];
+        refreshCoverRendition?: CoverRenditionRefresher;
+    },
+): ScrapeRunnerDeps | undefined {
+    if (runnerDeps?.syncWorkCover || !opts.dataDir) return runnerDeps;
+    return {
+        ...runnerDeps,
+        syncWorkCover: createWorkCoverSync({
+            dataDir: opts.dataDir,
+            fallbackSerial: opts.serial ?? undefined,
+            scanAndCache: opts.scanAndCache,
+            refreshCoverRendition: opts.refreshCoverRendition,
+        }),
+    };
 }
 
 function makePaceState(
@@ -209,7 +237,12 @@ export async function launchFreshMetadataHttpJob(
             force: Boolean(input.options.retryFailed),
             includePartial: Boolean(input.options.includePartial),
             paceState,
-            deps: input.runnerDeps,
+            deps: withDefaultCoverSync(input.runnerDeps, {
+                dataDir: input.dataDir,
+                serial: input.serial,
+                scanAndCache: input.scanAndCache,
+                refreshCoverRendition: input.refreshCoverRendition,
+            }),
         }).finally(() => {
             input.onQueueDone?.(job);
         });
@@ -231,6 +264,8 @@ export async function launchResumedMetadataHttpJob(
         providers?: readonly ScrapeProvider[];
         runnerDeps?: ScrapeRunnerDeps;
         dataDir?: string;
+        scanAndCache?: LaunchFreshMetadataHttpInput['scanAndCache'];
+        refreshCoverRendition?: CoverRenditionRefresher;
         onQueueDone?: (job: Job<MetadataHttpRow>) => void;
     },
 ): Promise<Job<MetadataHttpRow>> {
@@ -273,7 +308,12 @@ export async function launchResumedMetadataHttpJob(
             force: Boolean(dbJob.options?.retryFailed),
             includePartial: Boolean(dbJob.options?.includePartial),
             paceState,
-            deps: opts?.runnerDeps,
+            deps: withDefaultCoverSync(opts?.runnerDeps, {
+                dataDir: opts?.dataDir,
+                serial: dbJob.serial,
+                scanAndCache: opts?.scanAndCache,
+                refreshCoverRendition: opts?.refreshCoverRendition,
+            }),
         }).finally(() => {
             opts?.onQueueDone?.(job);
         });

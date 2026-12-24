@@ -2,7 +2,7 @@
  * 「片库 · 抓取」工作台纯模型逻辑（无 Vue / DOM / 网络依赖，可直接单测）。
  */
 import { formatDiskDisplay } from '@/utils/index';
-import { SCRAPE_ETA_WORK_HINT_MS, SCRAPE_LONG_BREAK_EVERY } from '../../../../shared/contracts';
+import { SCRAPE_LONG_BREAK_EVERY } from '../../../../shared/contracts';
 import type {
     DiskRow,
     ExtractedFields,
@@ -144,21 +144,71 @@ export function formatCountdown(ms: number): string {
     return `${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}`;
 }
 
+const DEFAULT_WORK_EXEC_MS = 10_000;
+const AVG_WORK_GAP_MS = 13_000;
+
+function medianOf(nums: number[]): number | null {
+    if (!nums.length) return null;
+    const sorted = [...nums].sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 === 1
+        ? sorted[mid]!
+        : (sorted[mid - 1]! + sorted[mid]!) / 2;
+}
+
+export function formatElapsedMs(
+    snap: Pick<MetadataHttpJobSnapshot, 'status' | 'startedAt'> | null | undefined,
+    nowMs: number,
+): number | null {
+    if (!snap || snap.status !== 'running' || !Number.isFinite(snap.startedAt) || snap.startedAt <= 0) {
+        return null;
+    }
+    return Math.max(0, nowMs - snap.startedAt);
+}
+
 /**
- * 粗略预计剩余时间：按本任务已完成部的实际平均耗时（含等待）外推。
- * 仅运行中且至少完成 1 部时给值；暂停/未开始/已结束返回 null（长尾与长休会让它跳动）。
+ * 剩余时间估算：严格分离「当前正在等待的倒计时」与「纯请求耗时」，
+ * 绝不把当前这部已等待掉的时间算进已完成均值里（避免倒计时快归零时 ETA 反而涨成已耗时）。
  */
 export function estimateEtaMs(
-    snap: Pick<MetadataHttpJobSnapshot, 'status' | 'progress' | 'startedAt'> | null | undefined,
+    snap: Pick<
+        MetadataHttpJobSnapshot,
+        'status' | 'progress' | 'startedAt' | 'cooldownUntil' | 'nextPaceAt' | 'rows'
+    > | null | undefined,
     nowMs: number,
+    displayRows?: readonly Pick<ScrapeDisplayRow, 'durationMs' | 'hitCache'>[],
 ): number | null {
     if (!snap || snap.status !== 'running') return null;
     const { total, processed } = snap.progress;
     const remaining = total - processed;
     if (remaining <= 0) return null;
-    const elapsed = nowMs - snap.startedAt;
-    if (processed <= 0 || elapsed <= 0) return Math.round(remaining * SCRAPE_ETA_WORK_HINT_MS);
-    return Math.round((elapsed / processed) * remaining);
+
+    const cdRem = Math.max(0, (snap.cooldownUntil ?? 0) - nowMs);
+    const paceRem = Math.max(0, (snap.nextPaceAt ?? 0) - nowMs);
+    const activeWaitMs = Math.max(cdRem, paceRem);
+
+    const execSamples: number[] = [];
+    if (displayRows?.length) {
+        for (const r of displayRows) {
+            if (!r.hitCache && typeof r.durationMs === 'number' && Number.isFinite(r.durationMs) && r.durationMs > 0) {
+                execSamples.push(r.durationMs);
+            }
+        }
+    } else if (snap.rows?.length) {
+        for (const r of snap.rows) {
+            const totalMs = r.durations?.totalMs;
+            if (!r.hitCache && typeof totalMs === 'number' && Number.isFinite(totalMs) && totalMs > 0) {
+                execSamples.push(totalMs);
+            }
+        }
+    }
+
+    const execMs = medianOf(execSamples) ?? DEFAULT_WORK_EXEC_MS;
+    const currentRemMs = activeWaitMs > 0
+        ? activeWaitMs + execMs
+        : Math.max(2_000, Math.round(execMs * 0.5));
+    const laterCount = Math.max(0, remaining - 1);
+    return Math.round(currentRemMs + laterCount * (execMs + AVG_WORK_GAP_MS));
 }
 
 export function formatDurationMs(ms: number | null | undefined, hitCache?: boolean): string {
@@ -250,6 +300,20 @@ export function describeRowStatus(row: ScrapeDisplayRow): {
         return { badge: '排队', tone: 'muted', reasonTag: '', reasonText: '等待队列' };
     }
     if (row.status === 'ok') {
+        const coverAction = row.row?.coverAction;
+        const coverMessage = row.row?.coverMessage;
+        if (coverAction === 'replaced') {
+            return { badge: '命中', tone: 'ok', reasonTag: '已换封面', reasonText: coverMessage || '已替换抽帧封面' };
+        }
+        if (coverAction === 'filled') {
+            return { badge: '命中', tone: 'ok', reasonTag: '已补封面', reasonText: coverMessage || '已补全封面' };
+        }
+        if (coverAction === 'offline') {
+            return { badge: '命中', tone: 'warn', reasonTag: '盘离线', reasonText: coverMessage || '盘不在线，暂未换封面' };
+        }
+        if (coverAction === 'failed') {
+            return { badge: '命中', tone: 'warn', reasonTag: '封面失败', reasonText: coverMessage || '封面未替换' };
+        }
         return {
             badge: '命中',
             tone: 'ok',
@@ -421,7 +485,7 @@ export function buildScrapeSummary(rows: readonly ScrapeDisplayRow[], totalOverr
 }
 
 export interface PaceBannerState {
-    kind: 'login' | 'circuit' | 'cooldown' | 'long-break' | 'pace' | 'paused';
+    kind: 'login' | 'circuit' | 'cooldown' | 'long-break' | 'long-tail' | 'pace' | 'paused';
     text: string;
     remainingMs: number;
     tone: 'warn' | 'active' | 'muted';
@@ -466,11 +530,10 @@ export function computePaceBanner(
     const cdRem = (snap.cooldownUntil ?? 0) - nowMs;
     if (cdRem > 0) {
         const blocks = snap.consecutiveBlocks ?? 0;
-        const suffix = blocks > 0 ? `（连续拦截第 ${blocks}/3 次）` : '';
-        const inflightLabel = snap.progress.current ? ` · 待重试: ${snap.progress.current}` : '';
+        const suffix = blocks > 0 ? ` · ${blocks}/3` : '';
         return {
             kind: 'cooldown',
-            text: `触发异常冷却 · ${formatCountdown(cdRem)} 后自动重试${suffix}${inflightLabel}`,
+            text: `冷却重试 ${formatCountdown(cdRem)}${suffix}`,
             remainingMs: cdRem,
             tone: 'warn',
         };
@@ -481,14 +544,22 @@ export function computePaceBanner(
         if (snap.paceKind === 'long-break') {
             return {
                 kind: 'long-break',
-                text: `每 ${SCRAPE_LONG_BREAK_EVERY} 部自动长休中 · ${formatCountdown(paceRem)} 后请求下一部`,
+                text: `长休 ${formatCountdown(paceRem)} · 每 ${SCRAPE_LONG_BREAK_EVERY} 部`,
+                remainingMs: paceRem,
+                tone: 'active',
+            };
+        }
+        if (snap.paceKind === 'long-tail') {
+            return {
+                kind: 'long-tail',
+                text: `长停顿 ${formatCountdown(paceRem)}`,
                 remainingMs: paceRem,
                 tone: 'active',
             };
         }
         return {
             kind: 'pace',
-            text: `拟人节拍等待中 · ${formatCountdown(paceRem)} 后继续请求`,
+            text: `等待 ${formatCountdown(paceRem)}`,
             remainingMs: paceRem,
             tone: 'active',
         };
@@ -497,7 +568,7 @@ export function computePaceBanner(
     if (snap.progress.current) {
         return {
             kind: 'pace',
-            text: `正在请求站点数据 · 在飞: ${snap.progress.current}`,
+            text: `抓取中 ${snap.progress.current}`,
             remainingMs: 0,
             tone: 'active',
         };
@@ -548,7 +619,12 @@ export function computeCrossTabPill(params: {
         }
         const paceRem = (liveSnap.nextPaceAt ?? 0) - nowMs;
         if (paceRem > 0) {
-            const prefix = liveSnap.paceKind === 'long-break' ? '长休' : '节拍';
+            const prefix =
+                liveSnap.paceKind === 'long-break'
+                    ? '长休'
+                    : liveSnap.paceKind === 'long-tail'
+                      ? '长停'
+                      : '等待';
             return {
                 visible: true,
                 dot: 'active',

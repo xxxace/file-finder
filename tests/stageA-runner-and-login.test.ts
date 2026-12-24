@@ -112,8 +112,29 @@ test('PaceState：humanPause 分布、每 12 部替换长休息、连续拦截�
     assert.deepEqual(DEFAULT_JAVDB_RATE_POLICY.detailGapMs, [4_000, 10_000]);
     assert.deepEqual(DEFAULT_JAVDB_RATE_POLICY.workGapMs, [10_000, 21_000]);
     assert.equal(DEFAULT_JAVDB_RATE_POLICY.longBreakEvery, 12);
+    assert.equal(DEFAULT_JAVDB_RATE_POLICY.longTailMinWorks, 5);
     assert.equal(DEFAULT_JAVDB_RATE_POLICY.bucketCapacity, 4);
     assert.equal(DEFAULT_JAVDB_RATE_POLICY.bucketRefillMs, 15_000);
+
+    // 预热门槛：rand 恒为 0（必中 12% 概率）时，前 5 部（netIdx = 0..4）绝不触发长尾停顿；
+    // 第 6 部（netIdx = 5）起恢复长尾停顿并明确标注 paceKind = 'long-tail'
+    const warmup = new PaceState(DEFAULT_JAVDB_RATE_POLICY, () => 0);
+    const warmupNow = 200_000;
+    warmup.noteResponseDone(warmupNow);
+    for (let idx = 0; idx < 5; idx++) {
+        warmup.netIdx = idx;
+        warmup.nextPaceAt = 0;
+        warmup.paceKind = null;
+        const plan = warmup.prepareNextRequest('work', null, warmupNow);
+        assert.equal(plan.paceKind, 'pace', `netIdx=${idx} must not trigger long-tail`);
+        assert.ok(plan.targetAt - warmupNow <= 21_000, `netIdx=${idx} exceeded workGapMs`);
+    }
+    warmup.netIdx = 5;
+    warmup.nextPaceAt = 0;
+    warmup.paceKind = null;
+    const afterWarmup = warmup.prepareNextRequest('work', null, warmupNow);
+    assert.equal(afterWarmup.paceKind, 'long-tail');
+    assert.ok(afterWarmup.targetAt - warmupNow >= 55_000, 'netIdx=5 should include long-tail delay');
 
     const pace = new PaceState(DEFAULT_JAVDB_RATE_POLICY, () => 0.5);
     pace.netIdx = 12;

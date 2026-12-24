@@ -19,6 +19,7 @@ export const DEFAULT_JAVDB_RATE_POLICY: RatePolicy = {
     workGapMs: [10_000, 21_000],
     longTailChance: 0.12,
     longTailGapMs: [45_000, 120_000],
+    longTailMinWorks: 5,
     longBreakEvery: SCRAPE_LONG_BREAK_EVERY,
     longBreakGapMs: [60_000, 180_000],
     bucketCapacity: 4,
@@ -115,7 +116,7 @@ export type ScrapeRequestBoundary = 'work' | 'step';
 export interface PacePlan {
     /** 下一次出网请求的绝对最早发起时刻 */
     targetAt: number;
-    paceKind: 'pace' | 'long-break' | null;
+    paceKind: 'pace' | 'long-tail' | 'long-break' | null;
 }
 
 export interface PaceStateOptions {
@@ -204,13 +205,17 @@ export class PaceState {
         this.lastTransientWorkKey = null;
     }
 
-    private computeWorkGapMs(): number {
-        const { workGapMs, longTailChance, longTailGapMs } = this.policy;
-        let delay = humanPauseMs(workGapMs[0], workGapMs[1], this.rand);
-        if (this.rand() < longTailChance) {
-            delay += uniformMs(longTailGapMs[0], longTailGapMs[1], this.rand);
+    private computeWorkGapMs(): { delay: number; longTail: boolean } {
+        const { workGapMs, longTailChance, longTailGapMs, longTailMinWorks } = this.policy;
+        const delay = humanPauseMs(workGapMs[0], workGapMs[1], this.rand);
+        const minWorks = Math.max(0, longTailMinWorks ?? 0);
+        if (this.netIdx >= minWorks && this.rand() < longTailChance) {
+            return {
+                delay: delay + uniformMs(longTailGapMs[0], longTailGapMs[1], this.rand),
+                longTail: true,
+            };
         }
-        return delay;
+        return { delay, longTail: false };
     }
 
     private isLongBreakDue(): boolean {
@@ -226,7 +231,7 @@ export class PaceState {
             const [lo, hi] = this.policy.longBreakGapMs;
             return uniformMs(lo, hi, this.rand);
         }
-        return this.computeWorkGapMs();
+        return this.computeWorkGapMs().delay;
     }
 
     /**
@@ -258,7 +263,7 @@ export class PaceState {
             }
         } else {
             let delay: number | null = null;
-            let kindLabel: 'pace' | 'long-break' | null = null;
+            let kindLabel: 'pace' | 'long-tail' | 'long-break' | null = null;
 
             if (kind === 'work') {
                 if (this.lastResponseAt > 0) {
@@ -268,8 +273,9 @@ export class PaceState {
                         delay = uniformMs(lo, hi, this.rand);
                         kindLabel = 'long-break';
                     } else {
-                        delay = this.computeWorkGapMs();
-                        kindLabel = 'pace';
+                        const gap = this.computeWorkGapMs();
+                        delay = gap.delay;
+                        kindLabel = gap.longTail ? 'long-tail' : 'pace';
                     }
                 }
             } else {
@@ -313,7 +319,14 @@ export class PaceState {
 
         return {
             targetAt: Math.max(this.nextPaceAt, this.nextBucketAt, now),
-            paceKind: this.paceKind === 'long-break' ? 'long-break' : this.paceKind ? 'pace' : null,
+            paceKind:
+                this.paceKind === 'long-break'
+                    ? 'long-break'
+                    : this.paceKind === 'long-tail'
+                      ? 'long-tail'
+                      : this.paceKind
+                        ? 'pace'
+                        : null,
         };
     }
 

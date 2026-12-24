@@ -545,6 +545,8 @@ export interface ScrapeEventRecord extends ScrapeEvent {
     jobId: string;
 }
 
+export type MetadataCoverAction = 'replaced' | 'filled' | 'offline' | 'failed';
+
 export interface MetadataHttpRow {
     writeRel: string;
     name?: string;
@@ -555,6 +557,8 @@ export interface MetadataHttpRow {
     hitSite: string | null;
     route: 'javdb-http';
     coverUrl: string | null;
+    coverAction?: MetadataCoverAction;
+    coverMessage?: string;
     title: string | null;
     publisher?: string | null;
     metadata?: ExtractedFields;
@@ -579,6 +583,7 @@ export interface MetadataHttpTarget {
     srcRel?: string;
     hasVideo?: boolean;
     query?: string;
+    serial?: string;
 }
 
 export interface MetadataHttpOptions {
@@ -599,7 +604,7 @@ export interface MetadataScanTarget extends MetadataHttpTarget {
     missingFields?: string[];
 }
 
-export type ScrapePaceKind = 'pace' | 'long-break' | 'cooldown';
+export type ScrapePaceKind = 'pace' | 'long-tail' | 'long-break' | 'cooldown';
 
 /** 每 N 个实际出网的 work 触发一次长休（对齐 Python 离线脚本 `idx % 12`）。 */
 export const SCRAPE_LONG_BREAK_EVERY = 12;

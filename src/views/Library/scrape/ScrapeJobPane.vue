@@ -19,7 +19,8 @@
                             命中 {{ snap?.progress.hits ?? 0 }} · 未命中 {{ snap?.progress.misses ?? 0 }} · 被拦 {{ snap?.progress.blocked ?? 0 }}
                         </template>
                     </span>
-                    <span v-if="etaText" class="scrape-eta tabular">预计剩余约 {{ etaText }}</span>
+                    <span v-if="elapsedText" class="scrape-eta tabular">已用 {{ elapsedText }}</span>
+                    <span v-if="etaText" class="scrape-eta tabular">还剩约 {{ etaText }}</span>
                 </div>
 
                 <div class="scrape-status-acts">
@@ -325,6 +326,7 @@ import {
     extractFieldBits,
     formatCountdown,
     formatDurationMs,
+    formatElapsedMs,
     type PaceBannerState,
     type ScrapeDisplayRow,
     type ScrapeRowFilter,
@@ -401,8 +403,13 @@ const progressRatio = computed(() => {
     return Math.max(0, Math.min(1, done / total));
 });
 
+const elapsedText = computed(() => {
+    const ms = formatElapsedMs(props.snap, props.nowMs);
+    return ms === null ? '' : formatCountdown(ms);
+});
+
 const etaText = computed(() => {
-    const eta = estimateEtaMs(props.snap, props.nowMs);
+    const eta = estimateEtaMs(props.snap, props.nowMs, props.rows);
     return eta === null ? '' : formatCountdown(eta);
 });
 

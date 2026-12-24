@@ -19,6 +19,8 @@ export interface RatePolicy {
     longTailChance: number;
     /** 长尾额外停顿范围（ms） */
     longTailGapMs: readonly [number, number];
+    /** 本任务已出网完成部数达到该值后才允许触发随机长尾（防止 2–5 部小任务动辄等 1–2 分钟） */
+    longTailMinWorks?: number;
     /** 每出网处理多少部触发一次长休息 */
     longBreakEvery: number;
     /** 长休息等待范围（ms） */

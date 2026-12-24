@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { getLibraryDb, enqueueLibraryWrite } from './libraryDb';
 import { parseTagsJson, syncWorkTagsInConn } from './libraryTags';
 import { locationsForMany, locationsOf } from '../services/locationIndex';
-import { actorNameTokens, normalizeActorName, toKanjiVariant } from '../assistant/lib/textNormalize';
+import { actorNameTokens, normalizeActorName, relOfPath, toKanjiVariant } from '../assistant/lib/textNormalize';
 import {
     BIO_KEYS,
     extractMinnanoIdFromUrl,
@@ -1991,6 +1991,119 @@ export function markScrapeTombstone(
                 tombstone = 1,
                 updated_at = excluded.updated_at
         `).run(workKey, fieldKind, hitSite, payloadJson, now);
+    });
+}
+
+// ── 盘上封面来源账（供片库抓取识别抽帧封面） ──────────────────────────────────
+
+export type CoverProvenanceSource = 'frame' | 'remote';
+
+export interface CoverProvenanceRecord {
+    serial: string;
+    relPath: string;
+    workKey: string | null;
+    source: CoverProvenanceSource;
+    sourceSite: string | null;
+    fileSize: number | null;
+    fileMtime: number | null;
+    updatedAt: number;
+}
+
+export interface SaveCoverProvenanceInput {
+    serial: string;
+    relPath: string;
+    workKey?: string | null;
+    source: CoverProvenanceSource;
+    sourceSite?: string | null;
+    fileSize?: number | null;
+    fileMtime?: number | null;
+}
+
+function normalizeProvenanceKey(serial: string, relPath: string): {
+    serialNorm: string;
+    relNorm: string;
+    relLower: string;
+} {
+    const serialNorm = serial.trim().toUpperCase();
+    const relNorm = relOfPath(relPath);
+    return { serialNorm, relNorm, relLower: relNorm.toLowerCase() };
+}
+
+function mapCoverProvenanceRow(row: {
+    serial: string;
+    rel_path: string;
+    work_key: string | null;
+    source: string;
+    source_site: string | null;
+    file_size: number | null;
+    file_mtime: number | null;
+    updated_at: number;
+}): CoverProvenanceRecord {
+    return {
+        serial: row.serial,
+        relPath: row.rel_path,
+        workKey: row.work_key,
+        source: row.source === 'frame' ? 'frame' : 'remote',
+        sourceSite: row.source_site,
+        fileSize: row.file_size,
+        fileMtime: row.file_mtime,
+        updatedAt: row.updated_at,
+    };
+}
+
+export function getCoverProvenance(serial: string, relPath: string): CoverProvenanceRecord | null {
+    const { serialNorm, relLower } = normalizeProvenanceKey(serial, relPath);
+    if (!serialNorm || !relLower) return null;
+    const conn = getLibraryDb();
+    const row = conn
+        .prepare(`
+            SELECT serial, rel_path, work_key, source, source_site, file_size, file_mtime, updated_at
+            FROM cover_provenance
+            WHERE serial = ? AND rel_path_lower = ?
+        `)
+        .get(serialNorm, relLower) as
+        | {
+              serial: string;
+              rel_path: string;
+              work_key: string | null;
+              source: string;
+              source_site: string | null;
+              file_size: number | null;
+              file_mtime: number | null;
+              updated_at: number;
+          }
+        | undefined;
+    return row ? mapCoverProvenanceRow(row) : null;
+}
+
+export function saveCoverProvenance(input: SaveCoverProvenanceInput): Promise<void> {
+    const { serialNorm, relNorm, relLower } = normalizeProvenanceKey(input.serial, input.relPath);
+    if (!serialNorm || !relLower) return Promise.resolve();
+    return withWriteTx((conn) => {
+        const now = Date.now();
+        const workKey = input.workKey?.trim() || null;
+        const sourceSite = input.sourceSite?.trim() || null;
+        const fileSize =
+            typeof input.fileSize === 'number' && Number.isFinite(input.fileSize)
+                ? input.fileSize
+                : null;
+        const fileMtime =
+            typeof input.fileMtime === 'number' && Number.isFinite(input.fileMtime)
+                ? input.fileMtime
+                : null;
+        conn.prepare(`
+            INSERT INTO cover_provenance (
+                serial, rel_path_lower, rel_path, work_key, source, source_site, file_size, file_mtime, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(serial, rel_path_lower) DO UPDATE SET
+                rel_path = excluded.rel_path,
+                work_key = COALESCE(excluded.work_key, cover_provenance.work_key),
+                source = excluded.source,
+                source_site = excluded.source_site,
+                file_size = excluded.file_size,
+                file_mtime = excluded.file_mtime,
+                updated_at = excluded.updated_at
+        `).run(serialNorm, relLower, relNorm, workKey, input.source, sourceSite, fileSize, fileMtime, now);
     });
 }
 

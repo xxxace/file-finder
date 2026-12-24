@@ -266,6 +266,24 @@ function applyPragmasAndSchema(conn: DatabaseSync): void {
             updated_at INTEGER NOT NULL,
             PRIMARY KEY (work_key, provider_id)
         );
+
+        -- 盘上封面来源账（本机物理状态，不进 .ffbak 导出）：
+        -- 记录经助手写入的封面是抽帧（frame）还是远端站点图（remote），供片库抓取按需替换抽帧封面。
+        CREATE TABLE IF NOT EXISTS cover_provenance (
+            serial TEXT NOT NULL,
+            rel_path_lower TEXT NOT NULL,
+            rel_path TEXT NOT NULL,
+            work_key TEXT,
+            source TEXT NOT NULL,
+            source_site TEXT,
+            file_size INTEGER,
+            file_mtime REAL,
+            updated_at INTEGER NOT NULL,
+            PRIMARY KEY (serial, rel_path_lower)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_cover_provenance_work_key
+            ON cover_provenance (work_key);
     `);
 
     const cols = conn.prepare('PRAGMA table_info(actors)').all() as Array<{ name: string }>;

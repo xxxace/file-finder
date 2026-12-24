@@ -50,7 +50,7 @@ import { CappedPreviewCache } from './stores/previewCache';
 import { loadMeta } from '../repos/cacheRepo';
 import type { OpenMode } from '../repos/cacheRepo';
 import { runApply, readWrittenDirs } from './pipelines/apply';
-import type { ApplyRow, AvatarWriteItem } from './pipelines/apply';
+import type { ApplyRow, AvatarWriteItem, CoverRenditionRefresher } from './pipelines/apply';
 import { getVerifiedCover, isUsableCoverUrl } from './lib/coverImage';
 import { scanMissingCovers, scanMissingMetadata, deepScanMissingCovers, collectFaces } from './pipelines/scan';
 import type { ScanTarget, FacePick } from './pipelines/scan';
@@ -117,6 +117,7 @@ export interface AssistantDeps {
     scanAndCache?: (
         serial: string, drive: string, relPath: string, mode: OpenMode, opts?: { lazyRenditions?: boolean },
     ) => Promise<unknown>;
+    refreshCoverRendition?: CoverRenditionRefresher;
     /** 测试注入用：覆盖默认 HTTP 抓取 Provider 与 Runner 依赖 */
     scrapeProviders?: readonly ScrapeProvider[];
     scrapeRunnerDeps?: ScrapeRunnerDeps;
@@ -1048,6 +1049,8 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
                 providers: deps.scrapeProviders,
                 runnerDeps: deps.scrapeRunnerDeps,
                 dataDir,
+                scanAndCache: deps.scanAndCache,
+                refreshCoverRendition: deps.refreshCoverRendition,
             });
             sendJson(res, {
                 code: 200,
@@ -1120,6 +1123,8 @@ export function createAssistantRoutes(deps: AssistantDeps): AssistantRoute[] {
             },
             providers: deps.scrapeProviders,
             runnerDeps: deps.scrapeRunnerDeps,
+            scanAndCache: deps.scanAndCache,
+            refreshCoverRendition: deps.refreshCoverRendition,
         });
 
         sendJson(res, {

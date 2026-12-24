@@ -124,7 +124,7 @@ export function createScrapeController<Row = unknown>(deps: ScrapeControlDeps<Ro
             ? paceState.nextPaceAt > 0
                 ? paceState.nextPaceAt
                 : null
-            : paceState.paceKind === 'long-break' && paceState.nextPaceAt > 0
+            : (paceState.paceKind === 'long-break' || paceState.paceKind === 'long-tail') && paceState.nextPaceAt > 0
               ? paceState.nextPaceAt
               : null;
 
@@ -185,13 +185,13 @@ export function createScrapeController<Row = unknown>(deps: ScrapeControlDeps<Ro
         if (plan.targetAt > nowFn()) {
             job.paceKind = plan.paceKind ?? 'pace';
             job.nextPaceAt = plan.targetAt;
-            if (persistAllPaceWaits || plan.paceKind === 'long-break') {
+            if (persistAllPaceWaits || plan.paceKind === 'long-break' || plan.paceKind === 'long-tail') {
                 await syncJobCounters();
             }
             await waitUntil(plan.targetAt);
         }
         paceState.completeRequestWait(nowFn());
-        if (job.paceKind === 'long-break' || job.paceKind === 'pace') {
+        if (job.paceKind === 'long-break' || job.paceKind === 'long-tail' || job.paceKind === 'pace') {
             job.paceKind = null;
             job.nextPaceAt = null;
         }

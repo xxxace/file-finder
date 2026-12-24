@@ -52,7 +52,8 @@ import { getVerifiedCover, toJpeg } from '../lib/coverImage';
 import type { CoverCheck } from '../lib/coverImage';
 import { framePath } from './frame';
 import { bindActorAvatar } from './actorMatch';
-import { upsertWorkAndActors, markScrapeTombstone } from '../../repos/libraryRepo';
+import { upsertWorkAndActors, markScrapeTombstone, saveCoverProvenance } from '../../repos/libraryRepo';
+import type { SaveCoverProvenanceInput } from '../../repos/libraryRepo';
 import type { CoverSource, GrabRow } from './grab';
 import type { Job } from '../stores/jobs';
 import { bumpProgress, finishJob, pushRow } from '../stores/jobs';
@@ -251,6 +252,271 @@ async function localCover(dataDir: string, serial: string, file: string): Promis
     return { ok: true, jpg, urlBad: false, why: '' };
 }
 
+export type CoverRenditionRefresher = (
+    serial: string,
+    targetDir: string,
+    coverWriteRel: string,
+    absPath: string,
+) => Promise<boolean>;
+
+export interface ApplyVerifiedCoverResultItem {
+    writeRel: string;
+    kind: 'file' | 'dir' | 'person';
+    overwrite: boolean;
+    ok: boolean;
+    message: string;
+}
+
+export interface ApplyVerifiedCoverInput {
+    serial: string;
+    root: string;
+    drive: string;
+    rows: GrabRow[];
+    jpg: Buffer;
+    dataDir: string;
+    scanAndCache?: (
+        serial: string, drive: string, relPath: string, mode: OpenMode, opts?: { lazyRenditions?: boolean },
+    ) => Promise<unknown>;
+    refreshCoverRendition?: CoverRenditionRefresher;
+    policy?: OrganizePolicy;
+    upsertWork?: boolean;
+    saveProvenance?: (input: SaveCoverProvenanceInput) => Promise<void>;
+    cancelled?: () => boolean;
+}
+
+interface WriteGroupOutcome {
+    ok: boolean;
+    why: string;
+    notes: string[];
+    targetDir: string | null;
+    absPath: string | null;
+}
+
+/**
+ * 把已经验证好的封面 JPEG 真正写入盘（备份 → 原子写 → 搬分卷 → 写来源账 → 失效缓存 → 写日志）。
+ * `runApply` 与 `metadata-http` 按需换封面/补封面共用这一个函数，避免分叉出第二条写盘链路。
+ */
+async function writeCoverGroup(
+    g: ApplyGroup,
+    jpg: Buffer,
+    ctx: {
+        root: string;
+        serial: string;
+        dataDir: string;
+        policy: OrganizePolicy;
+        hasScanAndCache: boolean;
+        upsertWork: boolean;
+        saveProvenance: (input: SaveCoverProvenanceInput) => Promise<void>;
+        cancelled?: () => boolean;
+        initialNotes?: string[];
+    },
+): Promise<WriteGroupOutcome> {
+    const notes: string[] = ctx.initialNotes ? [...ctx.initialNotes] : [];
+
+    // ── ② 覆盖前备份（换封面 / 演员头像）──────────────────────────────
+    // 备份落系统盘数据目录；备份失败 ⇒ 放弃覆盖，不在没有退路时覆盖用户文件。
+    if (g.overwrite) {
+        const b = await backupCover(ctx.root, g.coverWriteRel, ctx.dataDir, ctx.serial);
+        if (!b.ok) {
+            return {
+                ok: false,
+                why: '原图备份失败，这条没写（你的文件没被动过）',
+                notes,
+                targetDir: null,
+                absPath: null,
+            };
+        }
+        if (b.file) notes.push(`原图已备份：${b.file}`);
+        notes.push(g.kind === 'person' ? '覆盖演员头像（已备份到数据目录）' : '覆盖原封面（已备份到数据目录）');
+    } else {
+        notes.push(g.kind === 'dir' ? '已有文件夹，只补封面' : '新建番号文件夹');
+    }
+
+    // ── ③ 落盘：目标目录内 tmp → rename 原子写 ──────────────────────────
+    // 只在「本次新建」时记下 createdFolder，写失败时收掉空文件夹（非递归 rmdir）。
+    const abs = `${ctx.root}${g.coverWriteRel}`;
+    const absDir = path.dirname(abs);
+    const tmp = path.join(absDir, `.cover-${process.pid}-${Date.now()}.tmp`);
+    let createdFolder = false;
+    let ok = false;
+    let why = '';
+    try {
+        createdFolder = g.kind === 'file' && !(await exists(absDir));
+        await atomicWrite(abs, jpg, { tmpPath: tmp });
+        ok = true;
+    } catch (e) {
+        why = e instanceof Error ? e.message : String(e);
+    }
+    if (!ok) {
+        if (createdFolder) await fsasync.rmdir(absDir).catch(() => {});
+        return { ok: false, why, notes, targetDir: null, absPath: null };
+    }
+
+    // ── ④ 搬分卷（只文件形态；同卷 rename，瞬时、不复制数据）────────────
+    if (g.kind === 'file' && ctx.policy.wrapFolder) {
+        let moved = 0;
+        for (const src of g.srcRels) {
+            if (ctx.cancelled?.()) break;
+            const base = baseOf(src);
+            const dot = base.lastIndexOf('.');
+            const stem = dot === -1 ? base : base.slice(0, dot);
+            const extPart = dot === -1 ? '' : base.slice(dot);
+            const newName = `${ctx.policy.uppercaseBasename ? stem.replace(/[a-z]/g, c => c.toUpperCase()) : stem}${extPart}`;
+            try {
+                await fsasync.rename(`${ctx.root}${src}`, `${ctx.root}${g.folderRel}/${newName}`);
+                moved += 1;
+            } catch (e) {
+                notes.push(`${base} 没搬（${e instanceof Error ? e.message : e}）`);
+            }
+        }
+        notes.unshift(`搬入 ${moved}/${g.srcRels.length} 个分卷`);
+    }
+
+    // ── ⑤ 领域库同步（头像 / 补资料 / 封面来源账）──────────────────────
+    if (g.kind === 'person') {
+        notes.push(...await bindPerson(g, jpg));
+    } else {
+        if (ctx.upsertWork && g.workKey) {
+            try {
+                await upsertWorkAndActors(
+                    { workKey: g.workKey, metaSource: g.metaSource ?? '', markMetaComplete: false },
+                );
+            } catch (e) {
+                notes.push(`库里补资料失败：${e instanceof Error ? e.message : e}`);
+            }
+        }
+        const sourceTag = g.source.kind === 'frame' ? 'frame' : 'remote';
+        try {
+            const writtenStat = await fsasync.stat(abs).catch(() => null);
+            await ctx.saveProvenance({
+                serial: ctx.serial,
+                relPath: g.coverWriteRel,
+                workKey: g.workKey || g.query || null,
+                source: sourceTag,
+                sourceSite: g.metaSource ?? null,
+                fileSize: writtenStat?.size ?? jpg.length,
+                fileMtime: writtenStat?.mtimeMs ?? null,
+            });
+            notes.push(sourceTag === 'frame' ? '封面来源：抽帧' : '封面来源：站点');
+        } catch (e) {
+            notes.push(`记录封面来源失败：${e instanceof Error ? e.message : e}`);
+        }
+    }
+
+    // ── ⑥ 失效目录缓存（帧缓存只在真正落盘后回收）──────────────────────
+    if (g.source.kind === 'frame') {
+        fsasync.unlink(framePath(ctx.dataDir, ctx.serial, g.source.frameFile)).catch(() => {});
+    }
+    const targetDir = g.kind === 'file' ? g.layerDir : dirOf(g.layerDir);
+    if (g.kind === 'dir') {
+        removeCache(ctx.serial, g.layerDir, 'cover').catch(() => {});
+    }
+    if (!ctx.hasScanAndCache) {
+        removeCache(ctx.serial, g.layerDir, 'cover').catch(() => {});
+        if (g.kind !== 'file') removeCache(ctx.serial, targetDir, 'cover').catch(() => {});
+    }
+    appendLog(ctx.dataDir, `${new Date().toISOString()}\t${ctx.serial}\t${g.coverWriteRel}\tok\t${notes.join('；')}`);
+    return { ok: true, why: '', notes, targetDir, absPath: abs };
+}
+
+/**
+ * 供片库抓取复用同一条写盘管道：字节已下载并校验成真 JPEG，跳过重复出网与 job 生命周期控制。
+ */
+export async function applyVerifiedCoverRows(
+    input: ApplyVerifiedCoverInput,
+): Promise<{ written: number; failed: number; results: ApplyVerifiedCoverResultItem[] }> {
+    const root = input.root.endsWith('/') || input.root.endsWith('\\') ? input.root : `${input.root}/`;
+    const policy = input.policy ?? DEFAULT_ORGANIZE_POLICY;
+    const saveProv = input.saveProvenance ?? saveCoverProvenance;
+    const groups = buildGroups(input.rows, policy);
+    const results: ApplyVerifiedCoverResultItem[] = [];
+    const okEntries: Array<{ g: ApplyGroup; targetDir: string; absPath: string }> = [];
+    const affectedDirs = new Set<string>();
+    let written = 0;
+    let failed = 0;
+
+    for (const g of groups) {
+        if (!isSafeSubRelPath(g.coverWriteRel)) {
+            const why = '目标路径不合法（包含越界或空路径）';
+            appendLog(input.dataDir, `${new Date().toISOString()}\t${input.serial}\t${g.coverWriteRel}\tfail\t${why}\t`);
+            results.push({ writeRel: g.coverWriteRel, kind: g.kind, overwrite: g.overwrite, ok: false, message: why });
+            failed += 1;
+            continue;
+        }
+        const out = await writeCoverGroup(g, input.jpg, {
+            root,
+            serial: input.serial,
+            dataDir: input.dataDir,
+            policy,
+            hasScanAndCache: Boolean(input.scanAndCache),
+            upsertWork: input.upsertWork === true,
+            saveProvenance: saveProv,
+            cancelled: input.cancelled,
+        });
+        if (!out.ok) {
+            appendLog(
+                input.dataDir,
+                `${new Date().toISOString()}\t${input.serial}\t${g.coverWriteRel}\tfail\t${out.why}\t${out.notes.join('；')}`,
+            );
+            results.push({
+                writeRel: g.coverWriteRel,
+                kind: g.kind,
+                overwrite: g.overwrite,
+                ok: false,
+                message: `${out.notes.join('；')}；没写成：${out.why}`,
+            });
+            failed += 1;
+            continue;
+        }
+        written += 1;
+        if (out.targetDir !== null) affectedDirs.add(out.targetDir);
+        if (out.targetDir !== null && out.absPath) {
+            okEntries.push({ g, targetDir: out.targetDir, absPath: out.absPath });
+        }
+        results.push({
+            writeRel: g.coverWriteRel,
+            kind: g.kind,
+            overwrite: g.overwrite,
+            ok: true,
+            message: out.notes.join('；'),
+        });
+    }
+
+    if (input.scanAndCache && affectedDirs.size) {
+        for (const dir of affectedDirs) {
+            try {
+                await input.scanAndCache(input.serial, input.drive, dir, 'cover', { lazyRenditions: true });
+            } catch (e) {
+                console.error('[apply] 写入后重建缓存失败:', dir, e);
+            }
+        }
+    }
+
+    if (input.refreshCoverRendition && okEntries.length) {
+        for (const entry of okEntries) {
+            if (entry.g.kind === 'person') continue;
+            try {
+                await input.refreshCoverRendition(input.serial, entry.targetDir, entry.g.coverWriteRel, entry.absPath);
+            } catch (e) {
+                console.error('[apply] 刷新单张封面缩略图失败:', entry.g.coverWriteRel, e);
+            }
+        }
+    }
+
+    try {
+        await syncPlaylistsAfterApply(
+            input.dataDir,
+            input.serial,
+            okEntries.filter((e) => e.g.kind !== 'person').map((e) => e.g),
+            (s, r, m) => findCache(s, r, m),
+        );
+    } catch (e) {
+        console.error('[apply] 同步收藏夹失败:', e);
+    }
+
+    return { written, failed, results };
+}
+
 /**
  * 跑写盘任务。`rows` 必须来自 grab / frame 结果里 `status==='ok'` 且带 `source` 的行
  * （调用方过滤，见 index.ts）；`picks` 是前端确认弹窗勾选的 writeRel 白名单（不传 = 全写）。
@@ -348,122 +614,29 @@ export async function runApply(
             }
             const jpg = cover.jpg!;
 
-            // ── ② 覆盖前备份（换封面 / 演员头像）──────────────────────────────
-            // PRD D7 明文「覆盖前先备份」。备份落**系统盘**的数据目录 ——
-            // 刻意**不在移动硬盘上留 `.bak`**（多一个文件、脏，而写盘本身就在碰盘）。
-            // ⚠️ 备份失败 ⇒ 放弃覆盖：宁可记失败，也不在"没有退路"时覆盖用户的文件。
-            if (g.overwrite) {
-                const b = await backupCover(root, g.coverWriteRel, dataDir, serial);
-                if (!b.ok) {
-                    fail(g, '原图备份失败，这条没写（你的文件没被动过）', notes, false);
-                    continue;
-                }
-                if (b.file) notes.push(`原图已备份：${b.file}`);
-                notes.push(g.kind === 'person' ? '覆盖演员头像（已备份到数据目录）' : '覆盖原封面（已备份到数据目录）');
-            } else {
-                notes.push(g.kind === 'dir' ? '已有文件夹，只补封面' : '新建番号文件夹');
-            }
-
-            // ── ③ 落盘：目标目录内 tmp → rename 原子写 ──────────────────────────
-            // ⚠️ 只在这里建文件夹，且只在「本次新建」时记下来 —— 万一封面写失败，
-            //    要能把这空文件夹收掉（非递归 rmdir，非空就失败，不会碰用户文件）。
-            const abs = `${root}${g.coverWriteRel}`;
-            const absDir = path.dirname(abs);
-            const tmp = path.join(absDir, `.cover-${process.pid}-${Date.now()}.tmp`);
-            let createdFolder = false;
-            let ok = false;
-            let why = '';
-            try {
-                createdFolder = g.kind === 'file' && !(await exists(absDir));
-                await atomicWrite(abs, jpg, { tmpPath: tmp });
-                ok = true;
-            } catch (e) {
-                why = e instanceof Error ? e.message : String(e);
-            }
-            if (!ok) {
-                if (createdFolder) await fsasync.rmdir(absDir).catch(() => {});
-                fail(g, why, notes, false);
+            const out = await writeCoverGroup(g, jpg, {
+                root,
+                serial,
+                dataDir,
+                policy,
+                hasScanAndCache: Boolean(scanAndCache),
+                upsertWork: true,
+                saveProvenance: saveCoverProvenance,
+                cancelled: () => job.cancelled,
+                initialNotes: notes,
+            });
+            if (!out.ok) {
+                fail(g, out.why, out.notes, false);
                 continue;
-            }
-
-            // ── ④ 搬分卷（只文件形态；同卷 rename，瞬时、不复制数据）────────────
-            // 封面已经躺在文件夹里了 —— 从这里开始，就算某一卷 rename 失败，
-            // 也只会是"少搬了一卷"，绝不会是"多了一部没脸的作品"。
-            if (g.kind === 'file' && policy.wrapFolder) {
-                let moved = 0;
-                for (const src of g.srcRels) {
-                    if (job.cancelled) break;
-                    // 视频主名的英文字母转大写（用户 2026-09-25 拍板：a1b1.mp4 → A1B1.mp4；
-                    // 只转主名，扩展名不动；仅此一处转，不做别的改名）
-                    const base = baseOf(src);
-                    const dot = base.lastIndexOf('.');
-                    const stem = dot === -1 ? base : base.slice(0, dot);
-                    const extPart = dot === -1 ? '' : base.slice(dot);
-                    const newName = `${policy.uppercaseBasename ? stem.replace(/[a-z]/g, c => c.toUpperCase()) : stem}${extPart}`;
-                    try {
-                        await fsasync.rename(`${root}${src}`, `${root}${g.folderRel}/${newName}`);
-                        moved += 1;
-                    } catch (e) {
-                        // 目标同名文件已存在 / 源已不在（缓存过期）—— 跳过这卷，不覆盖不删除
-                        notes.push(`${base} 没搬（${e instanceof Error ? e.message : e}）`);
-                    }
-                }
-                notes.unshift(`搬入 ${moved}/${g.srcRels.length} 个分卷`);
-            }
-
-            // ── ⑤ 领域库同步（头像 / 补资料）─────────────────────────────────
-            // 只有**盘上真的写成了**才记：失败时盘上什么都没变，提前记就是谎报。
-            if (g.kind === 'person') {
-                notes.push(...await bindPerson(g, jpg));
-            } else if (g.workKey) {
-                try {
-                    // 位置不再手写（2026-12-02）：它从扫描缓存派生，
-                    // 下面第 ⑥ 步重建缓存后自然就是新位置，这里只补资料。
-                    await upsertWorkAndActors(
-                        { workKey: g.workKey, metaSource: g.metaSource ?? '', markMetaComplete: false },
-                    );
-                } catch (e) {
-                    // 库写失败不能连累"封面已经写进盘了"这个事实
-                    notes.push(`库里补资料失败：${e instanceof Error ? e.message : e}`);
-                }
-            }
-
-            // ── ⑥ 失效目录缓存（写完不失效，UI 永远是旧脸） ──
-            // 帧缓存到此已落盘到移动硬盘，系统盘那一份没人再引用 ⇒ 立刻回收。
-            // 放这里而不是更早：写失败时要留着它给用户重试。
-            if (g.source.kind === 'frame') {
-                fsasync.unlink(framePath(dataDir, serial, g.source.frameFile)).catch(() => {});
             }
             written += 1;
             okGroups.push(g);
-            // 文件形态：视频搬走 + 新文件夹长脸，都发生在**层目录**的缓存文档里；
-            // 目录/人物形态：目标目录自己多了脸，父目录的缓存里它长了脸 —— 两边都要失效。
-            const targetDir = g.kind === 'file' ? g.layerDir : dirOf(g.layerDir);
-            // 目录形态写入的是目标文件夹内部的文件（`<目录>/<目录>.jpg`）：父文档会重建/失效，
-            // 但该文件夹自己的旧缓存文档不会 ⇒ 立即失效，避免残留"只有视频没封面"的过期快照。
-            if (g.kind === 'dir') {
-                removeCache(serial, g.layerDir, 'cover').catch(() => {});
-            }
-            if (scanAndCache) {
-                affectedDirs.add(targetDir);
-                /**
-                 * ⚠️ 这里**不要先 removeCache**（2026-12-02）。
-                 * `scanAndCache` 内部就是"读旧 → 读盘 → 先删后插"，还在同主键的串行队列里；
-                 * 先删只会让它拿不到 `prevDoc` ⇒ 已经存在的缩略图被白白重抽一遍
-                 * （补一次封面 = 把那一层的缩略图全部重做）。
-                 * 更要紧的是：位置改成从缓存派生之后，"删掉再建"中间的那一段，作品是没有位置的。
-                 */
-            } else {
-                // 没有重建入口时只能失效，等下一次扫描
-                removeCache(serial, g.layerDir, 'cover').catch(() => {});
-                if (g.kind !== 'file') removeCache(serial, dirOf(g.layerDir), 'cover').catch(() => {});
-            }
-            appendLog(dataDir, `${new Date().toISOString()}\t${serial}\t${g.coverWriteRel}\tok\t${notes.join('；')}`);
+            if (out.targetDir !== null) affectedDirs.add(out.targetDir);
 
             pushRow(job, {
                 writeRel: g.coverWriteRel,
-                ok,
-                message: notes.join('；'),
+                ok: true,
+                message: out.notes.join('；'),
                 relDir: g.kind === 'person' ? g.layerDir : undefined,
             });
             bumpProgress(job, { processed: job.progress.processed + 1, hits: written, current: '' });

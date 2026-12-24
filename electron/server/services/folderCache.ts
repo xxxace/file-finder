@@ -18,7 +18,7 @@ import {
 } from './dirCover';
 import { evaluateWorkDir } from './folderClassify';
 import {
-    CACHE_VERSION, findCache, insertCache, loadMeta, loadSubtreeBytes, removeCache,
+    CACHE_VERSION, findCache, insertCache, loadMeta, loadSubtreeBytes, removeCache, updateCacheDataQuiet,
 } from '../repos/cacheRepo';
 import { isVideo } from '../videoExt';
 import type {
@@ -606,6 +606,43 @@ export async function scanAndCache(
     });
 
     return doc;
+}
+
+/**
+ * 为刚写入盘上的单张封面立即生成缩略图/大图并静默回填缓存 doc 的 `sig`，
+ * 避免父目录含其它待补视频时把整层拖进同步抽帧，也让片库/抓取页当场看到新封面。
+ */
+export async function refreshSingleCoverRendition(
+    serial: string,
+    targetDir: string,
+    coverWriteRel: string,
+    absPath: string,
+): Promise<boolean> {
+    const sig = await makeRenditions(absPath, getExt(absPath));
+    if (!sig) return false;
+
+    const norm = (p: string) => p.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '').toLowerCase();
+    const coverNorm = coverWriteRel.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+    const cut = coverNorm.lastIndexOf('/');
+    const coverDirNorm = cut === -1 ? '' : coverNorm.slice(0, cut).toLowerCase();
+    const coverFileLower = (cut === -1 ? coverNorm : coverNorm.slice(cut + 1)).toLowerCase();
+
+    let updated = false;
+    await queueCacheWrite(serial, targetDir, 'cover', async () => {
+        const doc = await findCache(serial, targetDir, 'cover');
+        if (!doc?.data?.length) return;
+        const hit = doc.data.find((it) => {
+            if (it.type !== 'work' && it.type !== 'image') return false;
+            const itemDir = norm(it.dir || doc.relPath || '');
+            return itemDir === coverDirNorm && diskNameOf(it).toLowerCase() === coverFileLower;
+        });
+        if (!hit) return;
+        hit.sig = sig;
+        delete hit.rendition;
+        await updateCacheDataQuiet(serial, targetDir, 'cover', doc.data);
+        updated = true;
+    });
+    return updated;
 }
 
 /**

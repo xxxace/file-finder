@@ -5,7 +5,7 @@ import { getDrives } from '../utils/driveIdentity';
 import config from '../config';
 import { LOCAL_TOKEN } from './token';
 import { createAssistantRoutes } from './assistant/routes';
-import { scanAndCache } from './services/folderCache';
+import { refreshSingleCoverRendition, scanAndCache } from './services/folderCache';
 import { initLocationIndex } from './services/locationIndex';
 import { createBackupRoutes } from './routes/backup';
 import { createBrowseRoutes } from './routes/browse';
@@ -70,7 +70,12 @@ registerRoutes(createSettingsRoutes({
     getPortState: () => ({ configuredPort, activePort, fallbackFrom: fallbackFromPort }),
     setConfiguredPort: (port) => { configuredPort = port; },
 }));
-registerRoutes(createAssistantRoutes({ sendJson, dataDir: config.userBasePath, scanAndCache }));
+registerRoutes(createAssistantRoutes({
+    sendJson,
+    dataDir: config.userBasePath,
+    scanAndCache,
+    refreshCoverRendition: refreshSingleCoverRendition,
+}));
 registerRoutes(createPlaylistRoutes({ sendJson, dataDir: config.userBasePath }));
 registerRoutes(createLibraryRoutes({
     sendJson,

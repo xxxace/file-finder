@@ -54,6 +54,7 @@ import {
     isUserInterrupt,
     recordScrapePersistFailure,
 } from './scrapeControl';
+import type { CoverSyncResult, SyncWorkCoverFn } from './coverSync';
 import {
     CloudflareChallengeError,
     HttpBlockedError,
@@ -176,6 +177,7 @@ export interface ScrapeRunnerDeps {
     loginWallDeps?: HandleLoginWallDeps;
     providerWeights?: Record<string, number>;
     eventFlushIntervalMs?: number;
+    syncWorkCover?: SyncWorkCoverFn;
 }
 
 export interface RunScrapeQueueOptions {
@@ -232,6 +234,61 @@ export async function runScrapeQueue(options: RunScrapeQueueOptions): Promise<vo
     const updateItemsFn = deps.updateScrapeJobItemsBatch ?? updateScrapeJobItemsBatch;
     const pauseJobFn = deps.pauseJobFn ?? pauseJob;
     const handleLoginWallFn = deps.handleLoginWallFn ?? handleLoginWall;
+    const syncWorkCoverFn = deps.syncWorkCover;
+
+    const runCoverSyncForGroup = async (
+        group: WorkGroup,
+        coverUrl: string | null,
+        providerId: string,
+    ): Promise<{ coverAction?: MetadataHttpRow['coverAction']; coverMessage?: string }> => {
+        if (!syncWorkCoverFn) return {};
+        const providerOrigin =
+            providers.find((p) => p.id === providerId)?.origin ?? providers[0]?.origin;
+        let res: CoverSyncResult;
+        try {
+            res = await syncWorkCoverFn({
+                workKey: group.workKey,
+                targets: group.targets,
+                coverUrl,
+                providerId,
+                providerOrigin,
+                getSignal: () => job.controller.signal,
+            });
+        } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            res = { action: 'failed', failedCount: 1, message: `封面处理失败：${msg}` };
+        }
+        if (res.action === 'skipped') return {};
+
+        const actionMap: Record<Exclude<CoverSyncResult['action'], 'skipped'>, string> = {
+            replaced: 'cover_replaced',
+            filled: 'cover_filled',
+            offline: 'cover_offline',
+            failed: 'cover_failed',
+            cancelled: 'cover_cancelled',
+        };
+        emit({
+            level: res.action === 'failed' || res.action === 'offline' ? 'warn' : 'info',
+            scope: 'work',
+            action: actionMap[res.action],
+            workKey: group.workKey,
+            data: {
+                ...(res.message ? { message: res.message } : {}),
+                ...(res.replacedCount ? { replacedCount: res.replacedCount } : {}),
+                ...(res.filledCount ? { filledCount: res.filledCount } : {}),
+                ...(res.offlineCount ? { offlineCount: res.offlineCount } : {}),
+                ...(res.failedCount ? { failedCount: res.failedCount } : {}),
+            },
+        });
+
+        if (res.action === 'cancelled') {
+            return res.message ? { coverMessage: res.message } : {};
+        }
+        return {
+            coverAction: res.action,
+            ...(res.message ? { coverMessage: res.message } : {}),
+        };
+    };
 
     const paceState =
         options.paceState ??
@@ -371,6 +428,12 @@ export async function runScrapeQueue(options: RunScrapeQueueOptions): Promise<vo
             return true;
         }
 
+        const coverInfo = await runCoverSyncForGroup(
+            group,
+            normalized.cover ?? hit.coverUrl ?? null,
+            draft.primarySite,
+        );
+
         const itemUpdates: UpdateScrapeJobItemInput[] = [];
         for (const target of group.targets) {
             const row = buildRow(target, group.workKey, {
@@ -378,6 +441,7 @@ export async function runScrapeQueue(options: RunScrapeQueueOptions): Promise<vo
                 reason: 'ok',
                 hitSite: draft.primarySite,
                 coverUrl: normalized.cover ?? hit.coverUrl ?? null,
+                ...coverInfo,
                 title: normalized.title ?? null,
                 metadata: normalized,
                 persistedAt,
@@ -448,6 +512,12 @@ export async function runScrapeQueue(options: RunScrapeQueueOptions): Promise<vo
             cacheWrittenAt = null;
         }
 
+        const coverInfo = await runCoverSyncForGroup(
+            group,
+            merged.fields.cover ?? null,
+            merged.primarySite,
+        );
+
         const itemUpdates: UpdateScrapeJobItemInput[] = [];
         for (const target of group.targets) {
             const row = buildRow(target, group.workKey, {
@@ -455,6 +525,7 @@ export async function runScrapeQueue(options: RunScrapeQueueOptions): Promise<vo
                 reason: 'ok',
                 hitSite: merged.primarySite,
                 coverUrl: merged.fields.cover ?? null,
+                ...coverInfo,
                 title: merged.fields.title ?? null,
                 ...(merged.publisher !== undefined ? { publisher: merged.publisher } : {}),
                 metadata: merged.fields,
